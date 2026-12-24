@@ -117,7 +117,7 @@ fn the_text_is_that_of_the_golden_files() {
         assert_eq!(made, text, "{name}");
     }
     assert!(seen.iter().all(|&n| n >= 40), "{seen:?}");
-    assert_eq!(matrices, 2);
+    assert_eq!(matrices, 3);
 }
 
 /// The elements of a golden result are those of the stages of its pipeline

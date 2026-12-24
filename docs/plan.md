@@ -843,6 +843,7 @@ seven parts need only what phase 1 left.
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24, pull request 59 | P2a-4c |
 | P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
+| P2a-4h | The measurements of the whole engine against lasR, by one command (`tools/bench/engine.py`), QR-1, QR-2, QR-4 and QR-7 through the engine, and its numbers tuned: units shared by file (IO-50), a look at X and Y before a piece is decoded in vain (IO-49), several units at once of a chunk beyond the budget (EN-26). Built 2026-12-24; the measurement of record is to be made on a quiet machine (`tools/bench/engine.sh`) | P2a-4f |
 | P2a-4i | Chunks that keep points wait until the first units of their source are decoded and compared with its declared box, so that a wrong box does not take a run beyond its budget (D240, EN-13) | P2a-4h |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3). Done 2026-12-24 | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names (VF-3). Done 2026-12-24 | P2a-5b |
@@ -1030,9 +1031,26 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 - P2b-1b, done. The X and Y of the points before the conversion to the scale of
   their chunk go with them (`PointCloud::source_places`) where a raster needs
   them (DM-29), and with nothing else.
-- P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
-  each neighbour whole once more until its boxes are known (OQ-9); units are
-  decoded in reading order, not as they arrive; and the numbers of D214 (OQ-193).
+- P2a-4h measured what was left: see below. Units are decoded in reading order,
+  not as they arrive, which was not measured (OQ-193 asks for the numbers).
+
+What P2a-4h leaves to the parts that build on it:
+
+- P2a-5b. `runner::Outcome::peak_estimate` gives the most that the chunks which
+  run at once were estimated to take, beside the peak of the process, and
+  `run::Decoded::looked` the pieces of which X and Y were decoded first (IO-49).
+- P2b-4. `tools/bench/engine.py` runs cases beside lasR in paired rounds,
+  checks that both give the same points, and prints the tables. A pipeline with
+  other stages is a case more: `STAGES`, and its counterpart in `engine.R`.
+- Who works on the memory of loaded chunks. The peak of a loaded chunk of 45
+  million points was 2,800 MiB, a third more than its estimate of 2,100, within
+  its budget and beyond it. glibc keeps the pieces of columns that were freed as
+  the chunk was joined: with `MALLOC_MMAP_THRESHOLD_=65536` the peak was
+  2,066 MiB (OQ-159, D223).
+- Who starts the measurement of record. `engine.py` gives lasR a heap of 12 GB
+  for its check of the points of the four tiles, since a smaller one ended with
+  an error of R. It was tried on tiles of a million points alone: try the check
+  on the full ones before the night of the measurement.
 
 What P2a-5b leaves to the parts that build on it (`lasr_engine::engine`; the
 text of `Execute` is for the author of a stage):
@@ -1042,6 +1060,12 @@ text of `Execute` is for the author of a stage):
   raster is filled from `take` or `end`, in any order (`Store::merge`), so that
   no chunk waits for another. An output of more than 1 KiB says what it holds
   (`Execute::held`).
+
+What P2a-4i leaves to the parts that build on it:
+
+- P2a-5b. `runner::Runner::at_most` is set by `run::run`, as `revise` is, and
+  overwrites what a caller sets. `Outcome::peak_estimate` counts the estimates,
+  not what a chunk may come to keep, which makes others wait.
 
 What P2a-1 leaves to the packages that build on it:
 
@@ -1246,24 +1270,24 @@ first stage starts (2.2).
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P3-0 | This section: the packages, what decides OQ-8 and OQ-9, the tolerances of the exit | OQ-8, OQ-9, ST-10 to ST-20 | The packages below exist, and lasR's behaviour behind V295 to V304 was run in the reference image. Done 2026-12-24 |
-| P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for. 50 cases exist; two keep ranges, `chm_tin_first` over ten runs and `dtm_lattice` over 20, since each of its squares has two answers (`Runs`, `tests/corpus/README.md`). The case of the filter of `classify_with_ipf` is written by hand, `hw_classify_ipf_filter`. V329 and OQ-289 came of it. Done 2026-12-24 |
+| P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for. 63 cases exist; two keep ranges, `chm_tin_first` over ten runs and `dtm_lattice` over 20, each of whose cells has two answers and takes no other (`Runs`, `tests/corpus/README.md`). Three are written by hand, since lasR's builders have no argument for them: `hw_classify_ipf_filter`, `hw_classify_sor_filter`, `hw_sort_not_spatial`. V329, V330 and OQ-289 came of it. Done 2026-12-24 |
 | P3a-1 | Spatial indexes: a 2D partition and a k-d tree in 2D and 3D | EN-18 to EN-21, EN-40 | The answers are those of a search through all points, ties by the number of the point, for every thread count |
-| P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check` |
-| P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `tiff` and `ruzstd` |
+| P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check`, `transform_matrix_unchecked` (the matrix that `load_matrix_check` refuses, with `check` false) |
+| P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `ruzstd` and `weezl` |
 | P3a-4 | The stage `load_raster`, by window | EN-33, ST-15 | A raster beside the grid gives each point its own cell (V298). A raster much larger than the memory limit is read by windows within it. Corpus cases: `load_raster_dtm`, `load_raster_band`, `load_raster_outside` |
-| P3b-1 | Batch triangulation, with location, interpolation, hull and `max_edge` | QR-13 | One triangulation for every order of the points, and the same inside a cut set; every circle empty by an exact test; what lasR gives where the triangulation is unique; a test with a time limit over the sets that OQ-8 was measured on (V303) |
+| P3b-1 | Batch triangulation, with location, interpolation, hull and `max_edge` | QR-13 | One triangulation for every order of the points, and the same inside a cut set; every circle empty by an exact test; what lasR gives where the triangulation is unique; a test with a time limit over the sets that OQ-8 was measured on (V303). Ties, four points on one circle and several at one place, are tested by values worked out by hand: lasR's noise decides them anew in each run, so no case of the corpus catches a wrong rule |
 | P3b-2 | Incremental triangulation, for P3b-3b and P3c-3b | QR-13 | Without frozen triangles, that of P3b-1 for every order; frozen triangles stay; the cells that changed are told |
 | P3b-3a | `focal` and `pit_fill` over a slice of cells | EN-15, EN-32 | lasR's rasters bit for bit, but for the deviations it names |
 | P3b-3b | The kernel of `spikefree` | ST-16 | The tolerance of the exit for `spikefree`, on the cloud with distinct heights and on the three of P3-0; the points that go in first are those of ST-16; the same for every thread count |
-| P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `dtm_lattice` (four points on one circle everywhere), `chm_tin_first` |
-| P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_bcts_chunks`, and `normalize_one_point`, `normalize_two_points`, `normalize_collinear` (V336) |
-| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_topography`, `pit_fill_chunks` (V311), `spikefree_mixed`, `spikefree_adaptive`, `spikefree_distinct`, the cloud with distinct heights of the exit |
+| P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. The rules for ties are tested on the raster of a chunk by values worked out by hand, both the diagonal of four points on one circle (QR-13) and the point that counts of several at one place (D249): the corpus does not catch a wrong one. In `dtm_lattice` either diagonal passes, and in `chm_tin_first` the lowest return of each place as well as the highest. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `dtm_lattice` (four points on one circle everywhere), `chm_tin_first` |
+| P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_raster_chunks` (V330), `normalize_bcts_chunks`, `normalize_add`, and `normalize_one_point`, `normalize_two_points`, `normalize_collinear` (V336). The case `normalize_raster_chunks` sets a buffer of 5, with which lasR is right: the same run without it must give the same heights here, since the stage asks for its own (V330) |
+| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_topography`, `pit_fill_chunks` (V311), `pit_fill_parameters` (no default, `dil_radius` 1), `spikefree_mixed`, `spikefree_adaptive`, `spikefree_filter`, `spikefree_height_buffer`, `spikefree_distinct`, the cloud with distinct heights of the exit |
 | P3c-1a | The kernels on voxels and cells: `filter_grid`, the three `sampling_*`, `classify_with_ivf`, `sort` | EN-29, EN-41 | Counts of voxels and cells are lasR's; the properties of each sample hold on random and nasty points |
-| P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `filter_grid_filter` (V304), `sampling_voxel`, `sampling_voxel_random` (their number alone), `sampling_pixel_max`, `sampling_poisson`, `classify_ivf`, `sort_spatial` |
-| P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_ipf_filter` (V301) |
+| P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `filter_grid_filter` (V304), `sampling_voxel`, `sampling_voxel_filter`, `sampling_voxel_random` (their number alone), `sampling_pixel_max`, `sampling_pixel_min`, `sampling_poisson`, `sampling_poisson_random` (their number within 1 in 100), `classify_ivf`, `classify_ivf_filter`, `sort_spatial`, `hw_sort_not_spatial` |
+| P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_sor_filter` and `hw_classify_ipf_filter` (V301) |
 | P3c-3a | The kernel of `classify_with_csf` | ST-18 | The classes of lasR on one thread, without exception, for every thread count, on the three clouds of P3-0. The gain of the wavefront is measured against one thread |
 | P3c-3b | The kernel of `classify_with_ptd` | ST-19 | The tolerance of the exit for `classify_with_ptd`; the same for every thread count. Points at one height are taken in lasR's order: with the points of the square in another order lasR itself changes 1 ground point in 27 |
-| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_csf_chunks` |
+| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_ptd_parameters`, `classify_csf_chunks` |
 | P3c-4 | The leading stages of a loaded pipeline that need one point at a time run while batches are decoded | EN-26, EN-28 | Points that they delete never reach the chunk and cost no memory of it (EN-13); results and ordinals (EN-21) are those of the pipeline without it |
 | P3-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
 
@@ -1465,6 +1489,7 @@ exits.
 | EN-33 | P3a-4 |
 | FX-1 to FX-12, FX-16 | P2a-2 |
 | FX-13 to FX-15 | P2b-3 |
+| FX-23, FX-24 | P3c-2 |
 | SX-1 to SX-6 | Phase 3a |
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
@@ -1479,6 +1504,8 @@ exits.
 | ST-18, ST-19 | P3c-3a to P3c-3c |
 | ST-20 | P3c-1b |
 | AL-6 to AL-8 | P3b-2 |
+| AL-9 | P3b-3b |
+| AL-10 | P3c-3b |
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |

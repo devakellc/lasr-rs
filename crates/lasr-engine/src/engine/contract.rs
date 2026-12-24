@@ -99,10 +99,10 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///    forgets it. What takes long to compute goes to the pool.
 /// 3. Say in [`Description::memory`] what the product takes for each point
 ///    ([`product_per_point`](crate::describe::Memory::product_per_point)) or for each
-///    unit of area
-///    ([`product_per_area`](crate::describe::Memory::product_per_area)). It stays until the chunk ends, and what it holds beyond that is
-///    added to the need of the chunk when it is given: later chunks wait for it, but
-///    the budget may be exceeded meanwhile.
+///    unit of area ([`product_per_area`](crate::describe::Memory::product_per_area)).
+///    It stays until the chunk ends, and what it holds beyond that is added to the need
+///    of the chunk when it is given: later chunks wait for it, but the budget may be
+///    exceeded meanwhile.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
 ///    That of the stage it reads from is added by the plan. A need of whole cells says
@@ -292,7 +292,7 @@ pub trait Execute: Sync {
     /// bytes, beyond the first KiB or so, which is counted for every chunk. When the
     /// outputs that wait have no room left, a chunk waits with its own, which its
     /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
-    /// Called once, after [`merge`](Self::merge).
+    /// Called once, after [`merge`](Self::merge): a panic ends the run, as there.
     ///
     /// The room is a sixteenth of the budget: outputs that are large beside it and
     /// should not hold the chunks back go through a [sink](Self::sink), which has a
@@ -611,6 +611,11 @@ impl<'c> StageChunk<'c> {
     /// their cells ([`PointCloud::source_places`]).
     pub fn keeps_places(&self) -> bool {
         self.running.keeps_places()
+    }
+
+    /// See [`RunningChunk::spare`].
+    pub fn spare(&self) -> u64 {
+        self.running.spare()
     }
 
     /// The encodings of the GPS times of the points of the chunk that came from

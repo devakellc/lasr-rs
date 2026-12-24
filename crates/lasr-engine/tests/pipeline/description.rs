@@ -304,6 +304,36 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
     }
 }
 
+/// 8.3: what the stages that classify noise read, write and need.
+#[test]
+fn stages_that_classify_noise() {
+    let class = "Classification";
+    for (name, more, need) in [
+        ("classify_with_sor", json!({}), BufferNeed::of_metres(10.0)),
+        (
+            "classify_with_ipf",
+            json!({"radius": 2.5}),
+            BufferNeed {
+                cell: 2.5,
+                ..BufferNeed::of(2.5)
+            },
+        ),
+    ] {
+        let mut more = more;
+        more["filter"] = json!(["UserData > 1"]);
+        let found = form(name, more);
+        assert_eq!(found.loads, Some(Loads::Neighbours));
+        assert_eq!(
+            found.attributes.reads,
+            names(&["X", "Y", "Z", class, "UserData"])
+        );
+        assert!(found.attributes.writes.iter().eq([class]));
+        assert_eq!(found.buffer, Some(need));
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+        assert_eq!(found.product, Product::None);
+    }
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -320,6 +350,8 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("classify_with_sor", json!({}), true),
+        ("classify_with_ipf", json!({}), false),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -356,7 +388,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("summarise", json!({}), 0.0, false),
         ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
         ("rasterize", json!({"method": ["max"]}), 24.0, false),
-        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
     ] {
         let found = memory(name, more.clone());
@@ -365,6 +397,16 @@ fn the_memory_grows_with_what_a_stage_holds() {
             (per_point, compacts),
             "{name} {more}"
         );
+    }
+    // FX-23 and FX-24, with the points that are found.
+    for (name, least, most) in [
+        ("classify_with_sor", 34.0, 34.2),
+        ("classify_with_ipf", 20.0, 20.2),
+    ] {
+        let found = memory(name, json!({})).per_point;
+        assert!((least..most).contains(&found), "{name} {found}");
+        let filtered = memory(name, filter.clone()).per_point;
+        assert_eq!(filtered, found + 0.125, "{name}");
     }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);

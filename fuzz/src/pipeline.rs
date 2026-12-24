@@ -72,6 +72,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
     (
         "`transform_with` a raster or a triangulation (P3b-5)",
         &[
+            "normalize_add",
             "normalize_attribute",
             "normalize_bcts_chunks",
             "normalize_collinear",
@@ -91,9 +92,12 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "focal_window",
             "pit_fill_chm",
             "pit_fill_chunks",
+            "pit_fill_parameters",
             "pit_fill_topography",
             "spikefree_adaptive",
             "spikefree_distinct",
+            "spikefree_filter",
+            "spikefree_height_buffer",
             "spikefree_mixed",
         ],
     ),
@@ -101,19 +105,20 @@ pub const WAITING: &[(&str, &[&str])] = &[
         "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
         &[
             "classify_ivf",
+            "classify_ivf_filter",
             "filter_grid_filter",
             "filter_grid_max",
             "filter_grid_min",
+            "hw_sort_not_spatial",
             "sampling_pixel_max",
+            "sampling_pixel_min",
             "sampling_poisson",
+            "sampling_poisson_random",
             "sampling_voxel",
+            "sampling_voxel_filter",
             "sampling_voxel_random",
             "sort_spatial",
         ],
-    ),
-    (
-        "`classify_with_sor` and `classify_with_ipf` (P3c-2)",
-        &["classify_ipf", "classify_sor", "hw_classify_ipf_filter"],
     ),
     (
         "`classify_with_csf` and `classify_with_ptd` (P3c-3c)",
@@ -123,6 +128,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "classify_csf_smooth",
             "classify_ptd",
             "classify_ptd_filter",
+            "classify_ptd_parameters",
         ],
     ),
 ];
@@ -481,6 +487,16 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::ClassifyWithSor { k, m, class } => {
+            assert_eq!(*k as f64, number("k", 10.0));
+            assert_eq!(*m, number("m", 3.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            assert_eq!(*radius, number("radius", 1.0));
+            assert_eq!(*n as f64, number("n", 0.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
         }
         Operation::LoadMatrix { matrix, check } => {
             let rows = matrix.rows();

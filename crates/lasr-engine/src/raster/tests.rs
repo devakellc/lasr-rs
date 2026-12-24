@@ -28,7 +28,7 @@ impl Drop for Directory {
 }
 
 /// Chunks by file of these boxes.
-fn chunks(boxes: &[[f64; 4]]) -> Chunks {
+pub(super) fn chunks(boxes: &[[f64; 4]]) -> Chunks {
     let of = |&[xmin, ymin, xmax, ymax]: &[f64; 4]| Source {
         stem: "f".into(),
         bounds: BoundingBox::new(xmin, ymin, xmax, ymax).unwrap(),
@@ -438,4 +438,150 @@ fn a_patch_takes_another_in() {
         assert!(raster(&patches) == raster(&[&first, &second]), "{side}");
         assert!(raster(&[&both]) != raster(&[&first]));
     }
+}
+
+/// A cloud of points at these places, all of which count and have a Z of their own.
+pub(super) fn cloud_of(places: &[[f64; 2]]) -> lasr_core::PointCloud {
+    use lasr_core::{Column, PointCloud, Scaling, Schema};
+
+    let step = Scaling::new(0.001, 0.0).unwrap();
+    let of = |axis: usize| -> Column {
+        let stored = places.iter().map(|place| step.stored(place[axis]).unwrap());
+        stored.collect::<Vec<i32>>().into()
+    };
+    let z: Vec<i32> = (0..places.len() as i32).map(|i| i * 7 % 1000).collect();
+    let columns = vec![of(0), of(1), z.into()];
+    PointCloud::from_columns(
+        Schema::new(step, step, step),
+        columns,
+        vec![0; places.len()],
+    )
+    .unwrap()
+}
+
+/// What `Cloud::whole` gives for the cells of a chunk, by the bits of its bands, and how
+/// often it asked whether to go on.
+fn whole(
+    chunks: &Chunks,
+    place: usize,
+    cloud: &lasr_core::PointCloud,
+    (res, window): (f64, f64),
+    (threads, spare): (usize, u64),
+) -> (Vec<(Cell, [u32; 2])>, usize) {
+    let merged = MergedCells::new(chunks, res, window, false).unwrap();
+    let cells = merged.of(&chunks.get(place).unwrap()).unwrap();
+    let names = ["count", "z_mean"].map(str::to_owned);
+    let set = lasr_algo::MetricSet::parse(&names).unwrap();
+    let metrics = Metrics::new(&names, set, false, None);
+    let layout = metrics.layout(*merged.grid()).unwrap();
+    let cloud = Cloud {
+        points: cloud,
+        filter: None,
+        metrics: &metrics,
+        cells: &cells,
+        layout: &layout,
+    };
+    let asked = AtomicUsize::new(0);
+    let check = || {
+        asked.fetch_add(1, Ordering::Relaxed);
+        Ok::<_, ()>(())
+    };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+    let patch = pool
+        .build()
+        .unwrap()
+        .install(|| cloud.whole(spare, check).unwrap());
+    let found = cells.block().cells().filter_map(|cell| {
+        let slot = patch.slot(cell)?;
+        let bits = [0, 1].map(|band| patch.bits(band)[slot]);
+        (bits != [NODATA.to_bits(); 2]).then_some((cell, bits))
+    });
+    (found.collect(), asked.into_inner())
+}
+
+/// FX-15: the cells of a window are those that the points reach, each for itself, when
+/// the points lie close, far apart with empty rows and columns between, or all in one
+/// cell.
+#[test]
+fn a_window_counts_each_point_in_each_cell_that_it_meets() {
+    let chunks = chunks(&[[0.0, 0.0, 60.0, 300.0], [10.0, 20.0, 50.0, 40.0]]);
+    let draw = |i: u64, k: u64, most: f64| (seed(7, i, k, 0) % 100_000) as f64 / 1e5 * most;
+    let near = |x: f64, y: f64, spread: f64, n: u64| {
+        (0..n).map(move |i| [x + draw(i, 0, spread), y + draw(i, 1, spread)])
+    };
+    let apart: Vec<[f64; 2]> = near(3.0, 290.0, 6.0, 20)
+        .chain(near(48.0, 160.0, 9.0, 20))
+        .chain(near(20.0, 25.0, 12.0, 30))
+        .chain([[0.0, 0.0], [60.0, 300.0], [30.0, 40.0]])
+        .collect();
+    let dense: Vec<_> = near(30.0, 30.0, 1.0, 50).collect();
+    let mut compared = 0;
+    for places in [&apart, &dense, &Vec::new()] {
+        let cloud = cloud_of(places);
+        let sizes = [
+            (1.0, 1.0),
+            (1.0, 3.0),
+            (2.0, 7.5),
+            (1.0, 20.0),
+            (5.0, 6.0),
+            (20.0, 1e7),
+            (20.0, 1e13),
+        ];
+        for (res, window) in sizes {
+            for place in 0..chunks.len() {
+                let merged = MergedCells::new(&chunks, res, window, false).unwrap();
+                let cells = merged.of(&chunks.get(place).unwrap()).unwrap();
+                let mut expected = std::collections::BTreeMap::<_, Vec<usize>>::new();
+                for (point, &[x, y]) in places.iter().enumerate() {
+                    let met: Vec<Cell> = if cells.has_window() {
+                        cells.window(x, y).cells().collect()
+                    } else {
+                        cells.cell(x, y).into_iter().collect()
+                    };
+                    for cell in met {
+                        if cells.block().contains(cell) && cells.rank(cell).is_some() {
+                            let key = (cell.row, cell.col);
+                            expected.entry(key).or_default().push(point);
+                        }
+                    }
+                }
+                let expected: Vec<_> = expected
+                    .into_iter()
+                    .map(|((row, col), points)| {
+                        let z = points.iter().map(|&i| (i * 7 % 1000) as f64 * 0.001);
+                        let mean = z.sum::<f64>() / points.len() as f64;
+                        (Cell { row, col }, points.len() as f32, mean as f32)
+                    })
+                    .collect();
+                for (threads, spare) in [(1, 0), (3, 0), (3, 4_000)] {
+                    let (found, _) = whole(&chunks, place, &cloud, (res, window), (threads, spare));
+                    assert_eq!(found.len(), expected.len(), "{res} {window} {place}");
+                    for ((cell, bits), (of, count, mean)) in found.iter().zip(&expected) {
+                        let [n, z] = bits.map(f32::from_bits);
+                        assert_eq!((cell, n), (of, *count), "{res} {window} {place}");
+                        assert!((z - mean).abs() < 1e-6, "{cell:?}: {z} {mean}");
+                    }
+                    compared += found.len();
+                }
+            }
+        }
+    }
+    assert!(compared > 3_000, "{compared}");
+}
+
+/// EN-45: a large window is asked by the work that it does whether to go on, not by its
+/// rows.
+#[test]
+#[cfg_attr(miri, ignore = "it takes too long")]
+fn a_large_window_can_be_stopped() {
+    let chunks = chunks(&[[0.0, 0.0, 20.0, 20.0]]);
+    let places: Vec<[f64; 2]> = (0..3_200)
+        .map(|i| [0, 1].map(|k| (seed(7, i, k, 0) % 20_000) as f64 / 1e3))
+        .collect();
+    let (cells, asked) = whole(&chunks, 0, &cloud_of(&places), (1.0, 41.0), (1, 0));
+    // Each cell has most of the points: more than a million looks, in 21 rows.
+    assert!(cells.len() >= 400);
+    let looks: f32 = cells.iter().map(|(_, bits)| f32::from_bits(bits[0])).sum();
+    assert!(looks > 1.1e6, "{looks}");
+    assert!(asked > 3, "{asked}, {looks}");
 }

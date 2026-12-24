@@ -1223,7 +1223,7 @@ written beside it:
 
 ```sh
 . ~/.cargo/env
-export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
+export LASR_RS_DATA=$PWD/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
 cargo build --release -p lasr-io --example readers
 D=/dev/shm/lasr-rs-bench
@@ -3308,6 +3308,163 @@ what would be fetched without a shared cache.
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
 
+## The engine beside lasR (P2a-4h)
+
+The whole engine (`lasr_engine::run`), with a stage that counts the points,
+against lasR's `nothing`, on the four benchmark tiles. **The measurement of
+record is still to be made**: every place marked "to be measured" waits for it,
+and the figures under "Trials" were taken on a machine that a dozen other jobs
+used. They compare variants by units decoded and CPU time, not by wall time.
+
+### How to make it
+
+```sh
+sg docker -c 'tools/bench/engine.sh OUT'
+```
+
+- `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
+  that does not exist yet. The tree must have no changes.
+- It takes about three hours, by an estimate from trials, on the machine of the
+  other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
+  come first. `PARTS="tile tiles"` runs these alone.
+- It needs that machine alone, docker with the image of `tools/reference`, 5 GB
+  in `/dev/shm` and 15 GB of memory. While others keep more than half a CPU busy
+  it does not begin, nor go on with the next part, and it gives up after ten
+  minutes.
+- A round counts for a table when neither of its processes was disturbed, by the
+  limits of `tools/bench/readers.py`. On one thread a run that waited for
+  its CPU counts as disturbed too. The tables say how many of the seven count.
+  Fewer than five give no verdict: then the machine was not quiet enough.
+- `OUT/tables.md` holds the tables for the places below, `OUT/engine.log` every
+  process, and `OUT/replay.log` the replay of the remote query. The log goes to
+  `tools/bench/results`.
+
+Before anything is timed the script holds the points against lasR's: how many of
+the core and of the buffer, the sums of their coordinates and how many are
+ground. In trials all agreed, for one tile and, on parts of them, for the four
+by file with and without a buffer.
+
+### One tile: QR-1 and QR-2
+
+Commit, date, machine: to be measured. Table: to be measured (`tile`).
+
+- QR-1, loaded: to be measured. The readers alone were 1.27 to 1.82 times as
+  fast as lasR (P1-11).
+- QR-2, X, Y, Z and the classification against all attributes: to be measured.
+- The engine against the readers alone: to be measured. In a trial the joining
+  of the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16
+  threads.
+
+### Four tiles
+
+Table: to be measured (`tiles`). lasR has an index beside each file for the
+buffer, whose making is not in its time; the engine has none. "At once" are single
+runs of lasR with `concurrent_files(8)`, the others with `concurrent_points(8)`:
+its best over several files is the faster of the two.
+
+### The memory: QR-7
+
+Table: to be measured (`memory`). The highest peak in the trials, with a budget
+of 4,096 MiB, was 3,928 MiB: by file, loaded, with a buffer of 20 m and 4
+threads, where 3,037 were estimated for the chunks and 256 reserved.
+
+### The numbers of D214 and D242
+
+Table: to be measured (`most`). Until then they stay (OQ-219).
+
+### Small chunks, small files, and a chunk beyond the budget
+
+Tables: to be measured (`fine`, `small`, `beyond`).
+
+### QR-4 through the engine
+
+The recording of the remote benchmark query from the local test server, 8
+threads, chunks with 20 m of buffer, counted on 2026-12-24. The counts do not
+depend on the load of the machine. "16 MiB" bounds the tiles that chunks share,
+with nothing for points that wait and one chunk after the other: which tiles are
+dropped then depends on the order in which they arrive.
+
+| Chunks | Mode | Memory for tiles | Requests for tiles | Bytes | Of the requests, again | Tiles decoded |
+|---|---|---|---|---|---|---|
+| 1 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 4 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 16 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 64 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 4 | loaded | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 16 | loaded | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 64 | loaded | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 4 | streaming | 16 MiB, one chunk at a time | 1,614 | 397,095,092 (+1.6 %) | 22 | 1,753 |
+| 16 | streaming | 16 MiB, one chunk at a time | 1,612 | 397,193,006 (+1.6 %) | 20 | 1,986 |
+| 64 | streaming | 16 MiB, one chunk at a time | 1,862 | 453,795,889 (+16.1 %) | 270 | 3,032 |
+| 4 | loaded | 16 MiB, one chunk at a time | 1,614 | 397,095,092 (+1.6 %) | 22 | 1,753 |
+| 16 | loaded | 16 MiB, one chunk at a time | 1,613 | 397,182,820 (+1.6 %) | 21 | 1,986 |
+| 64 | loaded | 16 MiB, one chunk at a time | 1,862 | 453,803,022 (+16.1 %) | 270 | 3,032 |
+
+- At the default limits each tile is asked for once and decoded once, as QR-4
+  and IO-12 ask.
+- What is asked for again is counted as such: the requests that the server saw
+  beyond the first of each tile are those that the counter gives.
+- With 16 MiB each chunk decodes its tiles itself. The requests are nearly those
+  of the reads alone (P2a-4e): 22, 22 and 282 again.
+- Up to 16 chunks at once, with the same 16 MiB, asked for no tile again: those
+  that run together take a tile before it is dropped.
+
+```sh
+cargo test --release -p lasr-engine --test runs -- --ignored --nocapture replay
+```
+
+### Trials
+
+Units decoded and CPU time, 4 threads on 4 CPUs, budget of 4 GiB where no other
+is named. The tiles hold 3,919 units. "Before" is the engine of P2a-4f.
+
+| Four tiles | Units before | CPU s | Units now | X and Y first | CPU s |
+|---|---|---|---|---|---|
+| By file, buffer 20 m, streaming | 4,992 | 180 | 3,919 | 0 | 152 |
+| By file, buffer 20 m, loaded | 7,208 | 260 | 4,094 | 2,855 | 192 to 207 |
+| Grid of 250 m, buffer 10 m, streaming | 7,192 | 287 | 4,278 | 3,215 | 177 to 199 |
+| Grid of 250 m, buffer 10 m, loaded | 7,179 | 293 | 4,245 | 3,189 | 193 to 244 |
+| Squares of 20 m, buffer 5 m, streaming, 1 GiB | 10,281 | 469 | 6,458 | 4,743 | 403 |
+
+- "Before" of the last row is the present engine without a look; both ran side by
+  side, on 4 CPUs each.
+- One run each. The CPU time of a run grows with the load of the machine, since
+  two threads share a core. Where two are given, the lower is of a build that
+  differed in when it stops looking (OQ-220), at a lower load; the first row is
+  of a build before the look.
+
+What a look at X and Y costs, as a part of decoding, on one thread, the best of
+five:
+
+| File | Point format | Of all attributes | Of X, Y, Z and classification |
+|---|---|---|---|
+| a benchmark tile | 6 | 0.40 | 0.69 |
+| the same, converted, without colours | 7 | 0.44 | 0.70 |
+| the same, converted, without colours | 8 | 0.42 | 0.71 |
+| a node of 20,250 points | 7 | 0.47 | 0.67 |
+| `bcts_1.laz` | 1 | no look: X and Y are not stored apart | |
+
+What it gives, CPU time of a query on one thread as a part of that without a look,
+which was measured beside it. In the mixed file every piece lies everywhere, so
+that no look spares anything. "Every piece" is a trial that never stops looking.
+The tile has 905 pieces and was run once, the mixed file 50, the median of three
+runs, and of seven as built.
+
+| File | Query | Attributes | Every piece | As built |
+|---|---|---|---|---|
+| tile | 2 % | all | 0.56 | 0.64 |
+| tile | 2 % | few | 0.83 | 0.85 |
+| tile | 35 % | all | 0.85 | 0.78 |
+| tile | 35 % | few | 1.13 | 0.99 |
+| mixed | 2 % | all | 1.41 | 1.06 |
+| mixed | 2 % | few | 1.69 | 1.12 |
+| mixed | 35 % | all | 1.36 | 1.07 |
+| mixed | 35 % | few | 1.68 | 1.13 |
+
+- A chunk beyond its budget: 10 million points loaded as one chunk on 4 threads
+  with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s as
+  built, with peaks of 631 and 633 MiB.
+
 ## P3a-1: the spatial indexes
 
 Measured on 2026-12-24 on the first 10 million points of the first benchmark
@@ -3480,6 +3637,148 @@ taskset -c 9 target/release/examples/incremental gen spread 1000000 spread.xyz
 taskset -c 9 target/release/examples/incremental insert spread.xyz
 ```
 
+## The densification (P3c-3b)
+
+`lasr_algo::ptd` beside lasR's own code (`tools/reference/ptd_cases.cpp`,
+`v0.23`, compiled with `g++ -O2`), on 2026-12-24, one thread, both pinned to one
+CPU and one after the other, three rounds, on a busy machine (a load of 60 on 36
+CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
+
+| Points | lasr-rs, s | lasR, s |
+|---|---|---|
+| `Topography.las`, 73,403 | 0.25 to 0.29 | 0.69 to 0.86 |
+| The square of P3-0, 1,601,917 | 3.4 to 3.6 | 9.9 to 11.5 |
+
+- The memory that the second took was 67 MB, beside the 483 MB that are told
+  beforehand, which are for points that are all candidates; with cells of 1 cm
+  they nearly were, and took 315 MB. By an allocator that counts, 1,000,000 points
+  that are nearly all vertices take 230 MB of the 302 that are told.
+
+```sh
+cargo build --release -p lasr-algo --example ptd
+RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
+```
+
+How far the classes are from lasR's (D320, V344), by the review of the kernel on
+2026-12-24. The vertices, ground and outliers together, that are so in one only,
+in 1,000 points:
+
+| Points | lasr-rs and lasR | lasR built with GCC 15 and 13 |
+|---|---|---|
+| The three clouds and two dense squares, 3 to 5 sets of parameters each | at most 0.36 | |
+| Coordinates in steps of 10 cm | 0.8 to 2.1 | |
+| In steps of 25 cm | 3.8 to 8.9 | |
+| A grid of 1 m | 58 to 93 | |
+| Straight scan lines | 69 to 159 | 0 to 13 |
+
+- The more regular the points, the more of them lie on a side of a triangle, where
+  lasR's choice follows the order of its lists. Against the true ground, which is
+  known for the points made by a formula, both are equally good.
+- With places 20 times finer, and V322 and V335 corrected in lasR, every point of
+  the three clouds has the same class, with up to 6,009 outliers.
+
+What the other choice of outliers does to the surface through the ground points,
+against lasR's:
+
+| Cloud and parameters | rms | 99th percentile | Most |
+|---|---|---|---|
+| `Topography.las`, the usual | 8 cm | 44 cm | 136 cm |
+| `Megaplot.las`, the usual | 7 to 18 cm | | 400 cm |
+| `distance` 3, `angle` 60, `res` 5 | up to 134 cm | | |
+| Dense squares | | | 0.45 cm |
+
+- Neither surface is higher than the other on average. The two builds of lasR differ
+  as much between them on `Megaplot.las` and `MixedConifer.las`, but not on
+  `Topography.las`.
+
+## `spikefree` (P3b-3b)
+
+`lasr_algo::spikefree` beside lasR (`v0.23`, the reference image, the whole
+pipeline of reading and `spikefree`), on 2026-12-24, with a `freeze_distance` of
+1 and a `height_buffer` of 0.5 where nothing else is said. "Square" is 200 by
+200 m of the tile 502378, 1,601,917 points, as in P3-0.
+
+Cells of 0.5 m that differ by more than 10⁻⁵ relative; none has data in one
+only:
+
+| Cloud | Cells with data | Whole | Distinct heights | X and Y moved too |
+|---|---|---|---|---|
+| `Topography.las`, the first point of each height | 326,920 | 0 | | |
+| `Topography.las` | 326,940 | 0 | 0 | |
+| `MixedConifer.las` | 32,375 | 31 | 18 | 0 |
+| Square | 160,000 | 721 | 337 | 1, 0 |
+
+- "Distinct heights": points of one height are moved apart by less than a step
+  of Z, so that there is one order for both programs. What is left are points on
+  one circle and points on a side. They go when X and Y get random digits below
+  their step: 6 bits, and 12 bits for the 0.
+- lasR given the points of the square in other orders changes up to 458 cells of
+  its own (P3-0).
+- With a `freeze_distance` of 2: 0, 178 (`height_buffer` 0.3) and 865. With one
+  of 0 and cells of 1 m: 15 of 81,776 on `Topography.las` and 39 of 8,099 on
+  `MixedConifer.las`; with distinct heights 0 and 3.
+
+The square takes 2.3 to 2.6 s of CPU time, and lasR's pipeline 16.0 to 16.3,
+three runs of each. The machine had a load of 100 to 240 on 36 CPUs, so that
+times on the clock say little: 2.5 to 3.2 s and 16.3 to 16.6. The peak is 158 MB
+with the file and its columns, about 66 MB, and 286 MB for lasR's process.
+
+- Sorting takes about 0.1 s and the cells 0.15; the rest is finding the
+  triangles of the points and inserting them, on one thread.
+- Finding the triangles of a batch of points on all threads before the first
+  goes in made it slower, 4.3 to 7.0 s on 1 to 8 threads against 3.0 to 4.1 in
+  the same rounds: at 40 points for each square metre most triangles have
+  changed when their point comes. Threads gain where chunks run side by side.
+
+Rasters of 1,000,000 points, seconds on the clock, one run each at a load of
+about 160. "Flat" has one height, and on the slope each point is higher than the
+one before, by Y and then X. "X, then Y" is the order that D308 replaced.
+
+| Step | Flat | Flat, X, then Y | Slope |
+|---|---|---|---|
+| 0.01 m | 3.9 | not run | more than 110 |
+| 0.1 m | 3.8 | more than 25 | 9.6 |
+| 0.16 m | 3.3 | not run | 6.9 |
+| 1 m | 3.6 | 3.0 | 2.5 |
+| 10 m | 4.6 | not run | 10.1 |
+
+- 360,000 points 10 m apart: 1.8 s on the slope, and 21.9 when the highest points
+  of the cells go in by their heights instead of their mixed numbers.
+- On the slope the points within a cell of 10 m still go in side by side, since
+  their heights order them. That is a part of the algorithm. At 0.01 m all points
+  are in one cell; 90,000 of them took 3.7 s.
+- Only a regular grid without noise is that slow. Generated banks, roofs and
+  walls of 1 to 2 million points, 10,000 to 20,000 to the square metre, took 0.7
+  to 5.5 s with some millimetres of noise. A roof on an exact grid of 1 cm took
+  40 to 46 s, and 6.6 with 0.1 mm of noise (measured by the review). lasR did not
+  finish 10 of 12 such clouds of 250,000 points in 60 s. So there is no finer
+  cell for this case and no error.
+
+The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
+cells, as the most that the resident set held less the columns: 156 bytes for each
+point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 says 284
+at most.
+
+`Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
+more than 1 mm and 1 m apart, and that have data in one only:
+
+| Buffer, m | Distance 1 | Distance 0 | Distance 0, cells over the box of each chunk (V339) | Data in one only |
+|---|---|---|---|---|
+| 0 | 28,716, 5,029 | 35,621, 8,895 | 66,672, 23,935 | 2,746 |
+| 2 | 17,814, 866 | 19,748, 1,806 | | 536 |
+| 5 | 10,915, 141 | 10,946, 155 | 46,870, 17,778 | 487 |
+| 10 | 5,436, 129 | 5,436, 129 | 41,988, 17,948 | 344 |
+| 20 | 1,407, 142 | 1,407, 142 | 37,959, 17,961 | 284 |
+| 40 | 229, 100 | 229, 100 | 36,781, 17,919 | 264 |
+| 160 | 0, 0 | 0, 0 | | 0 |
+
+```sh
+cargo build --release -p lasr-algo --example spikefree
+target/release/examples/spikefree square.las 0.5 1 0.5
+target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
+target/release/examples/spikefree flat 1000 10 1
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
@@ -3641,3 +3940,69 @@ runs:
   and lasR draws the side between them by its noise.
 - On `Topography.las` no two points share a place and no four lie on one circle,
   and lasR repeats itself. The cells that differ there are those of V329.
+
+## P3c-2: the points of noise
+
+Measured on 2026-12-24 on 200 by 200 m of the first benchmark tile, 1,832,772
+points in an uncompressed file, with 4 threads on the same 4 logical CPUs, twice
+each, one side after the other, on the machine of P3a-1 at a load of 77 to 86.
+For lasR: the time of a pipeline of the reader and the stage, less that of
+one of the reader alone (0.11 s). Seconds.
+
+| | lasr-rs | lasR |
+|---|---|---|
+| `classify_with_sor`, `k` 8, `m` 6 | 0.94, 1.19 | 3.13, 3.33 |
+| `classify_with_ipf`, `radius` 1, `n` 6 | 0.57, 0.40 | 4.88, 5.20 |
+
+- Both find 2,788 points with `classify_with_sor`. With `classify_with_ipf`
+  lasr-rs finds 30,925 and lasR 30,924. The one more has 6 neighbours within the
+  radius and a seventh at 1 m to the step of the scale, which is outside here
+  (D290) and inside for lasR's `f64`.
+- At most 30 bytes a point for `sor` and 19 for `ipf`, the index included.
+- A loop over all points takes 26 ms for one of them, or 13 hours for all.
+
+```sh
+RAYON_NUM_THREADS=4 cargo run --release -p lasr-algo --example noise_speed -- t.las
+```
+
+## P3a-3: reading GeoTIFF files
+
+2026-12-24, the machine of 36 processors, while other work ran on it: a load of
+70 to 120. The figures are rough for that, and compare no better than to a half
+or so: three runs of the same case differed by up to a third, and some of ours by
+more. A raster of 10,000 by 10,000 cells, a smooth surface with noise in steps of
+0.01 and an area of no data, was written by GDAL 3.8.4 in tiles of 256 by 256
+cells, or in strips. CPU seconds to read all of it as `f32`, whole, and by windows
+of 1,000 and of 256 cells in the order of rows, one thread, the better of two.
+GDAL reads through `ReadAsArray` in the reference image, with a cache of 64 MiB
+and `GDAL_NUM_THREADS=1`. `GeoTiff` has the store that
+`store_for` gives for a row of windows: 50 and 20 MiB for tiles of `f32`. The two
+columns are of runs one after the other, not side by side.
+
+| File | GDAL: whole, 1,000, 256 | lasr-rs: whole, 1,000, 256 |
+|---|---|---|
+| `f32`, tiles, not compressed | 0.32, 0.29, 0.21 | 0.54, 0.25, 0.22 |
+| `f32`, strips, not compressed | 0.30, 0.26, 0.29 | 0.51, 0.47, 1.13 |
+| `f32`, Deflate | 0.99, 1.26, 1.21 | 3.40, 2.84, 2.86 |
+| `f32`, Deflate, predictor 3 | 2.41, 2.41, 2.36 | 3.55, 2.96, 2.86 |
+| `f32`, LZW | 2.63, 2.57, 2.60 | 5.44, 4.85, 4.76 |
+| `f32`, LZW, predictor 3 | 3.67, 3.61, 3.71 | 7.26, 6.58, 6.44 |
+| `u16`, LZW, predictor 2 | 1.11, 1.35, 1.08 | 2.71, 2.25, 2.24 |
+| `f32`, ZSTD | 1.34, 1.36, 1.27 | 6.02, 4.96, 5.14 |
+| `f32`, ZSTD, predictor 3 | 2.22, 2.11, 2.07 | 4.63, 4.14, 4.08 |
+| `u16`, ZSTD, predictor 2 | 1.08, 1.06, 0.88 | 3.22, 2.74, 2.65 |
+
+Strips of one row with Deflate and predictor 3, which run through every window of
+a row, with and without the store:
+
+| Windows | Threads | Store | CPU, s | Wall, s |
+|---|---|---|---|---|
+| 250 cells, 40 side by side | 1 | none | 102.7 | 118.5 |
+| 250 cells | 1 | 9 MiB | 2.71 | 2.76 |
+| 1,000 cells | 8 | none | 26.2 | 3.58 |
+| 1,000 cells | 8 | 76 MiB, two rows of windows | 3.29 | 0.56 |
+
+- Without the store the time grows with the number of windows side by side.
+- Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
+  in C. Nothing was profiled. That is seconds for 100 million cells, and no
+  reason for another dependency now; P2b-4 measures a whole run.

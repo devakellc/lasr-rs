@@ -10,6 +10,7 @@ use lasr_core::{PointCloud, SourcePlaces};
 use lasr_io::SourceConversion;
 use lasr_io::las::{Selected, Selection};
 
+use super::seen::Glance;
 use super::shared::{Claim, Part};
 use super::strays::{self, Found};
 use super::window::{Indexed, WindowRun};
@@ -41,6 +42,9 @@ pub(super) struct Source<'r, 'c> {
     pub(super) selection: Selection,
     /// The selection prepared for a file; a tile has its own.
     pub(super) selected: Option<Arc<Selected>>,
+    /// That of X and Y alone, for a file in layers of which the chunk needs a part and
+    /// that has no index.
+    pub(super) plane: Option<Selected>,
     pub(super) indexed: Option<Arc<Indexed>>,
     /// Whether its points keep the X and Y that it gives, once they are converted
     /// ([`ReadPlan::keeps_places`](crate::reads::ReadPlan::keeps_places)).
@@ -78,6 +82,23 @@ impl Raw {
     }
 }
 
+/// What a job read of a unit.
+pub(super) enum Read {
+    Points(Box<Raw>),
+    /// None of its points lies where the chunk needs any: X and Y say so, which this
+    /// chunk or another looked at.
+    Beside(Glance),
+    /// Nothing: a tile that is left out.
+    LeftOut,
+}
+
+/// What a chunk decoded of a batch, or saw of it.
+pub(super) struct DecodedBatch {
+    /// How many points it decoded; `None` when all that is known is the box.
+    pub(super) points: Option<u64>,
+    pub(super) held: StoredBox,
+}
+
 /// What a job gives of a batch.
 pub(super) struct Taken<T> {
     /// What becomes of its points; `None` without any.
@@ -85,8 +106,8 @@ pub(super) struct Taken<T> {
     pub(super) found: Found,
     /// The points that lost an attribute which the plan did not tell of.
     pub(super) stripped: u64,
-    /// The points decoded and their box, when this chunk decoded them.
-    pub(super) decoded: Option<(u64, StoredBox)>,
+    /// What this chunk decoded, when no other did.
+    pub(super) decoded: Option<DecodedBatch>,
 }
 
 impl<T> Taken<T> {
@@ -97,6 +118,15 @@ impl<T> Taken<T> {
         stripped: 0,
         decoded: None,
     };
+
+    /// What a piece gives of which the chunk needs nothing.
+    pub(super) fn beside(Glance { held, found }: Glance) -> Self {
+        Self {
+            found,
+            decoded: Some(DecodedBatch { points: None, held }),
+            ..Self::NOTHING
+        }
+    }
 }
 
 /// Which points of a batch a chunk keeps, and as what.
@@ -156,7 +186,7 @@ impl<S> Run<'_, '_, S> {
     /// The strays among the points that a chunk decodes, or would by itself. Those of
     /// a file with an index are told by their records, also for a chunk that reads
     /// all of it: others read some of them.
-    fn strays(
+    pub(super) fn strays(
         &self,
         source: &Source<'_, '_>,
         id: UnitId,

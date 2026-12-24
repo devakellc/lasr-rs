@@ -12,62 +12,6 @@ use crate::grid::{Cell, Grid};
 /// The no-data value of every raster (DM-26).
 pub const NODATA: f32 = -9999.0;
 
-/// The rows and columns of a tile (IO-55).
-pub const TILE_SIZE: u32 = 512;
-
-/// The cells of a tile: the length of what [`ReadTiles::read_tile`] fills.
-pub const TILE_CELLS: usize = (TILE_SIZE * TILE_SIZE) as usize;
-
-/// A tile of a raster: its row, from 0 at the north, and its column, from 0 at
-/// the west. It holds the cells whose row and column, divided by
-/// [`TILE_SIZE`], are these.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Tile {
-    /// Row, from the north.
-    pub row: u32,
-    /// Column, from the west.
-    pub col: u32,
-}
-
-/// The cells of a finished raster, tile by tile: what a writer reads, from a
-/// [`Raster`] or from the store in which the chunks of a run merge (IO-57).
-///
-/// Several threads may read tiles at once and in any order, each into a buffer
-/// of its own. A read can wait for a disk.
-pub trait ReadTiles: Sync {
-    /// The grid of the cells.
-    fn grid(&self) -> &Grid;
-
-    /// The number of bands, at least 1.
-    fn band_count(&self) -> usize;
-
-    /// The name of a band, from 0.
-    ///
-    /// # Panics
-    ///
-    /// When there is no such band.
-    fn band_name(&self, band: usize) -> &str;
-
-    /// Fills `cells` with a tile of a band, row by row from the north, each row
-    /// from the west and [`TILE_SIZE`] long. The cells of a tile that lie
-    /// beyond the last row or column of the raster are [`NODATA`].
-    ///
-    /// Returns whether a cell of the tile holds something else than
-    /// [`NODATA`]. When none does, the tile is one to leave out, and what
-    /// `cells` holds then is not specified.
-    ///
-    /// # Errors
-    ///
-    /// The scratch file that holds the cells cannot be read. The error names
-    /// the file.
-    ///
-    /// # Panics
-    ///
-    /// When there is no such band or tile, or `cells` is not [`TILE_CELLS`]
-    /// long.
-    fn read_tile(&self, band: usize, tile: Tile, cells: &mut [f32]) -> io::Result<bool>;
-}
-
 /// A raster around a chunk, whatever made it: what a stage that takes the raster of
 /// another looks values up in (EN-32), as `transform_with`, `focal` and `pit_fill` do.
 /// Its bands are counted from 0, and all have the same cells. The window of a chunk of
@@ -130,6 +74,62 @@ pub trait RasterView: Send + Sync {
             *to = self.value(band, cell).unwrap_or(NODATA);
         }
     }
+}
+
+/// The rows and columns of a tile (IO-55).
+pub const TILE_SIZE: u32 = 512;
+
+/// The cells of a tile: the length of what [`ReadTiles::read_tile`] fills.
+pub const TILE_CELLS: usize = (TILE_SIZE * TILE_SIZE) as usize;
+
+/// A tile of a raster: its row, from 0 at the north, and its column, from 0 at
+/// the west. It holds the cells whose row and column, divided by
+/// [`TILE_SIZE`], are these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Tile {
+    /// Row, from the north.
+    pub row: u32,
+    /// Column, from the west.
+    pub col: u32,
+}
+
+/// The cells of a finished raster, tile by tile: what a writer reads, from a
+/// [`Raster`] or from the store in which the chunks of a run merge (IO-57).
+///
+/// Several threads may read tiles at once and in any order, each into a buffer
+/// of its own. A read can wait for a disk.
+pub trait ReadTiles: Sync {
+    /// The grid of the cells.
+    fn grid(&self) -> &Grid;
+
+    /// The number of bands, at least 1.
+    fn band_count(&self) -> usize;
+
+    /// The name of a band, from 0.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such band.
+    fn band_name(&self, band: usize) -> &str;
+
+    /// Fills `cells` with a tile of a band, row by row from the north, each row
+    /// from the west and [`TILE_SIZE`] long. The cells of a tile that lie
+    /// beyond the last row or column of the raster are [`NODATA`].
+    ///
+    /// Returns whether a cell of the tile holds something else than
+    /// [`NODATA`]. When none does, the tile is one to leave out, and what
+    /// `cells` holds then is not specified.
+    ///
+    /// # Errors
+    ///
+    /// The scratch file that holds the cells cannot be read. The error names
+    /// the file.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such band or tile, or `cells` is not [`TILE_CELLS`]
+    /// long.
+    fn read_tile(&self, band: usize, tile: Tile, cells: &mut [f32]) -> io::Result<bool>;
 }
 
 /// A raster in memory: a grid and its bands.

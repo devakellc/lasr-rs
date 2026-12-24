@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct Shared {
@@ -19,6 +19,8 @@ struct Shared {
     delay: Mutex<Duration>,
     /// The requests that wait now, and the most that did.
     waiting: Mutex<[usize; 2]>,
+    /// How many must have waited at once before any is answered.
+    together: Mutex<usize>,
     failing: Mutex<bool>,
     /// A path and the bytes of it that are not there.
     lost: Mutex<Option<(String, std::ops::Range<usize>)>>,
@@ -60,6 +62,16 @@ impl Server {
     /// Lets every answer wait from now on, as a server far away does.
     pub fn delay(&self, by: Duration) {
         *self.shared.delay.lock().unwrap() = by;
+    }
+
+    /// Lets every answer wait from now on until so many requests waited at once, or for
+    /// a minute, and as long as [`Self::delay`] says.
+    #[allow(
+        dead_code,
+        reason = "not every program that has this server needs requests side by side"
+    )]
+    pub fn gather(&self, together: usize) {
+        *self.shared.together.lock().unwrap() = together;
     }
 
     /// Answers 503 to everything, or no longer.
@@ -146,6 +158,13 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
             };
             wait(1);
             thread::sleep(delay);
+            let together = *shared.together.lock().unwrap();
+            // Less than the 30 s after which a client asks again, while the request
+            // that it gave up still counts here.
+            let end = Instant::now() + Duration::from_secs(10);
+            while shared.waiting.lock().unwrap()[1] < together && Instant::now() < end {
+                thread::sleep(Duration::from_millis(1));
+            }
             wait(-1);
         }
         let failing = *shared.failing.lock().unwrap();
