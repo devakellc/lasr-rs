@@ -50,6 +50,8 @@ use rayon::ThreadPool;
 pub use self::read::{GeoTiff, Placement, aux_xml_crs};
 pub use self::vrt::VrtPlan;
 
+pub(crate) use self::vertical::epsg as vertical_epsg;
+
 use self::directory::{Directory, Value};
 use self::tile::Slot;
 use crate::error::Error;

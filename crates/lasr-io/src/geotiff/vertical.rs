@@ -51,7 +51,7 @@ pub(super) fn of_geotiff_1_0(code: u16) -> Option<u16> {
 }
 
 /// The code of EPSG for the vertical CRS that `code` means, when GDAL knows it.
-pub(super) fn epsg(code: u32) -> Option<u16> {
+pub(crate) fn epsg(code: u32) -> Option<u16> {
     let code = u16::try_from(code).ok()?;
     if let Some(today) = of_geotiff_1_0(code) {
         return Some(today);
