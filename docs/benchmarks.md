@@ -4400,3 +4400,8 @@ flat ground, where almost every point becomes a vertex. MB. "Hard" is `res` 0.1,
   says, counted by the allocator (`crates/lasr-algo/tests/spikefree_memory.rs`),
   and the search for the ground 88 % (`ptd_memory.rs`). Which cloud it is only
   the points can tell.
+- The plan of a chunk does not have the raster that all chunks write to, which is
+  taken off the budget before them (EN-23) and is in what `lasr plan` leaves for
+  chunks. It counts where a raster is long and narrow: a strip of 1 m by 10 km at
+  0.1 m has 196 tiles of 1 MiB open, and `rasterize` took 227 MB on it, where the
+  same points and as many cells on 100 by 100 m took 43.
