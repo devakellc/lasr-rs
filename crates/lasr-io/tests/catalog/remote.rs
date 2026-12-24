@@ -20,15 +20,15 @@ use serde_json::{Value, json};
 use super::test_server::{Fault, Seen, TestServer};
 use super::{Scratch, fixture, golden, kinds, names, told};
 
-const KEYS: &str = "synthetic/crs/geotiff_projected.las";
+pub(super) const KEYS: &str = "synthetic/crs/geotiff_projected.las";
 
-fn bytes(relative: &str) -> Vec<u8> {
+pub(super) fn bytes(relative: &str) -> Vec<u8> {
     std::fs::read(fixture(relative)).unwrap()
 }
 
 /// Sources that let at most `ceiling` requests be in flight, whose retries
 /// wait a millisecond or so.
-fn sources(ceiling: usize) -> ByteSources {
+pub(super) fn sources(ceiling: usize) -> ByteSources {
     let mut settings = HttpSettings::default();
     settings.scheduler.backoff = Duration::from_millis(1);
     settings.scheduler.ceiling = ceiling;
@@ -36,7 +36,7 @@ fn sources(ceiling: usize) -> ByteSources {
     ByteSources::new(settings, Environment::default())
 }
 
-fn locations(server: &TestServer, paths: &[String]) -> Vec<Location> {
+pub(super) fn locations(server: &TestServer, paths: &[String]) -> Vec<Location> {
     let parse = |path: &String| Location::parse(&server.url(path)).unwrap();
     paths.iter().map(parse).collect()
 }
@@ -55,7 +55,7 @@ fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
 
 /// `KEYS` with its points repeated until it is longer than 64 KiB, so that
 /// the first request does not bring the whole file.
-fn long_las(relative: &str) -> Vec<u8> {
+pub(super) fn long_las(relative: &str) -> Vec<u8> {
     let mut data = bytes(relative);
     let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
     let length = usize::from(u16::from_le_bytes([data[105], data[106]]));
@@ -83,7 +83,7 @@ fn padded(relative: &str) -> Vec<u8> {
 }
 
 /// The requests for metadata and for point data that `sources` counted.
-fn requests(sources: &ByteSources) -> (u64, u64) {
+pub(super) fn requests(sources: &ByteSources) -> (u64, u64) {
     let total = sources.counts().total;
     (total.metadata.requests, total.points.requests)
 }

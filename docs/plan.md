@@ -93,10 +93,12 @@ reachable as `refs/pull/341/head` of `r-lidar/lasR`.
   directory, `LASR_RS_DATA`, on an internal disk.
 - **Remote benchmark.** The query of lasR's EPT benchmark: a 10,000-acre
   rectangle of the USGS 3DEP EPT `AZ_BrawleyRillito_TL_2018`, which returns
-  58,636,837 points. P2a-4 records a replay of its traffic: `ept.json`, the
-  9 hierarchy files and the bodies of the 1,592 tiles of the query, about
-  391 MB, kept in `LASR_RS_DATA` with their checksums in
-  `tools/data/manifest.json`.
+  58,636,837 points. A recording of what it asks for, `ept.json`, the 9
+  hierarchy files and the bodies of the 1,592 tiles, 391 MB, is fetched into
+  `LASR_RS_DATA` by `tools/data/fetch.py --group replay`, with the checksums in
+  `tools/data/manifest.json`, and the local test server serves it. Grown by up
+  to 30 m the query needs the same files, so that chunks may have buffers up to
+  that width.
 - Tests that need the network are optional. They report requests and bytes,
   not wall time.
 
@@ -1015,7 +1017,7 @@ seven parts need only what phase 1 left.
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49). Done 2026-12-24, pull request 58 | |
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage). Done 2026-12-24, pull request 58 | |
 | P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | Done 2026-12-24 |
-| P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219) | P2a-4c |
+| P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24 | P2a-4c |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
@@ -1091,8 +1093,6 @@ What P2a-4c leaves to the parts that build on it:
 - P2a-4f, the memory of the process. The allocator keeps freed memory on top of
   what is counted (D223). The budget is meant for the process (EN-22, EN-28),
   so P2a-4f holds a run to it by what the system reports.
-- P2a-4e. `IoCounts` has `refetched`, for QR-4, and `stopped`, which the replay
-  should show as 0.
 - P2a-5a. The report gets `Counts::stopped` too.
 
 What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
@@ -1224,6 +1224,31 @@ What P2a-4d leaves:
 - IO-49 is P2a-3b's: a cursor gives the records of each batch, from which the
   box of a chunk of such a file can be taken, but a later read of the file still
   decodes from its first point, since only a table says where a chunk starts.
+
+What P2a-4e leaves to the parts that build on it:
+
+- P2a-4f, QR-4 through the engine. The recording is in
+  `LASR_RS_DATA/replay/AZ_BrawleyRillito_TL_2018`, and `TestServer::serve_dir`
+  serves it. It holds what the query needs with a buffer of up to 30 m; at 50 m
+  125 tiles more touch it, which the server does not have. The test in
+  `crates/lasr-io/tests/ept/replay.rs` is not named `large_fixtures`, since the
+  nightly run fetches only the files of lasR.
+- P2a-4f, the counters. `refetched` is 0 within the limit of IO-12. Beyond it
+  the number depends on which chunks are open together: the same chunks at
+  16 MiB had 282 tiles fetched again one after the other and 40 with four at a
+  time. A test may ask for the equality with the requests beyond the first, not
+  for a number.
+- P2a-4f and P2a-6b, a replaced file. The error ends the run (IO-17) and may
+  come with any answer for a file, after chunks were written. Only sources that
+  come from the catalog, or that read the header themselves, know what the file
+  was: a file is not opened by its location alone for its points.
+- P2a-4f and P2a-5b, a file that may have been written again (IO-1). The warning,
+  `WarningKind::MayBeRewritten`, comes while points are read, after the catalog
+  gave its own. It is in `ByteSources::warnings`, with those of S3, whichever
+  reader met it, once for each file, of which four are named and the others
+  counted. The engine asks for that list once, after the last read of the run,
+  and hands it to the report; it is not in `Catalog::warnings` nor in
+  `LasFile::warnings`. P2a-4f does so with the reads and P2a-5b in the report.
 
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.

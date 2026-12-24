@@ -406,18 +406,22 @@ impl ByteSources {
     /// What was tolerated for the run as a whole and not for one source: the
     /// settings of an AWS profile that S3 access passed over (D51), and each
     /// bucket that is not in the region that is set (D98), known once S3
-    /// objects were read. Each warning is there once, whatever the number of
-    /// objects and of calls: the caller reports the list once, at the end.
+    /// objects were read. Then the remote objects that may have been written
+    /// again while they were read (IO-1), whichever reader met it. Each warning
+    /// is there once, whatever the number of objects and of calls: the caller
+    /// reports the list once, at the end.
     pub fn warnings(&self) -> Vec<crate::warning::Warning> {
         #[cfg(feature = "remote")]
-        if let Some(s3) = self
-            .s3
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
         {
-            return s3.warnings();
+            use std::sync::PoisonError;
+            let s3 = self.s3.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut warnings = s3.as_ref().map(|s3| s3.warnings()).unwrap_or_default();
+            drop(s3);
+            let scheduler = (self.scheduler.lock()).unwrap_or_else(PoisonError::into_inner);
+            warnings.extend(scheduler.iter().flat_map(|scheduler| scheduler.warnings()));
+            warnings
         }
+        #[cfg(not(feature = "remote"))]
         Vec::new()
     }
 
@@ -569,6 +573,37 @@ pub(crate) fn expect_length(source: &Arc<dyn ByteSource>, length: u64) {
     }
     #[cfg(not(feature = "remote"))]
     let _ = (source, length);
+}
+
+/// What tells the object of a remote source from one that takes its place, once
+/// its first bytes were read (D219); nothing for a server that sends neither
+/// `ETag` nor `Last-Modified`.
+#[cfg(feature = "remote")]
+pub(crate) use crate::scheduler::Version;
+/// Without remote sources none is ever made.
+#[cfg(not(feature = "remote"))]
+pub(crate) type Version = u64;
+
+/// The [`Version`] of the object of `source`.
+pub(crate) fn version(source: &Arc<dyn ByteSource>) -> Option<Version> {
+    #[cfg(feature = "remote")]
+    return crate::scheduler::scheduled(source).and_then(|(_, object)| object.version());
+    #[cfg(not(feature = "remote"))]
+    {
+        let _ = source;
+        None
+    }
+}
+
+/// Tells `source` the version of its object, learned by another open of it: an
+/// answer of another one is then an error (IO-1).
+pub(crate) fn expect_version(source: &Arc<dyn ByteSource>, version: Version) {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        object.expect_version(version);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (source, version);
 }
 
 /// Whether an answer to `source` came after a redirect.

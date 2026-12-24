@@ -14,6 +14,8 @@
 //!   hierarchy leaves out;
 //! - `remote`: the same over HTTP, from the local test server, with the
 //!   requests that a dataset costs and the query string of its URL;
+//! - `replay`: a query cut into chunks that share tiles, from the recording of
+//!   the remote benchmark query and from the synthetic dataset (QR-4);
 //! - `answers`: what each answer of a server means for a page, a tile and the
 //!   probe tile: a unit that is left out, or the end of the run (IO-17);
 //! - `hostile`: pages that point to each other, counts that lie, and
@@ -47,6 +49,8 @@ mod missing;
 mod places;
 #[cfg(feature = "remote")]
 mod remote;
+#[cfg(feature = "remote")]
+mod replay;
 mod twins;
 
 use std::fs;

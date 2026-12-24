@@ -28,8 +28,8 @@ use crate::error::{Error, Failure, guarded};
 use crate::las::{FileHeader, LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{
-    ByteSource, ByteSources, LastRequest, LocalFile, Reached, forget_metadata, last_request,
-    read_metadata_until,
+    ByteSource, ByteSources, LastRequest, LocalFile, Reached, Version, expect_length,
+    expect_version, forget_metadata, last_request, read_metadata_until, version,
 };
 use crate::warning::Warning;
 
@@ -124,6 +124,11 @@ pub struct SourceHeader {
     /// What reads the points of a remote file without its header being asked
     /// for again (D74), unless it takes more than [`MAX_KEPT_HEADER`].
     pub(super) file: Option<FileHeader>,
+    /// The length of the file when its header was read, and what tells it from
+    /// another that takes its place (D219): of a remote file, as far as its
+    /// server said them.
+    length: Option<u64>,
+    object: Option<Version>,
 }
 
 /// The most bytes that the catalog keeps of the header of a remote file for
@@ -171,7 +176,20 @@ impl SourceHeader {
             // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
             file: kept(file),
+            length: file.source().length(),
+            object: version(file.source()),
         })
+    }
+
+    /// Tells `source`, a later open of the file, which file it is: once it reads
+    /// another, that is an error (IO-1).
+    pub(super) fn expect(&self, source: &Arc<dyn ByteSource>) {
+        if let Some(length) = self.length {
+            expect_length(source, length);
+        }
+        if let Some(object) = self.object {
+            expect_version(source, object);
+        }
     }
 
     /// What the catalog keeps of an EPT dataset (IO-38, IO-42): the bounds and
@@ -194,6 +212,8 @@ impl SourceHeader {
             index: SpatialIndex::Ept,
             warnings: Vec::new(),
             file: None,
+            length: None,
+            object: None,
         })
     }
 
@@ -451,6 +471,8 @@ fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
             Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
             Reached::Answer,
         ) => How::Unfinished,
+        // The servers answered, each with its own version.
+        (Failure::Versions, _) => return Told::Answered,
         // Of this machine, or of lasr-rs.
         (
             Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
@@ -507,7 +529,9 @@ fn read_in_turn(
             turns: Arc::clone(turns),
             index,
         }))?;
-        SourceHeader::of(&file, records)
+        let mut header = SourceHeader::of(&file, records)?;
+        header.object = version(source);
+        Ok(header)
     })
 }
 

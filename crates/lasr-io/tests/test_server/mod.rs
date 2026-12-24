@@ -224,10 +224,29 @@ struct Shared {
     stopping: AtomicBool,
 }
 
+/// What a server has at a path, by the first byte that a request asks for: the
+/// whole object and the headers of the answer ([`TestServer::put_by`]).
+type Rule = dyn Fn(u64) -> Object + Send + Sync;
+
+/// An object, and headers of the answer that brings it.
+type Object = (Arc<Vec<u8>>, Vec<(String, String)>);
+
+/// What a cache before the server keeps of a path ([`TestServer::cache`]).
+struct Kept {
+    /// Whether a request with `Cache-Control: no-cache` goes past it.
+    honours: bool,
+    /// The answers, by the range asked for.
+    answers: HashMap<Option<(u64, Option<u64>)>, Object>,
+}
+
 #[derive(Default)]
 struct State {
+    rules: HashMap<String, Arc<Rule>>,
+    caches: HashMap<String, Kept>,
     objects: HashMap<String, Arc<Vec<u8>>>,
     dir: Option<PathBuf>,
+    /// The headers that every answer with the object at a path has.
+    headers: HashMap<String, Vec<(String, String)>>,
     faults: HashMap<String, VecDeque<Fault>>,
     any_faults: VecDeque<Fault>,
     seen: Vec<Seen>,
@@ -347,6 +366,38 @@ impl TestServer {
             .lock()
             .objects
             .insert(path.to_string(), Arc::new(bytes.into()));
+    }
+
+    /// From now on, each answer that sends the object at `path` has these
+    /// headers in place of those given before, such as its `ETag`.
+    pub fn describe_as(&self, path: &str, headers: &[(&str, &str)]) {
+        let headers = headers.iter().map(|&(n, v)| (n.to_string(), v.to_string()));
+        self.shared
+            .lock()
+            .headers
+            .insert(path.to_string(), headers.collect());
+    }
+
+    /// From now on, `rule` says for each request for `path`, given the first
+    /// byte that it asks for, which object the server has there and what headers
+    /// the answer gets: several servers behind one name. It may wait.
+    pub fn put_by(&self, path: &str, rule: impl Fn(u64) -> Object + Send + Sync + 'static) {
+        self.shared
+            .lock()
+            .rules
+            .insert(path.to_string(), Arc::new(rule));
+    }
+
+    /// Puts a cache before a `path` of [`put_by`](Self::put_by): from now on the first answer to each range is
+    /// given again to every later request for it, but for one that asks with
+    /// `Cache-Control: no-cache` when the cache `honours` that. Such an answer
+    /// takes the place of what was kept.
+    pub fn cache(&self, path: &str, honours: bool) {
+        let kept = Kept {
+            honours,
+            answers: HashMap::new(),
+        };
+        self.shared.lock().caches.insert(path.to_string(), kept);
     }
 
     /// Serves the files of `dir`: the path `/a/b.laz` is the file `a/b.laz`
@@ -1045,11 +1096,32 @@ fn answer(
         }
         _ => {}
     }
-    let Some(object) = shared.object(path) else {
-        return write_head(stream, 404, &extra, Some(0)).is_ok();
+    let range = header(request, "range").and_then(parse_range);
+    let rule = shared.lock().rules.get(path).cloned();
+    let is_fresh = header(request, "cache-control") == Some("no-cache");
+    let kept = shared.lock().caches.get(path).and_then(|cache| {
+        let kept = cache.answers.get(&range).cloned();
+        kept.filter(|_| !(cache.honours && is_fresh))
+    });
+    let object = if let Some((object, headers)) = kept {
+        extra.extend(headers);
+        object
+    } else if let Some(rule) = rule {
+        let (object, headers) = rule(range.map_or(0, |(first, _)| first));
+        if let Some(cache) = shared.lock().caches.get_mut(path) {
+            let answer = (Arc::clone(&object), headers.clone());
+            cache.answers.insert(range, answer);
+        }
+        extra.extend(headers);
+        object
+    } else {
+        let Some(object) = shared.object(path) else {
+            return write_head(stream, 404, &extra, Some(0)).is_ok();
+        };
+        extra.extend(shared.lock().headers.get(path).cloned().unwrap_or_default());
+        object
     };
     let length = object.len() as u64;
-    let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
             let last = last.map_or(length.saturating_sub(1), |last| {

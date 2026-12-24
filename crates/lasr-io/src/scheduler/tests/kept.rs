@@ -49,10 +49,12 @@ fn metadata_used_longest_ago_goes_first() {
         name: name(path),
         asked: Asked::Whole { most: 1 << 30 },
         known: None,
+        version: None,
     };
     let told = |len: usize| Told {
         length: Some(len as u64),
         redirected: false,
+        stamp: Stamp::default(),
     };
     // Room for four of 10,000 bytes with what an entry costs, and not five.
     let mut cache = Cache::new(43_000);
