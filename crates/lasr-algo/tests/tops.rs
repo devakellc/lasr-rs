@@ -121,7 +121,7 @@ fn compare(name: &str, path: &Path) -> Vec<[usize; 3]> {
                     })
                     .collect();
                 let raster = Cells::new(&cells, ncols, nrows, NODATA).unwrap();
-                let found = tops.of_cells(&raster, 1.0).unwrap();
+                let found = tops.of_cells(&raster, [1.0; 2]).unwrap();
                 let inside = |&cell: &usize| {
                     let [x, y] = centre(cell);
                     x >= west && x <= east && y >= south && y <= north

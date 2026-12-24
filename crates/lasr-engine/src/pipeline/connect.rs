@@ -89,6 +89,9 @@ pub struct Links {
     /// Whether its product is one for the whole run, there before the first chunk,
     /// and not one for each chunk.
     pub of_run: bool,
+    /// Whether its product comes from a file, and not from the points: where they were
+    /// when it was made does not matter to it.
+    pub of_file: bool,
     /// The keys by which it takes products; none when it takes nothing.
     pub takes: &'static [Takes],
     /// Whether it can be without them, though it may have them.
@@ -98,6 +101,7 @@ pub struct Links {
 const NONE: Links = Links {
     makes: None,
     of_run: false,
+    of_file: false,
     takes: &[],
     alone: true,
 };
@@ -141,7 +145,7 @@ pub(super) const LINKS: &[(&str, Links)] = {
         (
             "load_raster",
             Links {
-                of_run: true,
+                of_file: true,
                 ..makes(Raster)
             },
         ),
@@ -149,6 +153,7 @@ pub(super) const LINKS: &[(&str, Links)] = {
             "load_matrix",
             Links {
                 of_run: true,
+                of_file: true,
                 ..makes(Matrix)
             },
         ),
@@ -307,7 +312,7 @@ impl Resolver<'_> {
         }
         // A stage in between that takes a matrix moves the points (OQ-321).
         let mut between = (from + 1..place).filter(|&at| self.takes_a_matrix(at));
-        if let Some(moves) = between.next().filter(|_| !made.of_run) {
+        if let Some(moves) = between.next().filter(|_| !made.of_file) {
             let have = if kind == ProductKind::Trees {
                 "have"
             } else {

@@ -248,3 +248,28 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
         assert!(count > 100, "{count} {more}");
     }
 }
+
+/// The cells of a file, and those of a triangulation.
+#[test]
+fn tops_of_other_rasters_are_those_of_one_chunk() {
+    let (dir, files) = file(&wood(12_000, 0.01));
+    let written = raster(&json!({"output": dir.text("a.tif"), "res": 1.5}));
+    let input = Input::new(&files, &json!({}), &json!([written]));
+    let plan = input.plan();
+    let (threads, to) = (pool(2), no_files());
+    let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let connected = tops(&json!({"connect": "r"}));
+    let load = json!({"algoname": "load_raster", "file": dir.text("a.tif"), "uid": "r"});
+    let count = as_in_one_chunk(&files, &[load, connected.clone()]);
+    // Those of the raster itself.
+    let raster = raster(&json!({"res": 1.5}));
+    assert_eq!(count, as_in_one_chunk(&files, &[raster, connected.clone()]));
+
+    let (_dir, files) = file(&wood(2000, 0.01));
+    let triangles = json!({"algoname": "triangulate", "max_edge": 12, "use_attribute": "Z",
+        "uid": "d"});
+    let cells = json!({"algoname": "rasterize", "connect": "d", "res": 1, "uid": "r"});
+    let count = as_in_one_chunk(&files, &[triangles, cells, connected]);
+    assert!(count > 100, "{count}");
+}

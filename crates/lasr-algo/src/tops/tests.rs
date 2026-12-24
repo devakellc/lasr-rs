@@ -391,7 +391,7 @@ const NODATA: f32 = -99_999.0;
 fn of_cells(tops: &Tops, values: &[f32], ncols: usize, resolution: f64) -> Vec<usize> {
     let nrows = values.len().checked_div(ncols).unwrap_or(0);
     let cells = Cells::new(values, ncols, nrows, NODATA).unwrap();
-    let found = tops.of_cells(&cells, resolution).unwrap();
+    let found = tops.of_cells(&cells, [resolution; 2]).unwrap();
     assert_eq!(found.len(), values.len());
     found.iter().collect()
 }
@@ -449,11 +449,17 @@ fn cells_by_hand() {
         of_cells(&fixed(4.0, f64::NEG_INFINITY), &[NODATA; 6], 3, 1.0),
         []
     );
+    let cells = Cells::new(&values, 4, 3, NODATA).unwrap();
     for size in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        let cells = Cells::new(&values, 4, 3, NODATA).unwrap();
-        let error = top.of_cells(&cells, size).unwrap_err();
-        assert!(matches!(error, Error::Resolution(_)), "{error}");
+        for size in [[size, 1.0], [1.0, size]] {
+            let error = top.of_cells(&cells, size).unwrap_err();
+            assert!(matches!(error, Error::Resolution(_)), "{error}");
+        }
     }
+    // Those at 7 are in one column, those at 3 one apart along both.
+    let of = |size| -> Vec<usize> { top.of_cells(&cells, size).unwrap().iter().collect() };
+    assert_eq!(of([2.0, 0.9]), [0, 3, 5]);
+    assert_eq!(of([0.6, 1.0]), [3, 11]);
 }
 
 /// Every point has a higher one near it, and all lie in one window: loops over the

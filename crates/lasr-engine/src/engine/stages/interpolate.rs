@@ -190,6 +190,26 @@ impl Neighbours {
         (chunks.len() > 1).then(|| Self(Boxes::new(chunks.iter().map(core))))
     }
 
+    /// The others whose core regions are no farther than this from that of a chunk.
+    pub(super) fn around(
+        &self,
+        chunk: &plan::Chunk,
+        chunks: &plan::Chunks,
+        by: f64,
+    ) -> Result<Vec<plan::Chunk>, Error> {
+        let Some(b) = chunk.core().bounds() else {
+            return Ok(Vec::new());
+        };
+        let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
+        let places = self.0.all(area).into_iter().map(|place| place as usize);
+        let others = places.filter(|place| *place != chunk.place());
+        let of_plan = |place| {
+            let chunk = chunks.get(place);
+            chunk.ok_or(Error::Misused("a chunk that the plan does not have"))
+        };
+        others.map(of_plan).collect()
+    }
+
     /// The others that may have cells of a chunk, which writes `cells`.
     pub(super) fn of(
         &self,
@@ -197,23 +217,16 @@ impl Neighbours {
         chunks: &plan::Chunks,
         merged: &MergedCells,
     ) -> Result<Vec<Writer>, Error> {
-        let Some(b) = chunk.core().bounds() else {
-            return Ok(Vec::new());
-        };
         // An aligned region is no more than two cells larger on each side, and with a
         // window a chunk writes the cells that it reaches too.
         let by = 4.0 * merged.grid().resolution() + 2.0 * merged.half();
-        let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
-        let places = self.0.all(area).into_iter().map(|place| place as usize);
-        let others = places.filter(|place| *place != chunk.place());
-        let writer = |place| {
-            let chunk = chunks.get(place);
-            let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
+        let others = self.around(chunk, chunks, by)?;
+        let writer = |chunk: plan::Chunk| {
             let cells = merged.of(&chunk);
             let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
             Ok(Writer::new(cells, &chunk))
         };
-        others.map(writer).collect()
+        others.into_iter().map(writer).collect()
     }
 }
 

@@ -158,7 +158,7 @@ impl Tops {
         Ok(search.goes_on().then_some(left))
     }
 
-    /// The tops of a raster whose cells have sides of `resolution`: the points are the
+    /// The tops of a raster whose cells have this width and this height: the points are the
     /// centres of the cells that hold data, in rows from the north and in each row from
     /// the west, with the values of the cells. All that
     /// [`of_points`](Self::of_points) says holds for them. The mask is of the cells in
@@ -168,8 +168,8 @@ impl Tops {
     ///
     /// When there are more cells than points in a cloud (DM-12), or their size is not a
     /// number above 0.
-    pub fn of_cells(&self, cells: &Cells<'_>, resolution: f64) -> Result<Mask, Error> {
-        let all = self.of_cells_while(cells, resolution, || true)?;
+    pub fn of_cells(&self, cells: &Cells<'_>, size: [f64; 2]) -> Result<Mask, Error> {
+        let all = self.of_cells_while(cells, size, || true)?;
         Ok(all.expect("nothing stops it"))
     }
 
@@ -182,13 +182,15 @@ impl Tops {
     pub fn of_cells_while(
         &self,
         cells: &Cells<'_>,
-        resolution: f64,
+        size: [f64; 2],
         go_on: impl Fn() -> bool + Sync,
     ) -> Result<Option<Mask>, Error> {
-        let step = Some(resolution)
-            .filter(|&size| size > 0.0)
-            .and_then(|size| Scaling::new(size, 0.0).ok())
-            .ok_or(Error::Resolution(resolution))?;
+        let step = |size: f64| {
+            let step = Some(size).filter(|&size| size > 0.0);
+            let step = step.and_then(|size| Scaling::new(size, 0.0).ok());
+            step.ok_or(Error::Resolution(size))
+        };
+        let steps = [step(size[0])?, step(size[1])?];
         let values = cells.values();
         if u32::try_from(values.len()).is_err() {
             let points = values.len();
@@ -204,7 +206,7 @@ impl Tops {
         let (x, y) = (column(|cell, n| cell % n), column(|cell, n| cell / n));
         let data = Mask::from_fn(values.len(), |cell| cells.is_data(values[cell]));
         let value = |cell: usize| f64::from(values[cell]);
-        self.of_points_while([&x, &y], [step; 2], Some(&data), value, go_on)
+        self.of_points_while([&x, &y], steps, Some(&data), value, go_on)
     }
 }
 

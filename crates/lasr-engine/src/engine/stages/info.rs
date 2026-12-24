@@ -361,6 +361,19 @@ mod tests {
         let hostile = "GEOGCS[\"\u{1b}[2J\",DATUM[\"d\",SPHEROID[\"s\",6378137,298.257]],\
                        PRIMEM[\"p\",0],UNIT[\"degree\",0.0174532925199433]]";
         assert_eq!(of(hostile), (r"\u{1b}[2J".to_owned(), "units"));
+        // Without a name, the code of its horizontal part, which one of the whole CRS
+        // does not hide.
+        let table = Crs::given(Some(26917), None).unwrap().unwrap().crs;
+        let part = String::from_utf8(table.wkt().unwrap().to_vec()).unwrap();
+        let vertical =
+            r#"VERT_CS["b",VERT_DATUM["c",2005],UNIT["metre",1],AUTHORITY["EPSG","5703"]]"#;
+        let compound = format!(r#"COMPD_CS["",{part},{vertical}]"#);
+        let crs = Crs::given(Some(32617), Some(&compound))
+            .unwrap()
+            .unwrap()
+            .crs;
+        assert_eq!(crs.info().code, Some(32617));
+        assert_eq!(OfCrs::new(Some(&crs)).name, "EPSG:26917 + EPSG:5703");
         let none = OfCrs::new(None);
         assert_eq!((none.name.as_str(), none.unit), ("none", "units"));
     }

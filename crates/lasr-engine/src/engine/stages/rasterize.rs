@@ -915,7 +915,7 @@ impl Execute for Rasterize<'_, '_> {
             To::Nothing => Needs::default(),
             To::Run(merged) => Needs {
                 run: merged.layout.memory(self.limit),
-                chunk: 0,
+                ..Needs::default()
             },
             To::Chunks { largest, vrt, .. } => Needs {
                 // The names of the files that wait for the VRT.
@@ -923,6 +923,7 @@ impl Execute for Rasterize<'_, '_> {
                     .as_ref()
                     .map_or(0, |_| 1024 * self.plan.chunks().len() as u64),
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
+                ..Needs::default()
             },
         }
     }

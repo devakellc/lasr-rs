@@ -1,22 +1,14 @@
-//! That `classify_with_ptd` takes no more than `ptd::memory` says (AL-10, EN-13), as the
-//! system measures it, in a process of its own as the other tests of memory. That no
-//! list grows beyond the room that was counted, which the system need not show, is an
-//! assertion in `ptd` itself.
+//! That `classify_with_ptd` holds no more than `ptd::memory` says (AL-10, EN-13), counted
+//! by the allocator of this program. One test only: another would allocate meanwhile.
 
-#![cfg(all(target_os = "linux", not(miri)))]
-
-use std::fs;
+#![cfg(not(miri))]
 
 use lasr_algo::ptd::{Parameters, classify, memory};
-use lasr_core::Scaling;
+use lasr_core::{BoundingBox, Scaling};
+use peak_alloc::PeakAlloc;
 
-/// A line of `/proc/self/status`, in bytes.
-fn status(name: &str) -> u64 {
-    let text = fs::read_to_string("/proc/self/status").unwrap();
-    let line = text.lines().find_map(|line| line.strip_prefix(name));
-    let kib = line.unwrap().trim_start_matches(':').trim();
-    kib.trim_end_matches(" kB").parse::<u64>().unwrap() * 1024
-}
+#[global_allocator]
+static ALLOCATOR: PeakAlloc = PeakAlloc;
 
 /// Points on a slope with a little noise, 0.5 m apart, each alone in its cell.
 fn cloud(side: i32) -> [Vec<i32>; 3] {
@@ -37,34 +29,50 @@ fn cloud(side: i32) -> [Vec<i32>; 3] {
     columns
 }
 
-#[test]
-fn it_takes_no_more_than_it_says() {
-    // Without optimization there is time for a few points alone.
-    let side = if cfg!(debug_assertions) { 100 } else { 700 };
-    let columns = cloud(side);
-    // Nearly every point becomes a vertex, and every point is a seed.
+/// The most bytes held at once, beside the columns, and those that were said.
+fn held(columns: &[Vec<i32>; 3], res: f64, buffer: f64) -> [u64; 2] {
     let parameters = Parameters {
         distance: 100.0,
         angle: 90.0,
-        res: 0.3,
+        res,
         spacing: 0.2,
+        buffer,
         ..Parameters::default()
     };
-    let [x, y, z] = &columns;
+    let [x, y, z] = columns;
     let scaling = [Scaling::new(0.01, 0.0).unwrap(); 3];
-    // The threads are there before the measurement.
-    rayon::broadcast(|_| ());
-    // The highest number so far becomes the present one.
-    fs::write("/proc/self/clear_refs", "5").unwrap();
-    let before = status("VmRSS");
-    let classes = classify([x, y, z], scaling, None, &parameters).unwrap();
-    let taken = status("VmHWM").saturating_sub(before);
+    let before = ALLOCATOR.current_usage();
+    ALLOCATOR.reset_peak_usage();
+    let classes = classify([x, y, z], scaling, None, &parameters, &|| false);
+    let most = (ALLOCATOR.peak_usage() - before) as u64;
+    let classes = classes.unwrap();
     let vertices = classes.ground.len() + classes.outliers.len();
     assert!(vertices * 10 > x.len() * 9, "{vertices} of {}", x.len());
-    let said = memory(x.len() as u64);
-    println!("{taken} bytes of {said}");
-    // The system counts in batches for each processor, which can be some MiB off.
-    let off = 5 << 20;
-    assert!(taken < said + off, "{taken} of {said}");
-    assert!(taken + off > said / 2, "{taken} of {said}");
+    let ends = |column: &[i32]| {
+        let of = |v: Option<&i32>| scaling[0].coordinate(*v.unwrap());
+        [of(column.iter().min()), of(column.iter().max())]
+    };
+    let (x, y) = (ends(x), ends(y));
+    let bounds = BoundingBox::new(x[0], y[0], x[1], y[1]).unwrap();
+    [most, memory(columns[0].len() as u64, &bounds, &parameters)]
+}
+
+#[test]
+fn it_holds_no_more_than_it_says() {
+    // The threads and what they keep come before.
+    held(&cloud(20), 0.3, 30.0);
+    // Without optimization there is time for a part of it.
+    let slow = cfg!(debug_assertions);
+    for side in if slow { [2, 100] } else { [30, 300] } {
+        let cloud = cloud(side);
+        // Every point a seed or a few, and few virtual points, the most or none.
+        let all = [(0.3, 30.0), (10.0, 30.0), (0.5, 500.0), (0.3, 0.0)];
+        for &(res, buffer) in &all[..if slow { 1 } else { 4 }] {
+            let [most, said] = held(&cloud, res, buffer);
+            let of = format!("{side}², res {res}, ring {buffer}: {most} of {said}");
+            println!("{of}");
+            assert!(most <= said, "{of}");
+            assert!(side < 300 || most > said / 3, "{of}");
+        }
+    }
 }

@@ -23,7 +23,8 @@ use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, ConnectKey, Document, Operation, Operator, Options, Query, Stage, StopCondition, Windows,
+    self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
+    StopCondition, Windows,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -51,57 +52,24 @@ pub const REFUSED: &[&str] = &[
 /// The cases of the terrain phase, by the stages that they wait for and the
 /// packages of `docs/plan.md` that bring them. Reading one says that a stage is
 /// planned for phase 3; a package that adds a stage takes its cases out.
-pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
-        &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
-    ),
-    (
-        "`focal`, `pit_fill` and `spikefree` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "focal_functions",
-            "focal_small_cells",
-            "focal_window",
-            "pit_fill_chm",
-            "pit_fill_chunks",
-            "pit_fill_parameters",
-            "pit_fill_topography",
-            "spikefree_adaptive",
-            "spikefree_distinct",
-            "spikefree_filter",
-            "spikefree_height_buffer",
-            "spikefree_mixed",
-        ],
-    ),
-    (
-        "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
-        &[
-            "classify_ivf",
-            "classify_ivf_filter",
-            "filter_grid_filter",
-            "filter_grid_max",
-            "filter_grid_min",
-            "hw_sort_not_spatial",
-            "sampling_pixel_max",
-            "sampling_pixel_min",
-            "sampling_poisson",
-            "sampling_poisson_random",
-            "sampling_voxel",
-            "sampling_voxel_filter",
-            "sampling_voxel_random",
-            "sort_spatial",
-        ],
-    ),
-    (
-        "`classify_with_ptd` (P3c-3c)",
-        &[
-            "classify_ptd",
-            "classify_ptd_filter",
-            "classify_ptd_parameters",
-        ],
-    ),
-];
+pub const WAITING: &[(&str, &[&str])] = &[(
+    "`focal`, `pit_fill` and `spikefree` (P3b-6)",
+    &[
+        "chm_tin_first",
+        "focal_functions",
+        "focal_small_cells",
+        "focal_window",
+        "pit_fill_chm",
+        "pit_fill_chunks",
+        "pit_fill_parameters",
+        "pit_fill_topography",
+        "spikefree_adaptive",
+        "spikefree_distinct",
+        "spikefree_filter",
+        "spikefree_height_buffer",
+        "spikefree_mixed",
+    ],
+)];
 
 /// Whether reading this case of the corpus gives an error.
 pub fn refused(case: &str) -> bool {
@@ -313,6 +281,8 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::Sort { .. }
+            | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
@@ -519,6 +489,55 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(Some(*max_edge), element["max_edge"].as_f64());
             assert_eq!(attribute, text("use_attribute"));
         }
+        Operation::SamplingVoxel { res, shuffle_size } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPixel {
+            res,
+            method,
+            use_attribute,
+            shuffle_size,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            let expected = match element["method"].as_str() {
+                None | Some("random") => PixelMethod::Random,
+                Some("min") => PixelMethod::Min,
+                Some("max") => PixelMethod::Max,
+                Some(other) => panic!("a method {other:?}"),
+            };
+            assert_eq!(*method, expected);
+            assert_eq!(
+                use_attribute,
+                element["use_attribute"].as_str().unwrap_or("Z")
+            );
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPoisson {
+            distance,
+            shuffle_size,
+        } => {
+            assert_eq!(*distance, number("distance", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::FilterGrid { res, operator } => {
+            assert_eq!(*res, number("res", 0.0));
+            let lowest = text("operator") == "min";
+            assert_eq!(*operator == Extreme::Lowest, lowest);
+        }
+        Operation::ClassifyWithIvf { res, n, class } => {
+            let all = number("res", 5.0);
+            assert_eq!(*res, ["res_x", "res_y", "res_z"].map(|k| number(k, all)));
+            assert_eq!(f64::from(*n), number("n", 6.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Sort { spatial } => {
+            assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));
+        }
+        Operation::LoadRaster { file, band } => {
+            assert_eq!(*file, Location::parse(text("file")).expect("a location"));
+            assert_eq!(f64::from(*band), number("band", 1.0));
+        }
         Operation::ClassifyWithCsf { parameters, class } => {
             let expected = [
                 ("class_threshold", 0.5),
@@ -576,6 +595,21 @@ fn check(stage: &Stage, element: &Value) {
                 store_in.as_deref().unwrap_or_default(),
                 text("store_in_attribute")
             );
+        }
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => {
+            let single = |key, default| f64::from(number(key, default) as f32);
+            assert_eq!(parameters.distance, single("distance", 1.0));
+            assert_eq!(parameters.angle, single("angle", 30.0));
+            assert_eq!(parameters.res, single("res", 50.0));
+            assert_eq!(parameters.spacing, single("spacing", 0.25));
+            assert_eq!(f64::from(parameters.max_iter), number("max_iter", 50.0));
+            let expected = element["buffer_size"].as_f64();
+            assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
+            assert_eq!(f64::from(*class), number("class", 2.0));
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),
