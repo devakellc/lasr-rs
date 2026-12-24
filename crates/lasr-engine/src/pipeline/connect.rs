@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{Operation, PipelineError, Stage, StageName};
+use super::{Operation, Operator, PipelineError, Stage, StageName};
 
 /// What a stage makes for later ones that [connect](Stage::with_connect) to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -179,7 +179,7 @@ pub(super) const LINKS: &[(&str, Links)] = {
                     },
                 ],
                 alone: false,
-                ..NONE
+                ..makes(Raster)
             },
         ),
     ]
@@ -301,6 +301,23 @@ impl Resolver<'_> {
                 self.name(from),
                 kind.with_article(),
                 alternatives(kinds)
+            ));
+        }
+        // Its cells hold the numbers of trees, which nothing can be computed with (D387).
+        if matches!(self.stages[from].operation, Operation::RegionGrowing { .. })
+            && !matches!(
+                self.stages[place].operation,
+                Operation::TransformWith {
+                    operator: Operator::Set,
+                    bilinear: false,
+                    ..
+                }
+            )
+        {
+            return Err(format!(
+                "`{key}` names {}, whose cells hold the numbers of trees: a `transform_with` with \
+                 the operator `=` and without `bilinear` alone can take them",
+                self.name(from)
             ));
         }
         // A stage in between that takes a matrix moves the points (OQ-321).

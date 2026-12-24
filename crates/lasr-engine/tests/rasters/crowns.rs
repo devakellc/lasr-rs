@@ -118,7 +118,7 @@ impl Execute for Tops<'_> {
             return Err(Error::Stage("the test".into()));
         }
         // The later chunks end first, now and then.
-        if chunk.plan().place() % 3 == 0 {
+        if chunk.plan().place().is_multiple_of(3) {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let width = self.chunks.buffer().width();

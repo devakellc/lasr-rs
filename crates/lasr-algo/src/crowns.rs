@@ -176,10 +176,10 @@ pub struct Crowns {
 /// - A seed whose cell has no data, or is not in the raster, has no crown (V440).
 /// - An infinite height is no data, and a seed whose height is not a finite number has no
 ///   crown (V441).
-/// - The squares of the two distances are compared as `f32`, as [`focal`](crate::focal)
-///   does, so that a cell at the limit is outside whatever the last bits of its centre
-///   are, which differ between the chunks of a run. lasR rounds the centres to 1/10000 of
-///   the unit instead (V442).
+/// - The squares of the two distances are compared as `f32`, that of the limit less a
+///   millionth of itself, so that a cell at the limit is outside whatever the last bits
+///   of its centre are, which differ between the chunks of a run. lasR rounds the centres
+///   to 1/10000 of the unit instead (V442).
 ///
 /// One crown depends on the one before it, so that all is done on the thread of the
 /// caller, and no number of threads changes it (EN-40). `stop` is asked every few
@@ -218,7 +218,8 @@ pub fn grow(
         y,
         labels: vec![NONE; cells.values().len()],
         parameters,
-        square: (parameters.max_cr / 2.0).powi(2) as f32,
+        // By more than the rounding of the centres and to `f32`.
+        square: ((parameters.max_cr / 2.0).powi(2) * (1.0 - 1e-6)) as f32,
     };
     let (mut regions, without) = plant(&mut raster, seeds, &mut asking)?;
     // A region that no cell joined is done: its limits change with its cells alone, and
@@ -245,7 +246,8 @@ pub fn grow(
 }
 
 /// The most memory that [`grow`] takes for a raster and a list of seeds, with its result:
-/// 40 bytes for each cell and 116 for each seed. Without a crown of most of the raster it
+/// 40 bytes for each cell, 12 for each seed and 104 for each that can have a crown, of
+/// which a cell has one. Without a crown of most of the raster it
 /// takes much less, 4 bytes for each cell and those in the borders of the crowns.
 pub fn bytes(cells: usize, seeds: usize) -> u64 {
     // A label, and 12 bytes for a cell in a border, in a list that has room for twice as
@@ -254,7 +256,8 @@ pub fn bytes(cells: usize, seeds: usize) -> u64 {
     const { assert!(size_of::<Region>() <= 56 && size_of::<Edge>() <= 12) };
     (cells as u64)
         .saturating_mul(4 + 12 + 2 * 12)
-        .saturating_add((seeds as u64).saturating_mul(56 + 4 * 12 + 3 * 4))
+        .saturating_add((seeds.min(cells) as u64).saturating_mul(56 + 4 * 12))
+        .saturating_add((seeds as u64).saturating_mul(3 * 4))
 }
 
 /// Whether this many seeds have a label each that is not [`NONE`].
@@ -341,36 +344,41 @@ fn plant(
     asking: &mut Asking<'_>,
 ) -> Result<(Vec<Region>, Vec<u32>), Error> {
     let (nrows, ncols) = (raster.cells.nrows(), raster.cells.ncols());
-    let mut regions = Vec::with_capacity(seeds.len());
-    let mut without = Vec::new();
+    let own = |raster: &Raster<'_>, seed: &Seed| {
+        let inside = |c: &Cell| (c.row as usize) < nrows && (c.col as usize) < ncols;
+        let cell = seed.cell.filter(inside).filter(|_| seed.height.is_finite());
+        let index = cell.map(|cell| raster.index(cell));
+        index.filter(|&index| raster.height(index).is_some())
+    };
     // All seeds have a label (`fit`).
     for (label, seed) in (0u32..).zip(seeds) {
         asking.step()?;
-        let inside = |c: &Cell| (c.row as usize) < nrows && (c.col as usize) < ncols;
-        let cell = seed.cell.filter(inside).filter(|_| seed.height.is_finite());
-        let height = cell.and_then(|cell| raster.height(raster.index(cell)));
-        let (Some(cell), Some(height)) = (cell, height) else {
-            without.push(label);
+        let Some(index) = own(raster, seed) else {
             continue;
         };
-        let index = raster.index(cell);
         let of = &mut raster.labels[index];
         if *of == NONE || seeds[*of as usize].height < seed.height {
-            if *of != NONE {
-                without.push(*of);
-            }
             *of = label;
-            regions.push(Region::new(label, cell, height));
-        } else {
+        }
+    }
+    let mut without = Vec::new();
+    for (label, seed) in (0u32..).zip(seeds) {
+        asking.step()?;
+        if own(raster, seed).is_none_or(|index| raster.labels[index] != label) {
             without.push(label);
         }
     }
-    // Those that a higher one took the cell from.
-    regions.retain(|region: &Region| {
-        raster.labels[raster.index(region.border[0].cell)] == region.label
-    });
-    regions.sort_unstable_by_key(|region| (region.border[0].cell.row, region.border[0].cell.col));
-    without.sort_unstable();
+    // In the order of their cells.
+    let mut regions = Vec::with_capacity(seeds.len() - without.len());
+    for (index, &label) in raster.labels.iter().enumerate() {
+        asking.step()?;
+        if label != NONE
+            && let Some(height) = raster.height(index)
+        {
+            let cell = seeds[label as usize].cell;
+            regions.extend(cell.map(|cell| Region::new(label, cell, height)));
+        }
+    }
     Ok((regions, without))
 }
 

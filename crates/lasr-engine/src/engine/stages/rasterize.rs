@@ -148,8 +148,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             (_, Some(crowns)) => (crowns.res(), crowns.res()),
             _ => return Ok(None),
         };
-        // The cells of crowns lie where the raster has them in which they grow.
-        let moved = moved_before(plan, crowns.as_ref().map_or(index, |crowns| crowns.at()))?;
+        let moved = moved_before(setup)?;
         if let Some(output) = stage.output() {
             let extension = Path::new(output).extension();
             let ends = |with: &str| extension.is_some_and(|end| end.eq_ignore_ascii_case(with));
@@ -591,13 +590,12 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     }
 }
 
-/// How matrices have moved the points that come to the stage at a place.
-fn moved_before(plan: &ReadPlan<'_>, stage: usize) -> Result<Option<Moved>, Refusal> {
-    let pipeline = plan.pipeline();
-    let Some(matrix) = pipeline.moved_before(stage) else {
+/// How a matrix has moved the points that come to the stage.
+fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refusal> {
+    let Some(matrix) = setup.moved() else {
         return Ok(None);
     };
-    let sources = plan.catalog().sources().iter();
+    let sources = setup.plan().catalog().sources().iter();
     let heights = sources.map(|source| source.z());
     let all = heights.reduce(|a, b| {
         let ([a0, a1], [b0, b1]) = (a?, b?);
@@ -615,12 +613,18 @@ fn moved_before(plan: &ReadPlan<'_>, stage: usize) -> Result<Option<Moved>, Refu
         }
         heights => heights.unwrap_or_default(),
     };
-    let times = (0..stage).filter(|&before| pipeline.moves_by(before).is_some());
+    let pipeline = setup.plan().pipeline();
+    let times = (0..setup.index()).filter(|&before| pipeline.moves_by(before).is_some());
     // The steps stay what they are.
     let mut step = 0.0_f64;
-    for chunk in plan.chunks().iter() {
-        if plan.reads(&chunk) {
-            let [x, y, _] = plan.chunk_schema(&chunk)?.schema.schema().coordinates();
+    for chunk in setup.plan().chunks().iter() {
+        if setup.plan().reads(&chunk) {
+            let [x, y, _] = setup
+                .plan()
+                .chunk_schema(&chunk)?
+                .schema
+                .schema()
+                .coordinates();
             step = step.max(x.scale()).max(y.scale());
         }
     }
@@ -966,7 +970,7 @@ impl Execute for Rasterize<'_, '_> {
         let outputs = self.plan.outputs();
         let stages = self.plan.pipeline().stages().iter().enumerate();
         let rasters = stages.filter(|(index, stage)| {
-            stage.operation().writes_raster() && outputs.of_run(*index).is_some()
+            stage.operation().makes_raster() && outputs.of_run(*index).is_some()
         });
         self.limit = store_memory(run.budget, rasters.count());
         self.keep_going = run.keep_going;
@@ -998,7 +1002,8 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn numbers(&self) -> Option<ConnectKey> {
-        matches!(self.makes, Makes::Crowns(_)).then_some(ConnectKey::Connect2)
+        let writes = !matches!(self.to, To::Nothing);
+        (writes && matches!(self.makes, Makes::Crowns(_))).then_some(ConnectKey::Connect2)
     }
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
@@ -1097,16 +1102,27 @@ impl Execute for Rasterize<'_, '_> {
             let part = self.interpolated(chunk, moved.as_ref())?;
             self.take(chunk, &mut state, part)?;
         }
-        let mut found = None;
-        if let (Makes::Crowns(crowns), Some(cells)) = (&self.makes, &state.cells) {
-            let (patch, of) = crowns.of(chunk, &self.layout(cells)?, cells)?;
-            found = Some(of);
-            let patches = vec![patch];
-            let part = Part {
-                patches,
-                ..Part::default()
-            };
-            self.take(chunk, &mut state, part)?;
+        let (mut found, is_taken) = (None, self.windows.is_some());
+        if let (Makes::Crowns(crowns), true) = (&self.makes, state.cells.is_some() || is_taken) {
+            let grown = crowns.grown(chunk)?;
+            if let Some(cells) = &state.cells {
+                let (patch, of) = grown.patch(chunk, &self.layout(cells)?, cells)?;
+                found = Some(of);
+                let part = Part {
+                    patches: vec![patch],
+                    ..Part::default()
+                };
+                self.take(chunk, &mut state, part)?;
+            }
+            if let Some(windows) = &self.windows {
+                let written = match &state.cells {
+                    Some(cells) => cells.clone(),
+                    None => windows.of(chunk.plan()).map_err(of_grid)?,
+                };
+                let around = windows.around(chunk.plan()).map_err(of_grid)?;
+                let patch = grown.window(&self.layout(&around)?, &around, &written)?;
+                state.window = Some(self.window(windows, chunk.plan(), vec![patch])?);
+            }
         }
         let State {
             cells,

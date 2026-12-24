@@ -20,7 +20,7 @@ use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
 use crate::raster_file::RasterFile;
 use crate::runner::Error;
-use crate::trees::{Finals, Tree, Trees};
+use crate::trees::{Finals, MOST_TREES, TooManyTrees, Tree, Trees};
 
 /// What a cell without a crown holds until the end of the run, so that of the chunks that
 /// write it the same one decides whether it has a crown and which.
@@ -32,9 +32,7 @@ type Refusal = Box<dyn std::error::Error + Send + Sync>;
 pub(super) struct Crowns {
     parameters: Parameters,
     /// The name of the band, that of the raster in which they grow, as in lasR.
-    name: [String; 1],
-    /// The place of the stage where the points are as the cells of this raster lie.
-    at: usize,
+    name: Vec<String>,
     res: f64,
     /// Where the cells of the chunks wait that have a file each, once prepared.
     waiting: Option<Waiting>,
@@ -91,16 +89,13 @@ impl Crowns {
                 setup.name()
             ));
         }
-        // Those of a file lie where they are, whatever moved the points before; that they are
-        // on a grid of the run the plan has checked.
-        let file = setup.plan().raster(maker);
-        let at = file.map_or(maker, |_| setup.index());
-        let res = cell(pipeline, maker, |_| file.map(RasterFile::cell));
+        // Those of a file are on a grid of the run, as the plan has checked.
+        let of_file = |stage| setup.plan().raster(stage).map(RasterFile::cell);
+        let res = cell(pipeline, setup.index(), &of_file);
         let res = res.ok_or(Error::Misused("a raster without cells"))?;
         Ok(Some(Self {
             parameters,
-            name: [pipeline.bands(maker).into_iter().next().unwrap_or_default()],
-            at,
+            name: pipeline.bands(setup.index()),
             res,
             waiting: None,
         }))
@@ -108,11 +103,6 @@ impl Crowns {
 
     pub(super) fn names(&self) -> &[String] {
         &self.name
-    }
-
-    /// The stage whose points lie as the cells do: matrices behind it move them alone.
-    pub(super) fn at(&self) -> usize {
-        self.at
     }
 
     pub(super) fn res(&self) -> f64 {
@@ -156,66 +146,29 @@ impl Crowns {
         waiting.ok_or(Error::Misused("crowns before the run is prepared"))
     }
 
-    /// The cells that a chunk writes, with provisional numbers.
-    pub(super) fn of(
-        &self,
-        chunk: &StageChunk<'_>,
-        layout: &Layout,
-        cells: &ChunkCells,
-    ) -> Result<(Patch, Found), Error> {
+    /// The crowns in all cells of the window of a chunk.
+    pub(super) fn grown<'c>(&self, chunk: &StageChunk<'c>) -> Result<Grown<'c>, Error> {
         let raster = chunk.connected_raster(ConnectKey::Connect1)?;
         let trees: &Trees = chunk.connected(ConnectKey::Connect2)?;
         let trees = trees.all();
         let runner = chunk.runner();
-        runner.needs_more(crowns::bytes(0, trees.len()));
+        let cells = raster.rows().len() * raster.cols().len();
+        let of_trees = crowns::bytes(cells, trees.len()) - crowns::bytes(cells, 0);
+        runner.needs_more(of_trees);
         let stop = || runner.is_stopped();
-        let grown = runner.compute(|| self.grown(raster, trees, &stop))?;
-        let grown = grown.map_err(|error| match error {
+        let grown = runner.compute(|| self.grow(raster, trees, &stop))?;
+        let crowns = grown.map_err(|error| match error {
             crowns::Error::Stopped => Error::Stopped,
             error => Error::Stage(Box::new(error)),
         })?;
-
-        let block = cells.block();
-        let mut labels = vec![crowns::NONE; block.len() as usize];
-        written(raster, cells, |own, there| {
-            labels[own] = grown.labels[there]
-        });
-        let without = grown.without.iter();
-        let without = without.filter(|&&tree| trees[tree as usize].is_owned);
-        let without = without.count() as u64;
-        drop(grown.without);
-
-        // The trees with a cell here, in the order of the trees.
-        let mut numbers = vec![crowns::NONE; trees.len()];
-        for &label in labels.iter().filter(|&&label| label != crowns::NONE) {
-            numbers[label as usize] = 0;
-        }
-        let shown = trees.iter().zip(&numbers);
-        let shown = shown.filter(|(_, number)| **number != crowns::NONE);
-        let given = chunk
-            .numbers(ConnectKey::Connect2)?
-            .provisional(chunk.plan().place(), shown.map(|(tree, _)| tree))?;
-        let slots = numbers.iter_mut().filter(|number| **number != crowns::NONE);
-        for (slot, number) in slots.zip(&given) {
-            *slot = *number;
-        }
-        let value = |label: u32| match label {
-            crowns::NONE => NO_CROWN,
-            // Exact, below the most trees that there can be.
-            label => numbers[label as usize] as f32,
-        };
-        let values = labels.into_iter().map(value).collect();
-        let patch = Patch::of_values(layout, block.clone(), values);
-        let found = Found {
-            shown: given,
-            without,
-            waits_at: None,
-        };
-        Ok((patch, found))
+        Ok(Grown {
+            raster,
+            trees,
+            crowns,
+        })
     }
 
-    /// The crowns in all cells of the window of a chunk.
-    fn grown(
+    fn grow(
         &self,
         raster: &dyn RasterView,
         trees: &[Tree],
@@ -288,6 +241,109 @@ impl Crowns {
              data"
         ))
     }
+}
+
+/// The crowns of a chunk.
+pub(super) struct Grown<'c> {
+    raster: &'c dyn RasterView,
+    trees: &'c [Tree],
+    /// In the cells of the window of the raster.
+    crowns: crowns::Crowns,
+}
+
+impl Grown<'_> {
+    /// The trees in the cells of a block, by their places in the list, and which of them
+    /// have one. Those beside the window, and those that the chunk does not write, are in
+    /// no crown.
+    fn labels(&self, cells: &ChunkCells) -> (Vec<u32>, Vec<bool>) {
+        let mut labels = vec![crowns::NONE; cells.block().len() as usize];
+        let mut are_shown = vec![false; self.trees.len()];
+        written(self.raster, cells, |own, there| {
+            let label = self.crowns.labels[there];
+            labels[own] = label;
+            if label != crowns::NONE {
+                are_shown[label as usize] = true;
+            }
+        });
+        (labels, are_shown)
+    }
+
+    /// The cells that a chunk writes, with provisional numbers.
+    pub(super) fn patch(
+        &self,
+        chunk: &StageChunk<'_>,
+        layout: &Layout,
+        cells: &ChunkCells,
+    ) -> Result<(Patch, Found), Error> {
+        let trees = self.trees;
+        let without = self.crowns.without.iter();
+        let without = without.filter(|&&tree| trees[tree as usize].is_owned);
+        let without = without.count() as u64;
+
+        let (labels, are_shown) = self.labels(cells);
+        let shown = || (0..trees.len()).filter(|&tree| are_shown[tree]);
+        let given = chunk
+            .numbers(ConnectKey::Connect2)?
+            .provisional(chunk.plan().place(), shown().map(|tree| &trees[tree]))?;
+        let mut numbers = vec![crowns::NONE; trees.len()];
+        for (tree, number) in shown().zip(&given) {
+            numbers[tree] = *number;
+        }
+        let patch = values(layout, cells, labels, &numbers, NO_CROWN);
+        let found = Found {
+            shown: given,
+            without,
+            waits_at: None,
+        };
+        Ok((patch, found))
+    }
+
+    /// The cells of the window that later stages take in a run of one chunk, with the
+    /// numbers that the trees have in the end ([`Finals`]): those of the features, then
+    /// those of the others in the cells that are `written`. After them come those that only
+    /// cells beside have, which no file shows.
+    pub(super) fn window(
+        &self,
+        layout: &Layout,
+        around: &ChunkCells,
+        written: &ChunkCells,
+    ) -> Result<Patch, Error> {
+        let (labels, are_around) = self.labels(around);
+        let (_, are_written) = self.labels(written);
+        let all = self.trees.iter().enumerate();
+        let others = all.clone();
+        let others = others.filter(|(at, tree)| !tree.is_owned && are_around[*at]);
+        let others = others.map(|(at, tree)| (!are_written[at], tree.key, at));
+        let mut others: Vec<_> = others.collect();
+        others.sort_unstable();
+        let owned = all.filter(|(_, tree)| tree.is_owned).map(|(at, _)| at);
+        let ordered = owned.chain(others.into_iter().map(|(.., at)| at));
+        let mut numbers = vec![crowns::NONE; self.trees.len()];
+        for (number, tree) in (0..).zip(ordered) {
+            if number >= MOST_TREES {
+                return Err(Error::Run(Box::new(TooManyTrees)));
+            }
+            numbers[tree] = number;
+        }
+        Ok(values(layout, around, labels, &numbers, NODATA))
+    }
+}
+
+/// The numbers of the trees in the cells of a block.
+fn values(
+    layout: &Layout,
+    cells: &ChunkCells,
+    labels: Vec<u32>,
+    numbers: &[u32],
+    without: f32,
+) -> Patch {
+    let value = |label: u32| match label {
+        crowns::NONE => without,
+        // Exact, below the most trees that there can be.
+        label => numbers[label as usize] as f32,
+    };
+    let values = labels.into_iter().map(value).collect();
+    Patch::of_values(layout, cells.block().clone(), values)
 }
 
 /// Calls `each` with the place of every cell that a chunk writes, in its block and in the

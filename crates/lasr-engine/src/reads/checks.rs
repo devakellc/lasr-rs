@@ -239,6 +239,24 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     }
 }
 
+/// That crowns are taken in a run of one chunk alone: in one of several the numbers of
+/// their trees are known when all chunks have ended (D387).
+pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let chunks = plan.chunks.len();
+    let stages = plan.pipeline.stages().iter().enumerate();
+    let mut crowns =
+        stages.filter(|(_, stage)| matches!(stage.operation(), Operation::RegionGrowing { .. }));
+    let taken = crowns.find_map(|(maker, _)| Some((plan.takers(maker).next()?, maker)));
+    match taken {
+        Some((stage, maker)) if chunks > 1 => Err(ReadError::Crowns {
+            stage: name(plan.pipeline, stage),
+            maker: name(plan.pipeline, maker),
+            chunks,
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// That no stage which measures in space ([`measures_space`]) gets points with
 /// geographic coordinates (D343), given the CRS of the points where each stage is.
 ///
@@ -326,7 +344,7 @@ pub(super) fn rasters(
         }
         let mut crs = None;
         for taker in plan.takers(index) {
-            if plan.pipeline.stages()[taker].operation().writes_raster()
+            if plan.pipeline.stages()[taker].operation().makes_raster()
                 && let Some(reason) = file.grid().beside()
             {
                 return Err(ReadError::RasterGrid {
@@ -880,7 +898,7 @@ pub(super) fn outputs(
         let output = stage.output().filter(|_| stage.operation().takes_output());
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
-            let is_raster = stage.operation().writes_raster();
+            let is_raster = stage.operation().makes_raster();
             let is_vrt = Path::new(output)
                 .extension()
                 .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));

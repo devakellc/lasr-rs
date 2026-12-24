@@ -156,7 +156,8 @@ fn plain(heights: &Heights, seeds: &[Seed], p: &Parameters) -> Crowns {
                         && v > p.th_tree
                         && v > limit
                         && v <= seed.height + seed.height * 0.05
-                        && ((dx * dx + dy * dy) as f32) < (p.max_cr / 2.0).powi(2) as f32
+                        && ((dx * dx + dy * dy) as f32)
+                            < ((p.max_cr / 2.0).powi(2) * (1.0 - 1e-6)) as f32
                     {
                         labels.insert((r, c), *i);
                         region.push((r, c));
@@ -386,6 +387,34 @@ fn the_last_bits_of_a_centre_decide_nothing() {
             let labels = heights.grow(&[middle], &Parameters { max_cr, ..OPEN });
             let found = labels.labels.iter().filter(|&&l| l == 0).count();
             assert_eq!(found, 2 * cells as usize - 1, "{res} from {west}");
+        }
+    }
+}
+
+/// Nor where the square of the limit lies between two `f32`, one of which the squares of
+/// the distances can be rounded to.
+#[test]
+fn a_limit_between_two_f32_is_outside_from_every_origin() {
+    for (res, cells) in [(1.57, 13_u32), (0.57, 7), (0.05, 31), (2.31, 5)] {
+        for shift in 0..400_u32 {
+            let west = 481_260.0 + f64::from(shift) * res;
+            let n = 2 * cells + 3;
+            let place = |i: u32| west + (f64::from(i) + 0.5) * res;
+            let heights = Heights {
+                cells: vec![9.0; n as usize],
+                x: (0..n).map(place).collect(),
+                y: vec![0.0],
+            };
+            let middle = heights.seed(0, n as usize / 2, 9.0);
+            let of = |max_cr: f64| {
+                let labels = heights.grow(&[middle], &Parameters { max_cr, ..OPEN });
+                labels.labels.iter().filter(|&&l| l == 0).count()
+            };
+            let max_cr = 2.0 * f64::from(cells) * res;
+            assert_eq!(of(max_cr), 2 * cells as usize - 1, "{res} from {west}");
+            // A hundred thousandth more is enough to have it.
+            let more = max_cr * (1.0 + 1e-5);
+            assert_eq!(of(more), 2 * cells as usize + 1, "{res} from {west}");
         }
     }
 }

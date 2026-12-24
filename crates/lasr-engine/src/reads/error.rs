@@ -89,6 +89,16 @@ pub enum ReadError {
         /// How many there are.
         chunks: usize,
     },
+    /// A stage that takes the crowns of a `region_growing`, in a run of several chunks
+    /// (D387).
+    Crowns {
+        /// The stage.
+        stage: StageName,
+        /// The one that makes the crowns.
+        maker: StageName,
+        /// How many chunks there are.
+        chunks: usize,
+    },
     /// A stage that measures in space, and points with geographic coordinates (D343).
     Geographic {
         /// The stage.
@@ -259,6 +269,16 @@ impl fmt::Display for ReadError {
                 })?;
                 write!(f, " runs over one chunk alone, and this run has {chunks}")
             }
+            Self::Crowns {
+                stage,
+                maker,
+                chunks,
+            } => write!(
+                f,
+                "{stage}: it takes the numbers of trees from {maker}, which are known in a run of \
+                 one chunk alone, and this run has {chunks}: write the crowns to a file, and take \
+                 them in a second run by `load_raster`"
+            ),
             Self::RasterFile { stage, error } => write!(f, "{stage}: {error}"),
             Self::RasterBeside { stage, file } => {
                 write!(f, "{stage}: the raster {file} and the points do not meet")
