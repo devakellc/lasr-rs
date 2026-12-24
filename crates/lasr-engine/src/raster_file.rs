@@ -346,7 +346,12 @@ impl RasterView for RasterWindow {
         self.grid.cell(x, y)
     }
 
-    fn value(&self, cell: Cell) -> Option<f32> {
+    fn bands(&self) -> usize {
+        1
+    }
+
+    fn value(&self, band: usize, cell: Cell) -> Option<f32> {
+        assert_eq!(band, 0, "a raster without this band");
         if !(self.rows.contains(&cell.row) && self.cols.contains(&cell.col)) {
             return None;
         }
@@ -371,6 +376,11 @@ impl RasterView for RasterWindow {
 
     fn cols(&self) -> Range<u32> {
         self.cols.clone()
+    }
+
+    /// The file knows them all.
+    fn complete(&self) -> [Range<u32>; 2] {
+        [self.rows(), self.cols()]
     }
 }
 
@@ -503,9 +513,23 @@ mod tests {
             cols: 2..5,
             cells: vec![f32::NAN, NODATA, 7.5],
         };
-        let value = |col| window.value(Cell { row: 1, col });
+        let value = |col| window.value(0, Cell { row: 1, col });
         assert_eq!([1, 2, 3, 4].map(value), [None, None, None, Some(7.5)]);
-        assert_eq!(window.value(Cell { row: 0, col: 4 }), None);
+        assert_eq!(window.value(0, Cell { row: 0, col: 4 }), None);
+    }
+
+    /// It has the band that was asked for, whichever that is in the file.
+    #[test]
+    #[should_panic(expected = "a raster without this band")]
+    fn a_window_has_one_band() {
+        let window = RasterWindow {
+            grid: grid(0.0, 40.0, 10.0, 10.0),
+            rows: 0..1,
+            cols: 0..1,
+            cells: vec![7.5],
+        };
+        assert_eq!((window.bands(), window.complete()), (1, [0..1, 0..1]));
+        window.value(1, Cell { row: 0, col: 0 });
     }
 
     #[test]

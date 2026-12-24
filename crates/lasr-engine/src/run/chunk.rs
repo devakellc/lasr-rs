@@ -2,24 +2,26 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use lasr_algo::Mask;
 use lasr_core::PointCloud;
 use lasr_io::ChunkSchema;
 use lasr_io::copc::CopcFile;
-use lasr_io::las::Unit;
+use lasr_io::las::{Selected, Unit};
 
 use super::damage;
-use super::decode::{self, Raw, Source, Taken, keep};
+use super::decode::{self, DecodedBatch, Raw, Read, Source, Taken, keep};
 use super::join::join;
 use super::memory::Admission;
-use super::shared::Part;
+use super::seen::Glance;
+use super::shared::{Claim, Part};
 use super::supply::{Item, Supply, Work};
+use super::times::TileTimes;
 use super::window::{Indexed, Listed, WindowRun};
 use super::{Run, RunningChunk, Stages, error_of, lock, of_cloud};
 use crate::plan;
-use crate::reads::{Mode, ReadUnit, Reader, SchemaOfChunk, StoredBox, UnitId};
+use crate::reads::{FilePiece, Mode, Plain, ReadUnit, Reader, SchemaOfChunk, StoredBox, UnitId};
 use crate::runner::{self, Error, caught};
 
 /// Tells the plan and the window that a chunk ended, however it did.
@@ -27,7 +29,21 @@ struct Ending<'e, 'r, 'c, S> {
     run: &'e Run<'r, 'c, S>,
     window: &'e WindowRun,
     chunk: &'e plan::Chunk,
-    units: Vec<usize>,
+    units: Arc<[usize]>,
+}
+
+/// A chunk that runs is looked up by its place until it ended.
+struct Started<'e, 'r, 'c, S> {
+    run: &'e Run<'r, 'c, S>,
+    place: usize,
+}
+
+impl<S> Drop for Started<'_, '_, '_, S> {
+    fn drop(&mut self) {
+        let window = lock(&self.run.started).remove(&self.place);
+        // Its lists may be the last of it, and take their time.
+        drop(window);
+    }
 }
 
 impl<S> Drop for Ending<'_, '_, '_, S> {
@@ -51,7 +67,8 @@ type Boxes = std::collections::HashMap<(usize, UnitId), StoredBox>;
 impl<'c, S: Stages> Run<'_, 'c, S> {
     pub(super) fn chunk(&self, runner: &runner::Chunk<'_>) -> Result<S::Output, Error> {
         let place = runner.place();
-        let window = lock(&self.started).remove(&place);
+        let _started = Started { run: self, place };
+        let window = lock(&self.started).get(&place).cloned();
         let window = window.ok_or(Error::Misused("a chunk without its window"))?;
         let chunk = self.plan.chunks().get(place);
         let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
@@ -59,25 +76,26 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             runner,
             plan: &chunk,
             points: None,
+            times: AtomicU8::new(0),
         };
         if !self.plan.reads(&chunk) {
             let state = self.stages.begin(&running)?;
             return self.stages.end(&running, state);
         }
         let (listed, admission) = window.begin(self.plan, place, self.batches, self.memory);
-        let units = listed.units.clone();
+        let units = Arc::clone(&listed.units);
         let _ending = Ending {
             run: self,
             window: &window,
             chunk: &chunk,
-            units: listed.units.clone(),
+            units: Arc::clone(&listed.units),
         };
         let of_chunk = self.plan.chunk_schema(&chunk).map_err(error_of)?;
         let schema = &of_chunk.schema;
         running.points = Some((Arc::clone(schema.schema()), of_chunk.first));
         let sources = self.sources(&window, &chunk, &of_chunk, &units)?;
         let mut state = self.stages.begin(&running)?;
-        let supply = Supply::new(self, &window, runner, &sources, units);
+        let supply = Supply::new(self, &window, runner, &sources, &units);
         if self.plan.mode() == Mode::Streaming {
             self.stream(&running, supply, &sources, admission.most, &mut state)?;
         } else {
@@ -118,7 +136,14 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 Reader::Copc(file) => (Some(file.las().select(&selection)), None),
                 Reader::Ept(_) => (None, None),
             };
+            let plane = match open.reader() {
+                Reader::Plain(plain) if indexed.is_none() && chunk.region(of.index).is_some() => {
+                    plain.file().select_plane()
+                }
+                _ => None,
+            };
             Ok(Some(Source {
+                plane,
                 ordinal,
                 index: of.index,
                 conversion,
@@ -135,6 +160,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
     /// Steps 1 to 6 for a batch.
     fn batch(
         &self,
+        runner: &runner::Chunk<'_>,
         window: &WindowRun,
         chunk: &plan::Chunk,
         source: &Source<'_, '_>,
@@ -151,24 +177,35 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         let part = match work {
             Work::Failed(error) => return Err(error),
             Work::Ready(part) => part,
+            Work::Beside(glance) => return Ok(Taken::beside(glance)),
             work => {
-                let raw = decode(window, source, work, claim.is_some());
-                let Some(raw) = damage::of_batch(is_for_others, raw)? else {
-                    return Ok(Taken::NOTHING);
-                };
-                let Some(raw) = raw else {
-                    // A tile that is left out, for the others too.
-                    if let Some(claim) = &claim {
-                        claim.is_done();
+                let read = self.read(runner, window, chunk, source, work, claim.as_deref());
+                let raw = match damage::of_batch(is_for_others, read)? {
+                    Some(Read::Points(raw)) => *raw,
+                    Some(Read::Beside(glance)) => {
+                        // Those that share it have nothing yet, and find what was seen.
+                        drop(claim);
+                        return Ok(Taken::beside(glance));
                     }
-                    return Ok(Taken::NOTHING);
+                    Some(Read::LeftOut) => {
+                        // For the others too.
+                        if let Some(claim) = &claim {
+                            claim.is_done();
+                        }
+                        return Ok(Taken::NOTHING);
+                    }
+                    None => return Ok(Taken::NOTHING),
                 };
-                decoded = Some((raw.points.len() as u64, raw.held));
+                decoded = Some(DecodedBatch {
+                    points: Some(raw.points.len() as u64),
+                    held: raw.held,
+                });
                 if let Some(claim) = claim.as_ref().filter(|_| raw.is_whole) {
                     self.share(window, claim, source, id, &raw);
                 }
                 // Those that wait for them need not wait for the rest.
                 drop(claim);
+                self.compare(runner, source, id, &raw);
                 self.own_part(chunk, source, id, raw)?
             }
         };
@@ -187,6 +224,126 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         })
     }
 
+    /// Step 1 for a batch. A piece of a file whose box is not known is decoded in vain
+    /// when none of its points is of the chunk. X and Y tell, and cost less than half
+    /// of the whole: they are looked at first where that is likely.
+    ///
+    /// A piece that cannot be decoded is an error of the chunks that need it, whether
+    /// one looked at it first or not, which depends on the threads (EN-43).
+    fn read(
+        &self,
+        runner: &runner::Chunk<'_>,
+        window: &WindowRun,
+        chunk: &plan::Chunk,
+        source: &Source<'_, '_>,
+        work: Work<'_>,
+        claim: Option<&Claim<'_>>,
+    ) -> Result<Read, Error> {
+        let piece = match (source.open.reader(), &work) {
+            (Reader::Plain(plain), Work::Bytes(unit, bytes)) if source.indexed.is_none() => {
+                match &window.unit(*unit).unit {
+                    ReadUnit::Piece(piece) => Some((plain, piece, bytes)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some((plain, piece, bytes)) = piece else {
+            let raw = decode(window, source, work, claim.is_some())?;
+            return Ok(raw.map_or(Read::LeftOut, |raw| Read::Points(raw.into())));
+        };
+        let id = UnitId::Records(piece.records().start, piece.records().end);
+        let region = chunk.region(source.index);
+        let boxes = plain.boxes();
+        let is_beside = |held: &StoredBox| !boxes.may_touch(held, region.as_ref());
+        // Another may have seen it since the piece was given to this job.
+        let mut seen = self.seen.of(source.index, id);
+        let look = || {
+            let selected = source.plane.as_ref()?;
+            let points = decoded_piece(plain, piece, bytes, selected).ok()?;
+            self.looked.fetch_add(1, Ordering::Relaxed);
+            let raw = Raw::new(vec![piece.records()], points);
+            Some(self.see(runner, source, id, &raw))
+        };
+        // What a chunk took is forgotten there, and its box learned: the piece is needed.
+        if seen.is_none() && source.plane.is_some() && !boxes.is_known(&piece.records()) {
+            let most = self.settings.look_below;
+            let mut share = source.open.share_in(region.as_ref());
+            let mut others = Vec::new();
+            for place in claim.map(Claim::keepers).unwrap_or_default() {
+                if share >= most {
+                    break;
+                }
+                if let Some(other) = window.other(self.plan, place) {
+                    let region = other.chunk.region(source.index);
+                    share += source.open.share_in(region.as_ref());
+                    others.push(region);
+                }
+            }
+            if share < most && self.seen.pays(source.index) {
+                seen = look();
+                // Another that needs it decodes it all the same.
+                let is_spared = |held: &StoredBox| {
+                    let is_needed = |other: &Option<_>| boxes.may_touch(held, other.as_ref());
+                    is_beside(held) && !others.iter().any(is_needed)
+                };
+                let spared = seen.as_ref().is_some_and(|glance| is_spared(&glance.held));
+                self.seen.has_looked(source.index, spared);
+            }
+        }
+        if let Some(glance) = seen.take_if(|glance| is_beside(&glance.held)) {
+            return Ok(Read::Beside(glance));
+        }
+        let selected = source.selected.as_deref();
+        let selected = selected.ok_or(Error::Misused("a file without a selection"))?;
+        match decoded_piece(plain, piece, bytes, selected) {
+            Ok(points) => {
+                let raw = Raw::new(vec![piece.records()], points);
+                if seen.is_none() && claim.is_some() {
+                    // For those that wait and find no room.
+                    self.see(runner, source, id, &raw);
+                }
+                Ok(Read::Points(raw.into()))
+            }
+            Err(error) => {
+                let glance = if seen.is_none() { look() } else { None };
+                let beside = glance.filter(|glance| is_beside(&glance.held));
+                beside.map(Read::Beside).ok_or(error)
+            }
+        }
+    }
+
+    /// Holds a batch against the box that its source declares (D240).
+    fn compare(&self, runner: &runner::Chunk<'_>, source: &Source<'_, '_>, id: UnitId, raw: &Raw) {
+        if !self.compares {
+            return;
+        }
+        let first = raw.records.first().map_or(0, |r| r.start);
+        let [x, y, _] = raw.points.schema().coordinates();
+        let (points, held) = (raw.points.len() as u64, raw.held.edges([x, y]));
+        let extent = source.open.extent();
+        if (self.first).saw(source.index, &extent, (id, first), points, held) {
+            runner.learned();
+        }
+    }
+
+    /// Keeps where the points of a piece lie for the chunks that come to it.
+    fn see(
+        &self,
+        runner: &runner::Chunk<'_>,
+        source: &Source<'_, '_>,
+        id: UnitId,
+        raw: &Raw,
+    ) -> Glance {
+        self.compare(runner, source, id, raw);
+        let glance = Glance {
+            held: raw.held,
+            found: self.strays(source, id, raw, None),
+        };
+        self.seen.keep(source.index, id, glance.clone());
+        glance
+    }
+
     /// Gives the batches of a chunk to jobs, and what each makes of its points,
     /// `then`, to `take`, in reading order. With `head n`, which only the batches
     /// before a batch can answer, the points themselves come to `take`.
@@ -203,6 +360,15 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             Points(u64, Box<PointCloud>),
             Done(T),
         }
+        // Known in reading order, as all that a chunk finds.
+        let then = |number, mut points: PointCloud| {
+            let times = TileTimes::taken(&mut points);
+            Ok::<_, Error>((times, then(number, points)?))
+        };
+        let mut take = |source, (times, made): (TileTimes, T)| {
+            running.times.fetch_or(times.0, Ordering::Relaxed);
+            take(source, made)
+        };
         let is_ordered = self.filter.needs_reading_order();
         let (runner, chunk) = (running.runner, running.plan);
         let window = supply.window();
@@ -224,7 +390,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let of = sources.get(source).and_then(Option::as_ref);
                 let of = of.ok_or(Error::Misused("a batch of no source of its chunk"))?;
                 let number = decode::number(source, item.first);
-                let taken = self.batch(window, chunk, of, item)?;
+                let taken = self.batch(runner, window, chunk, of, item)?;
                 let points = match taken.points {
                     None => None,
                     Some(points) if is_ordered => Some(Made::Points(number, points.into())),
@@ -243,7 +409,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             if is_over.get() {
                 return Ok(());
             }
-            let taken: Taken<Made<T>> = made?;
+            let taken: Taken<Made<_>> = made?;
             if let Some(of) = &sources[source] {
                 self.tell(of, id, &taken, &mut boxes);
             }
@@ -269,16 +435,19 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
     fn tell<T>(&self, source: &Source<'_, '_>, id: UnitId, taken: &Taken<T>, boxes: &mut Boxes) {
         self.tally.add(source.index, &taken.found);
         self.tally.stripped(source.index, taken.stripped);
-        let Some((points, held)) = taken.decoded else {
+        let Some(DecodedBatch { points, held }) = &taken.decoded else {
             return;
         };
-        self.units.fetch_add(1, Ordering::Relaxed);
-        self.points.fetch_add(points, Ordering::Relaxed);
+        if let Some(points) = points {
+            self.units.fetch_add(1, Ordering::Relaxed);
+            self.points.fetch_add(*points, Ordering::Relaxed);
+        }
         if let (Reader::Plain(plain), UnitId::Records(start, end)) = (source.open.reader(), id) {
             let found = boxes.entry((source.index, id)).or_default();
-            found.join(&held);
+            found.join(held);
             // It takes the box of a whole piece alone.
             plain.boxes().learn(&(start..end), *found);
+            self.seen.forget(source.index, id);
         }
     }
 
@@ -332,6 +501,24 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
     }
 }
 
+/// All points of a piece of a file.
+fn decoded_piece(
+    plain: &Plain,
+    piece: &FilePiece,
+    bytes: &[u8],
+    selected: &Selected,
+) -> Result<PointCloud, Error> {
+    let file = plain.file();
+    let units = piece.units(file)?;
+    let points = if units.is_empty() {
+        let unit = Unit::chunk(piece.records(), piece.bytes());
+        file.decode(&unit, bytes, selected)
+    } else {
+        file.decode_units(units, bytes, selected)
+    };
+    Ok(points?)
+}
+
 /// The points of a batch, as their source has them; `None` for a tile that is left
 /// out. `whole` asks for all points of a piece, not those of the index alone, for
 /// other chunks, when they can be read ([`damage`]).
@@ -361,12 +548,7 @@ fn decode(
             // decoded whole, and what the index says of it checked then.
             let indexed = source.indexed.as_ref().filter(|_| units.len() <= 1);
             let all = || {
-                let points = if units.is_empty() {
-                    let unit = Unit::chunk(records.clone(), piece.bytes());
-                    file.decode(&unit, &bytes, selected()?)?
-                } else {
-                    file.decode_units(units, &bytes, selected()?)?
-                };
+                let points = decoded_piece(plain, piece, &bytes, selected()?)?;
                 Ok::<_, Error>(Raw::new(vec![records.clone()], points))
             };
             let own = || {
@@ -398,7 +580,10 @@ fn decode(
                 return Ok(None);
             };
             match tile.whole(&tile.select(&source.selection))? {
-                Some(points) => Raw::whole(points),
+                Some(mut points) => {
+                    TileTimes::note(&mut points, tile.file());
+                    Raw::whole(points)
+                }
                 None => return Ok(None),
             }
         }

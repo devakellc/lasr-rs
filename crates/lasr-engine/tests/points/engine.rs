@@ -1,6 +1,6 @@
 //! The same pipelines on the engine of the product, with every kind of source, chunk
-//! and thread that a case asks for. In the place of a `write_las`, which it does not
-//! run yet (P2a-7b), is a stage that keeps the points here.
+//! and thread that a case asks for. In the place of a `write_las` is a stage that keeps
+//! the points here; `tests/write_las` has the files.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -85,7 +85,7 @@ fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
             .rows()
             .flat_map(|row| window.cols().map(move |col| Cell { row, col }));
         let cells: Vec<_> = cells
-            .filter_map(|cell| Some((window.centre(cell), window.value(cell)?)))
+            .filter_map(|cell| Some((window.centre(cell), window.value(0, cell)?)))
             .collect();
         let nearest = |x: f64, y: f64| {
             let far = |[a, b]: [f64; 2]| ((a - x).powi(2) + (b - y).powi(2), a, b);
@@ -102,7 +102,7 @@ fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
         };
         let (x, y, mut values) = (of("X"), of("Y"), of(&name));
         for ((x, y), value) in x.into_iter().zip(y).zip(&mut values) {
-            let own = window.cell(x, y).and_then(|cell| window.value(cell));
+            let own = window.cell(x, y).and_then(|cell| window.value(0, cell));
             *value = f64::from(own.unwrap_or_else(|| nearest(x, y)));
         }
         let Some(AttributeId::Column(index)) = cloud.schema().find(&name) else {

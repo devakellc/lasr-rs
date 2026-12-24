@@ -24,6 +24,7 @@ mod boxes;
 mod checks;
 mod depths;
 mod error;
+mod far;
 mod pieces;
 mod share;
 mod units;
@@ -54,7 +55,10 @@ pub use checks::Outputs;
 pub(crate) use checks::change;
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
+pub use far::{FarSource, ReadWith};
 pub use pieces::{FilePiece, MAX_PIECES};
+pub(crate) use share::Edges;
+pub(crate) use units::Extent;
 pub use units::{
     BATCH_POINTS, ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource,
     SourceUnits, UnitId,
@@ -293,10 +297,9 @@ fn metres_of_unit(crs: Option<&Crs>, latitude: f64) -> f64 {
 
 /// The Y farthest from 0 in the box of a run: of the sources, or of the queries where
 /// they reach less far.
-fn farthest_y(catalog: &Catalog, queries: &[Query]) -> f64 {
+fn farthest_y(sources: impl Iterator<Item = BoundingBox>, queries: &[Query]) -> f64 {
     let of = |b: &BoundingBox| b.ymin().abs().max(b.ymax().abs());
-    let of_sources = catalog.sources().iter().map(|s| of(&s.bounds()));
-    let of_sources = of_sources.fold(0.0, f64::max);
+    let of_sources = sources.map(|b| of(&b)).fold(0.0, f64::max);
     let of_queries = queries.iter().map(|query| match query {
         Query::Circle { y, radius, .. } => y.abs() + radius,
         Query::Rectangle(bounds) => of(bounds),
@@ -399,7 +402,8 @@ impl<'c> ReadPlan<'c> {
             if converts_by_catalog(pipeline, &descriptions) {
                 catalog.fill_those(sources, |index| index == 0)?;
             }
-            let latitude = farthest_y(catalog, queries);
+            let boxes = catalog.sources().iter().map(|source| source.bounds());
+            let latitude = farthest_y(boxes, queries);
             let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
             Buffer::new(options.buffer, needs)?
         };
@@ -1133,6 +1137,20 @@ impl<'c> ReadPlan<'c> {
         (high[0] - low[0]) * (high[1] - low[1])
     }
 
+    /// The bytes that the product of the stage at a place may hold for a chunk of which it
+    /// got so many points, by what the stage says of itself: they are in the estimate.
+    pub(crate) fn product_memory(&self, stage: usize, chunk: &Chunk, points: u64) -> u64 {
+        let memory = &self.descriptions[stage].memory;
+        // The area of a region without end is none too.
+        let area = match memory.per_area > 0.0 {
+            true => memory.per_area * self.area_at(stage, chunk),
+            false => 0.0,
+        };
+        // Saturates.
+        ((memory.product_per_point * points as f64 + area) as u64)
+            .saturating_add(self.window_bytes(stage, chunk))
+    }
+
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
         let schema = self.chunk_schema(chunk)?.schema;
@@ -1185,11 +1203,13 @@ impl<'c> ReadPlan<'c> {
 mod tests {
     use std::f64::consts::SQRT_2;
 
-    use super::{ReadPlan, ReadSettings, needs, open_rasters, whole_number};
+    use super::{
+        RasterFile, ReadPlan, ReadSettings, farthest_y, needs, open_rasters, whole_number,
+    };
     use crate::describe::{BufferNeed, Description, describe};
-    use crate::pipeline::{self, Pipeline};
+    use crate::pipeline::{self, Pipeline, Query};
     use crate::runner::tests::Directory;
-    use lasr_core::Crs;
+    use lasr_core::{BoundingBox, Crs};
     use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 
     /// EN-24: the products of all stages stay until the chunk ends, whichever stage
@@ -1260,43 +1280,56 @@ mod tests {
         }
     }
 
-    /// The pipeline with a `filter` behind these matrices, each a turn about z by degrees
-    /// or a scale of x, over these files, and its descriptions with a need of the filter.
+    /// A turn about z by degrees that scales x, and moves.
+    fn turn((degrees, scale): (f64, f64)) -> [f64; 16] {
+        let (s, c) = degrees.to_radians().sin_cos();
+        [
+            c * scale,
+            -s,
+            0.,
+            5.,
+            s * scale,
+            c,
+            0.,
+            9.,
+            0.,
+            0.,
+            1.,
+            0.,
+            0.,
+            0.,
+            0.,
+            1.,
+        ]
+    }
+
+    /// The pipeline with a `filter` behind these matrices, each a [`turn`], over these
+    /// files, and its descriptions with a need of the filter.
     fn behind(
         files: &[String],
-        matrices: &[(f64, f64)],
+        turns: &[(f64, f64)],
+        need: BufferNeed,
+    ) -> (Pipeline, Vec<Description>) {
+        let matrices: Vec<_> = turns.iter().copied().map(turn).collect();
+        behind_all(files, &matrices, need)
+    }
+
+    fn behind_all(
+        files: &[String],
+        matrices: &[[f64; 16]],
         need: BufferNeed,
     ) -> (Pipeline, Vec<Description>) {
         let mut all = vec![
             serde_json::json!({"algoname": "build_catalog", "files": files}),
             serde_json::json!({"algoname": "reader"}),
         ];
-        for (index, (degrees, scale)) in matrices.iter().enumerate() {
-            let (s, c) = degrees.to_radians().sin_cos();
-            let matrix = [
-                c * scale,
-                -s,
-                0.,
-                5.,
-                s * scale,
-                c,
-                0.,
-                9.,
-                0.,
-                0.,
-                1.,
-                0.,
-                0.,
-                0.,
-                0.,
-                1.,
-            ];
+        for (index, matrix) in matrices.iter().enumerate() {
+            let uid = index.to_string();
             all.push(
                 serde_json::json!({"algoname": "load_matrix", "matrix": matrix,
-                "check": false, "uid": index.to_string()}),
+                "check": false, "uid": uid}),
             );
-            let connect = index.to_string();
-            all.push(serde_json::json!({"algoname": "transform_with", "connect": connect}));
+            all.push(serde_json::json!({"algoname": "transform_with", "connect": uid}));
         }
         all.push(serde_json::json!({"algoname": "filter"}));
         let text = serde_json::json!({ "pipeline": all }).to_string();
@@ -1304,6 +1337,102 @@ mod tests {
         let mut descriptions = describe(&pipeline);
         descriptions.last_mut().unwrap().buffer = Some(need);
         (pipeline, descriptions)
+    }
+
+    /// Of a pipeline without a `load_raster`.
+    fn no_rasters(pipeline: &Pipeline) -> Vec<Option<RasterFile>> {
+        pipeline.stages().iter().map(|_| None).collect()
+    }
+
+    /// The matrices before a stage, the first of them first: a scale and then a turn is
+    /// not a turn and then a scale.
+    #[test]
+    fn matrices_move_in_the_order_of_their_stages() {
+        let both = [(0.0, 3.0), (90.0, 1.0)];
+        let (pipeline, _) = behind(&["a.las".into()], &both, BufferNeed::default());
+        let moved = |stage: usize| {
+            let matrix = pipeline.moved_before(stage)?;
+            Some(matrix.point([1.0, 2.0, 7.0]).map(f64::round))
+        };
+        // To x 3 + 5 and y 2 + 9; and that turned to -11 + 5 and 8 + 9.
+        let expected = [None, None, None, Some([8., 11., 7.]), Some([8., 11., 7.])];
+        assert_eq!([0, 1, 2, 3, 4].map(moved), expected);
+        assert_eq!(moved(5), Some([-6., 17., 7.]));
+    }
+
+    /// EN-24: what the plan has counted for a product behind a matrix: the cells over the
+    /// box of the moved points, by their heights where it tilts, and what goes by point.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads files")]
+    fn what_a_product_may_hold_behind_a_matrix() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let file = [format!("{data}/edges/tiles/west.las")];
+        // x becomes z and z becomes -x.
+        let mut tilt = [0.0; 16];
+        (tilt[2], tilt[5], tilt[8], tilt[15]) = (1.0, 1.0, -1.0, 1.0);
+        let of = |matrices: &[[f64; 16]]| {
+            let (pipeline, mut descriptions) = behind_all(&file, matrices, BufferNeed::default());
+            let last = descriptions.last_mut().unwrap();
+            last.buffer = None;
+            (last.memory.per_area, last.memory.product_per_point) = (2.0, 8.0);
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+            let settings = ReadSettings::default();
+            let described = (descriptions, no_rasters(&pipeline));
+            let plan =
+                ReadPlan::of(&pipeline, &catalog, &sources, settings, &[], described).unwrap();
+            let chunk = plan.chunks().get(0).unwrap();
+            let core = chunk.core().bounds().unwrap();
+            let heights = catalog.sources()[0].z().unwrap();
+            let size = [
+                core.xmax() - core.xmin(),
+                core.ymax() - core.ymin(),
+                heights[1] - heights[0],
+            ];
+            let stage = pipeline.stages().len() - 1;
+            let held = [0, 1000].map(|points| plan.product_memory(stage, &chunk, points));
+            // The reader makes none.
+            assert_eq!(plan.product_memory(0, &chunk, 1000), 0);
+            (held, size)
+        };
+        let near = |found: u64, expected: f64| {
+            assert!((found as f64 - expected).abs() <= 1.0, "{found} {expected}");
+        };
+        let ([cells, all], [width, height, _]) = of(&[]);
+        near(cells, 2.0 * width * height);
+        assert_eq!(all, cells + 8000);
+        let ([cells, all], _) = of(&[turn((0.0, 100.0))]);
+        near(cells, 200.0 * width * height);
+        assert_eq!(all, cells + 8000);
+        let ([cells, _], [_, height, depth]) = of(&[tilt]);
+        assert!(depth > 1.0);
+        near(cells, 2.0 * depth * height);
+    }
+
+    /// D309: south of the equator too, with the radius of a circle, and of the sources
+    /// and the queries what reaches less far.
+    #[test]
+    fn the_latitude_farthest_from_the_equator() {
+        let to = |south, north| BoundingBox::new(10.0, south, 20.0, north).unwrap();
+        let circle = |y| Query::Circle {
+            x: 15.0,
+            y,
+            radius: 5.0,
+        };
+        let of = |sources: &[BoundingBox], queries: &[Query]| {
+            farthest_y(sources.iter().copied(), queries)
+        };
+        assert_eq!(of(&[to(-60.0, -10.0), to(20.0, 50.0)], &[]), 60.0);
+        assert_eq!(of(&[to(-10.0, 50.0)], &[]), 50.0);
+        let far = [to(-80.0, 80.0)];
+        assert_eq!(of(&far, &[circle(-40.0)]), 45.0);
+        assert_eq!(of(&far, &[circle(40.0), circle(-10.0)]), 45.0);
+        assert_eq!(
+            of(&far, &[circle(4.0), Query::Rectangle(to(-30.0, 20.0))]),
+            30.0
+        );
+        // A query that reaches beyond the files.
+        assert_eq!(of(&[to(-30.0, 10.0)], &[circle(-40.0)]), 30.0);
     }
 
     /// D323: a need of cells grows where the cells lie across the axes of what is read,
@@ -1380,15 +1509,13 @@ mod tests {
             let sources = ByteSources::new(HttpSettings::default(), Environment::default());
             let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
             let settings = ReadSettings::default();
-            // No stage reads a raster.
-            let rasters = pipeline.stages().iter().map(|_| None).collect();
             let plan = ReadPlan::of(
                 &pipeline,
                 &catalog,
                 &sources,
                 settings,
                 &[],
-                (descriptions, rasters),
+                (descriptions, no_rasters(&pipeline)),
             );
             plan.map(drop).map_err(|error| error.to_string())
         };

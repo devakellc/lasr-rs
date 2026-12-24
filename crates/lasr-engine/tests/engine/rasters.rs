@@ -51,7 +51,7 @@ fn looked_up(input: &Input, threads: usize, budget: u64) -> (Vec<Found>, u64, En
             assert!(cell.is_none_or(|c| {
                 window.rows().contains(&c.row) && window.cols().contains(&c.col)
             }));
-            ([x, y], cell.and_then(|cell| window.value(cell)))
+            ([x, y], cell.and_then(|cell| window.value(0, cell)))
         });
         all.lock().unwrap().extend(found);
         Ok(())
@@ -530,7 +530,7 @@ fn a_cell_beyond_the_window_has_no_value() {
             for col in 0..33 {
                 let is_in = rows.contains(&row) && cols.contains(&col);
                 let expected = is_in.then(|| height(1, row, col));
-                assert_eq!(window.value(Cell { row, col }), expected);
+                assert_eq!(window.value(0, Cell { row, col }), expected);
             }
         }
         Ok(())

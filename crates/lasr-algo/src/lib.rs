@@ -44,9 +44,11 @@ mod number;
 pub mod operand;
 pub mod pit_fill;
 pub mod plane;
+pub mod ptd;
 pub mod removal;
 pub mod sampling;
 pub mod sorting;
+pub mod spikefree;
 mod voxels;
 
 pub use attributes::{AttributeError, Change, Descriptors};

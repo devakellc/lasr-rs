@@ -790,6 +790,23 @@ impl LasFile {
         self.select_scaled(selection, self.parsed.schema.coordinates())
     }
 
+    /// The X and Y of the points, in the scale and offset of the file, for a look at
+    /// where they lie that costs less than half of reading them: `None` when the
+    /// records of the file are not stored in layers, as those of point formats 0 to 5
+    /// and of an uncompressed file, and nothing is spared.
+    ///
+    /// Z has a column, whose values are **not** those of the points: its layer is
+    /// not decoded.
+    pub fn select_plane(&self) -> Option<Selected> {
+        self.parsed.laz.as_ref().filter(|laz| laz.is_layered())?;
+        let format = self.parsed.header.point_format();
+        let of = |axis: usize| laz::layers(format, self.parsed.decodes[axis]);
+        let plane = of(0) | of(1);
+        let mut selected = self.select(&Selection::of(<[&str; 0]>::default()));
+        selected.layers = DecompressionSelection(plane);
+        Some(selected)
+    }
+
     /// As [`select`](Self::select), with the coordinates read into the
     /// scales and offsets `coordinates`, those of the chunk the points are
     /// read for (DM-14): moved by whole steps when the scales are equal and

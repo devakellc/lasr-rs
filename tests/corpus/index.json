@@ -6138,6 +6138,15 @@
             "copc_circle.las#header:guid",
             "copc_circle.las#header:file_source_id"
           ]
+        },
+        {
+          "ids": [
+            "V283"
+          ],
+          "touches": "the nodes in the order of their keys, where lasR has that of the file",
+          "fields": [
+            "copc_circle.las#order"
+          ]
         }
       ]
     },

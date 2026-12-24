@@ -1,6 +1,6 @@
 //! The files of `write_las` (ST-9): what [`lasr_engine::write_las`] decides and
 //! writes for real pipelines, catalogs, plans and runs, with the least of a
-//! reader (`run`), until the engine runs the stage (plan, P2a-7b).
+//! reader (`run`), and for the stage of the engine (`engine`).
 //!
 //! - `corpus`: the cases of the corpus that only write files, against the golden
 //!   files;
@@ -8,7 +8,10 @@
 //!   and read again;
 //! - `rules`: what is decided before a point is read, with every refusal;
 //! - `writer`: what a chunk gives its files, cloud by cloud;
-//! - `ends`: runs that fail, are interrupted, or keep going.
+//! - `ends`: runs that fail, are interrupted, or keep going;
+//! - `stage`: what only the engine does: every kind of source, both modes, other
+//!   stages, and ends in the middle;
+//! - `memory`: what a run takes beside its budget.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -17,12 +20,26 @@
 mod files;
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
+#[allow(dead_code)]
+#[path = "../../../lasr-io/tests/lax/index.rs"]
+mod lax_index;
 #[path = "../../../lasr-io/tests/scratch/mod.rs"]
 mod scratch;
 
 mod corpus;
 mod ends;
+mod engine;
+#[path = "../chunks/made.rs"]
+#[allow(dead_code)]
+mod made;
+mod memory;
 mod random;
 mod rules;
 mod run;
+mod stage;
 mod writer;
+
+/// The bytes of a file of the repository.
+fn bytes(relative: &str) -> Vec<u8> {
+    std::fs::read(golden::path(relative)).unwrap()
+}

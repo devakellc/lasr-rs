@@ -20,11 +20,11 @@
 //!   the order in which they come decides the numbers alone. **With frozen
 //!   triangles, or when the triangles that are there decide whether a point is
 //!   inserted, the order decides the result.** Such a caller has to sort the points
-//!   so that no two of them tie: by Z, then X, Y and the place in the cloud, which
-//!   makes the result one of the set of points (OQ-281). lasR sorts by Z alone,
-//!   with a sort that leaves the order of equal heights open, and for `spikefree`
-//!   by Z in single precision (V323). `classify_with_ptd` keeps lasR's order
-//!   (D286).
+//!   so that no two of them tie. [`spikefree`](crate::spikefree) sorts by Z and
+//!   then by a number that mixes X and Y, which makes the result one of the set of
+//!   points (D308). lasR sorts by Z alone, with a sort that leaves the order of
+//!   equal heights open, and for `spikefree` by Z in single precision (V323).
+//!   `classify_with_ptd` keeps lasR's order (D286).
 //! - A subset of the points that is spread over all of the ground goes in first,
 //!   as both stages have it with the first point of each cell of a coarse grid, and
 //!   that subset itself comes in no order of places, but mixed. The order costs no

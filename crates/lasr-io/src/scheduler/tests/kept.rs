@@ -454,6 +454,38 @@ fn the_units_needed_last_are_dropped() {
     assert_eq!((store.kept(), rig.scheduler.held()), (0, 0));
 }
 
+/// The bound is that of all units that live at once, as those of two windows of a run
+/// do: what comes when others have all of the room goes, and what goes makes room.
+#[test]
+fn units_of_two_windows_have_one_bound() {
+    let rig = rig_with(|s| s.max_shared_bytes = 30 << 10);
+    let paths = rig.objects(6, 10 * KIB);
+    // Each window: chunk 0 decodes both units, chunk 1 needs them again.
+    let window = |of: &[String]| Units::new(units_of(&rig, of), vec![vec![0, 1], vec![0, 1]]);
+    let all = rig.scheduler.kept_units();
+    let all = || all.load(Ordering::Relaxed);
+    let store = |units: &Units| Arc::clone(units.remote.as_ref().unwrap());
+    let windows: Vec<Units> = paths.chunks(2).map(window).collect();
+    let stores: Vec<_> = windows.iter().map(store).collect();
+    let mut kept = Vec::new();
+    for units in &windows {
+        units.chunk(0).for_each(|(_, bytes)| drop(bytes.unwrap()));
+        kept.push(all());
+    }
+    assert_eq!(kept, [20 << 10, 30 << 10, 30 << 10]);
+    let of = || stores.iter().map(|store| store.kept()).collect::<Vec<_>>();
+    assert_eq!(of(), [20 << 10, 10 << 10, 0]);
+    // The first is over: its last chunk decodes what was kept.
+    let mut windows = windows.into_iter();
+    let first = windows.next().unwrap();
+    first.chunk(1).for_each(|(_, bytes)| drop(bytes.unwrap()));
+    assert_eq!((all(), of()), (10 << 10, vec![0, 10 << 10, 0]));
+    assert_eq!(rig.scheduler.counts().total.points.refetched, 0);
+    // What the second kept goes with it, whether its chunks were read or not.
+    drop((stores, windows));
+    assert_eq!(all(), 0);
+}
+
 /// A chunk may ask for its units one by one, and do without some. What was dropped
 /// is not asked for ahead for one that likely does without, and still comes when it
 /// asks after all.
