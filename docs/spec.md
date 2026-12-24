@@ -6626,14 +6626,78 @@ reproduced, and raised as an open question, not silently changed.
 
 ## 13. Bindings later
 
-Nothing in version 1 implements bindings, but two properties are kept so that
-they stay cheap:
+Version 1 has no bindings. This section says what the engine gives to a program
+that has it inside, so that front ends in R, Python or another language stay
+cheap. What lasR's own front ends need was read in its sources and tried
+(`docs/benchmarks.md`, P6-0).
 
 - **BN-1.** The engine can be driven entirely by a JSON string and returns a
-  JSON string, with no global state other than the thread pool. A C function
-  `lasr_execute(json)` is then a thin wrapper.
+  JSON string: the pipeline as lasR writes it (6.2), the options of section 9 as
+  a second JSON object, the result of EN-9 and the report of EN-49. The C
+  interface of BN-7 is a thin wrapper.
 - **BN-2.** Columns are plain contiguous arrays with a scale and an offset, so
   they can be exposed without copying.
+- **BN-3.** *The library interface* is one module of `lasr-engine`, `api`, and
+  what it names. It reads a pipeline from text or from a file, checks it, says
+  what each stage makes (raster, vector, matrix) and what the run needs, plans
+  it, runs it, and gives the outcome, the result, the report and the messages.
+  `lasr run` and `lasr plan` use nothing else, so that the order of a run, from
+  the first check to the last file, is written once. Everything else that is
+  public is for the crates of the workspace: hidden from the documentation, and
+  free to change (OQ-400).
+- **BN-4.** *A run is an object with a thread of its own* (OQ-402). The caller
+  starts it, waits for its next event with a limit of time, may ask it to stop,
+  and takes the outcome. An event is a message (text of a stage, warning, chunk
+  that failed) or progress (chunks done and in all, points, bytes). Nothing of
+  the caller is ever called from another thread: R allows its interface on its
+  main thread alone, and Python looks for an interrupt there. Events that wait
+  are bounded: progress keeps the last one, and of warnings and failed chunks no
+  more are kept than are printed (EN-49).
+  - To stop works from the start: while the catalog is built and the run is
+    planned, which can wait long for a server, too. The run then ends as after a
+    signal (EN-45): files that it had begun are removed.
+  - The outcome has a kind beside its text, that of the exit statuses of CL-1:
+    completed, refused before a point was read, failed, or stopped. To drop a
+    run stops it and waits for its end.
+- **BN-5.** *What belongs to the process stays as it is.* A run inside another
+  program listens to no signal, raises no limit of open files, prints nothing,
+  and never ends the process. It has a pool of threads of its own, which ends
+  with it (OQ-403): the global one is made once for a process, so that a second
+  run with another `ncores` would keep the first number, and a process made by
+  `fork` would have a pool without threads. A panic is an error of the run
+  (EN-20); its place is noted by a hook that calls the one that was there.
+  Several runs can go on at once, each with its budget. Relative names are those
+  of the current directory when the run starts; the environment is read then,
+  once.
+- **BN-6.** *Points of the caller.* The stages that run code of R or Python
+  (`callback`, `aggregate`), and points that lie in the memory of the caller as
+  input (a data frame, `xptr`), are not in version 1 (OQ-404). Their pipelines
+  hold addresses in the memory of a process and are refused by name.
+- **BN-7.** *The C interface* is a crate of its own, `lasr-capi`, a shared and a
+  static library with a header (OQ-401). It has an opaque handle for a run and
+  functions to start one, to wait for an event, to ask it to stop, to read the
+  outcome, the result and the report as UTF-8 text, and to free it, and
+  functions for the version and for what BN-3 says of a pipeline that is not
+  run. A string that it gives lives as long as the handle. No panic leaves a
+  function, and a null or a text that is not UTF-8 is an error with a message.
+  One handle is used by one thread at a time, but to stop it is allowed from any
+  thread.
+- **BN-8.** *The JSON is an interface.* The result has the shape of lasR's
+  (EN-9), and never an envelope around it (OQ-405). It does not say all that
+  lasR gives in R, where a histogram has the edges of its bins and a matrix its
+  name: a front end takes the widths and the names from the pipeline, which it
+  made. `docs/results.md` describes the result and the report, a JSON Schema for
+  each is in the repository, and tests hold what the program writes against
+  them. The report has a number of its form, `"format": 1`.
+- **BN-9.** *Versions* follow semantic versioning, one number for the program,
+  the library and the C interface (OQ-406). What is kept: the pipelines that are
+  accepted and what they compute, within the tolerances of section 11; the
+  options and statuses of the command line; the module of BN-3; the functions of
+  BN-7; and the keys, types and meanings in the result and the report. New keys,
+  new stages, new kinds of events and messages are no break, and a reader must
+  pass over keys and kinds that it does not know. The texts of messages,
+  `log_file`, `profile_file` and what `--report` measures are no part of it.
+  Before 1.0 the second number goes up with a break.
 
 ## 14. Open questions
 
@@ -6898,6 +6962,16 @@ they stay cheap:
 | OQ-359 | The `filter` of `local_maximum` with `connect`. lasR makes a cloud of the cells and applies the filter to it, so that one on `Z`, `X` or `Y` works, and one on another attribute has nothing to compare (read, not run). Options: (a) an error at plan time: `min_height` does what a filter on `Z` is for; (b) `X`, `Y` and `Z` of the cells are allowed, any other name an error; (c) as lasR. Recommendation: (a), as the most careful, and (b) when somebody asks. How to undo: allow it in the parser of the stage and pass a mask to the kernel. Answered on 2026-12-24 (D374): (a) | Answered; to be built by P4c-1 |
 | OQ-360 | How many triangles a feature of `triangulate` holds. GDAL 3.8.4 does not open a GeoJSON file at all when one feature takes more than 200 MiB in its memory: with Z about 198,600 triangles in one multipolygon, 23 MB of text (measured by P4a-1 in the reference image). With one feature a chunk, 100,000 ground points can make a file that GDAL refuses. Options: (a) a feature for each triangle; (b) several features a chunk, each of at most 50,000 triangles; (c) one a chunk, with a warning. Recommendation: (b): a chunk below that is as in lasR. Answered on 2026-12-24 (D375): (b) | Answered; to be built by P4c-3 |
 | OQ-361 | Points with the number of their tree in a run of several chunks. The numbers are final only when all chunks have ended (ST-30), and the points are written before. Options: (a) as D387: two runs, the second with `load_raster`; (b) a run in two passes, which grows the crowns first and then reads the points again; (c) numbers that need no pass, such as the key of a tree, which are no small whole numbers. Recommendation: (a) now, and (b) when a user asks for it: it needs a plan that reads sources twice | Open; after phase 4 |
+| OQ-400 | What the stable library interface is. Some 570 items of `lasr-engine` are public today, most of them for `lasr-cli` and the tests, and those of the other crates that they name. Options: (a) all of it; (b) one module, `lasr_engine::api`, the rest hidden from the documentation and outside the promise; (c) a sixth crate, `lasr`, that has only this. Recommendation: (b): the command line becomes its first user, and AR-1 stays | Open; before P6a-1 |
+| OQ-401 | Where the C interface lives. It needs `unsafe`, which QR-15 forbids but in two modules. Options: (a) a crate `lasr-capi`, above `lasr-engine` like `lasr-cli`, whose one module may hold `unsafe`; AR-1 and QR-15 are changed for it; (b) a third module in `lasr-engine`, so that every user of the crate has it; (c) no C interface: a front end in R or Python uses the Rust library by a crate for that language. Recommendation: (a), which (c) does not need but does not hinder | Open; before P6b-1 |
+| OQ-402 | How a run speaks with its caller. Options: (a) one function that returns at the end, and calls functions of the caller meanwhile, from any thread, as `Settings::tell` does; (b) a handle whose events the caller fetches. Recommendation: (b): R and Python need their main thread, and (a) can be written over (b) and not the other way | Open; before P6a-1 |
+| OQ-403 | The threads of a run in another program. Options: (a) the global pool, as in the program `lasr`; (b) a pool for each run (`Pool::separate`, which the tests use); (c) one that the caller makes and gives to its runs. Recommendation: (b); undone in one line. `lasr` keeps the global one | Open; before P6a-2 |
+| OQ-404 | R and Python code in a pipeline, and their points as input. Of the tests of lasR that need more than files, `callback` serves mostly to look at the points of a file. Options: (a) none of it in version 1; (b) a way to give the caller the points of each chunk, read only, on the thread of the caller; (c) all that lasR does, with changes that go back into the points. Recommendation: (a), and (b) first when a front end is begun: it needs no change of the points, and an own stage of the caller is possible in the engine already (`Engine::with`) | Open; before P6b-1 |
+| OQ-405 | The shape of the result. Options: (a) lasR's array as it is; (b) an object around it with a version, the outcome and the messages. Recommendation: (a): lasR's Python front end hands the array to its users as it is, and the rest is in the report | Open; before P6a-3 |
+| OQ-406 | Whether the library, the C interface and the JSON have versions of their own. Options: (a) one number for all; (b) one each. Recommendation: (a), as the crates of the workspace have today, and a number of its form in the report, which outlives a program | Open; before P6a-3 |
+| OQ-407 | Where lasR's own tests run against lasr-rs. The reference image has no `testthat`, `terra` and `sf`, so that the trial uses stand-ins and cannot judge the tests that need more. Options: (a) add them to the reference image, which every golden file was made with; (b) a second image on top of it, with the packages of the same Ubuntu snapshot; (c) keep the stand-ins. Recommendation: (b), built in the nightly run and cached there | Open; before P6c-1 |
+| OQ-408 | Tests of lasR that look for its words in an error. Options: (a) keep our words, and list these tests one by one with the text that comes; (b) use lasR's words where a test looks for them. Recommendation: (a), but for a text that says less than lasR's | Open; before P6c-1 |
+| OQ-409 | Where the front ends would live: in this repository, in one of their own, or as a change that is proposed to lasR. Nothing is proposed to anybody before the owner decides; the packages of phase 6 need no answer. Recommendation: wait for the first user who asks for one | Open; the owner, after phase 6 |
 
 ## 15. References
 
@@ -9130,3 +9204,13 @@ P4-0, the plan of phase 4 (2026-12-24):
 - New: V380 to V399, and OQ-350 to OQ-361, of which OQ-361 is open and the
   others are answered by D360 to D368, D374 and D375. D384, D387 and D388 came
   after them.
+
+P6-0, the plan of phase 6 (2026-12-24):
+
+- Section 13 is written anew: BN-1 no longer says that the pool is the only
+  state of the process, which it was not, and BN-3 to BN-9 are new.
+- New: OQ-400 to OQ-409.
+- Found by the trial and not settled: the metrics of a raster that stream take
+  the core points alone (DM-32), so that at the rim of a query with a buffer
+  `max` and `z_mean` of one run are not of the same points, where lasR takes all
+  that it read. The figures are in `docs/benchmarks.md`, P6-0.

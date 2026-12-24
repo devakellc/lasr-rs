@@ -1530,14 +1530,58 @@ GDAL's validation script.
 
 ## 11. Phase 6: ready for bindings
 
-**Goal.** Make it cheap to put R and Python front ends on the engine.
+**Goal.** Make it cheap to put R and Python front ends on the engine. No front
+end is written, and nothing is published or proposed to lasR (OQ-409).
 
-Work: a stable library interface; the C function of BN-1; documented schemas
-of the result and report JSON. A trial in the lasR repository runs its R and
-Python test suites through this engine for the supported stages.
+**Start.** P6a-3 and P6c-1 need only the program and can start at once. The
+others work on what `lasr run` does around the engine, and start when no other
+package changes `lasr-cli/src/run.rs`. OQ-400 to OQ-408 are to be decided first,
+each by the package that its row names; the recommendations are what the
+specification has now (section 13).
 
-**Exit.** The trial runs, and the list of failing tests is the list of
-unsupported stages and listed deviations, nothing else.
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P6-0 | This section, section 13 of the specification, a first trial | BN-1 to BN-9 | lasR's own tests were run through lasR and through `lasr run`, and each that fails is explained (`docs/benchmarks.md`, P6-0) |
+| P6a-1 | The library interface: `lasr_engine::api` | BN-1, BN-3, BN-4 | `lasr-cli` names nothing of `lasr-engine` but this module, which a test of the workspace checks, and all of its tests pass unchanged. A pipeline comes from text too. What a run needs and what a stage makes can be asked without a run. A list of the public items is in the repository, and a test fails when it changes |
+| P6a-2 | A run inside another program | BN-4, BN-5 | In one process: two runs at once, with other numbers of threads and other budgets, give the results of each alone; ten one after the other leave no thread, no open file and no scratch file; a run is stopped while a server does not answer the first request of the catalog, and at every later moment that the tests of EN-45 know; a run works after one was dropped, after a panic in a stage, and in a process made by `fork` after a run; the limit of open files, the handlers of signals and the hook of panics of the program are what they were, and nothing is printed |
+| P6a-3 | The JSON as an interface | BN-8, BN-9 | `docs/results.md` and two schemas. Every `result.json` of the golden files that lasr-rs gives, and a report of each way that a run can end, are valid; a key that is taken away, renamed or of another type fails a test. The report has `format` |
+| P6b-1 | The C interface: `lasr-capi` | BN-7, QR-15 | A program in C, built by the compiler of each platform, runs a pipeline, shows its events, stops one, and gets every kind of outcome. Null, text that is not UTF-8, calls in the wrong order and a panic give errors. Its tests run under Miri where no file is read, and under the address sanitizer of the C compiler. The header is checked against the functions |
+| P6c-1 | lasR's own tests, for good | VF-2, VF-5 | A script runs them in a second image, with `testthat`, `terra` and `sf`, through lasR and through `lasr run`. A list in the repository names each test that fails and why: a stage that is not there, a deviation by its number, another text. The nightly run fails when a test is not as the list says, better or worse |
+| P6c-2 | The same through the C interface | BN-4, BN-7 | The shims call `lasr-capi`, from Python by `ctypes` and from R by a small file in C, and the list is that of P6c-1. An interrupt in R and in Python stops a run, and progress shows in both |
+| P6-1 | Exit: documentation, traceability | | The exit below is met and recorded |
+
+What each waits for, and where it works:
+
+| ID | Waits for | Files | Shared files |
+|---|---|---|---|
+| P6a-1 | OQ-400, OQ-402; the stages of phase 4, whose results the interface names | `lasr-engine/src/api`, `lasr-cli/src` | `lib.rs`, the words of `pub` in `lasr-engine` |
+| P6a-2 | P6a-1, OQ-403 | `api`, `runner/pool`, a new test program | `runner/error`, `prepare` |
+| P6a-3 | OQ-405, OQ-406 | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
+| P6b-1 | P6a-2, OQ-401, OQ-404 | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
+| P6c-1 | OQ-407, OQ-408 | `tools/bindings`, from `spikes/bindings` | the nightly workflow |
+| P6c-2 | P6b-1, P6c-1 | `tools/bindings` | |
+| P6-1 | all | | |
+
+The longest way is P6a-1, P6a-2, P6b-1, P6c-2. A stage that comes later adds its
+kind of result to `StageResult`, to the schema (P6a-3) and to the list of P6c-1.
+
+What P6a-1 finds in place, and what is missing:
+
+- `Prepared`, `Planned`, `Engine`, `Settings` and `Ended` are the parts, and
+  `lasr-cli/src/run.rs` puts them together in ten steps: signals, limits,
+  checks, pool, probes, run, and the files of result and report. A second caller
+  would write the same 150 lines.
+- `Prepared::read` takes the path of a file alone.
+- While a run is planned, `lasr` answers a signal by ending the process. A
+  library has to cancel the sources instead (`ByteSources::cancel`), and to come
+  back.
+- `tell` is called from the threads of the chunks, one at a time.
+- The hook of panics is set by the engine and calls the one before it; nothing
+  takes it away again.
+
+**Exit.** The nightly run of lasR's tests through the C interface passes with
+its list, and the list holds stages that are not supported, deviations of
+section 12 of the specification and other texts of errors, nothing else.
 
 ## 12. Traceability
 
@@ -1633,8 +1677,12 @@ exits.
 | VF-5 | P2b-4b |
 | VF-6 | P1-5; the replay of recorded traffic: P2a-4 |
 | VF-7 | P0-3 |
-| BN-1 | Phase 6 |
+| BN-1, BN-3 | P6a-1 |
 | BN-2 | P1-1 |
+| BN-4, BN-5 | P6a-2 |
+| BN-6 | None in version 1 (OQ-404) |
+| BN-7 | P6b-1 |
+| BN-8, BN-9 | P6a-3 |
 
 ## 13. Risks
 

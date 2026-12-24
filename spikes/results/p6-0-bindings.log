@@ -1,0 +1,148 @@
+# P6-0: python3 spikes/bindings/table.py <runs> 200 l, on the runs of spikes/bindings/run.sh
+# lasr-rs 7ff8c2a7, image lasr-rs-reference:c16f7aa9, 2 processors, no network
+== R: 302 tests; through lasR {'pass': 229, 'fail': 55, 'skip': 18}
+   65 pass, with a run of lasr
+   37 pass, without a run
+   16 other
+   15 not planned: aggregate
+   13 another text of an error
+   13 waits: triangulate
+   13 not planned: points of R as input
+    7 waits: svd
+    6 not planned: callback
+    5 later: reader of PCD
+    5 later: write_pcd
+    4 waits: classify_with_ivf
+    4 waits: focal
+    3 waits: write_copc
+    3 waits: local_maximum
+    3 waits: sampling_voxel
+    3 waits: sampling_pixel
+    3 waits: spikefree
+    2 waits: classify_with_ptd
+    2 waits: sampling_poisson
+    2 later: write_vpc
+    1 waits: write_cog
+    1 waits: hulls
+    1 waits: pit_fill
+    1 waits: filter_grid
+    1 waits: sort
+    # another text of an error # test-add_attribute.R # Cannot add an attribute with reserved keyword # TEXT exec(pipeline, on = f): error: stage 3, 'add_attribute', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: 'angle' cannot be the name of a new attribute: it means 'ScanAngle'
+    # other # test-classify_noise.R # classify noise with ipf works # ans$npoints_per_class: Mean relative difference: 0.03482147 | ans$npoints_per_class: Mean relative difference: 0.1426645
+    # another text of an error # test-crs.R # set_crs fails with invalid epsg # TEXT exec(pipeline, on = f): error: stage 3, 'set_crs': EPSG code 12 is not in the EPSG table of lasr-rs, which has no vertical CRS: give the WKT of the CRS
+    # another text of an error # test-crs.R # set_crs fails with invalid wkt # TEXT exec(pipeline, on = f): error: stage 3, 'set_crs': malformed WKT at byte 3: an opening bracket was expected
+    # other # test-delete_points.R # delete_points works when 0 point left # 46 (batch) # round(as.numeric(names(ans[[2]]$z_histogram))): Numeric: lengths (0, 1) differ | unname(ans[[2]]$z_histogram): Numeric: lengths (0, 1) differ
+    # other # test-ept.R # EPT spatial query fetches only needed tiles # quad$npoints: Mean relative difference: 0.1541672 | quad2$npoints: Mean relative difference: 0.1512547
+    # another text of an error # test-ept.R # Multiple EPT endpoints produce an error # TEXT exec(reader() + summarise(), on = c(ept, ept)): error: cannot build the catalog: a .vpc file or an ept.json is the only input of a run: it cannot be mixed with files, directories or another one
+    # another text of an error # test-gdaldataset.R # fails if wrong extension # TEXT exec(pipeline, f): error: stage 3, 'rasterize': a raster is a GeoTIFF, so '/tmp/RtmpBvWjll/filee0a71fbb98c.bla' must end in .tif or .tiff, or in .vrt for a VRT of one for each chunk | TEXT exec(p
+    # another text of an error # test-load.R # load raster fails # TEXT exec(pipeline, on = f): error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_dsm_5m.tif: it has 1 band, and band 2 is asked for | TEXT exec(load_raster(r, band = 1L), 
+    # another text of an error # test-miscellaneous.R # empty folder #160 # TEXT exec(lasR:::nothing(), on = dir): error: cannot build the catalog: there is nothing to read: the inputs hold no LAS or LAZ file
+    # other # test-parallel_read.R # parallel decoding reads only the intervals of a LAX index, in the same order # ERROR error: stage 3, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs
+    # other # test-parallel_read.R # the reader uses threads with concurrent-points only # any(grepl("Decoding with 2 threads", x)): not true
+    # other # test-queries.R # circle buffer is removed #142 # sum(is.na(ans[])): Mean relative difference: 0.0875
+    # another text of an error # test-rasterize.R # rasterize fails # TEXT exec(met, on = f): error: stage 3, 'rasterize': `method`: invalid metric 'z_p101': a percentile lies between 0 and 100 | TEXT exec(met, on = f): error: stage 3, 'rasterize': `method`: invalid met
+    # other # test-rasterize_buffered.R # Rasterize works with a moving window and multiple files # mean(u[[1]][], na.rm = T): Mean relative difference: 1.082959e-06 | mean(u[[2]][], na.rm = T): Mean relative difference: 3.773914e-06
+    # other # test-reader_las.R # reader works with multiple files # {     u = exec(pipeline, on = c(f, f)) }: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice | u: length 13
+    # other # test-reader_las.R # reader works with multiple files and filter # {     u = exec(pipeline, on = c(f, f)) }: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice | names(u$npoints_per_class): Length
+    # another text of an error # test-reader_las.R # reader fails if file does not exist # TEXT exec(p, on = "missin.las"): error: cannot open missin.las: No such file or directory (os error 2) | TEXT exec(p, on = f): error: cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts.gpkg: an input i
+    # another text of an error # test-transform_with.R # tw fails with non orthogonal matrix # TEXT exec(pipeline, on = f): error: stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows | TEXT exec(pipeline, on = f): error: st
+    # other # test-triangulation.R # triangulate works with intensity # ERROR error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
+    # other # test-triangulation.R # triangulate works with gpstime # ERROR error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
+    # other # test-visual-programming.R # drawflow pipelines works # ERROR error: cannot read the pipeline: Drawflow documents are not supported
+    # another text of an error # test-vpc.R # vpc reader fails # TEXT exec(pipeline, on = f): error: cannot read /tmp/RtmpzXt5WM/file15f7de9e7b5.vpc: it is not JSON: EOF while parsing a value at line 1 column 0
+    # other # test-vrt.R # a .vrt output writes one file per chunk combined into a VRT # terra$values(v): Mean relative difference: 0.00285907
+    # other # test-vrt.R # a .vrt output works with files processed in parallel # terra$values(ans[[1]]): Mean relative difference: 0.0004166157
+    # another text of an error # test-vrt.R # a .vrt output name cannot contain a wildcard # TEXT exec(reader() + vrt, on = files): error: stage 3, 'rasterize': cannot write '/tmp/RtmpYWGeFa/*_dtm.vrt': a run writes one VRT, so that its name can hold no * and no tag
+    # another text of an error # test-writelas.R # Cannot overwrite processed file # TEXT exec(pipeline, on = file): error: stage 4, 'write_las': cannot write '/opt/lasr/rlib/lasR/extdata/MixedConifer.las': it is there and cannot be replaced: Permission denied (os error 13)
+    # other # test-writelax.R # write lax works on-the-fly # indexed: 2 element mismatches | lax: length 0 | indexed: 3 element mismatches
+    # other # test-writelax.R # write lax works by chunk # indexed: 1 element mismatch
+  lasR: # test-aggregate.R # aggregate works with multiple filea # fail # ERROR non-numeric argument to binary operator
+  lasR: # test-callback.R # callback fails if an attribute is of incorrect type. # skip No longer valid # 
+  lasR: # test-callback.R # callback can return any object # fail # ans: Modes: list, numeric; Length mismatch: comparison on first 1 components; Component 1: Mean relative difference: 1.934315 | ans: Component 1: Modes: list, n
+  lasR: # test-chunk.R # processing by chunks works # fail # dim(ans1$local_maximum): target is NULL, current is numeric | ans1[]: 'is.NA' value mismatch: 0 in current 14 in target
+  lasR: # test-classify_noise.R # classify noise with ivf works using unorder map # skip Not testable with new API # 
+  lasR: # test-cog.R # write_cog writes a COG identical to the source raster # fail # ERROR attempt to apply non-function
+  lasR: # test-cog.R # write_cog works with a source raster written in a user defined file # fail # ERROR attempt to apply non-function
+  lasR: # test-cog.R # write_cog works with a raster derived from another raster stage # fail # ERROR attempt to apply non-function
+  lasR: # test-cog.R # write_cog works on a collection of files processed in parallel # fail # ERROR attempt to apply non-function
+  lasR: # test-cog.R # write_cog fails with invalid arguments # fail # ERROR attempt to apply non-function
+  lasR: # test-cog.R # write_cog combines the files written per chunk with * or .vrt # fail # ERROR attempt to apply non-function
+  lasR: # test-copc.R # Max depth in COPC # skip COPC file does not exist # 
+  lasR: # test-copc.R # Write COPC # skip COPC file does not exist # 
+  lasR: # test-crs.R # an invalid CRS does not silence the GDAL error messages # skip skipped # 
+  lasR: # test-crs.R # Object are assigned a CRS # fail # ERROR attempt to apply non-function
+  lasR: # test-crs.R # set_crs works with epsg # fail # ERROR attempt to apply non-function
+  lasR: # test-crs.R # set_crs works with wkt # fail # ERROR there is no package called ‘sf’
+  lasR: # test-hulls.R # hulls works with multiple files # fail # ans: not a sf | dim(ans): target is NULL, current is numeric | ERROR $ operator is invalid for atomic vectors
+  lasR: # test-hulls.R # hulls works with triangulation # fail # ans: not a sf | ERROR there is no package called ‘sf’
+  lasR: # test-hulls.R # hulls works with complex shapes # skip Complex shapes for triangulation hulls not supported # 
+  lasR: # test-hulls.R # hulls works with multiple file and a buffer # fail # ans2: not a sf | dim(ans2): target is NULL, current is numeric | ERROR there is no package called ‘sf’
+  lasR: # test-lidR-compatibility.R # lasR supports a LAS from lidR # skip lidR is not installed # 
+  lasR: # test-lidR-compatibility.R # lasR supports a LAScatalog from lidR # skip lidR is not installed # 
+  lasR: # test-local_maximum.R # local maximum works # fail # dim(ans): target is NULL, current is numeric | dim(ans): target is NULL, current is numeric
+  lasR: # test-local_maximum.R # local maximum works with wildcard (#62) # fail # dim(ans): target is NULL, current is numeric
+  lasR: # test-local_maximum.R # local maximum works with multiple files # fail # dim(ans): target is NULL, current is numeric
+  lasR: # test-local_maximum.R # local maximum works with extra bytes # fail # ERROR there is no package called ‘sf’
+  lasR: # test-local_maximum.R # local maximum records use_attribute as a vector field # fail # "HAG" %in% names(ans): not true | ERROR $ operator is invalid for atomic vectors
+  lasR: # test-local_maximum.R # local maximum works with a raster # fail # dim(ans[[2]]): target is NULL, current is numeric | dim(ans[[4]]): target is NULL, current is numeric
+  lasR: # test-local_maximum.R # local maximum works with a raster with multiple files # fail # nrow(u$local_maximum): target is NULL, current is numeric
+  lasR: # test-local_maximum.R # local maximum works with deleted points # fail # nrow(ans): target is NULL, current is numeric
+  lasR: # test-local_maximum.R # variable window with a constant function equals scalar ws # fail # ERROR there is no package called ‘sf’
+  lasR: # test-local_maximum.R # variable window function detects tree tops # fail # ans: not a sf | nrow(ans): not greater | nrow(large): greater
+  lasR: # test-local_maximum.R # variable window roughly matches lidR lmf # skip lidR is not installed # 
+  lasR: # test-local_maximum.R # variable window works on a raster # fail # ERROR there is no package called ‘sf’
+  lasR: # test-local_maximum.R # local maximum does not confuse points with negative stored Y # fail # dim(ans): target is NULL, current is numeric
+  lasR: # test-neighborhood_metrics.R # neighborhood metrics works # fail # ERROR there is no package called ‘sf’
+  lasR: # test-noprocess.R # it is possible to flag some files for not being processed # fail # ans: not a sf | dim(ans): target is NULL, current is numeric
+  lasR: # test-pipelines.R # buffer tiles # fail # dim(cont1): target is NULL, current is numeric | ERROR there is no package called ‘sf’
+  lasR: # test-pits_fill.R # pits filling works (no streaming) # fail # ERROR subscript out of bounds
+  lasR: # test-pits_fill.R # pits filling works with multiple files # fail # unname(unlist(chm[c(1000L, 5000L, 10000L)])): Attributes: < Modes: list, NULL >; Attributes: < Lengths: 1, 0 >; Attributes: < names for target but not for curre
+  lasR: # test-queries.R # reader_circle perform a queries # fail # table(ans$ReturnNumber): target is table, current is numeric
+  lasR: # test-queries.R # reader_circle creates raster with minimal bbox # fail # dim(ans): Mean relative difference: 0.5208333 | sum(is.na(ans[])): Mean relative difference: 0.9217785
+  lasR: # test-queries.R # circle query partially outside the coverage keeps its center #147 # fail # ERROR attempt to apply non-function
+  lasR: # test-rasterize.R # rasterize gives the same raster tiled or not when the resolution does not divide the tiles # skip terra is not installed # 
+  lasR: # test-reader_dataframe.R # reader_dataframe works # fail # ans: not a sf | nrow(ans): target is NULL, current is numeric | ans: not a sf | nrow(ans): target is NULL, current is numeric
+  lasR: # test-reader_dataframe.R # reader_dataframe works with NIR # skip The problem is also in rlas # 
+  lasR: # test-reader_dataframe.R # reader_dataframe propagates the CRS # fail # ERROR there is no package called ‘sf’
+  lasR: # test-reader_las.R # reader can read a folder # fail # dim(ans): target is NULL, current is numeric
+  lasR: # test-region_growing.R # growing region works # fail # ERROR argument of length 0
+  lasR: # test-region_growing.R # growing region works with multiple files # fail # nrow(u$local_maximum): less | nrow(u$local_maximum): greater | sum(is.na(u$region_growing[])): Mean relative difference: 0.0001875117
+  lasR: # test-remote.R # remote COPC reads correctly via HTTP # skip httpuv is not installed # 
+  lasR: # test-remote.R # remote COPC with copc_depth works # skip httpuv is not installed # 
+  lasR: # test-remote.R # remote non-COPC file reads correctly # skip httpuv is not installed # 
+  lasR: # test-remote.R # public remote COPC endpoint works # fail # ERROR In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz': HTTP response c
+  lasR: # test-remote.R # Spatial query from remote copc file # fail # ERROR In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz'
+  lasR: # test-remote.R # Build a VPC file from remote file # fail # ERROR In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz'
+  lasR: # test-remote.R # remote EPT reads correctly via HTTP # skip httpuv is not installed # 
+  lasR: # test-remote.R # remote EPT with depth works # skip httpuv is not installed # 
+  lasR: # test-stop_if.R # stop_if works # fail # nrow(ans1$hulls): target is NULL, current is numeric | nrow(ans2$hulls): target is NULL, current is numeric | ERROR there is no package called ‘sf’
+  lasR: # test-summarise.R # summary preserves metric order # skip no implemented # 
+  lasR: # test-triangulation.R # triangulate works # fail # u: not a sf | ERROR $ operator is invalid for atomic vectors
+  lasR: # test-triangulation.R # triangulate works with multiple files # fail # u: not a sf | nrow(u): target is NULL, current is numeric | ERROR $ operator is invalid for atomic vectors
+  lasR: # test-vpc.R # vpc reader works # fail # ans: not a sf | dim(ans): target is NULL, current is numeric | ERROR $ operator is invalid for atomic vectors
+  lasR: # test-vpc.R # vpc writer works # fail # ERROR there is no package called ‘sf’
+  lasR: # test-vpc.R # vpc writer uses GPS time # fail # ERROR there is no package called ‘sf’
+  lasR: # test-vrt.R # two VRTs in the same folder do not overwrite each other # fail # ERROR no applicable method for `@` applied to an object of class "character"
+  lasR: # test-withheld.R # stages are skipping withhelded points (batch) # fail # ERROR $ operator is invalid for atomic vectors
+  lasR: # test-withheld.R # stages are skipping withhelded points (2) (batch) # fail # nrow(ans$local_maximum): target is NULL, current is numeric
+  lasR: # test-writelas.R # writelas writes 4 files with a buffered pipeline # fail # ERROR there is no package called ‘sf’
+  lasR: # test-writelax.R # write lax works before anything else (not on-the-fly) # fail # ERROR there is no package called ‘sf’
+  lasR: # test-xptr.R # external pointer works # fail # u: not a sf
+  lasR: # test-zspeed.R # Computation speed is ok # skip Skipping local tests # 
+== Python: 102 tests; through lasR {'pass': 100, 'fail': 2}
+   76 pass, without a run
+   13 pass, with a run of lasr
+    7 other
+    1 waits: svd
+    1 waits: local_maximum
+    1 waits: sort
+    1 later: write_pcd
+    # other # test_independent_files # test_reject_json_conflicts # SUBTEST "independent_files requires buffer = 0 and chunk = 0" does not match "Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 "
+    # other # test_independent_files # test_reject_python_conflicts # SUBTEST "independent_files requires buffer = 0 and chunk = 0" does not match "Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 "
+    # other # test_independent_files # test_reject_spatial_queries # "independent_files cannot be combined with spatial-query readers" does not match "Execution failed: error: stage 2, 'reader': `independent_files` cannot be combined with queries "
+    # other # test_independent_files # test_summary_and_writers # 60 != 120
+    # other # test_stage_results # test_error_file_not_found_exception # 'File not found' not found in 'Execution failed: error: cannot open nonexistent_file.las: No such file or directory (os error 2)\n' : Error should mention file not found
+    # other # test_stage_results # test_error_invalid_output_directory_exception # 'No such file or directory' not found in "Execution failed: error: cannot create a scratch file in '/nonexistent/path': Permission denied (os error 13)\n" : Error should mention directory issue
+    # other # test_stage_results # test_pipeline_with_invalid_parameters # ERROR Execution failed: error: stage 3, 'rasterize': `res` must be a number above 0
+  lasR: # unittest.loader # test_remote # fail # ERROR Failed to import test module: test_remote Traceback (most recent call last): File "/usr/lib/python3.12/unittest/loader.py", line 137, in loadTestsFromName
+  lasR: # test_stage_results # test_error_invalid_las_file_exception # fail # 'LASlib internal error' not found in 'Execution failed: In the parser while reading the file collection: reading header.project_ID_GUID_data_4' : Error should m

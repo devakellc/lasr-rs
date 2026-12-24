@@ -4181,3 +4181,67 @@ On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
 each of their crowns has cells whose centre is beyond the box of the file
 (V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
 4,383 by file and 4,514 in one chunk (V381).
+
+## P6-0: the tests of lasR's own front ends
+
+lasR's R tests (`tests/testthat`) and Python tests of the reference commit, run
+in the reference image through lasR itself and again through a shim that takes
+the JSON which lasR's package writes and gives it to `lasr run` of 7ff8c2a7
+(phase 2b and parts of phase 3), with 2 processors and no network
+(`spikes/bindings`, `spikes/results/p6-0-bindings.log`). The image has no
+`testthat`, `terra`, `sf` and `pytest`; small stand-ins replace the first two. A
+test that fails or is skipped through lasR itself says nothing and is not
+counted below.
+
+| | R | Python |
+|---|---|---|
+| Tests | 302 | 102 |
+| Pass through lasR here | 229 | 100 |
+| Of these through `lasr run`: pass, with a run | 65 | 13 |
+| Pass, without a run (they only build pipelines) | 37 | 76 |
+| Fail: another text of an error | 13 | 5 |
+| Fail: a stage that was not there yet | 52 | 3 |
+| Fail: R code or R data (`callback`, `aggregate`, a data frame) | 34 | 0 |
+| Fail: PCD, `write_vpc` | 12 | 1 |
+| Fail: other | 16 | 2 |
+
+The pass column without a run says nothing about lasr-rs. 55 R tests fail
+through lasR here, most for want of `sf` and of functions of `terra`, so that
+the derived image of OQ-407 has to come before the list of P6c-1.
+
+The other 16 of R, each looked at:
+
+- Known deviations. `classify_with_ipf`: V305, a radius of 2 here gives lasR's
+  classes of a radius of 4 to the point. The points of an EPT query: V2. Two
+  tests of a VRT against one file: V8, where a cell of two files holds the
+  lowest of both, and the VRT shows one. The means of a moving window on two
+  files: V42, through `-keep_every_nth`; without the flag every cell is equal.
+  The same file given twice (two tests): D73. `.lax` files made while reading:
+  V4.
+- Not supported by decision: `-drop_random_fraction` (two tests), Drawflow, and
+  `write_lax`, which is optional in phase 5 (two tests).
+- The bin 0 of a histogram without points is made by lasR's R code, not its
+  JSON.
+- One message, of the number of threads that decode.
+- **A difference that no row named**: a query with a buffer and a metric that
+  streams (below).
+
+The other two of Python: the points of two files over one place, which lasR
+counts twice (V13), and a cell of −1, which its test calls questionable and we
+refuse.
+
+The rim of a query. `Megaplot.las`, 1 m, a buffer of 10 m; a circle of 10 m and
+a rectangle of 20 by 19 m:
+
+| Metric | Circle: cells with data, lasr-rs and lasR | Values that differ | Rectangle: cells | Values that differ |
+|---|---|---|---|---|
+| `max` | 281, 295 | 7 | 367, 376 | 11 |
+| `min` | 281, 295 | 5 | 367, 376 | 12 |
+| `count` | 281, 295 | 17 | 367, 376 | 33 |
+| `z_mean` | 295, 295 | 0 | 376, 376 | 0 |
+
+lasR takes all points that it read for every metric. DM-32 gives the metrics
+that stream the core points alone, which for files is made good by the
+neighbour; a query has none. So `max` and `z_mean` of one run are not of the
+same points there, and a buffer even takes three cells from the circle that it
+has without one (284 of `max`; the mask of DM-31).
