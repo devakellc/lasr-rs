@@ -161,11 +161,6 @@ impl<'e> Work<'e, '_, '_> {
         warnings: &'a Mutex<Vec<String>>,
         read: u64,
     ) -> StageChunk<'a> {
-        let memory = &self.plan.descriptions()[stage].memory;
-        let area = match memory.product_per_area > 0.0 {
-            true => memory.product_per_area * self.plan.area_at(stage, running.plan()),
-            false => 0.0,
-        };
         StageChunk {
             running,
             stage,
@@ -176,8 +171,7 @@ impl<'e> Work<'e, '_, '_> {
             pipeline: self.plan.pipeline(),
             products,
             of_run: self.of_run,
-            // Saturates.
-            allowed: (memory.product_per_point * read as f64 + area) as u64,
+            allowed: self.plan.product_memory(stage, running.plan(), read),
             warnings,
         }
     }
