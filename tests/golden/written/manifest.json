@@ -7,6 +7,13 @@
   },
   "files": [
     "alias.las",
+    "copc_crs.copc.laz",
+    "copc_dataset.copc.laz",
+    "copc_empty.copc.laz",
+    "copc_extra.copc.laz",
+    "copc_pdrf6.copc.laz",
+    "copc_pdrf7.copc.laz",
+    "copc_pdrf8.copc.laz",
     "crs_codes_geographic.las",
     "crs_codes_projected.las",
     "crs_codes_vertical.las",

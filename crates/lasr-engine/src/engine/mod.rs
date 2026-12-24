@@ -22,7 +22,8 @@ use std::io::Write;
 use std::time::Instant;
 
 pub use contract::{
-    Connectable, Connection, Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun,
+    Connectable, Connection, Ending, Execute, Message, Needs, Points, RunKind, Setup, StageChunk,
+    StageRun,
 };
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
@@ -154,7 +155,7 @@ impl<'p, 'c> Engine<'p, 'c> {
     ) -> Result<Self, Refused> {
         let mut making = stages::Making::default();
         let of = |index| {
-            let setup = Setup::new(plan, index);
+            let setup = Setup::of(plan, index);
             match own(&setup) {
                 Some(own) => Ok(own.into_slot()),
                 None => stages::made(&setup, &mut making),
@@ -245,6 +246,8 @@ impl<'p, 'c> Engine<'p, 'c> {
         }
         let (mut reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
         reading.gathers = settings.keep_going;
+        let (_, warnings) = outlook::ending(plan, &self.stages, threads, for_chunks);
+        warnings.into_iter().for_each(|text| telling.of_run(text));
         let waiting = join::memory(settings.budget);
         let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
@@ -287,6 +290,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             pool: settings.pool,
             files: settings.files,
             tell: &tell,
+            spare: for_chunks,
         };
         let mut of_stages = Vec::new();
         for (index, stage) in self.stages.iter().enumerate() {

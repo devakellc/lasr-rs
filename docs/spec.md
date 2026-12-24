@@ -406,9 +406,20 @@ with evidence; the step is named.
 | D366 | Two seeds of `region_growing` in one cell | The higher has the crown, of equal ones the first, and a warning counts the trees without one (FX-33). Answers OQ-356 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D367 | The need of `svd` and `neighborhood_metrics` when `k` alone is given | 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond (ST-35). Answers OQ-357 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D368 | `svd` where there is no direction | Not a number for the normal, the inclination and `coeff`, and for the ratios as in lasR (FX-35). Answers OQ-358 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D369 | The `density` of the COPC writer when the key is absent | 128, which has the meaning of the writer whose rule is kept (IO-63); lasR's default writer has 256. Answers OQ-21 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D370 | How the COPC writer keeps to its memory | The points wait for the end of the input, in memory and beyond a share of the budget in a scratch file, and are then sampled with the rule of lasR's writer. The nodes depend on the points alone, not on their order, the budget or the threads. When the headers foretell the octree, the first depths are sampled as the points come, so that a point goes to the disk once; a wrong forecast costs time and changes nothing. The condition: on the benchmark tile of 45 million points, as it is, shuffled and sorted by GPS time, with a budget of about 600 MB, it takes no more wall time than lasR beside it on the same machine; otherwise closing octants, as lasR does, is looked at again. The measurement, a series of runs with the three orders, waits for the owner's word. Answers OQ-380 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D371 | `version` and `pdrf` of a COPC file | `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields; a `version` other than 4 is refused with the pipeline. Answers OQ-381 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D372 | Values of the keys of COPC that make no octree | −1 is an absent value for `max_depth`, `max_extra_depth` and `max_points_per_chunk` with the meaning it has in lasR; any other value outside 0 to 16, 0 to 16 and 100 to 2,147,483,647, and a `density` other than 64, 128, 256 and 512, is refused with the pipeline. Answers OQ-382 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D373 | The order of the nodes in a COPC file | The subtrees of depth 3 one after the other, by X, Y and Z, and the depths 0 to 2 after them by depth, X, Y and Z. Each subtree is ordered in the same way: the subtrees three depths below its root, then the depths above those; where the octree ends earlier, its deepest nodes stand for them. The budget, which decides how much of a subtree is sampled at once, therefore does not show in the file. Answers OQ-383 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D374 | The `filter` of `local_maximum` with `connect` | An error at plan time, whose text names `min_height` (ST-31). Answers OQ-359 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D375 | How many triangles a feature of `triangulate` holds | At most 50,000: a chunk with more writes several features, in the order of ST-34. Answers OQ-360 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D376 | Which stages of a loaded run lead (EN-26) | Those up to the last one that can delete points, counted before the first that adds an attribute. Where nothing can be deleted nothing leads, and a run is as it was before there were such stages. Only what is deleted makes a chunk smaller; what is added to the batches makes them larger, and the memory that they took stays with the allocator beside the chunk: `add_rgb` on one tile took 2.7 GiB instead of 2.2 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D377 | What `write_cog` takes as its source | The raster that the stage named by `connect` made, whether that stage writes a file or not (IO-60, V415). Answers OQ-390 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D378 | The layout of a COG of several bands | Each band in tiles of its own, one after the other, as in other rasters (D275) and as GDAL 3.11 names it (IO-60, V416). Answers OQ-391 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D379 | Tiles without a value in a COG | They are written, unlike those of other rasters, since not every reader for the web knows tiles that are left out. Answers OQ-392 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D380 | NaN in the overviews of a COG | It is no data, but for `nearest`, which copies it (IO-60, V417). Answers OQ-393 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D381 | The COG of a run in which chunks failed or gave nothing | As a merged raster: no data and a warning for failed chunks (D319), a raster of no data for a run without a point (EN-46), no file when `stop_if` stopped every chunk (D317). Answers OQ-394 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D382 | The COG of a raster with one file per chunk or a VRT | The raster over the grid of the run, in which each cell comes from the chunk whose core holds it (IO-60, V419). Answers OQ-395 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D383 | A `noprocess` source beside files that `focal` and `pit_fill` filter | Its region counts as one where the cells that lie between files are sought (D356): the filters write nothing in it, and read no wider for it. A `rasterize` with a window keeps to D142 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D384 | `svd` with fewer than three neighbours | All λ are 0, and what follows from them is as in D368: no plane can be told from two points (FX-35, V445) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D385 | What a tree is known by in every chunk | The X and Y of its point as its source gives them. No two tops share a place (D360), so that the source and the place in it, which were planned, tell no more; and of a point that two overlapping sources hold there is one tree, whichever chunk looks | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -418,16 +429,20 @@ with evidence; the step is named.
 | D389 | A triangle where the boxes of three files meet | Replaced by D407: the points now say which chunk owns them. It said: by file, with `noprocess` sources or files that share points, a triangle can be missing or be written twice, and `chunk` with a size avoids it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D392 | The range of GPS times in the info record of a COPC file | That of every point, a time of 0 too, as the standard says and PDAL writes; lasR's writer leaves times of 0 out (V423). Answers OQ-397 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. So does any other file of a chunk (D419) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D407 | The chunk that owns a point of the buffer | It is known from the file that gave the point and the coordinates that it gave, and not from the boxes of files: a mark on each point, a byte, made when it is read, in runs of several chunks with a stage that writes the triangles of a chunk (ST-33). No triangle is missing or written twice where boxes overlap. Replaces D389 and answers OQ-347 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D408 | A tree that several queries own | It is one tree. It has one number, the first, in every chunk; a file of the run has it once, as lasR's GeoPackage skips the repeat; files for each chunk have it each, with the same number; and so do the crowns, in one raster or in many. It goes with D403, a point that several queries own counts once. With `independent_files` each file stays a world of its own, with its own trees; if a raster of the run is made of those, the first number holds in a cell (ST-30) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D410 | The overviews of a raster with a side of one cell | Each is made from the one before it, as those of every other raster. Where a side stays at 1 from level to level (2,049 × 1, 2,049 × 3, 4,097 × 7), GDAL 3.8.4 goes back to the full raster, and cells differ from its own (IO-60, V422). Such rasters are lines | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D419 | A file of a chunk that cannot be created, written or given its name | It ends the run, also with `--keep-going`, whatever its format: a disk that is full, or a directory that is gone, fails every later chunk as well, and hours of work would go into nothing. The files that are there stay, and the message names the one and says how many are there. An error of the points of a chunk stays that of the chunk (EN-44) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D420 | A triangle that several queries own | In one file of the run it is there once, from the first query that owns it by its first corner (D388, D407), as D403 has it for points and D408 for trees. Files for each query have it each (D423). What the first owner cannot call sure is counted in its warning and not taken from a later query, so that a run does not depend on the order in which its chunks end | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D423 | The triangles in a file for each query, where queries overlap | Each file has all triangles that its query would have alone. D388 decides the owner within one query and its pieces, and the file of the run has each triangle once (D420). With files for each chunk that are chunks of one area, without queries, nothing changes: a triangle is there once over all files | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D424 | A query that is stopped before it reads (D403) | It owns no points: those that it shares go to the first query that is not stopped, wherever that is known before the chunk reads, as for `stop_if` (EN-47). It is asked for each raster, so that a query that is stopped after one still counts there. In a raster of a triangulation, or of a filter of cells over one, a stopped chunk leaves its cells to the others in the same way. A query that fails under `--keep-going`, or whose points a `head n` cuts off, keeps what it owns: that is known only while the run goes, the run says which chunk failed, and nothing may depend on the order of execution | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D425 | A COPC file whose hierarchy has more entries than lasr-rs reads | The writer refuses to finish it, with a message that names a smaller depth or more points in a chunk as the way out: no run writes what the next one refuses (D87). Answers OQ-398 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D426 | The order of the entries in a page of a COPC hierarchy, and the spacing | By depth, X, Y and Z in each page, and `spacing` is the side of the cube over `density`, both asserted of our files and asked of no file that is read: the same points give the same bytes (IO-67). Answers OQ-399 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3606,7 +3621,7 @@ decoded once per run even with buffers, saves little (OQ-9).
 - **IO-53.** Points flagged `buffered` are never written unless `keep_buffer`
   is true. This holds for every kind of source and chunk (section 12, V2).
 - **IO-54.** COPC writing (`write_las` with a `.copc.laz` name, lasR's
-  `write_copc`) is delivered in phase 5. Its requirements are in 5.13.
+  `write_copc`) has its requirements in 5.13.
 
 ### 5.11 GeoTIFF
 
@@ -3679,7 +3694,8 @@ decoded once per run even with buffers, saves little (OQ-9).
   ends the run, for chunks may be in the raster in part. What a chunk that fails
   has merged is not taken back, so a run with `--keep-going` merges a chunk only
   when nothing of it can fail any more (D269). When all chunks are done, one pass
-  compresses the tiles in parallel and writes them in tile order, so a raster
+  compresses the tiles in parallel, two for each thread at once or as many as the
+  memory that the chunks had allows, and writes them in tile order, so a raster
   is the same file whatever the number of threads. Tiles that hold only
   no-data are omitted (GDAL reads them as no-data).
 - **IO-58.** An output name ending in `.vrt` makes one GeoTIFF per chunk named
@@ -3804,8 +3820,74 @@ decoded once per run even with buffers, saves little (OQ-9).
   once, and else once for every chunk. Damage is an error that names the file
   and the strip or tile.
 
-- **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
-  overviews and the resampling methods of lasR.
+- **IO-60.** `write_cog` (phase 5) writes the raster of an earlier stage as one
+  Cloud Optimized GeoTIFF for the run. Its keys are `connect`, `output` and
+  `resampling`.
+  - `connect` names a stage that makes a raster, any of them, whether that stage
+    writes a file or not (D377, V415). The file covers the grid of the run, and
+    a cell has the value of the chunk whose core it lies in, whatever files the
+    other stage writes (D382, V419). Several stages may take the same raster.
+    Of a `load_raster` each chunk reads its window; what lies beyond the grid of
+    the run is left out, what lies in the region of no chunk, as between files
+    that do not touch, has no data, and cells that are not on the lines of that
+    grid are an error at plan time, as in D258.
+  - `output` is required and ends in `.tif` or `.tiff`. It takes no `*` and no
+    tag, and is not the file of another stage. These, a `connect` to a stage
+    without a raster and an unknown method are errors at plan time; a directory
+    that is missing is made, as for every output (EN-36, V420).
+  - `resampling` is `nearest`, `bilinear` (the default), `cubic`, `cubicspline`,
+    `lanczos`, `average` or `mode`, in capitals or not.
+  - The run ends as with a merged raster: a file under a temporary name, which
+    replaces an older one; the files beside it that spoke of the older one are
+    removed (IO-56, V421); chunks that failed under `--keep-going` leave no data
+    and a warning (D381).
+
+  The full image has the tiles, the compression, the names, the no-data value and
+  the georeferencing of IO-55 and IO-56. An overview has half the columns and
+  rows of the image before it, rounded down and at least one, and there is one
+  after the other until neither side is over 512; a raster that small has none.
+  An overview has the no-data value, but no names and no georeferencing.
+
+  The order in the file is that of the COG driver of GDAL. After the header comes
+  the description of the layout that GDAL looks for (its "ghost area"), then every
+  directory, that of the full image first and the overviews from the largest to
+  the smallest, then the tiles, those of the smallest overview first and those of
+  the full image last. Each tile stands between its length and a copy of its last
+  four bytes, so that a reader that knows the layout gets a tile without its entry
+  in the tables. Bands are separate, one after the other, which the description
+  names as GDAL 3.11 and later do (D378, V416). A tile without a value is
+  written like the others (D379). It is a BigTIFF when the tiles of all images
+  would pass 4 GiB if none of them compressed.
+
+  Overviews hold the values that GDAL 3.8.4 gives them, bit for bit, unless a
+  side of the raster is so short that it stays at one cell (D410, V422):
+  - each is made from the one before it, not from the full image, also with
+    `nearest`;
+  - a cell of an overview is centred on the part of the image before it that it
+    covers, whose sides are the ratios of the two sizes, 2 or a little more. The
+    weights of `bilinear`, `cubic`, `cubicspline` and `lanczos` reach 1, 2, 2 and
+    3 such parts from the centre, first along the rows, then along the columns;
+    `average` takes the cells under the part, `mode` their most frequent value,
+    of equal ones that which first came to its number, and `nearest` one cell;
+  - cells without data take no part, and the weights of the others are scaled to
+    make up for them. `cubic` and `lanczos` give no data where, along a row or a
+    column, the longest run of cells with data is shorter than half of the cells
+    that they reach;
+  - a value less than 0.0047 from -9999 is no data too, but for `nearest`;
+  - a result that is by chance the no-data value becomes the number next to it
+    that GDAL takes, -9999.001;
+  - NaN is no data, except for `nearest`, which copies it (D380, V417). An
+    infinity is a value; a mean of infinities that is no number is no data, where
+    GDAL gives NaN.
+
+  The bytes are the same for every number of threads and any memory limit. The
+  overviews are made in strips of eight tiles, so that the writer holds some rows
+  of tiles and not the raster. The compressed overviews, which come before the
+  full image in the file but are made from it, wait in memory and beyond it in a
+  scratch file beside the output. The writer works in the memory that the chunks
+  had (EN-23): where that is little it makes fewer tiles at once, in strips of
+  four, two or one, and keeps less of the overviews, half of that memory at most.
+  The least it takes is some 25 MiB, beside the store of the raster.
 
 lasR writes ZSTD at level 9. Deflate is the default here because writing it
 needs no native code (section 12, V5).
@@ -3832,43 +3914,69 @@ needs no native code (section 12, V5).
 
 ### 5.13 COPC, writing (phase 5)
 
-- **IO-63.** The writer is a port of the experimental writer of lasR at the
-  second reference commit of this document (`COPCwriter`, `COPCspill`,
-  `COPChierarchy`), which includes the fixes for order dependence (lasR pull
-  requests 342 and 344).
+- **IO-63.** The octree is filled by the rule of the experimental writer of lasR
+  at the second reference commit of this document, with the fixes for order
+  dependence (lasR pull requests 342 and 344). Kept of it are the cube and the
+  heuristic of the depth, the plane grid of an octant with one point in each
+  cell, that with the largest hash, the merging of small nodes, the limits and
+  the keys. Not kept is how it holds to its memory (D370): points are not
+  sampled as they come, no octant is closed when the budget is spent, and no
+  large node is left unsorted. The hash is another one, so that the points of a
+  node differ from those of lasR's, and their density does not.
 - **IO-64.** Keys of `write_las` for COPC, as on that branch: `density` (64,
   128, 256 or 512, which lasR's builder always writes; 128 when absent, the
   default of the branch's experimental writer, while its default writer and
-  lasR `v0.23` take 256 (proposed, OQ-21); the sampling grid of an octant
-  has a side of twice that, capped by the square root of the points per
-  chunk),
-  `max_depth`, `max_extra_depth` (default 1),
-  `max_points_per_chunk` (default 100,000) and `bbox` (six numbers that
-  replace the box of the octree). The key `experimental_writer` is accepted
-  and ignored: there is one writer.
-- **IO-65.** The output is valid COPC 1.0: PDAL and the `copc-reader` crate
-  each read back every point, the assertions listed in the plan hold, and
-  `copcverify` passes in the optional interoperability job.
+  lasR `v0.23` take 256 (D369); the sampling grid of an octant has a side of
+  twice that, capped by the square root of the points per chunk), `max_depth`
+  (0 to 16; chosen from the points when absent), `max_extra_depth` (0 to 16,
+  default 1; −1 for no limit but depth 16), `max_points_per_chunk` (from 100,
+  default 100,000) and `bbox` (six numbers that replace the box of the octree).
+  Other values are refused with the pipeline (D372), as is a `version` other than
+  4; `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields (D371). The
+  key `experimental_writer` is accepted and ignored: there is one writer. Without
+  a `.copc.laz` name these are unknown keys (EN-7).
+- **IO-65.** The output is valid COPC 1.0: PDAL and the `copc-reader` crate each
+  read back every point, the assertions listed in the plan (section 10a) hold,
+  and `copcverify` passes in the optional interoperability job. Among them, the
+  points of a node lie in its cube by the coordinates that the file stores,
+  after rounding to its scale; the writer refuses any other file, at which a
+  reader would end its run (D161). The info record gives the smallest and the
+  largest GPS time of all points, those with the time 0 too (D392, V423). The
+  chunks follow one another in the order in which the writer is given the nodes,
+  and the same nodes in the same order give the same bytes, whatever the number
+  of threads that compress them.
 - **IO-66.** The writer's memory is part of the budget of the run (EN-22,
-  EN-23). It
-  has a floor: the octants of depths 0 to 2 are never spilled. Points beyond
-  the budget spill to a file beside the output; the disk needed is about the
-  uncompressed size of the points.
+  EN-23): an eighth of it for the points that wait and three for those that are
+  sampled together, a quarter of that for a file of a chunk, with a floor of
+  16 MiB each, and beside them what the threads encode. A file of a chunk with
+  few points counts with those alone (EN-24). A file of the run is sampled and
+  encoded after the last chunk, whose memory is free then: this counts against
+  the chunks only as far as it is more than half the budget. It gets less than
+  the three eighths when the process, with what it could not give back to the
+  system, leaves less of the budget, and the run warns when even the floor does
+  not fit. A run that is stopped ends within a second or so also while the
+  points are sampled. Points beyond the memory go to a
+  scratch file beside the output, without a name where the system allows that;
+  the disk needed is about the uncompressed size of the points.
 - **IO-67.** The level of detail does not depend on the order of the input.
   For the same points in file order, sorted by GPS time, and shuffled, each
   with a tight budget: the cumulative point count per depth agrees within
   1 %, and the coefficient of variation of the points per 10 m cell, per
-  depth, within 0.01. The same input order gives the same bytes.
-- **IO-68.** The box of the octree and its depth are fixed from exact values
-  whenever the points to write are known before writing starts. Otherwise the
-  writer spools the points to its spill first and fixes them at the end of
-  the input. A `bbox` that does not contain every point fails the run.
+  depth, within 0.01. The writer gives more: the same points give the same
+  bytes, whatever their order, the budget and the threads (D370, D373).
+- **IO-68.** The box of the octree and its depth are fixed from exact values, at
+  the end of the input; what the headers say is used only to begin earlier. The
+  box is that of the points, or `bbox`, from which the depth is then chosen.
+  A `bbox` that does not contain every point fails the run.
 - **IO-69.** Rules kept from the branch: formats 0 to 5 are promoted to 6, 7
-  or 8; an empty output is a root node with zero points; the 32-bit limits of
-  a hierarchy entry are checked; hierarchy pages hold at most 4,096 entries;
-  nodes under 100 points are merged into their parent; points of a node are
-  sorted by GPS time, channel and return; a failed run leaves no output and
-  no spill file.
+  or 8 (a `pdrf` of 4 or 5 is refused, as for any file, D371); an output of the
+  run without a point is a root node with zero points, and a chunk without one
+  has no file (V35); the 32-bit limits of a hierarchy entry are checked:
+  2,147,483,647 points and as many bytes in a node; hierarchy pages hold at most
+  4,096 entries, and all of them together at most the 8,388,608 that lasr-rs
+  reads (D87); nodes under 100 points are merged into their parent; points of a
+  node are sorted by GPS time, channel and return; a failed run leaves no output
+  and no spill file.
 
 ## 6. Engine
 
@@ -3941,8 +4049,7 @@ and optional connections to earlier stages by identifier.
   - a phase of the plan: "is not supported yet: it is planned for phase 3 of
     lasr-rs", or for `write_lax` "is not supported: it is optional in phase
     5 of lasr-rs". What of the stage is meant is said when it is not all of
-    it: "with `connect`" for `rasterize`, "to a `.copc.laz` file" for
-    `write_las`;
+    it: "with `connect`" for `rasterize`;
   - deferred: "is not supported: it is deferred to a later version", with the
     reason;
   - not planned: "is not supported and not planned", with the reason; also for
@@ -4012,8 +4119,8 @@ and optional connections to earlier stages by identifier.
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
-  Shapes for the stages of phases 2 and 3, and of those of phase 4 that are
-  built:
+  Shapes for the stages of phases 2 and 3, and of those of phases 4 and 5 that
+  are built:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -4025,6 +4132,7 @@ and optional connections to earlier stages by identifier.
 | `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (D303) |
 | others of phase 3 | none | Nothing is returned |
 | `hulls`, and `triangulate` with an `output` | `hulls`, `triangulate` | Array of the vector files written, in chunk order. Every chunk's file is listed, also one without a feature (EN-46), except those of chunks stopped before the stage (EN-47) |
+| `write_cog` | `write_cog` | Array of the one file |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
   lasR's (`csf`, `edit`, `voxel_sampling`, `load_matrix`, and so on).
@@ -4161,8 +4269,10 @@ Before reading any point the planner decides what to read and how.
   not run yet is a warning, where a run is refused. With `--json` it writes one
   JSON object, with a line for each chunk and each source:
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
-    and `memory`, with the `budget` and what is left of it for `chunks`
-    (EN-23), in bytes, both as the run has them;
+    and `memory`, in bytes, as the run has them (EN-23): the `budget`, what is
+    left of it for `chunks`, what `ending` the run takes at most, once the chunks
+    are gone, to write its rasters, and the most that their `scratch` files take
+    on the disk, 0 when there are none;
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
     sources whose headers were read, flags included; both empty when no point is
     read;
@@ -4280,6 +4390,10 @@ Before reading any point the planner decides what to read and how.
   the table by which files leave out the trees that several queries own, up to 57
   bytes for each tree more. A chunk starts beside others when it fits with them
   and with the tables.
+  What a stage takes when the last chunk has ended, to write a raster of
+  the run (IO-57, IO-60), is not taken off the budget: it has what the chunks had,
+  one stage after the other, and fits its work to that. When the least that it can
+  work with is more, the plan and the run warn, and name the stage.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -4518,7 +4632,12 @@ pub trait Execute: Sync {
   counts in its memory, beyond its estimate too (EN-24). A product of the run (a
   matrix) is there before the first chunk, and counts in the
   reservations (EN-23). A stage that "modifies" a connected raster (`pit_fill`,
-  `focal`) makes a new product.
+  `focal`) makes a new product. The raster of the run is there when the last
+  chunk has ended, for the stages that take it at the end (`write_cog`): the
+  chunks merge into its store (IO-57) whether its maker writes that raster, files
+  for the chunks or nothing, and each store counts once in the reservations. It
+  asks for no buffer beyond that of a raster of one file, and for no chunk to be
+  loaded, and it lies where the points were at its maker.
 - **EN-33.** A raster loaded from a file is read by window: each chunk reads
   the part it needs (IO-59). It is never held whole for the run. The plan opens
   the file, so that the size of its cells counts in the needs of EN-15, and the
@@ -5338,7 +5457,7 @@ this document says otherwise.
 | `svd` | `geometry_features` | 4 | |
 | `neighborhood_metrics` | internal | 4 | |
 | `write_las` with `.copc.laz` | `write_copc` | 5 | |
-| `write_cog` | `write_cog` | 5 | |
+| `write_cog` | `write_cog` | 5 | Built |
 | `write_lax` | `write_lax` | 5 | Optional |
 | `write_vpc` | `write_vpc` | Deferred | Needs footprints in WGS 84 (OQ-12) |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
@@ -5556,10 +5675,11 @@ section says what the stages around them read, wait for and refuse. None of
 them can stream but `load_matrix`, `transform_with` a matrix and a `sort` that
 does nothing, which need no more than a batch, and a `load_raster` that nothing
 takes. A stage that makes a product of a chunk for another, or takes one, needs
-the chunk loaded, also a `rasterize` that would stream alone. All read points but
-`load_raster`, `load_matrix`, `focal` and `pit_fill`. Their buffer needs are
-lasR's (`need_buffer`), but for the filters of cells, whose needs are in their
-own requirements, and where the table names another.
+the chunk loaded, also a `rasterize` that would stream alone; `write_cog`, which
+takes the raster of the run at its end (EN-32), needs no chunk loaded. All read
+points but `load_raster`, `load_matrix`, `focal`, `pit_fill` and `write_cog`.
+Their buffer needs are lasR's (`need_buffer`), but for the filters of cells, whose
+needs are in their own requirements, and where the table names another.
 
 | Stage | Buffer need | `connect` names | Product |
 |---|---|---|---|
@@ -5578,6 +5698,7 @@ own requirements, and where the table names another.
 | `classify_with_ivf` | 2 × the larger of `res_x` and `res_y`; for queries 2 × √(`res_x`² + `res_y`²) (FX-17) | | none |
 | `classify_with_csf` | 5 × `cloth_resolution` | | none |
 | `classify_with_ptd` | 30 m | | none |
+| `write_cog` (phase 5) | 0 | a raster | none |
 
 - **ST-10.** Connections. `connect` holds the `uid` of an earlier stage whose
   product has the kind of the table above; any other is an error at plan time
@@ -5687,7 +5808,8 @@ own requirements, and where the table names another.
   and each that filters make of one (ST-21, ST-22) that is written, and of which
   no other that is written is made, has a warning of its own, which names its
   stage and counts its cells, one that a filter made of any cell that is not
-  sure among them: also when the raster before it has no file.
+  sure among them: also when the raster before it has no file. One that a
+  `write_cog` takes counts as written, and its maker gives the warning (IO-60).
 
   A stage that writes triangles says in one warning how many of them are not
   sure, and at how many points triangles can be missing: points that the chunk
@@ -7093,6 +7215,16 @@ v0.23 did not change how lasR reads EPT tiles.
 | V400 | `transform_with` gives an `i32` attribute of scale 1 the scale of Z and leaves the numbers stored in it, so that the 5 of a point that it does not change, with `=` where a raster has no value, becomes 0.00125 on `Topography.las`; the other attributes keep theirs (`transformwith.cpp`; read) | The values stay as they are, and are stored anew in the new scale, clamped to the type (ST-13); a warning counts those that the new scale cannot hold, such as 2,000,000,000 in steps of 0.01 | A stage does not change the points that it leaves |
 | V401 | `transform_with` says nothing of the points that it deletes for want of a value, unless it deletes all of a chunk, and then that there is no Delaunay triangulation, also with a raster. Nor does it say which points have the value of a cell or vertex that another chunk could correct (`transformwith.cpp`; read) | Both are counted for the run, and chunks without any value are named (ST-13) | No loss is silent |
 | V402 | Beside a cell that is infinite, a point on the line of the centres of the other cells gets from `transform_with` with `bilinear` the value of the nearest finite cell: lasR multiplies the infinity by its weight of 0, which is no number (`transformwith.cpp`, `Raster.cpp`; read) | A cell with a weight of 0 does not count, so the value is that between the others, as beside any other cell | A cell without weight has no say |
+| V415 | `write_cog` reads the file that the other stage wrote and refuses a stage without one ("the source raster is not written on disk"), such as `load_raster` or a raster with `output` "" (`writecog.cpp`; run in the reference image) | The raster of the run, with or without a file (IO-60, D377) | Nothing is written only to be read again |
+| V416 | The bands of a COG are interleaved by pixel, the only way of the driver of GDAL 3.8.4 | Each band in tiles of its own, as IO-55 has it (D378) | A reader of one band fetches that band alone; the layout of GDAL 3.11 and later |
+| V417 | A NaN in the raster spreads to the cells of the overviews that it has a part in (GDAL 3.8.4, `overview.cpp`; read) | NaN counts as no data (D380) | One cell does not blank its neighbours at each level |
+| V418 | `write_cog` compresses with ZSTD at level 9 | Deflate with the same predictor (IO-55) | As V5 |
+| V419 | With a source of one file per chunk, `write_cog` makes a mosaic of the files, in which the last file wins where two overlap (`writecog.cpp`; read) | The value of the chunk whose core holds the cell (IO-60, D382) | One rule for merged rasters and COGs |
+| V420 | A missing directory for the output of `write_cog` is an error after all chunks are done ("while finalizing"), and so is a missing `connect`, "Unitialized pointer to Stage" (run in the reference image) | The directory is made (EN-36), and a missing `connect` is an error at plan time (IO-60) | The work of a run is not lost |
+| V421 | A `.tif.ovr` beside a COG that is replaced stays (run in the reference image), and GDAL then shows the overviews of the older raster | Removed with the other files that IO-56 names | Defect |
+| V422 | Of a raster a side of which is 1 from one overview to the next, such as 2,049 × 1 or 4,097 × 7 cells, GDAL 3.8.4 makes the later overviews from the full raster (run) | From the overview before, as for every raster (IO-60, D410) | One rule; such rasters are lines |
+| V423 | The COPC writer of the second reference commit leaves GPS times of 0 out of the range in the info record, because a point without a time would make it begin in 1980; without another time the range is 0 to 0 (read in `COPCwriter.cpp`, line 639). Its default writer, of LASlib, takes every time (`laswriter_copc.cpp`) | Every time counts, 0 too, as PDAL and LASlib have it (IO-65, D392) | COPC 1.0 calls the fields the smallest and the largest time; without the points of time 0 a reader that chose files by the range would miss them |
+| V424 | The LASzip record of a COPC file that lasR writes gives 0 for the points of a chunk, where LASzip gives 4,294,967,295 for chunks of any number (`tests/golden/copc/made/lasr.copc.laz`; PDAL gives the latter) | 4,294,967,295 (IO-31); a file with 0 is read | None is known: PDAL, LASlib, `copc-reader` and lasr-rs take the number of points from the hierarchy or the chunk table |
 | V430 | GDAL, through which lasR writes its vectors, takes the coordinates of a GeoJSON file for longitude and latitude of WGS 84, without a word, when the file has no member `crs`, a `null` in it, or a code that GDAL does not know, be it the vertical one of a compound CRS alone; and it writes no member for a CRS without a code. So lasR's file of points in metres without a code is one in degrees for whoever reads it. RFC 7946 knows WGS 84 alone, has removed the member of the format of 2008, and leaves other CRS to those who agree on them (section 4) (`tests/golden/geojson/gdal.json`, GDAL 3.8.4) | The forms of GDAL, with a warning for a file without the member that names what will be read; a vertical code that is known to be none is left out, and one of GeoTIFF 1.0 is written as that of EPSG (IO-62) | As GDAL, but not in silence |
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
@@ -7144,7 +7276,7 @@ they stay cheap:
 | OQ-18 | Bit 4 of the global encoding of a LAS 1.2 file. lasR sets it whenever it writes a WKT record (`set_crs_epsg`), though LAS 1.2 reserves the bit. Options: (a) as lasR; (b) only in LAS 1.4 files. Answered on 2026-12-12 (D18): (b), with V51 | Answered |
 | OQ-19 | What a CRS known only by a code (`set_crs` with a code, EPT `srs`, GeoTIFF keys) becomes in written files. lasR writes GDAL's WKT and no GeoTIFF key, and keeps the source's keys (V37); without a CRS database this engine cannot make that WKT (D4). Options for LAS files: (a) GeoTIFF keys holding the code for formats 0 to 5, and the error of DM-38 for formats 6 and more; (b) no CRS record and a warning. Sub-question, for (a) and for the rasters of IO-56: which GeoTIFF keys a code becomes, when nothing tells whether the CRS is projected or geographic (4326 and 6318 are geographic, 3857 and 4087 projected, and a compound code such as 7415 has no separate part codes): (i) key 3072, with a warning that a projected CRS is assumed, and key 2048 for a short list of geographic codes; (ii) no keys and a warning; (iii) bring OQ-3 forward to phase 2a: an embedded table of EPSG codes to WKT (`crs-definitions`, CC0, about 6,000 horizontal definitions, no vertical ones), whose WKT gives the kind of each code and which also lifts DM-38 for its codes. Answered on 2026-12-12 (D19): (iii), built in phase 1 (P1-1), whose packages need it: a code of the table gives its WKT and its kind (DM-40); in formats 6 to 10 it is written as a WKT record, in formats 0 to 5 as GeoTIFF keys of its kind (IO-26); a code outside the table is an error at plan time for `set_crs` (DM-37). Its cost: a dependency outside the earlier list of QR-12 and about 4.5 MB of binary | Answered |
 | OQ-20 | The probe tile of an EPT source. lasR takes the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), visiting pages breadth first; IO-38 takes the lowest key by depth, then x, y, z. They differ when tiles disagree in schema, scale or CRS, which EPT forbids, and in what the probe tile supplies to outputs: the records lasR copies into written files (a `liblas` copy of the WKT record, OQ-17) and header fields such as the creation date. Options: (a) as lasR; (b) IO-38, with a deviation row. Recommendation: (b): the shallowest tile is the smallest. No corpus case shows it: the fixtures' tiles agree. Answered on 2026-12-21 (D21): (b), with V60 | Answered |
-| OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `v0.23`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
+| OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `v0.23`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer. Answered on 2026-12-24 (D369): (b) | Answered; built |
 | OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. (c) As (a), but a file also has the cells of the closed box of its core region (DM-30), so that with a buffer no point on an edge is lost, where (a) puts such a point in a cell of the buffer (DM-33): a file grows by a row or a column where its south edge, or at negative coordinates its east edge, lies on a cell line (a row in three of the four `bcts` files at 1, 2 and 5 m), overlaps its neighbour there, and has another size than lasR's. At a buffer of 0 (a) loses nothing. Recommendation: (a). Answered on 2026-12-24 (D266): (a) | Answered; built |
 | OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side. P2a-2 built (b): V150, `summarise_extrabytes_metrics` and `summarise_metrics_name_tail`. Going back to (a) is a change of one function, `Metric::parse`. What (b) costs: a name such as `z_p99_max`, which lasR reads as `z_p99`, becomes the maximum of an attribute `z_p99`, which is 0 with the warning of DM-6 when there is none. Answered on 2026-12-22 (D123): (b) | Answered |
 | OQ-24 | How server certificates are checked against the bundled roots plus `SSL_CERT_FILE` or `AWS_CA_BUNDLE` (IO-16). `ureq` takes extra roots only as a list that replaces the bundled ones, and the roots its `rustls` feature bundles (`webpki-roots`) are trust anchors that cannot be turned back into certificates. Options: (a) the `webpki-root-certs` crate, the same roots as certificates, passed together with the user's bundle: one more crate, CDLA-Permissive-2.0 like `webpki-roots`, no native code; (b) an own rustls configuration through `ureq`'s `unversioned` connector API: no new crate, but an API outside `ureq`'s semver promise, and the TLS transport must be rewritten; (c) change IO-16 to the trust store of the system (`ureq`'s `platform-verifier` feature): it binds system libraries on macOS and Windows (QR-11, D5), fails on Linux without a certificate store, and reads `AWS_CA_BUNDLE` nowhere. Answered on 2026-12-12 (D20): (a) | Answered |
@@ -7394,6 +7526,19 @@ they stay cheap:
 | OQ-359 | The `filter` of `local_maximum` with `connect`. lasR makes a cloud of the cells and applies the filter to it, so that one on `Z`, `X` or `Y` works, and one on another attribute has nothing to compare (read, not run). Options: (a) an error at plan time: `min_height` does what a filter on `Z` is for; (b) `X`, `Y` and `Z` of the cells are allowed, any other name an error; (c) as lasR. Recommendation: (a), as the most careful, and (b) when somebody asks. How to undo: allow it in the parser of the stage and pass a mask to the kernel. Answered on 2026-12-24 (D374): (a) | Answered; to be built by P4c-1 |
 | OQ-360 | How many triangles a feature of `triangulate` holds. GDAL 3.8.4 does not open a GeoJSON file at all when one feature takes more than 200 MiB in its memory: with Z about 198,600 triangles in one multipolygon, 23 MB of text (measured by P4a-1 in the reference image). With one feature a chunk, 100,000 ground points can make a file that GDAL refuses. Options: (a) a feature for each triangle; (b) several features a chunk, each of at most 50,000 triangles; (c) one a chunk, with a warning. Recommendation: (b): a chunk below that is as in lasR. Answered on 2026-12-24 (D375): (b) | Answered; built by P4c-3 |
 | OQ-361 | Points with the number of their tree in a run of several chunks. The numbers are final only when all chunks have ended (ST-30), and the points are written before. Options: (a) as D387: two runs, the second with `load_raster`; (b) a run in two passes, which grows the crowns first and then reads the points again; (c) numbers that need no pass, such as the key of a tree, which are no small whole numbers. Recommendation: (a) now, and (b) when a user asks for it: it needs a plan that reads sources twice | Open; after phase 4 |
+| OQ-380 | How the COPC writer keeps to its memory (IO-63, IO-66). lasR's writer samples each point as it comes and, when its budget is spent, closes the heaviest octants: a closed octant keeps the points it has, so that the level of detail depends on the budget and a little on the order of the input, which IO-67 bounds. Options: (a) as lasR; (b) the points wait for the end of the input, in memory and beyond a share of the budget in the scratch file, and are then sampled with the same rule, in parallel, cutting the octree into subtrees when memory does not hold it: the nodes are those of lasR with memory for everything, whatever the order, the budget and the threads, and the exact box and number of points (IO-68) are always known. It writes points beyond the budget to the disk once more than (a), and samples at the end. Recommendation: (b). Answered on 2026-12-24 (D370): (b), with a condition on its speed | Answered; built |
+| OQ-381 | `version` and `pdrf` of `write_las` with a `.copc.laz` name. COPC is LAS 1.4 with format 6, 7 or 8; lasR's writer raises what it is given without a word. Options: (a) as lasR; (b) `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields (IO-69), and a `version` other than 4 is refused with the pipeline; (c) both refused. Recommendation: (b). Answered on 2026-12-24 (D371): (b) | Answered; built |
+| OQ-382 | Values of the keys of IO-64 that make no octree. lasR takes any negative `max_depth` and any `max_points_per_chunk` below 1 for absent, lowers a `max_depth` above 16 with a warning, and lets a negative `max_extra_depth` go down to depth 16. Options: (a) as lasR; (b) −1 means what it means in lasR for each of the three, and any other value outside `max_depth` 0 to 16, `max_extra_depth` 0 to 16 and `max_points_per_chunk` 100 to 2,147,483,647 is refused with the pipeline, as is a `density` other than the four. Recommendation: (b). Answered on 2026-12-24 (D372): (b) | Answered; built |
+| OQ-383 | The order of the nodes in a written COPC file, which the format leaves free. lasR writes them by depth, X, Y, Z. Options: (a) as lasR, which needs the number of points of every node before the first is written, because small nodes go into their parents, and so another pass over the points; (b) the subtrees of depth 3 one after the other, each by depth, X, Y, Z, and the depths 0 to 2 together at the end: a window reads fewer and longer ranges, an overview down to depth 2 one range, a deeper one more. Recommendation: (b). Answered on 2026-12-24 (D373): (b), ordered so within each subtree too | Answered; built |
+| OQ-390 | What `write_cog` takes as its source. lasR opens the file that the other stage wrote and refuses one without a file, `load_raster` and `output` "" (V415). Options: (a) the raster of the run, with or without a file; (b) as lasR. Recommendation: (a): every pipeline of lasR gives the same, and the raster need not be written twice. Built: (a); (b) is one check at plan time. Answered on 2026-12-24 (D377): (a) | Answered; built |
+| OQ-391 | Several bands in a COG. Options: (a) each band in tiles of its own, as IO-55 (D275) and as GDAL writes since 3.11 on request (`INTERLEAVE=BAND`). GDAL 3.8.4 validates and reads it, but takes the places of tiles from the tables; readers in browsers that show several bands together make more requests; (b) all bands of a pixel side by side, as lasR. Recommendation: (a): the bands of a lasR raster are separate quantities that are looked at one by one. (b) needs a second way of compressing tiles. Answered on 2026-12-24 (D378): (a) | Answered; built |
+| OQ-392 | Tiles without a value in a COG. IO-55 leaves them out and gives them the length 0. Options: (a) written, as lasR does, about 1 KB each; (b) left out, which GDAL reads, but not every reader for the web. Recommendation: (a). Built: (a); (b) is a condition in one place. Answered on 2026-12-24 (D379): (a) | Answered; built |
+| OQ-393 | A NaN in a raster of which overviews are made (V417). Options: (a) it is no data, but for `nearest`; (b) it spreads, as in GDAL. Recommendation: (a). Answered on 2026-12-24 (D380): (a) | Answered; built |
+| OQ-394 | The COG of a run with `--keep-going` in which chunks failed, or of one without a point or whose chunks were all stopped. Options: (a) as a merged raster (EN-46, D317, D319): no data and a warning, a file of no data, no file; (b) no COG as soon as one chunk failed. Recommendation: (a). Answered on 2026-12-24 (D381): (a) | Answered; built |
+| OQ-395 | A source with one file per chunk or a VRT (V419). Options: (a) the raster over the grid of the run, each cell from the chunk whose core holds it; (b) the mosaic of the files. They differ only where files overlap or have different values at their edges. Recommendation: (a). Answered on 2026-12-24 (D382): (a) | Answered; built |
+| OQ-397 | The range of GPS times in the info record of a written COPC file, when some points have the time 0. COPC 1.0 asks for the smallest and the largest. Options: (a) without the times that are 0, as the writer that is ported (V423): the range is that of the points that have a time, and a reader that chose files by it would miss the others; (b) of all points, as PDAL and LASlib: one point without a time makes the range begin at 0. No reader is known to use the range to leave points out. Recommendation of the work package: (a). Answered on 2026-12-24 (D392): (b), as the standard says | Answered; built |
+| OQ-398 | A COPC file whose hierarchy has more entries than lasr-rs reads, 8,388,608 (D87): only a deep octree of few points in a node comes to that. Options: (a) the writer refuses it, after the points were sampled and written; (b) it writes the file, which other readers may take and lasr-rs does not; (c) the bound of the reader is raised for all files, 268 MB of entries being its cost now. Built: (a). Recommendation: (a), as no run should write what the next one refuses; undone by taking out one check. Answered on 2026-12-24 (D425): (a) | Answered; built |
+| OQ-399 | The order of the entries in a page of the hierarchy, and the density of the cube, which COPC 1.0 leaves free. The files of lasR, and some of PDAL, have the entries in no order. Options: (a) by depth, X, Y and Z in each page, and `spacing` the side of the cube over `density`, both asserted of our files (section 10a of the plan, 14 and 15) and asked of no file that is read; (b) free, and not asserted. Built: (a). Recommendation: (a): the same points give the same bytes (IO-67). Answered on 2026-12-24 (D426): (a) | Answered; built |
 
 ## 15. References
 
@@ -7492,7 +7637,7 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `transform_with` | `connect`, `operator`, `bilinear`, `store_in_attribute` |
 | `triangulate` | `max_edge`, `use_attribute` |
 | `write_cog` | `connect`, `resampling` |
-| `write_las` | `keep_buffer`, [`version`], [`pdrf`], [`gps_time_type`], which lasR does not have (IO-27); for COPC, the keys of IO-64 |
+| `write_las` | `keep_buffer`, [`version`], [`pdrf`], [`gps_time_type`], which lasR does not have (IO-27); for COPC, [`density`], [`max_depth`], [`max_extra_depth`], [`max_points_per_chunk`], [`bbox`], [`experimental_writer`] (IO-64) |
 | `write_lax` | `embedded`, `overwrite` |
 | `write_pcd` | `binary` |
 | `write_vpc` | `absolute_path`, `use_gpstime` |
@@ -7514,15 +7659,15 @@ its stage's parameter needs (phase 3 onwards).
 | `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose` | boolean |
 | `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type` | string |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
-| `epsg`, `index`, `version`, `pdrf` | integer |
+| `epsg`, `index`, `version`, `pdrf`, `density`, `max_depth`, `max_extra_depth`, `max_points_per_chunk` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
-| `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
+| `connect`, `operator`, `fun`, `file`, `resampling`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map` | boolean |
-| `matrix`, `ws_lut` | array of numbers |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `experimental_writer` | boolean |
+| `matrix`, `ws_lut`, `bbox` | array of numbers |
 | `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
 | `svd`, `neighborhood_metrics`: `r` | number |
 | `connect1`, `connect2`, `features` | string |
@@ -9765,6 +9910,18 @@ P3b-4, second part, `rasterize` with `connect` (2026-12-24):
 - ST-12: what the filters of cells take from a raster of a triangulation, and
   which of their cells are complete.
 
+P5a-2, Cloud Optimized GeoTIFF files (2026-12-24), `lasr_io::geotiff::CogPlan`
+and the stage `write_cog`:
+
+- IO-60 says what the file holds, in which order, and how the overviews are made:
+  bit for bit as GDAL 3.8.4 makes them, also next to no data, but for NaN.
+- EN-32: the raster of the run can be taken when the last chunk has ended. 8.3 has
+  the row of `write_cog`, EN-9 its result.
+- EN-23 and IO-57: what is written when the last chunk has ended takes the memory
+  that the chunks had, and no more. EN-17: `lasr plan` tells it, and what the
+  scratch files of rasters take on the disk.
+- New: V415 to V422, D410, and OQ-390 to OQ-395, answered by D377 to D382.
+
 P3b-5a, `transform_with` a raster (2026-12-24):
 
 - ST-13 says which attributes take a value, that a value between centres is
@@ -9899,3 +10056,20 @@ P4c-5, the stage `neighborhood_metrics` (2026-12-24):
   metric, and one that is named twice.
 - After the review the warnings of ST-35 and ST-36 go by what is sure (D344),
   and a tree of several queries counts once. New: V446.
+
+P5a-1, the COPC writer (2026-12-24):
+
+- `write_las` writes COPC files. IO-63 says what is kept of lasR's writer and what
+  is not, IO-64 the ranges of the keys, IO-66 to IO-68 what memory, order and
+  box come to now that the points wait for the end of the input.
+- New: D369 to D373, OQ-380 to OQ-383. The plan has the parts, their tests and
+  the list of assertions of IO-65 in its section 10a.
+
+P5a-1b, the file of the COPC writer (2026-12-24):
+
+- IO-65 says what the assertions ask of the place of a point, what the range of
+  GPS times is, and in what order the chunks are; IO-69 gives the numbers of its
+  limits, and that all pages together keep to what lasr-rs reads.
+- After the review the range of GPS times is that of all points (D392).
+- New: D392, V423, V424, OQ-397 to OQ-399. The list of assertions in section 10a
+  of the plan has the numbers of the checker, `crates/lasr-io/tests/copc_check`.

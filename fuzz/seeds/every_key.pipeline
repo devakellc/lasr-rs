@@ -37,6 +37,8 @@
 {"algoname": "region_growing", "connect1": "d", "connect2": "tops",
  "th_tree": 2, "th_seed": 0.45, "th_cr": 0.55, "max_cr": 20},
 {"algoname": "load_raster", "file": "a.tif", "band": 2, "uid": "r"},
+{"algoname": "write_cog", "connect": "r", "resampling": "Mode",
+ "output": "c.tif"},
 {"algoname": "load_matrix", "uid": "m", "check": false,
  "matrix": [1, 0, 0, 5.5, 0, 2, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1]},
 {"algoname": "transform_with", "connect": "m", "operator": "=",

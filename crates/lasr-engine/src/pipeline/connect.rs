@@ -96,6 +96,10 @@ pub struct Links {
     pub takes: &'static [Takes],
     /// Whether it can be without them, though it may have them.
     pub alone: bool,
+    /// Whether it takes the product of the run once every chunk has ended, and not that of
+    /// each chunk: where a matrix has moved the points since does not matter to it, and
+    /// the chunks need not be loaded for it.
+    pub at_end: bool,
 }
 
 const NONE: Links = Links {
@@ -104,6 +108,7 @@ const NONE: Links = Links {
     of_file: false,
     takes: &[],
     alone: true,
+    at_end: false,
 };
 
 const fn makes(kind: ProductKind) -> Links {
@@ -161,6 +166,15 @@ pub(super) const LINKS: &[(&str, Links)] = {
             "hulls",
             Links {
                 takes: &[connect(&[Triangulation])],
+                ..NONE
+            },
+        ),
+        (
+            "write_cog",
+            Links {
+                takes: &[connect(&[Raster])],
+                alone: false,
+                at_end: true,
                 ..NONE
             },
         ),
@@ -343,8 +357,9 @@ impl Resolver<'_> {
             ));
         }
         // A stage in between that takes a matrix moves the points (OQ-321).
+        let at_end = self.stages[place].operation.links().at_end;
         let mut between = (from + 1..place).filter(|&at| self.takes_a_matrix(at));
-        if let Some(moves) = between.next().filter(|_| !made.of_file) {
+        if let Some(moves) = between.next().filter(|_| !made.of_file && !at_end) {
             let have = if kind == ProductKind::Trees {
                 "have"
             } else {

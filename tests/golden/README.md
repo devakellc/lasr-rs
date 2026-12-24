@@ -10,8 +10,8 @@ not edit them by hand.
 
 They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `crowns/` 0.7 MB,
-`geojson/` 30 kB.
+`written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 40 KB,
+`crowns/` 0.7 MB, `geojson/` 30 kB.
 
 ## Layout
 
@@ -64,6 +64,7 @@ tests/golden/
   copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
+  cog/gdal.json            what GDAL finds in the COGs of lasr-rs (cog.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
   outline/outlines.txt     outlines of triangles that lasr-rs made, as WKT
@@ -112,15 +113,15 @@ and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
 point source as `i16` and clamps it (V15), and both lose points of
 `coarse.copc.laz` (V114).
 
-The files of `written/` are not lasR's: a test of `lasr-io`
-(`writer_files.rs`) writes them, and checks that the writer still writes the
-same bytes and that what the programs read is what it was given. Their JSON
-holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
-warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
-`extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
-points of a file lasR wrote from it, and the `epsg` of `summarise`).
-`alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
-dimension Z: its `pdal` holds the values of that attribute there.
+The files of `written/` are not lasR's: a test of `lasr-io` (`writer_files.rs`,
+and `copc/written.rs` for the COPC files) writes them, and checks that the
+writer still writes the same bytes and that what the programs read is what it
+was given. Their JSON holds `laszip` (header, records and points, as in a
+summary), `lasinfo` (its warnings), `pdal` (as in `inputs/`, with the codes of
+the CRS and `extra_dimensions`, the extra bytes PDAL shows by itself) and
+`lasr` (the points of a file lasR wrote from it, and the `epsg` of
+`summarise`). `alias.las` has an extra-bytes attribute named `z`, which PDAL
+takes for its dimension Z: its `pdal` holds the values of that attribute there.
 
 Nor are those of `geotiff/`: tests of `lasr-io`
 ([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
@@ -137,6 +138,11 @@ Nor is `outline/outlines.txt`: a test of `lasr-algo`
 ([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,
 and checks that GDAL found each polygon valid, with the parts, the holes and the
 area of its triangles.
+
+`cog/` has the digests of files that are not kept: a test of `lasr-io`
+([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
+compares the digests, what GDAL read with what was written, and that no cell of
+an overview is `unequal` to that of GDAL.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

@@ -1,6 +1,7 @@
 mode         loaded, each chunk in memory at once
 threads      1
 memory       4.0 GiB, of which 3.5 GiB for chunks
+             3.5 MiB to write rasters, after the last chunk
 buffer       12
 sources      1
 chunks       7

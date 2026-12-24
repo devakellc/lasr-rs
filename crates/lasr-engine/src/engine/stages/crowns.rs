@@ -39,7 +39,6 @@ pub(super) struct Crowns {
     parameters: Parameters,
     /// The name of the band, that of the raster in which they grow, as in lasR.
     name: Vec<String>,
-    res: f64,
     /// Which chunks can own the same tree.
     owners: Owners,
     /// Where the cells of the chunks wait that have a file each, once prepared.
@@ -106,12 +105,12 @@ impl Crowns {
             ));
         }
         // Those of a file are on a grid of the run, as the plan has checked.
-        let res = setup.plan().cell(setup.index());
-        let res = res.ok_or(Error::Misused("a raster without cells"))?;
+        if setup.plan().cell(setup.index()).is_none() {
+            return Err(Error::Misused("a raster without cells").into());
+        }
         Ok(Some(Self {
             parameters,
             name: pipeline.bands(setup.index()),
-            res,
             owners: Owners::of(setup.plan()),
             waiting: None,
         }))
@@ -119,10 +118,6 @@ impl Crowns {
 
     pub(super) fn names(&self) -> &[String] {
         &self.name
-    }
-
-    pub(super) fn res(&self) -> f64 {
-        self.res
     }
 
     /// The bytes that a chunk needs for the cells of its window, those around its region

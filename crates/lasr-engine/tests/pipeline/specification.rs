@@ -32,7 +32,8 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-pub(super) const OF_LATER: [&str; 23] = [
+pub(super) const OF_LATER: [&str; 24] = [
+    "write_cog",
     "hulls",
     "local_maximum",
     "region_growing",
@@ -84,6 +85,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "region_growing" => json!({"connect1": "r", "connect2": "t"}),
         "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         "focal" => json!({"connect": "m", "size": 3}),
+        "write_cog" => json!({"connect": "m", "output": "a.tif"}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -95,10 +97,14 @@ pub(super) fn with(stage: Value) -> Value {
     match stage["algoname"].as_str().unwrap() {
         "build_catalog" => json!({"pipeline": [stage, {"algoname": "reader"}]}),
         "reader" | "reader_las" => document(json!([stage])),
-        "transform_with" => {
-            let mut matrix = least("load_matrix");
-            matrix["uid"] = "m".into();
-            document(json!([{"algoname": "reader"}, matrix, stage]))
+        name @ ("transform_with" | "write_cog") => {
+            let maker = match name {
+                "write_cog" => "rasterize",
+                _ => "load_matrix",
+            };
+            let mut maker = least(maker);
+            maker["uid"] = "m".into();
+            document(json!([{"algoname": "reader"}, maker, stage]))
         }
         "region_growing" => {
             let of = |algoname, uid: &str| {
@@ -153,13 +159,19 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" || OF_LATER.contains(&name) {
+            // A `write_las` of phase 5 is one to a COPC file.
+            let is_copc = form["output"] == "a.copc.laz";
+            if phase == "2" || OF_LATER.contains(&name) || is_copc {
                 if cell == "`rasterize` with `connect`" {
                     let mut stage = form.clone();
                     stage["algoname"] = name.into();
                     read(&with(stage)).unwrap_or_else(|e| panic!("{e}"));
                 } else if name != "build_catalog" {
-                    read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
+                    let mut stage = least(name);
+                    if is_copc {
+                        stage["output"] = form["output"].clone();
+                    }
+                    read(&with(stage)).unwrap_or_else(|e| panic!("{e}"));
                 }
                 supported += 1;
                 continue;
@@ -189,15 +201,14 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 41,
-        "the stages of phase 2, eighteen of phase 3 and five of phase 4"
+        supported, 43,
+        "of phase 2, eighteen of phase 3, five of phase 4 and two of phase 5"
     );
-    assert_eq!(refused.len(), 8, "{refused:?}");
+    assert_eq!(refused.len(), 6, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "write_cog",
         "write_vpc",
         "write_pcd",
         "write_lax",
@@ -213,8 +224,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
-        refused(json!({"algoname": "write_cog"})),
-        "stage 2, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs"
+        refused(json!({"algoname": "write_lax"})),
+        "stage 2, 'write_lax' is not supported yet: it is planned for phase 5 of lasr-rs"
     );
     for (key, value) in [
         ("window", json!(2)),
@@ -228,13 +239,6 @@ fn what_the_messages_of_unsupported_stages_say() {
         assert!(message.starts_with("stage 3, 'rasterize': "), "{message}");
         assert!(message.contains(&format!("`{key}`")), "{message}");
         assert!(!message.contains("change every point"), "{message}");
-    }
-    for output in ["a.copc.laz", "*.COPC.LAZ"] {
-        assert_eq!(
-            refused(json!({"algoname": "write_las", "output": output})),
-            "stage 2, 'write_las' to a `.copc.laz` file is not supported yet: it is planned for \
-             phase 5 of lasr-rs"
-        );
     }
     assert_eq!(
         refused(json!({"algoname": "write_vpc"})),
@@ -257,7 +261,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "write_cog"}]))).contains("phase 5"));
+    assert!(refusal(&document(json!([{"algoname": "write_lax"}]))).contains("phase 5"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are
@@ -319,6 +323,10 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
                     one = json!({"algoname": stage, "condition": "outside_bbox",
                         "xmin": 0, "ymin": 0, "xmax": 1, "ymax": 1});
+                }
+                if stage == "write_las" && key != "output" {
+                    // Those of a COPC file are read for one alone.
+                    one["output"] = "a.copc.laz".into();
                 }
                 one[key] = json!({});
                 let message = refusal(&with(one));

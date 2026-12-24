@@ -297,6 +297,7 @@ fn every_key_and_default_is_that_of_the_code() {
         "keep_attributes" => ["name", "names"].contains(&key),
         "build_catalog" => key == "type",
         "processing" => key == "chunk",
+        "write_las" => key == "experimental_writer",
         "classify_with_ptd" => key == "rotation",
         "classify_with_ivf" => key == "force_map",
         _ => false,
@@ -395,13 +396,16 @@ fn every_key_and_default_is_that_of_the_code() {
                     let value = values[i.min(values.len() - 1)];
                     let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
                     // `set_crs` with neither a code nor a WKT is refused, either way.
-                    let read =
-                        |value| format!("{:?}", with(&found[0], key, value).map(|d| d.pipeline));
-                    assert_eq!(
-                        read(Some(value)),
-                        read(None),
-                        "{what}: not the default of the parser (json.rs)"
-                    );
+                    // In every example: some keys count for one kind of file alone.
+                    for example in &found {
+                        let read =
+                            |value| format!("{:?}", with(example, key, value).map(|d| d.pipeline));
+                        assert_eq!(
+                            read(Some(value.clone())),
+                            read(None),
+                            "{what}: not the default of the parser (json.rs)"
+                        );
+                    }
                     defaults += 1;
                 }
             }
