@@ -226,6 +226,16 @@ pub struct Needs {
     pub chunk: u64,
 }
 
+impl Needs {
+    /// Those of two stages.
+    pub(super) fn and(self, other: Self) -> Self {
+        Self {
+            run: self.run.saturating_add(other.run),
+            chunk: self.chunk.saturating_add(other.chunk),
+        }
+    }
+}
+
 /// A stage that changes the points and does nothing else: a function of a chunk and
 /// its points, on the pool. The types of a closure have to be written out.
 ///

@@ -11,7 +11,8 @@ mod chunk;
 mod contract;
 mod dynamic;
 mod ended;
-pub(crate) mod join;
+mod join;
+mod outlook;
 mod stages;
 mod telling;
 
@@ -22,15 +23,14 @@ use std::time::Instant;
 
 pub use contract::{Execute, Message, Needs, Points, Setup, StageChunk, StageRun};
 pub use ended::{Ended, FailedChunk};
+pub use outlook::Outlook;
 pub use stages::{Own, Refused};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::platform::Signal;
 use crate::reads::ReadPlan;
-use crate::run::{RunSettings, run};
-use crate::runner::{
-    Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, chunk_memory, note_places,
-};
+use crate::run::run;
+use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
 use join::{Joined, OfRun};
@@ -224,19 +224,11 @@ impl<'p, 'c> Engine<'p, 'c> {
                     return Some(of_run(error));
                 }
             };
-            needs.run = needs.run.saturating_add(of.run);
-            needs.chunk = needs.chunk.saturating_add(of.chunk);
+            needs = needs.and(of);
         }
-        let mut reading = RunSettings::default().with_budget(settings.budget);
-        reading.beside = needs.chunk;
+        let (reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
         let waiting = join::memory(settings.budget);
-        let reserved = [
-            needs.run,
-            reading.reserved_bytes(plan),
-            plan.io_memory(),
-            waiting,
-        ];
-        let mut runner = Runner::new(settings.pool, chunk_memory(settings.budget, &reserved));
+        let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;
         runner.interrupted = settings.interrupted;

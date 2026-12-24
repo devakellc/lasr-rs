@@ -465,7 +465,8 @@ impl<S: Stages> Run<'_, '_, S> {
                     sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
                     sum.kept += estimate.reads.kept;
                     sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
-                    sum.memory = sum.memory.max(estimate.memory);
+                    let memory = estimate.memory.saturating_add(self.settings.beside);
+                    sum.memory = sum.memory.max(memory);
                 }
                 Ok(admission.estimate)
             }

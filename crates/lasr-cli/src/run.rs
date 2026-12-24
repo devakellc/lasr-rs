@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use lasr_engine::ending::{EndedBy, Ending};
-use lasr_engine::engine::{Ended, Engine, Message, Settings};
+use lasr_engine::engine::{Ended, Engine, Message, Outlook, Settings};
 use lasr_engine::listing::Listing;
 use lasr_engine::output::{OutputPath, held_open, write_text};
 use lasr_engine::platform::{Interrupt, raise_open_files};
@@ -298,7 +298,11 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
     planned(pipeline, options, |planned, mut told| {
         let (warnings, of_catalog) = planned.first_warnings();
         warn(&mut told, warnings);
-        let listing = Listing::new(planned);
+        let settings = &planned.prepared.settings;
+        let outlook = Outlook::new(&planned.reads, settings.memory, settings.threads.get());
+        let outlook = outlook.map_err(refused)?;
+        warn(&mut told, outlook.warnings.iter().cloned());
+        let listing = Listing::new(planned, &outlook);
         warn(&mut told, planned.last_warnings(of_catalog));
         let listing = listing.map_err(refused)?;
         warn(&mut told, listing.warning());
@@ -348,6 +352,7 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
     planned(pipeline, options, |planned, mut told| {
         warn(&mut told, planned.first_warnings().0);
         let engine = Engine::new(&planned.reads).map_err(refused)?;
+        warn(&mut told, engine.warnings().iter().cloned());
         let (settings, files) = (&planned.prepared.settings, &planned.prepared.files);
         let (pool, warning) = Pool::global(settings.threads).map_err(failed)?;
         warn(&mut told, warning.map(|warning| warning.to_string()));

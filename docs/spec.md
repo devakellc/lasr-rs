@@ -3762,12 +3762,14 @@ Before reading any point the planner decides what to read and how.
   (6.4). A pipeline that reads no points (only headers) reads none.
 - **EN-17.** `lasr plan` prints the plan without executing it: chunks, buffer,
   mode, attributes decoded, and the estimates of EN-13 in total. It makes every
-  check of `lasr run` before the first point (EN-10), lists the units of every
-  chunk as a run does (EN-14), reads no point and writes no file. With `--json`
-  it writes one JSON object, with a line for each chunk and each source:
+  check of `lasr run` before the first point (EN-10), those of the stages among
+  them, tells the same warnings, and lists the units of every chunk as a run does
+  (EN-14). It reads no point and writes no file. A stage that this version does
+  not run yet is a warning, where a run is refused. With `--json` it writes one
+  JSON object, with a line for each chunk and each source:
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
     and `memory`, with the `budget` and what is left of it for `chunks`
-    (EN-23), in bytes;
+    (EN-23), in bytes, both as the run has them;
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
     sources whose headers were read, flags included; both empty when no point is
     read;
@@ -7444,4 +7446,10 @@ P2a-7b, `write_las` as a stage of the engine (2026-12-24):
 - EN-24: a run that writes a benchmark tile stayed within its budget by what the
   system reports, in eight runs with 1 and 32 threads, of LAS and LAZ, loaded and
   streaming, from 512 MiB to 16 GiB.
+- EN-17: `lasr plan` makes the stages, so that it refuses and warns as a run does,
+  and its memory is that of the run, with what the stages take. A stage that this
+  version does not run yet is a warning there.
+- EN-37: `lasr run` on a file system of 4 MiB that ran full, LAS and LAZ, a file
+  for the run and one for each chunk, gave 1 and an error that names the file, and
+  left only whole files, or with `--keep-partial` those that it named too.
 - New: V283, OQ-234 and OQ-235.
