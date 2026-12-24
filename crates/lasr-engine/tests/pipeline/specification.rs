@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 2] = ["load_matrix", "transform_with"];
+const OF_PHASE_3: [&str; 3] = ["load_raster", "load_matrix", "transform_with"];
 
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
@@ -47,6 +47,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
         "rasterize" => json!({"res": 1, "method": "max"}),
         "write_las" => json!({"output": "a.las"}),
+        "load_raster" => json!({"file": "a.tif"}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
@@ -126,8 +127,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 20, "the stages of phase 2 and two of phase 3");
-    assert_eq!(refused.len(), 29, "{refused:?}");
+    assert_eq!(supported, 21, "the stages of phase 2 and three of phase 3");
+    assert_eq!(refused.len(), 28, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -140,7 +141,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "filter_grid",
         "focal",
         "hulls",
-        "load_raster",
         "local_maximum",
         "neighborhood_metrics",
         "pit_fill",

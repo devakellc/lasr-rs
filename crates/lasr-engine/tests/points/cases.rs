@@ -507,6 +507,38 @@ fn a_matrix_moves_the_points_as_in_lasr() {
     }
 }
 
+/// EN-33, ST-15: the value of the cell of each point, as lasR has it, but for the raster
+/// beside the grid (V298), where it is that of the file.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_a_raster_file_gives_each_point_its_cell() {
+    for (id, file, is_that_of_lasr) in [
+        ("load_raster_dtm", "loaded.laz", true),
+        ("load_raster_band", "band.laz", false),
+    ] {
+        let case = Manifest::load().case(id);
+        let golden = super::deviating::read(case.dir.join(file));
+        let run = engine::try_run(id, 2).unwrap();
+        let cloud = super::pipeline::joined(run.written).unwrap();
+        let of = |name: &str| {
+            (
+                values(&cloud, name).unwrap(),
+                values(&golden, name).unwrap(),
+            )
+        };
+        for name in ["X", "Y", "Z"] {
+            let (found, lasr) = of(name);
+            assert_eq!(found, lasr, "{id}: {name}");
+        }
+        let (found, lasr) = of("cell");
+        assert!(found.iter().any(|value| *value != 0.0), "{id}");
+        let others = found.iter().zip(&lasr).filter(|(a, b)| a != b).count();
+        assert_eq!(others == 0, is_that_of_lasr, "{id}: {others}");
+    }
+    let error = engine::try_run("load_raster_outside", 2).err().unwrap();
+    assert!(error.contains("the points do not meet"), "{error}");
+}
+
 #[test]
 fn refused_cases_name_what_is_wrong() {
     for (id, text) in REFUSED {

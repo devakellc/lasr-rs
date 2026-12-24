@@ -4,6 +4,7 @@
 mod attributes;
 mod delete;
 mod info;
+mod load_raster;
 mod matrix;
 mod summarise;
 
@@ -72,6 +73,7 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::LoadRaster { .. } => some(load_raster::Load::new(setup)),
         Operation::TransformWith { .. }
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
         {

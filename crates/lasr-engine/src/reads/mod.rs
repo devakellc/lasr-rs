@@ -40,10 +40,11 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Product, describe};
+use crate::describe::{Description, Files, KeepsChunks, Product, describe_with};
 use crate::output::Claims;
 use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -186,6 +187,8 @@ pub struct ReadPlan<'c> {
     chunks: Chunks,
     /// Why no chunk of the run was split.
     whole: Option<Whole>,
+    /// The files of the `load_raster`, by the places of the stages.
+    rasters: Vec<Option<RasterFile>>,
     /// The source that decides the schema of every chunk, in a run that writes a
     /// merged file of points (D195).
     of_run: Option<usize>,
@@ -200,6 +203,25 @@ pub struct ReadPlan<'c> {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Whatever it guards here is changed in one step.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Opens the raster file of each `load_raster`, by the places of the stages.
+fn open_rasters(
+    pipeline: &Pipeline,
+    sources: &ByteSources,
+) -> Result<Vec<Option<RasterFile>>, ReadError> {
+    let stages = pipeline.stages().iter().enumerate();
+    let all = stages.map(|(index, stage)| {
+        let Operation::LoadRaster { file, band } = stage.operation() else {
+            return Ok(None);
+        };
+        let file = RasterFile::open(sources, file, *band);
+        file.map(Some).map_err(|error| ReadError::RasterFile {
+            stage: checks::name(pipeline, index),
+            error,
+        })
+    });
+    all.collect()
 }
 
 /// The queries of a pipeline.
@@ -326,18 +348,21 @@ impl<'c> ReadPlan<'c> {
         settings: ReadSettings,
         inputs: &[Location],
     ) -> Result<Self, ReadError> {
-        let descriptions = describe(pipeline);
-        Self::of(pipeline, catalog, sources, settings, inputs, descriptions)
+        let rasters = open_rasters(pipeline, sources)?;
+        let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
+        let descriptions = describe_with(pipeline, cell_of);
+        let described = (descriptions, rasters);
+        Self::of(pipeline, catalog, sources, settings, inputs, described)
     }
 
-    /// As [`new`](Self::new), for stages described like this.
+    /// As [`new`](Self::new), for stages described like this, with their rasters.
     fn of(
         pipeline: &'c Pipeline,
         catalog: &'c Catalog,
         sources: &'c ByteSources,
         settings: ReadSettings,
         inputs: &[Location],
-        descriptions: Vec<Description>,
+        (descriptions, rasters): (Vec<Description>, Vec<Option<RasterFile>>),
     ) -> Result<Self, ReadError> {
         let mut warnings = Vec::new();
         checks::crs(pipeline, &mut warnings)?;
@@ -380,6 +405,7 @@ impl<'c> ReadPlan<'c> {
             late: Mutex::default(),
             warnings: Vec::new(),
             whole: None,
+            rasters,
             of_run: None,
             pipeline,
             catalog,
@@ -404,6 +430,7 @@ impl<'c> ReadPlan<'c> {
             checks::chunks(&plan, &mut warnings)?;
             plan.close();
         }
+        checks::rasters(&plan, &mut warnings)?;
         let (outputs, claims) = checks::outputs(&plan, inputs)?;
         plan.outputs = outputs;
         plan.claims = Mutex::new(claims);
@@ -463,8 +490,8 @@ impl<'c> ReadPlan<'c> {
         Ok(())
     }
 
-    /// Whether a stage puts the CRS of the catalog in what it gives: one before every
-    /// `set_crs`, which replaces it.
+    /// Whether a stage puts the CRS of the catalog in what it gives, or compares it: one
+    /// before every `set_crs`, which replaces it.
     fn uses_crs(&self) -> bool {
         let operations = self.pipeline.stages().iter().map(Stage::operation);
         let mut before = operations.take_while(|o| !matches!(o, Operation::SetCrs { .. }));
@@ -472,6 +499,7 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
+            | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
@@ -487,6 +515,88 @@ impl<'c> ReadPlan<'c> {
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. } => false,
         })
+    }
+
+    /// The stages that take the product of one.
+    fn takers(&self, stage: usize) -> impl Iterator<Item = usize> + '_ {
+        let all = 0..self.pipeline.stages().len();
+        all.filter(move |taker| self.pipeline.connection(*taker) == Some(stage))
+    }
+
+    /// Where the points of a chunk, and those less than `reach` beside its core region,
+    /// are when they come to the stages that take the raster of a `load_raster`, or to it
+    /// when none does: a matrix may have moved them. Nothing for a chunk that has no core
+    /// region.
+    fn raster_areas(
+        &self,
+        stage: usize,
+        chunk: &Chunk,
+        reach: f64,
+    ) -> impl Iterator<Item = Area> + '_ {
+        let core = chunk.core().bounds().map(|b| edges(&b));
+        let core = core.map(|[x0, y0, x1, y1]| [x0 - reach, y0 - reach, x1 + reach, y1 + reach]);
+        let mut heights = Some([f64::INFINITY, f64::NEG_INFINITY]);
+        for source in chunk.sources() {
+            let of = self.catalog.sources()[source.index].z();
+            heights = heights
+                .zip(of)
+                .map(|(a, b)| [a[0].min(b[0]), a[1].max(b[1])]);
+        }
+        let heights = heights.filter(|z| z[0] <= z[1]);
+        let alone = (!self.pipeline.is_taken(stage)).then_some(stage);
+        let all = self.takers(stage).chain(alone);
+        all.filter_map(move |at| {
+            let mut place = (core?, heights);
+            for matrix in (0..at).filter_map(|before| self.pipeline.moves_by(before)) {
+                place = moved(place.0, place.1, matrix);
+            }
+            Some(place.0)
+        })
+    }
+
+    /// The part of the plane that a chunk needs of the raster of a `load_raster`: its
+    /// core region and the buffer of the run, for every stage that takes it.
+    fn raster_area(&self, stage: usize, chunk: &Chunk) -> Option<Area> {
+        let areas = self.raster_areas(stage, chunk, self.chunks.buffer().width());
+        areas.reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
+    }
+
+    /// The bytes of the window that a chunk has of the raster of a stage; 0 for a stage
+    /// that is no `load_raster`, and one whose raster no stage takes.
+    pub(crate) fn window_bytes(&self, stage: usize, chunk: &Chunk) -> u64 {
+        let Some(file) = self.rasters[stage].as_ref() else {
+            return 0;
+        };
+        let area = self.raster_area(stage, chunk);
+        let area = area.filter(|_| self.pipeline.is_taken(stage));
+        area.map_or(0, |area| file.window_bytes(area))
+    }
+
+    /// The raster file of a stage; `None` for one that is no `load_raster`.
+    pub fn raster(&self, stage: usize) -> Option<&RasterFile> {
+        self.rasters.get(stage)?.as_ref()
+    }
+
+    /// Reads the window that a chunk needs of the raster of a `load_raster` (EN-33).
+    /// It may wait for a file.
+    pub(crate) fn read_raster(
+        &self,
+        stage: usize,
+        chunk: &Chunk,
+    ) -> Result<RasterWindow, lasr_io::Error> {
+        let file = self.raster(stage).ok_or_else(|| lasr_io::Error::Catalog {
+            reason: "a stage without a raster file reads one".into(),
+        })?;
+        // A chunk without a core region has none of it.
+        let nowhere = [f64::INFINITY; 4];
+        file.read(self.raster_area(stage, chunk).unwrap_or(nowhere))
     }
 
     /// Counts the chunks that read each source.
@@ -972,8 +1082,17 @@ impl<'c> ReadPlan<'c> {
         } else {
             0.0
         };
+        // Each window of a raster file, and one while it is read.
+        let stages = 0..self.rasters.len().min(stopped);
+        let (mut windows, mut reading) = (0, 0);
+        for stage in stages.filter(|stage| self.pipeline.is_taken(*stage)) {
+            if let Some(file) = &self.rasters[stage] {
+                windows += self.window_bytes(stage, chunk);
+                reading = file.reading_bytes().max(reading);
+            }
+        }
         let batch = points * per_point + decoding;
-        let memory = batch + cells;
+        let memory = batch + cells + windows as f64 + reading as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),
@@ -986,7 +1105,7 @@ impl<'c> ReadPlan<'c> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadPlan, ReadSettings, needs, whole_number};
+    use super::{ReadPlan, ReadSettings, needs, open_rasters, whole_number};
     use crate::describe::{BufferNeed, describe};
     use crate::pipeline;
     use crate::runner::tests::Directory;
@@ -1106,7 +1225,15 @@ mod tests {
             let sources = ByteSources::new(HttpSettings::default(), Environment::default());
             let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
             let settings = ReadSettings::default();
-            let plan = ReadPlan::of(&pipeline, &catalog, &sources, settings, &[], descriptions);
+            let rasters = open_rasters(&pipeline, &sources).unwrap();
+            let plan = ReadPlan::of(
+                &pipeline,
+                &catalog,
+                &sources,
+                settings,
+                &[],
+                (descriptions, rasters),
+            );
             plan.map(|plan| plan.chunks().buffer().width())
                 .map_err(|error| error.to_string())
         };

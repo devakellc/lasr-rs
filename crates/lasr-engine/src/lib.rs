@@ -32,6 +32,7 @@ pub mod plan;
 pub mod prepare;
 mod printable;
 pub mod progress;
+pub mod raster_file;
 pub mod reads;
 pub mod report;
 pub mod result;

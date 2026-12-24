@@ -4,7 +4,7 @@
 use lasr_core::attribute::canonical;
 use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
-    BufferNeed, Description, Files, KeepsChunks, Loads, Names, Product, describe,
+    BufferNeed, Description, Files, KeepsChunks, Loads, Names, Product, describe, describe_with,
 };
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
@@ -389,7 +389,8 @@ fn the_stages_of_the_corpus_are_described() {
             continue;
         };
         let pipeline = document.pipeline;
-        let described = describe(&pipeline);
+        // The files of rasters are not there.
+        let described = describe_with(&pipeline, |_| Some(10.0));
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
         let all = pipeline.stages().iter().zip(&described);
         for (index, (stage, description)) in all.enumerate() {

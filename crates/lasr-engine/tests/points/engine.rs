@@ -6,11 +6,12 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lasr_core::PointCloud;
-use lasr_engine::engine::{Engine, Execute, Own, Settings, StageChunk, StageRun};
+use lasr_core::{AttributeId, PointCloud, ValuesMut};
+use lasr_engine::engine::{Engine, Execute, Own, Points, Settings, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline;
+use lasr_engine::pipeline::{self, Operation, ProductKind};
 use lasr_engine::plan;
+use lasr_engine::raster_file::RasterWindow;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::{Error, Pool};
@@ -71,6 +72,38 @@ impl Execute for Keep<'_> {
     }
 }
 
+/// Puts the value of the cell that holds a point into an attribute, where the cell has
+/// one. What is asked for between the centres of cells is left out.
+fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
+    Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
+        let window: &RasterWindow = chunk.connected()?;
+        if bilinear {
+            return Ok(());
+        }
+        let of = |name: &str| {
+            let mut values = vec![0.0; cloud.len()];
+            let id = cloud.schema().find(name).unwrap();
+            cloud.read_f64(id, 0, &mut values).unwrap();
+            values
+        };
+        let (x, y, mut values) = (of("X"), of("Y"), of(&name));
+        for ((x, y), value) in x.into_iter().zip(y).zip(&mut values) {
+            let cell = window.grid().cell(x, y);
+            if let Some(found) = cell.and_then(|cell| window.value(cell)) {
+                *value = f64::from(found);
+            }
+        }
+        let Some(AttributeId::Column(index)) = cloud.schema().find(&name) else {
+            panic!("no column {name}");
+        };
+        let ValuesMut::F64(column) = cloud.values_mut(index) else {
+            panic!("{name} is a double");
+        };
+        column.copy_from_slice(&values);
+        Ok(())
+    })
+}
+
 /// Runs a case with this many threads.
 pub fn try_run(id: &str, threads: usize) -> Result<Run, String> {
     let quoted = |path: PathBuf| {
@@ -97,7 +130,20 @@ pub fn try_run(id: &str, threads: usize) -> Result<Run, String> {
     let plan = plan.map_err(|e| e.to_string())?;
     let written = Mutex::default();
     let engine = Engine::with(&plan, |setup| {
-        writes(setup.stage()).then(|| Own::new(Keep(&written)))
+        match setup.stage().operation() {
+            // Until P3b-5 builds the stage: the cell of each point, for `=`.
+            Operation::TransformWith {
+                bilinear,
+                store_in: Some(name),
+                ..
+            } if setup
+                .connection()
+                .is_some_and(|c| c.kind == ProductKind::Raster) =>
+            {
+                Some(Own::new(cell_of_each_point(name.clone(), *bilinear)))
+            }
+            _ => writes(setup.stage()).then(|| Own::new(Keep(&written))),
+        }
     });
     let engine = engine.map_err(|e| e.to_string())?;
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();

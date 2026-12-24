@@ -177,7 +177,8 @@ impl<'e> Work<'e, '_, '_> {
             products,
             of_run: self.of_run,
             // Saturates.
-            allowed: (memory.product_per_point * read as f64 + area) as u64,
+            allowed: ((memory.product_per_point * read as f64 + area) as u64)
+                .saturating_add(self.plan.window_bytes(stage, running.plan())),
             warnings,
         }
     }

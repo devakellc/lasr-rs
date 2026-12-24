@@ -12,6 +12,7 @@ use crate::describe::OneChunk;
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
+use crate::raster_file::BesideTheGrid;
 
 /// Why a run cannot be planned or a unit not be listed: found before a point is
 /// read (EN-10).
@@ -74,6 +75,30 @@ pub enum ReadError {
         reason: OneChunk,
         /// How many there are.
         chunks: usize,
+    },
+    /// The raster file of a `load_raster` that cannot be read (IO-59).
+    RasterFile {
+        /// The stage.
+        stage: StageName,
+        /// Why.
+        error: Error,
+    },
+    /// A raster file that meets no chunk (ST-15).
+    RasterBeside {
+        /// The stage.
+        stage: StageName,
+        /// The file.
+        file: String,
+    },
+    /// A stage that makes a raster of a file whose cells are on no grid of the run
+    /// (D258).
+    RasterGrid {
+        /// The stage.
+        stage: StageName,
+        /// The file.
+        file: String,
+        /// Why.
+        reason: BesideTheGrid,
     },
     /// An output that cannot be written (EN-34, EN-35).
     Output(OutputError),
@@ -201,6 +226,25 @@ impl fmt::Display for ReadError {
                 })?;
                 write!(f, " runs over one chunk alone, and this run has {chunks}")
             }
+            Self::RasterFile { stage, error } => write!(f, "{stage}: {error}"),
+            Self::RasterBeside { stage, file } => {
+                write!(f, "{stage}: the raster {file} and the points do not meet")
+            }
+            Self::RasterGrid {
+                stage,
+                file,
+                reason,
+            } => {
+                let reason = match reason {
+                    BesideTheGrid::NotSquare => "are not square",
+                    BesideTheGrid::Shifted => "do not lie on multiples of their size",
+                };
+                write!(
+                    f,
+                    "{stage} makes a raster out of {file}, whose cells {reason}: the rasters of \
+                     a run have one grid"
+                )
+            }
             Self::Output(error) => error.fmt(f),
         }
     }
@@ -214,6 +258,7 @@ impl std::error::Error for ReadError {
             Self::Unopened(error) => Some(&**error),
             Self::Attribute { error, .. } => Some(error),
             Self::Stage { error, .. } => Some(error),
+            Self::RasterFile { error, .. } => Some(error),
             Self::Output(error) => Some(error),
             _ => None,
         }
@@ -241,6 +286,17 @@ pub enum ReadWarning {
         /// How they differ.
         disagreement: CodeDisagreement,
     },
+    /// A raster file whose CRS is not that of the points (ST-15).
+    RasterCrs {
+        /// The stage that loads it.
+        stage: StageName,
+        /// The file.
+        file: String,
+        /// Its CRS.
+        of_file: String,
+        /// That of the points.
+        of_points: String,
+    },
     /// A stage that reads GPS times of two encodings (D137).
     GpsTimes {
         /// The stage.
@@ -264,6 +320,16 @@ impl fmt::Display for ReadWarning {
                 stage,
                 disagreement,
             } => write!(f, "{stage}: {disagreement}"),
+            Self::RasterCrs {
+                stage,
+                file,
+                of_file,
+                of_points,
+            } => write!(
+                f,
+                "{stage}: the CRS of {file} is {of_file}, and that of the points {of_points}: \
+                 nothing is converted, and a point takes the cell at its own coordinates"
+            ),
             Self::GpsTimes { stage, sources } => write!(
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \

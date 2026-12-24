@@ -4127,11 +4127,17 @@ pub trait Execute: Sync {
   identifier of the stage that made it. Chunk products (a raster window, a
   triangulation, features) live as long as their chunk, and what they hold
   counts in its memory, beyond its estimate too (EN-24). A product of the run (a
-  matrix, a raster file) is there before the first chunk, and counts in the
+  matrix) is there before the first chunk, and counts in the
   reservations (EN-23). A stage that "modifies" a connected raster (`pit_fill`,
   `focal`) makes a new product.
 - **EN-33.** A raster loaded from a file is read by window: each chunk reads
-  the part it needs (IO-59). It is never held whole for the run.
+  the part it needs (IO-59). It is never held whole for the run. The plan opens
+  the file, so that the size of its cells counts in the needs of EN-15, and the
+  estimate of a chunk (EN-24) has the bytes of its window and of reading it. The
+  window is a product of the chunk: the cells that meet its core region with the
+  buffer of the run, and one more on each side. Where a matrix moved the points
+  before a stage takes the raster, it is the box of the moved region, with the
+  heights that the headers declare when the matrix tilts.
 
 ### 6.7 Output files
 
@@ -4786,11 +4792,12 @@ is an execution detail and does not change results.
 
 The kernels are functions of `lasr-algo` with requirements of their own. This
 section says what the stages around them read, wait for and refuse. None of
-them can stream but `load_raster`, `load_matrix` and `transform_with` a matrix:
-a product of the run is there for every batch. A stage that makes a product of
-a chunk for another, or takes one, needs the chunk loaded, also a `rasterize`
-that would stream alone. All read points but `load_raster`, `load_matrix`,
-`focal` and `pit_fill`. Their buffer needs are lasR's (`need_buffer`), but for
+them can stream but `load_matrix` and `transform_with` a matrix, a product of
+the run that is there for every batch, and a `load_raster` that nothing takes. A
+stage that makes a product of a chunk for another, or takes one, needs the chunk
+loaded, also a `rasterize` that would stream alone. All read points but
+`load_raster`, `load_matrix`, `focal` and `pit_fill`. Their buffer needs are
+lasR's (`need_buffer`), but for
 the filters of cells, whose needs are in their own requirements.
 
 | Stage | Buffer need | `connect` names | Product |
@@ -4801,7 +4808,7 @@ the filters of cells, whose needs are in their own requirements.
 | `triangulate` | 20 m | | triangulation |
 | `rasterize` with `connect` | `res` | a triangulation | raster, one band |
 | `transform_with` | a cell of the raster; 0 for the others | a raster, a triangulation or a matrix | none |
-| `load_raster` | 0 | | raster of the run, one band |
+| `load_raster` | 0 | | raster, one band |
 | `load_matrix` | 0 | | matrix of the run |
 | `focal`, `pit_fill` | by their windows | a raster | raster |
 | `spikefree` | 2 m | | raster, one band |
@@ -4908,8 +4915,15 @@ the filters of cells, whose needs are in their own requirements.
   not square, or do not lie on multiples of their size, a stage that makes a
   raster out of it (`focal`, `pit_fill`) is an error at plan time in version 1.
   A file that meets no chunk is an error at plan time, as in lasR; a cell beyond
-  the file is no data. `band` is the only band read. The CRS of the file is not
-  converted, and one that differs from the catalog's is a warning.
+  the file is no data, and so is a NaN for a stage that takes a value (OQ-322).
+  `band` is the only band read, counted from 1, and one that the file does not
+  have is an error at plan time. The cell of a point is found as in DM-29, on the
+  lines of the file. The CRS of the file is not converted, and one that differs
+  from that of the points, where the raster is taken, is a warning. They differ
+  when both have a horizontal EPSG code and it is not the same, else when their
+  kind or their unit is not: a raster has keys and a point cloud often a WKT, and
+  texts tell nothing (DM-39). A file without a CRS is not compared. The file is
+  an input of the run, which no output may replace (EN-35).
 - **ST-16.** `spikefree`. First goes in, as in lasR, the highest point of each
   cell of a grid over the box of the points, the first of equal ones, cell by
   cell; the side of a cell is 20 × `freeze_distance`, but at most 10, in the
@@ -5828,13 +5842,14 @@ they stay cheap:
 | OQ-255 | Which result of `classify_with_csf` is reproduced, since lasR's depends on the threads (V299). Options: (a) that of one thread, bit for bit, on many threads by a wavefront: two particles share a neighbour only within 4 rows and 4 columns, so a row may work on column x once those before it have passed x + 4; (b) a colouring of the grid, simpler and perhaps faster, with classes of its own, comparable only within a tolerance; (c) one thread only. The speed of (a) is not measured. Recommendation: (a), with (c) as the reference of its tests. Answered on 2026-12-24 (D255): (a) | Answered; to be built by P3c-3a |
 | OQ-256 | `classify_with_csf` in chunks. The cloth starts at the lowest point of the chunk with its buffer, and its grid at the corner of their box, so that every chunk has another cloth: in chunks of 100 m, 3,269 of the 73,403 points of `Topography.las` get another class than in one. A user sees points along a chunk edge, and anywhere in the chunk where the cloth lies close to the threshold, that are ground on one side and not on the other. Options: (a) as lasR; (b) the grid on multiples of the resolution, and a start that the run fixes: neighbouring cloths then have the same particles, but no result is lasR's. Recommendation: (a) for version 1. Answered on 2026-12-24 (D256): (a) | Answered; to be built by P3c-3c |
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
-| OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; to be built by P3a-4 |
+| OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; built; `focal` and `pit_fill`, which P3b-6 builds, are refused by the kind of their product |
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 | OQ-297 | NaN in a raster file whose no-data value is another number, or that has none (IO-59). lasR keeps the NaN, and a point there gets it as its value. Options: (a) it stays NaN, as in lasR, and as built; (b) it is no-data, so that a point there is treated as one outside the raster (D250). Recommendation: (a) for the reader, which gives what is in the file, and P3a-4 says what a stage does with a NaN | Open; for the owner |
 | OQ-298 | A valid cell of exactly −9999 in a file whose no-data value is another. In memory every raster marks no-data by −9999, so that the cell becomes no-data, silently, as in lasR. Options: (a) as built; (b) an error or a warning. Recommendation: (a): heights and other measures do not reach it | Open; for the owner |
 | OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a) | Open; for the owner |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
+| OQ-322 | What a stage that takes a value of a raster file does with a NaN, which the reader keeps when it is not the no-data value of the file (OQ-297). lasR gives it to the point, whose Z is then what the conversion of a NaN to an integer gives. Options: (a) a NaN is no data, as in a file that names it: the point takes the nearest cell with a value (D250); (b) as lasR; (c) an error that names the file. Recommendation: (a), which is built until it is answered: files that hold NaN without saying so are common, and no height is meant by it | Open; for the owner |
 
 ## 15. References
 
@@ -7842,3 +7857,11 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
   dependencies of `lasr-io` now, each without one of its own.
 - QR-8: the target `geotiff_read` and what its calls may hold.
 - New: D295, V337 and V338, OQ-297 to OQ-299.
+
+P3a-4, raster files read by window (2026-12-24):
+
+- EN-33 says what the window of a chunk holds and what it counts in, ST-15 which
+  cell a point gets and when two CRS differ. The raster of a `load_raster` is a
+  product of the chunk now, not of the run (8.3, EN-32), so that the stages that
+  take a raster need not know where it comes from.
+- New: OQ-322, a NaN in a raster file.

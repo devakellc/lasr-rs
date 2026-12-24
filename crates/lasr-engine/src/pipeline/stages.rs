@@ -27,6 +27,7 @@
 //! ```
 
 use lasr_core::{Attribute, BoundingBox};
+use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
@@ -300,6 +301,18 @@ pub fn stop_if_outside(xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Result {
 /// None.
 pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
+}
+
+/// Reads the band `band`, lasR's 1, of a GeoTIFF file for a [`transform_with`]
+/// (ST-15).
+///
+/// # Errors
+///
+/// A file whose name cannot be read as one, or a band 0. The file is read once the run
+/// is planned.
+pub fn load_raster(file: &str, band: u32) -> Result {
+    let file = Location::parse(file).map_err(|e| refused("load_raster", e.to_string()))?;
+    plain(Operation::LoadRaster { file, band })
 }
 
 /// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]

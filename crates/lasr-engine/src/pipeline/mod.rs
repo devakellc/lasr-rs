@@ -323,6 +323,13 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `load_raster` (ST-15): reads a band of a GeoTIFF file.
+    LoadRaster {
+        /// The file.
+        file: Location,
+        /// The band, counted from 1.
+        band: u32,
+    },
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -407,6 +414,7 @@ impl Operation {
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } => "rasterize",
+            Self::LoadRaster { .. } => "load_raster",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
@@ -427,6 +435,7 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::LoadRaster { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -527,6 +536,7 @@ impl Operation {
                 }
                 Ok(())
             }
+            Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
             Self::LoadMatrix {
                 matrix,
                 check: true,
