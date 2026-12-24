@@ -4566,7 +4566,7 @@ flat ground, where almost every point becomes a vertex. MB. "Hard" is `res` 0.1,
 `tools/bench/terrain.sh` runs each line of the exit but the time on both
 programs, lasR on one thread in the reference image, and prints this table. "The
 square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
-the machine of P3-0, with b97083f7, in 4 minutes:
+the machine of P3-0, with 0e73403d, in 4 minutes:
 
 ```sh
 sg docker -c 'tools/bench/terrain.sh OUT'
@@ -4577,8 +4577,8 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | DTM of 1 m | Topography.las | 81,653 | 0, and 0 with data in one only | 6.1e-05 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 0.5 m | Topography.las | 326,151 | 0, and 1 with data in one only | 0.000549 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 1 m | MixedConifer.las | 8,085 | 0, and 0 with data in one only | 6.57e-06 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 0.5 m | MixedConifer.las | 32,270 | 1, and 0 with data in one only | 0.00635 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 1 m | The square | 40,000 | 5, and 0 with data in one only | 0.0176 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | MixedConifer.las | 32,270 | 0, and 0 with data in one only | 2.41e-05 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | The square | 40,000 | 3, and 0 with data in one only | 0.00696 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 0.5 m | The square | 159,995 | 7, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
 | Normalised heights | Topography.las | 73,403 | 0 by more than a step | 0.00025 m | 1 in 10,000, 0.1 m | yes |
 | Normalised heights | MixedConifer.las | 37,657 | 0 by more than a step | 0.01 m | 1 in 10,000, 0.1 m | yes |
@@ -4598,7 +4598,7 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | First returns | MixedConifer.las | 32,375 | 2 outside; of a further run of lasR 0 | 0.448 m | 1 in 1,000 (*) | yes |
 | First returns, `pit_fill` | MixedConifer.las | 31,375 | 0 outside; of a further run of lasR 0 | 0.00034 m | 1 in 1,000 (*) | yes |
 | First returns | The square | 160,000 | 12 outside; of a further run of lasR 0 | 9.67 m | 1 in 1,000 (*) | yes |
-| First returns, `pit_fill` | The square | 157,265 | 18 outside; of a further run of lasR 0 | 1.56 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | The square | 157,265 | 17 outside; of a further run of lasR 0 | 1.56 m | 1 in 1,000 (*) | yes |
 | `classify_with_csf` | Topography.las | 73,403 | 0; ground 0, outliers 0 |  | none | yes |
 | `classify_with_csf` | MixedConifer.las | 37,657 | 0; ground 0, outliers 0 |  | none | yes |
 | `classify_with_csf` | The square | 1,601,917 | 0; ground 0, outliers 0 |  | none | yes |

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::Value;
@@ -248,19 +249,25 @@ fn cases(large: bool) -> Vec<String> {
 /// What a user can give as `--memory` at least.
 const LITTLE: &str = "1M";
 
-/// All in a few threads: a run starts a program.
+/// All in a few threads: a run starts a program. One that differs does not hide the others.
 fn all(cases: &[String]) {
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let next = AtomicU32::new(0);
+    let differ = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
                 while let Some(id) = cases.get(next.fetch_add(1, Ordering::Relaxed) as usize) {
-                    is_as_lasr(id, &manifest);
+                    // What is wrong is printed where it is found.
+                    if std::panic::catch_unwind(|| is_as_lasr(id, &manifest)).is_err() {
+                        differ.lock().unwrap().push(id);
+                    }
                 }
             });
         }
     });
+    let differ = differ.into_inner().unwrap();
+    assert!(differ.is_empty(), "{differ:?}");
 }
 
 #[test]
