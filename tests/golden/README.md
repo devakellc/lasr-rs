@@ -285,7 +285,7 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 
 | Cases | May differ | None by more than |
 |---|---|---|
-| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
+| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` but for the 33 cells that its header names | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
 | `dtm_lattice`, `chm_tin_first` | 1 cell in 1,000 outside the ranges above | |
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |

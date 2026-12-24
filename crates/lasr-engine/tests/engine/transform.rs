@@ -227,6 +227,100 @@ fn chunks_give_what_one_chunk_gives() {
     }
 }
 
+/// A raster that the run makes itself, of metrics or of triangles, gives the points the
+/// same in chunks as in one; those that its cells do not settle are told.
+#[test]
+fn a_raster_of_the_run_gives_the_same_in_chunks() {
+    let metric = json!([{"algoname": "rasterize", "uid": "r", "res": 5, "method": ["min", "max"]}]);
+    let mesh = json!([
+        {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
+        {"algoname": "rasterize", "uid": "r", "res": 5, "connect": "t"},
+    ]);
+    for (raster, bilinear) in [(&metric, true), (&metric, false), (&mesh, true)] {
+        let mut all = stages(json!({}), "-", "height", bilinear);
+        all.splice(1..2, raster.as_array().unwrap().iter().cloned());
+        let of = |catalog: Value, threads| {
+            left(&over(&tiles(), &catalog, all.clone()), "height", threads)
+        };
+        let whole = of(json!({"chunk": 1_000_000}), 1);
+        assert_eq!(whole.warnings, [""; 0]);
+        let whole = whole.by_place();
+        for (catalog, is_wide) in [
+            (json!({"chunk": 50, "buffer": 200}), true),
+            (json!({"buffer": 200}), true),
+            (json!({"chunk": 50}), false),
+        ] {
+            let mut told = Vec::new();
+            for threads in [1, 8] {
+                let found = of(catalog.clone(), threads);
+                let places = found.by_place();
+                assert_eq!(places.len(), whole.len());
+                let differ = places
+                    .iter()
+                    .filter(|(at, value)| whole[*at] != **value)
+                    .count();
+                let unsure = found.warnings.iter().find_map(|warning| {
+                    let rest = warning.split("the value of ").nth(1)?;
+                    rest.split(' ').next()?.parse().ok()
+                });
+                println!("{catalog} {bilinear}: {differ} differ, {unsure:?} not sure");
+                assert!(differ <= unsure.unwrap_or(0_usize), "{:?}", found.warnings);
+                assert!(
+                    !is_wide || found.warnings.is_empty(),
+                    "{:?}",
+                    found.warnings
+                );
+                told.push((places, found.warnings));
+            }
+            assert!(told[0] == told[1], "{catalog}");
+        }
+    }
+}
+
+/// In circles the points have the same values too. A chunk of a circle knows that the
+/// cells of its raster are whole only where its buffer reaches around all files: the points
+/// of any other are all told as not sure, though their values are right.
+#[test]
+fn a_raster_of_the_run_in_circles() {
+    let raster = json!({"algoname": "rasterize", "uid": "r", "res": 5, "method": "min"});
+    let stages = stages(raster, "-", "height", true);
+    let whole = left(
+        &over(&tiles(), &json!({"chunk": 1_000_000}), stages.clone()),
+        "height",
+        1,
+    );
+    let whole = whole.by_place();
+    let mut all = vec![
+        json!({"algoname": "build_catalog", "files": tiles(), "buffer": 100}),
+        json!({"algoname": "reader", "xcenter": [1030, 1100], "ycenter": [2040, 2050],
+            "radius": [25, 30]}),
+    ];
+    all.extend(stages);
+    all.push(json!({"algoname": "nothing"}));
+    let input = Input::of(json!({ "pipeline": all }).to_string().as_bytes());
+    let found = left(&input, "height", 2);
+    assert!(found.points.len() > 20);
+    for (place, values) in found.by_place() {
+        assert_eq!(whole[&place], values, "{place:?}");
+    }
+    let [warning] = &found.warnings[..] else {
+        panic!("{:?}", found.warnings)
+    };
+    let unsure = warning.split("the value of ").nth(1).unwrap();
+    let unsure: usize = unsure.split(' ').next().unwrap().parse().unwrap();
+    let in_circles =
+        [([1030.0, 2040.0], 25.0_f64), ([1100.0, 2050.0], 30.0)].map(|(at, radius)| {
+            let within = |x: f64, y: f64| (x - at[0]).hypot(y - at[1]) <= radius;
+            found
+                .points
+                .iter()
+                .filter(|(p, _)| within(p[0], p[1]))
+                .count()
+        });
+    println!("{unsure} of {in_circles:?}");
+    assert!(in_circles.contains(&unsure), "{in_circles:?}: {warning}");
+}
+
 /// The same over many points and large holes.
 #[test]
 #[ignore = "slow without optimization"]

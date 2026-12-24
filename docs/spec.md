@@ -9073,5 +9073,6 @@ P3b-5a, `transform_with` a raster (2026-12-24):
   without one (V330). `normalize_raster_nearest` and `normalize_raster` name V330
   too: near the edge of the query 439 and 5 of 9,066 heights differ from lasR's.
   With a buffer of 5 lasR has ours in the first, and with one of 24 in the second
-  but for one, by a step of the file (run in the reference image).
+  but for one, by a step of the file (run in the reference image). The same holds
+  for 33 cells of the raster of `normalize_raster`.
 - New: V400 and V401.
