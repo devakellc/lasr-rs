@@ -1,0 +1,300 @@
+//! `svd`, lasR's `geometry_features()` (ST-35): attributes for the shape that the
+//! neighbours of a point have (FX-35).
+//!
+//! The points of the buffer get theirs like those of the core, so that the stages after
+//! find them, as far as the buffer lets it see.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use lasr_algo::index::Points as Neighbours;
+use lasr_algo::shape::{Features, Near, bytes_of_thread, shapes_while};
+use lasr_algo::{Coordinates, Descriptors, Matrix};
+use lasr_core::flags::BUFFERED;
+use lasr_core::{AttributeId, BoundingBox, PointCloud, ValuesMut};
+use lasr_io::las::Region;
+use rayon::prelude::*;
+
+use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
+use crate::pipeline::Stage;
+use crate::plan;
+use crate::reads;
+use crate::result::StageResult;
+use crate::runner::Error;
+
+fn failed(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::Stage(Box::new(error))
+}
+
+/// The stage; `None` for one without neighbours, which no pipeline has.
+pub(super) fn features<'p>(
+    setup: &Setup<'p, '_>,
+    k: usize,
+    r: f64,
+    features: Features,
+    always_up: bool,
+) -> Option<impl Execute + use<'p>> {
+    let near = Near::of(k, r).ok().flatten()?;
+    let plan = setup.plan();
+    // No chunk has more points than the run, when that is known.
+    let points = plan.catalog().point_count().unwrap_or(u64::MAX);
+    // A radius is the need of the stage. A file that is asked to be alone has no points
+    // beyond its edge.
+    let is_open = matches!(near, Near::Nearest(_)) && !plan.pipeline().catalog().independent_files;
+    Some(Shapes {
+        stage: setup.stage(),
+        near,
+        features,
+        always_up,
+        points: usize::try_from(points).unwrap_or(usize::MAX),
+        all: is_open.then(|| plan.chunks().bounds()),
+        moved: setup.moved(),
+        buffer: plan.chunks().buffer().width(),
+    })
+}
+
+struct Shapes<'p> {
+    stage: &'p Stage,
+    near: Near,
+    features: Features,
+    always_up: bool,
+    /// The most points of a chunk.
+    points: usize,
+    /// The box of the catalog, beyond which there is no point; `None` when what lies
+    /// beyond a chunk does not matter.
+    all: Option<BoundingBox>,
+    /// The matrix from the coordinates of the chunks to those of the points.
+    moved: Option<Matrix>,
+    buffer: f64,
+}
+
+/// What a chunk knows of the points around it.
+struct Known {
+    /// Where it has all points.
+    region: Region,
+    /// Where there are points at all.
+    all: BoundingBox,
+    /// The matrix from the coordinates of the points to those of both.
+    back: Option<Matrix>,
+}
+
+impl Known {
+    /// Whether every point within `distance` of a place is known. A corner of the square
+    /// around it can be unknown where the disc is not: only beside a round region.
+    fn holds(&self, place: [f64; 3], distance: f64) -> bool {
+        let [x, y, _] = match &self.back {
+            None => place,
+            Some(back) if back.keeps_distances() || distance == f64::INFINITY => back.point(place),
+            Some(back) => {
+                // The box of what the ball becomes.
+                let [low, high] = [-distance, distance].map(|d| place.map(|v| v + d));
+                let [low, high] = back.bounds(low, high);
+                return self.holds_box([low[0], low[1], high[0], high[1]]);
+            }
+        };
+        self.holds_box([x - distance, y - distance, x + distance, y + distance])
+    }
+
+    fn holds_box(&self, [x0, y0, x1, y1]: [f64; 4]) -> bool {
+        let all = &self.all;
+        let xs = [x0.max(all.xmin()), x1.min(all.xmax())];
+        let ys = [y0.max(all.ymin()), y1.min(all.ymax())];
+        // Both regions are convex.
+        xs[0] > xs[1]
+            || ys[0] > ys[1]
+            || xs
+                .iter()
+                .all(|&x| ys.iter().all(|&y| self.region.contains(x, y)))
+    }
+}
+
+impl Shapes<'_> {
+    fn known(&self, chunk: &plan::Chunk) -> Option<Known> {
+        let back = match &self.moved {
+            None => None,
+            // One without a way back leaves nothing to say.
+            Some(matrix) => Some(matrix.inverse()?),
+        };
+        Some(Known {
+            region: chunk.kept()?,
+            all: self.all?,
+            back,
+        })
+    }
+
+    /// Finds the features with places for `N` of them, and writes them to their columns.
+    /// Returns how many points may have nearer neighbours than those that were found.
+    fn write<const N: usize>(
+        &self,
+        chunk: &StageChunk<'_>,
+        cloud: &mut PointCloud,
+    ) -> Result<u64, Error>
+    where
+        [f32; N]: Default,
+    {
+        // Once, before an attribute changes.
+        let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
+        let matched = filter.map(|filter| filter.evaluate(cloud));
+        let known = self.known(chunk.plan());
+        let open = AtomicU64::new(0);
+        let values = {
+            let points = Neighbours::of(cloud, matched.as_ref()).map_err(failed)?;
+            let (coordinates, flags) = (Coordinates::of(cloud), cloud.flags());
+            let go_on = || !chunk.runner().is_stopped();
+            let values = shapes_while(&points, self.near, go_on, |around| {
+                let point = around.point as usize;
+                if let Some(known) = &known
+                    && flags[point] & BUFFERED == 0
+                    && !known.holds(coordinates.at(point), around.kth.unwrap_or(f64::INFINITY))
+                {
+                    open.fetch_add(1, Relaxed);
+                }
+                let mut values = <[f32; N]>::default();
+                self.features
+                    .write(&around.shape, self.always_up, &mut values);
+                values
+            });
+            values.map_err(failed)?.ok_or(Error::Stopped)?
+        };
+        // That descriptors were left unread was told by the plan (D166).
+        let change = reads::change(self.stage, cloud.schema(), Descriptors::AllRead);
+        change.map_err(failed)?.apply(cloud).map_err(failed)?;
+        for (place, name) in self.features.names().enumerate() {
+            let Some(AttributeId::Column(column)) = cloud.schema().find(name) else {
+                return Err(Error::Misused("an attribute that was added is not there"));
+            };
+            let ValuesMut::F32(column) = cloud.values_mut(column) else {
+                return Err(Error::Misused(
+                    "an attribute that was added has another type",
+                ));
+            };
+            let all = column.par_iter_mut().zip(&values).enumerate();
+            all.with_min_len(1 << 14).for_each(|(point, (to, from))| {
+                if matched
+                    .as_ref()
+                    .is_none_or(|matched| matched.contains(point))
+                {
+                    *to = from[place];
+                }
+            });
+        }
+        Ok(open.into_inner())
+    }
+}
+
+impl Execute for Shapes<'_> {
+    /// How many points may have nearer neighbours.
+    type State = u64;
+    type Part = u64;
+    type Output = u64;
+    type Sum = u64;
+
+    fn needs(&self, threads: usize) -> Needs {
+        let buffer = bytes_of_thread(self.points, self.near);
+        Needs {
+            chunk: buffer.saturating_mul(threads as u64),
+            ..Needs::default()
+        }
+    }
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<u64, Error> {
+        Ok(0)
+    }
+
+    fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<u64, Error> {
+        let cloud = Arc::make_mut(points);
+        match self.features.places() {
+            1 => self.write::<1>(chunk, cloud),
+            2 => self.write::<2>(chunk, cloud),
+            4 => self.write::<4>(chunk, cloud),
+            8 => self.write::<8>(chunk, cloud),
+            16 => self.write::<16>(chunk, cloud),
+            _ => self.write::<32>(chunk, cloud),
+        }
+    }
+
+    fn take(&self, _: &StageChunk<'_>, state: &mut u64, part: u64) -> Result<(), Error> {
+        *state += part;
+        Ok(())
+    }
+
+    fn end(&self, _: &StageChunk<'_>, state: u64) -> Result<u64, Error> {
+        Ok(state)
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        sum: &mut u64,
+        _: &plan::Chunk,
+        output: Option<u64>,
+    ) -> Result<(), Error> {
+        *sum += output.unwrap_or(0);
+        Ok(())
+    }
+
+    fn finish(&self, run: &StageRun<'_>, sum: &mut u64) -> Result<(), Error> {
+        if *sum > 0 {
+            let points = if *sum == 1 { "point" } else { "points" };
+            run.warn(format!(
+                "{}: {sum} {points} may have nearer neighbours than those that were found, beyond \
+                 the {} around the chunk that are read; a larger `buffer` finds them",
+                run.name(),
+                self.buffer,
+            ));
+        }
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, _: u64) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_chunk_knows() {
+        let bounds = |a, b, c, d| BoundingBox::new(a, b, c, d).unwrap();
+        let known = |region, back| Known {
+            region,
+            all: bounds(0.0, 0.0, 100.0, 100.0),
+            back,
+        };
+        // On the west there is nothing beyond the box of all points.
+        let west = Region::Rectangle(bounds(-10.0, 20.0, 60.0, 70.0));
+        let of = known(west, None);
+        assert!(of.holds([5.0, 45.0, 9.0], 25.0));
+        assert!(!of.holds([5.0, 45.0, 9.0], 25.1));
+        assert!(of.holds([50.0, 45.0, 9.0], 10.0));
+        assert!(!of.holds([50.0, 45.0, 9.0], 10.1));
+        assert!(!of.holds([5.0, 45.0, 9.0], f64::INFINITY));
+        let whole = known(Region::Rectangle(bounds(-9.0, 0.0, 100.0, 101.0)), None);
+        assert!(whole.holds([5.0, 45.0, 9.0], f64::INFINITY));
+        let disc = Region::Circle {
+            x: 50.0,
+            y: 50.0,
+            radius: 20.0,
+        };
+        let disc = known(disc, None);
+        assert!(disc.holds([50.0, 50.0, 0.0], 14.0));
+        assert!(!disc.holds([60.0, 50.0, 0.0], 10.1));
+        // The points were turned by 90 degrees and moved, or made ten times as far apart.
+        let turned = [
+            0., -1., 0., 1000., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ];
+        let grown = [
+            10., 0., 0., 0., 0., 10., 0., 0., 0., 0., 10., 0., 0., 0., 0., 1.,
+        ];
+        for (matrix, times) in [(turned, 1.0), (grown, 10.0)] {
+            let matrix = Matrix::new(matrix).unwrap();
+            let of = known(west, matrix.inverse());
+            let place = matrix.point([5.0, 45.0, 9.0]);
+            assert!(of.holds(place, 24.9 * times));
+            assert!(!of.holds(place, 25.1 * times));
+            assert!(!of.holds(place, f64::INFINITY));
+        }
+    }
+}

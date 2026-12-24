@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::shape::{Features, Near};
 use lasr_algo::{Operand, csf, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
@@ -446,6 +447,20 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `svd`, lasR's `geometry_features()` (ST-35, FX-35): attributes for the shape that
+    /// the neighbours of a point have.
+    Svd {
+        /// How many of the nearest neighbours count, the point among them; 0 for all
+        /// within `r`.
+        k: usize,
+        /// How near they are, in the unit of the coordinates: the distance itself, where
+        /// lasR looks as far as its square root (D288). 0 for any distance.
+        r: f64,
+        /// What is recorded.
+        features: Features,
+        /// Whether the normals look up.
+        always_up: bool,
+    },
     /// `classify_with_ipf` (FX-24): a class for the points with few others around.
     ClassifyWithIpf {
         /// How near a neighbour is, in the unit of the coordinates: the distance
@@ -536,6 +551,7 @@ impl Operation {
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
+            Self::Svd { .. } => "svd",
         }
     }
 
@@ -583,6 +599,7 @@ impl Operation {
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
+                | Self::Svd { .. }
         )
     }
 
@@ -733,6 +750,15 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
+            Self::Svd { k, r, .. } => match Near::of(*k, *r) {
+                Ok(Some(_)) if r.is_finite() => Ok(()),
+                Ok(None) => Err(
+                    "it needs a number of neighbours in `k`, a radius in `r`, or \
+                                 both, above 0"
+                        .into(),
+                ),
+                _ => Err("`r` must be a number from 0".into()),
+            },
             _ => Ok(()),
         }
     }

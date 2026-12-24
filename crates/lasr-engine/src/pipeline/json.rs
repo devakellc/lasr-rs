@@ -638,6 +638,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             n: count(object, "n", 0, "points from 0")?,
             class: class(object, 18)?,
         },
+        "svd" => Operation::Svd {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            features: features(&object.text("features")?.unwrap_or_default())?,
+            always_up: object.boolean("always_up")?.unwrap_or(false),
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
@@ -666,6 +672,13 @@ fn pixel_method(object: &mut Object<'_>, allowed: &[&str]) -> Result<PixelMethod
 fn shuffle_size(object: &mut Object<'_>) -> Result<i32, Fault> {
     let size = object.integer("shuffle_size")?.unwrap_or(10_000);
     Ok(i32::try_from(size).map_err(|_| "`shuffle_size` is out of range")?)
+}
+
+/// The features of an `svd`, by their letters.
+pub(super) fn features(letters: &str) -> Result<Features, String> {
+    Features::parse(letters).map_err(|unknown| {
+        format!("`features` must hold letters of `CEapslocein`, or `*` for all: {unknown}")
+    })
 }
 
 /// A number of points; `what` says of which, and from where on.

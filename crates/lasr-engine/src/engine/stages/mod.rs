@@ -11,6 +11,7 @@ mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
+mod shape;
 mod summarise;
 mod write_las;
 
@@ -154,6 +155,13 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
+        Operation::Svd { features, .. } if features.is_empty() => None,
+        Operation::Svd {
+            k,
+            r,
+            features,
+            always_up,
+        } => shape::features(setup, *k, *r, *features, *always_up).and_then(some),
         Operation::TransformWith { .. } => {
             let refused = Refused {
                 stage: setup.name(),

@@ -340,7 +340,11 @@ fn shapes_are_those_of_a_search_through_all_points() {
                 Points::new([&columns[0], &columns[1], &columns[2]], scalings, mask).unwrap();
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
             pool.build().unwrap().install(|| {
-                shapes(&points, near, |shape, found| Some((*shape, found.len()))).unwrap()
+                shapes(&points, near, |around| {
+                    assert!(around.point < 400);
+                    Some((around.shape, around.count, around.kth))
+                })
+                .unwrap()
             })
         };
     let ten = NonZeroUsize::new(10).unwrap();
@@ -372,8 +376,12 @@ fn shapes_are_those_of_a_search_through_all_points() {
                 all.truncate(10);
             }
             let expected = Shape::of(all.iter().map(|&(_, _, d)| d), scales);
-            let (shape, count) = found.unwrap();
+            let (shape, count, kth) = found.unwrap();
             assert_eq!(count, all.len());
+            let expected_kth = (near != Near::Within(0.15) && count == 10)
+                .then(|| (all[9].0 as f64).sqrt() * 0.005);
+            assert_eq!(kth.is_some(), expected_kth.is_some());
+            assert!((kth.unwrap_or(0.0) - expected_kth.unwrap_or(0.0)).abs() < 1e-12);
             assert_eq!(format!("{shape:?}"), format!("{expected:?}"));
         }
     }
@@ -394,19 +402,19 @@ fn a_radius_and_a_stop() {
     );
     let points = points.unwrap();
     for radius in [0.0, -1.0, f64::NAN] {
-        let error = shapes(&points, Near::Within(radius), |_, _| 0u8).unwrap_err();
+        let error = shapes(&points, Near::Within(radius), |_| 0u8).unwrap_err();
         assert!(
             error
                 .to_string()
                 .starts_with("a radius must be above 0, not ")
         );
         let near = Near::NearestWithin(NonZeroUsize::MIN, radius);
-        assert!(shapes(&points, near, |_, _| 0u8).is_err());
+        assert!(shapes(&points, near, |_| 0u8).is_err());
     }
     let near = Near::Within(f64::INFINITY);
-    let stopped = shapes_while(&points, near, || false, |_, _| 0u8);
+    let stopped = shapes_while(&points, near, || false, |_| 0u8);
     assert_eq!(stopped, Ok(None));
-    let counts = shapes(&points, near, |_, found| found.len());
+    let counts = shapes(&points, near, |around| around.count);
     assert_eq!(counts, Ok(vec![4; 4]));
 }
 
@@ -425,4 +433,79 @@ fn every_processor_gives_the_same_bits() {
         }
     }
     assert_eq!(digest, 0x5C5E_7CDA_E855_44C7);
+}
+
+#[test]
+fn the_letters_of_features() {
+    let all = Features::parse("*").unwrap();
+    assert_eq!(all, Features::parse("nieco*").unwrap());
+    assert_eq!(all, Features::parse("niecolspaEC").unwrap());
+    assert_eq!((all.count(), all.places()), (Features::MOST, 32));
+    let names: Vec<&str> = all.names().collect();
+    assert_eq!(names[..4], ["coeff00", "coeff01", "coeff02", "coeff10"]);
+    assert_eq!(names[9..12], ["lambda1", "lambda2", "lambda3"]);
+    assert_eq!(
+        names[19..],
+        ["inclination", "normalX", "normalY", "normalZ"]
+    );
+    let attributes = all.attributes();
+    assert!(attributes.iter().map(|a| a.name()).eq(names));
+    let of = |name| attributes.iter().find(|a| a.name() == name).unwrap();
+    assert_eq!(of("lambda2").description(), "Eigen value 2");
+    assert_eq!(of("normalY").description(), "y component of normal vector");
+    // In lasR's order, whatever that of the letters; twice is once.
+    let some = Features::parse("nsEs").unwrap();
+    let names: Vec<&str> = some.names().collect();
+    let expected = [
+        "lambda1",
+        "lambda2",
+        "lambda3",
+        "sphericity",
+        "normalX",
+        "normalY",
+        "normalZ",
+    ];
+    assert_eq!(names, expected);
+    assert!(Features::parse("").unwrap().is_empty());
+    assert_eq!(Features::parse("aAb"), Err(UnknownFeature('A')));
+    assert!(UnknownFeature('A').to_string().contains("'A'"));
+}
+
+#[test]
+fn features_are_written_in_their_order() {
+    // The normal points down, (2, 0, -1).
+    let steep = shape(&[[0, 0, 0], [1, 0, 2], [0, 5, 0], [1, 5, 2]]);
+    let mut values = [7.0; 24];
+    let all = Features::parse("*").unwrap();
+    all.write(&steep, true, &mut values);
+    let single = |v: f64| v as f32;
+    for axis in 0..3 {
+        for value in 0..3 {
+            assert_eq!(
+                values[3 * axis + value],
+                single(steep.directions[value][axis])
+            );
+        }
+    }
+    assert_eq!(values[9..12], steep.values.map(single));
+    let rest = [
+        steep.anisotropy(),
+        steep.planarity(),
+        steep.sphericity(),
+        steep.linearity(),
+        steep.omnivariance(),
+        steep.curvature(),
+        steep.eigensum(),
+        steep.inclination(),
+    ];
+    assert_eq!(values[12..20], rest.map(single));
+    // `coeff` stays, the normal looks up.
+    assert!(values[8] < 0.0 && values[22] > 0.0);
+    assert_eq!(values[20..23], steep.normal(true).map(single));
+    assert_eq!(values[23], 7.0, "beyond the last");
+    // One not a number for all, whose bits every processor has.
+    all.write(&Shape::NONE, false, &mut values);
+    let nan = values.iter().filter(|v| v.is_nan());
+    assert!(nan.clone().all(|v| v.to_bits() == 0x7FC0_0000));
+    assert_eq!(nan.count(), 23 - 3 - 2);
 }

@@ -57,7 +57,7 @@ fn compare(name: &str, source: &Path) -> usize {
             Some(k) => Near::NearestWithin(k, radius),
             None => Near::Within(radius),
         };
-        let found = shapes(&points, near, |shape, found| Some((*shape, found.len()))).unwrap();
+        let found = shapes(&points, near, |around| Some((around.shape, around.count))).unwrap();
         let mut more = Vec::new();
         for point in (0..found.len()).step_by(every) {
             let line = lines.next().unwrap();

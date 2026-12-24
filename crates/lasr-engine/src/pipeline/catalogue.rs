@@ -59,7 +59,7 @@ pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
         "triangulate" | "focal" | "pit_fill" | "spikefree" => Unsupported::Planned(3),
-        "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
+        "local_maximum" | "region_growing" | "hulls" | "neighborhood_metrics" => {
             Unsupported::Planned(4)
         }
         "write_cog" => Unsupported::Planned(5),

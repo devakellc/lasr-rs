@@ -571,6 +571,39 @@ pub fn classify_with_ipf(r: f64, n: usize, classification: u8, filter: &[&str]) 
     Stage::new(operation, owned(filter), "")
 }
 
+/// Gives the points attributes for the shape of their neighbours (ST-35, FX-35): the `k`
+/// nearest, the point itself among them, those nearer than `r`, or the nearest `k` of
+/// these; 0 stands for none. lasR's `features` are none and its `always_up` is false; it
+/// takes no filter.
+///
+/// `features` holds letters: `C` for the directions, `coeff00` to `coeff22`, `E` for the
+/// eigenvalues, `lambda1` to `lambda3`, `a` for `anisotropy`, `p` for `planarity`, `s` for
+/// `sphericity`, `l` for `linearity`, `o` for `omnivariance`, `c` for `curvature`, `e` for
+/// `eigensum`, `i` for `inclination` and `n` for `normalX` to `normalZ`; `*` for all.
+/// Without one the stage does nothing.
+///
+/// `r` is the distance, in the unit of the coordinates. lasR looks as far as its square
+/// root (D288).
+///
+/// # Errors
+///
+/// Neither a `k` nor an `r`, an `r` below 0, another letter, a filter that cannot be read.
+pub fn geometry_features(
+    k: usize,
+    r: f64,
+    features: &str,
+    always_up: bool,
+    filter: &[&str],
+) -> Result {
+    let operation = Operation::Svd {
+        k,
+        r,
+        features: super::json::features(features).map_err(|reason| refused("svd", &reason))?,
+        always_up,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
 /// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's
 /// `spatial` is true.
 ///

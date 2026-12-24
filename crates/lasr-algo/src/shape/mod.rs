@@ -8,6 +8,7 @@
 //! bits depend neither on the order of the neighbours nor on where the cloud lies, and
 //! points on a line or in a plane are known for that.
 
+mod features;
 mod functions;
 mod solver;
 #[cfg(test)]
@@ -16,7 +17,9 @@ mod tests;
 use std::fmt;
 use std::num::NonZeroUsize;
 
-use crate::index::{KdTree, Neighbour, Points};
+use crate::index::{KdTree, Points};
+
+pub use features::{Features, UnknownFeature};
 
 /// The eigenvalues of the covariance of some places, and their directions.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -221,15 +224,54 @@ pub enum Near {
     NearestWithin(NonZeroUsize, f64),
 }
 
+impl Near {
+    /// The nearest `k`, those within `r`, or both, where 0 stands for none, as lasR has
+    /// them; `None` with neither.
+    ///
+    /// # Errors
+    ///
+    /// An `r` below 0, or that is no number.
+    pub fn of(k: usize, r: f64) -> Result<Option<Self>, BadRadius> {
+        if r.is_nan() || r < 0.0 {
+            return Err(BadRadius(r));
+        }
+        Ok(match (NonZeroUsize::new(k), r > 0.0) {
+            (None, false) => None,
+            (Some(k), false) => Some(Self::Nearest(k)),
+            (None, true) => Some(Self::Within(r)),
+            (Some(k), true) => Some(Self::NearestWithin(k, r)),
+        })
+    }
+
+    /// How many neighbours a search holds at once: none within a radius alone.
+    const fn held(self) -> usize {
+        match self {
+            Self::Nearest(k) | Self::NearestWithin(k, _) => k.get(),
+            Self::Within(_) => 0,
+        }
+    }
+}
+
+/// What was found around a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Around {
+    /// The number of the point in the cloud.
+    pub point: u32,
+    /// The shape of its neighbours.
+    pub shape: Shape,
+    /// How many they are, the point itself among them.
+    pub count: usize,
+    /// How far the `k`-th of them is; `None` where there are fewer than `k`, and without
+    /// a `k`.
+    pub kth: Option<f64>,
+}
+
 /// What `make` makes of the shape of the neighbours of each point, by the number of the
 /// point in the cloud; a default for the points that do not count.
 ///
-/// The neighbours are points of `points`, the filter of the stage applied. `make` also
-/// gets the neighbours, the nearest first, but in the order of their numbers for
-/// [`Near::Within`].
-///
-/// The result is the same for any number of threads. It is of as many values as the
-/// cloud. Beside it the work takes the memory that [`bytes`] says.
+/// The neighbours are points of `points`, the filter of the stage applied. The result is
+/// the same for any number of threads. It is of as many values as the cloud. Beside it the
+/// work takes the memory that [`bytes`] and [`bytes_of_thread`] say.
 ///
 /// # Errors
 ///
@@ -237,7 +279,7 @@ pub enum Near {
 pub fn shapes<T>(
     points: &Points<'_, 3>,
     near: Near,
-    make: impl Fn(&Shape, &[Neighbour]) -> T + Sync,
+    make: impl Fn(&Around) -> T + Sync,
 ) -> Result<Vec<T>, BadRadius>
 where
     T: Copy + Default + Send,
@@ -256,7 +298,7 @@ pub fn shapes_while<T>(
     points: &Points<'_, 3>,
     near: Near,
     go_on: impl Fn() -> bool + Sync,
-    make: impl Fn(&Shape, &[Neighbour]) -> T + Sync,
+    make: impl Fn(&Around) -> T + Sync,
 ) -> Result<Option<Vec<T>>, BadRadius>
 where
     T: Copy + Default + Send,
@@ -270,29 +312,56 @@ where
     let mut made = vec![T::default(); points.cloud_len()];
     let tree = KdTree::new(points);
     let all = tree.for_each_point_while(&mut made, go_on, |at, point, found| {
-        match near {
-            Near::Nearest(k) => tree.k_nearest(at, k.get(), found),
-            Near::Within(radius) => tree.within(at, radius, found),
-            Near::NearestWithin(k, radius) => tree.k_nearest_within(at, k.get(), radius, found),
-        }
         let centre = points.stored(point).map(i64::from);
-        let offsets = found.iter().map(|neighbour| {
-            let stored = points.stored(neighbour.point);
-            std::array::from_fn(|axis| i64::from(stored[axis]) - centre[axis])
+        let mut sums = Sums::default();
+        let mut add = |point: u32| {
+            let stored = points.stored(point);
+            sums.add(std::array::from_fn(|axis| {
+                i64::from(stored[axis]) - centre[axis]
+            }));
+        };
+        let k = match near {
+            Near::Within(radius) => {
+                tree.each_within(at, radius, add);
+                None
+            }
+            Near::Nearest(k) => {
+                tree.k_nearest(at, k.get(), found);
+                Some(k)
+            }
+            Near::NearestWithin(k, radius) => {
+                tree.k_nearest_within(at, k.get(), radius, found);
+                Some(k)
+            }
+        };
+        let kth = k.and_then(|k| {
+            found.iter().for_each(|neighbour| add(neighbour.point));
+            found.get(k.get() - 1).map(|neighbour| neighbour.distance)
         });
-        make(&Shape::of(offsets, scales), found)
+        make(&Around {
+            point,
+            shape: sums.shape(scales),
+            count: sums.count as usize,
+            kth,
+        })
     });
     Ok(all.then_some(made))
 }
 
 /// The memory that [`shapes`] takes at most for `points` points in a cloud of `cloud` and
-/// values of `size` bytes: its result, the index, and for each of the `threads` a buffer
-/// of `k` neighbours. A radius alone finds any number, up to all points: `k` is then what
-/// the caller expects.
-pub const fn bytes(cloud: usize, points: usize, size: usize, k: usize, threads: usize) -> u64 {
-    let buffers = KdTree::<3>::bytes_to_search(points, k).saturating_mul(threads as u64);
+/// values of `size` bytes, its result among it, but for the
+/// [buffers of the threads](bytes_of_thread).
+pub const fn bytes(cloud: usize, points: usize, size: usize) -> u64 {
     let made = size as u64 * cloud as u64 + KdTree::<3>::bytes_for_each(points, size);
-    (made + KdTree::<3>::bytes(points)).saturating_add(buffers)
+    made + KdTree::<3>::bytes(points)
+}
+
+/// The memory in which each thread looks for the neighbours of a point.
+pub const fn bytes_of_thread(points: usize, near: Near) -> u64 {
+    match near.held() {
+        0 => 0,
+        k => KdTree::<3>::bytes_to_search(points, k),
+    }
 }
 
 /// A radius within which nothing can be.
