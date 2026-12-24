@@ -1,10 +1,11 @@
 //! Where a run stops: the same place for the same input, whatever the threads
 //! do (EN-43).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::error::Error;
+use crate::platform::Signal;
 
 /// A place in the order in which one thread alone would run the chunks: a
 /// chunk, and a step in it. Every piece that a chunk gives to an output is a
@@ -21,7 +22,7 @@ pub struct Stop {
     first: Mutex<Option<(Place, Error)>>,
     /// The chunk of `first`: from it on, chunks stop.
     chunk: AtomicUsize,
-    interrupted: AtomicBool,
+    interrupted: OnceLock<Signal>,
 }
 
 impl Stop {
@@ -29,7 +30,7 @@ impl Stop {
         Self {
             first: Mutex::new(None),
             chunk: AtomicUsize::new(usize::MAX),
-            interrupted: AtomicBool::new(false),
+            interrupted: OnceLock::new(),
         }
     }
 
@@ -46,12 +47,17 @@ impl Stop {
         }
     }
 
-    pub(super) fn interrupt(&self) {
-        self.interrupted.store(true, Ordering::SeqCst);
+    pub(super) fn interrupt(&self, signal: Signal) {
+        self.interrupted.get_or_init(|| signal);
+    }
+
+    /// The signal that interrupted the run.
+    pub(super) fn signal(&self) -> Option<Signal> {
+        self.interrupted.get().copied()
     }
 
     pub(super) fn is_interrupted(&self) -> bool {
-        self.interrupted.load(Ordering::SeqCst)
+        self.interrupted.get().is_some()
     }
 
     /// Whether the run ends early.

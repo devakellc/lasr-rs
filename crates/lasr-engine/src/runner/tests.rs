@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ use rayon::prelude::*;
 
 use super::*;
 
-/// A directory of a test, removed at its end.
+/// A directory of a test, removed at its end, or by [`ends`] when it hangs.
 pub(super) struct Directory(pub PathBuf);
 
 impl Directory {
@@ -18,6 +18,7 @@ impl Directory {
         let path = std::env::temp_dir().join(format!("lasr-run-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
+        DIRECTORIES.lock().unwrap().push(path.clone());
         Self(path)
     }
 
@@ -28,6 +29,8 @@ impl Directory {
             .collect()
     }
 }
+
+static DIRECTORIES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 impl Drop for Directory {
     fn drop(&mut self) {
@@ -44,7 +47,14 @@ fn ends<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) -> T {
     });
     match receiver.recv_timeout(Duration::from_secs(120)) {
         Ok(value) => value,
-        Err(mpsc::RecvTimeoutError::Timeout) => panic!("the test hangs"),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            // Its thread, which has the directory, never ends. The tests beside
+            // it end long before.
+            for path in DIRECTORIES.lock().unwrap().iter() {
+                let _ = fs::remove_dir_all(path);
+            }
+            panic!("the test hangs")
+        }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             std::panic::resume_unwind(thread.join().unwrap_err())
         }
@@ -65,6 +75,8 @@ struct Log {
     lines: Vec<String>,
     /// The pieces that fail, or panic.
     fails: Vec<(String, bool)>,
+    /// What is done when a line is written.
+    then: Option<(String, Box<dyn FnMut() + Send>)>,
 }
 
 impl Log {
@@ -73,6 +85,11 @@ impl Log {
             Some((_, true)) => panic!("the output panics"),
             Some(_) => Err(stage(format!("no {line}"))),
             None => {
+                if let Some((at, then)) = &mut self.then
+                    && *at == line
+                {
+                    then();
+                }
                 self.lines.push(line);
                 Ok(())
             }
@@ -233,10 +250,262 @@ fn no_more_chunks_run_than_are_allowed() {
     });
 }
 
-/// The system gives no more threads than two: the run goes on with those, and
-/// ends when it gives none.
+/// An interrupt while an output writes the first of the pieces that waited: none
+/// after it is written.
 #[test]
-fn a_run_goes_on_with_the_threads_it_gets() {
+fn no_piece_is_written_after_an_interrupt() {
+    ends(|| {
+        let pool = pool(1);
+        let interrupted = Arc::new(OnceLock::new());
+        let (released, has_ended) = channel();
+        let set = Arc::clone(&interrupted);
+        let mut log = Log {
+            then: Some((
+                "1:a".into(),
+                Box::new(move || {
+                    set.set(Signal::Interrupt).unwrap();
+                    has_ended.recv().unwrap();
+                }),
+            )),
+            ..Log::default()
+        };
+        let sink = OrderedSink::new(&mut log, 1 << 20, None);
+        let (given, all_given) = signal();
+        let release = || released.send(()).unwrap();
+        let runner = Runner {
+            interrupted: &|| interrupted.get().copied(),
+            release: &release,
+            ..Runner::new(&pool, 2)
+        };
+        let outcome = runner.run(&[1; 2], &[&sink], |chunk| {
+            if chunk.index() == 0 {
+                wait(&all_given);
+                return Ok(());
+            }
+            for piece in ["a", "b", "c"] {
+                chunk.push(&sink, piece.into())?;
+            }
+            given.send(()).unwrap();
+            Ok(())
+        });
+        let failure = outcome.error.unwrap();
+        assert!(matches!(
+            failure.error,
+            Error::Interrupted(Signal::Interrupt)
+        ));
+        drop(sink);
+        assert_eq!(log.lines, ["0.", "1:a"]);
+    });
+}
+
+/// Small pieces, whose places in the file take more memory than their bytes.
+#[test]
+fn the_places_in_the_file_stay_within_the_memory() {
+    ends(|| {
+        let pool = pool(1);
+        let directory = Directory::new("places");
+        let entry = OrderedSink::<Vec<u8>>::ENTRY;
+        let memory = 20 * entry;
+        let mut log = Log::default();
+        let spill = Spill::create(&directory.0, 1 << 20).unwrap();
+        let sink = OrderedSink::new(&mut log, memory, Some(spill));
+        let outcome = Runner::new(&pool, 2).run(&[1; 2], &[&sink], |chunk| {
+            if chunk.index() == 0 {
+                // Until there is room for no other.
+                while sink.held() + entry <= memory {
+                    thread::yield_now();
+                }
+                assert!(sink.spilled());
+                thread::sleep(Duration::from_millis(5));
+                assert!(sink.held() <= memory, "{} of {memory}", sink.held());
+                return Ok(());
+            }
+            (0..500).try_for_each(|piece| chunk.push(&sink, format!("{piece}").into_bytes()))
+        });
+        assert_eq!(error(&outcome), None);
+        assert_eq!(sink.held(), 0);
+        drop(sink);
+        assert_eq!(log.lines.len(), 502);
+    });
+}
+
+/// Batch 0 is not done before as many batches were given as may be, and none
+/// more is asked for.
+#[test]
+fn batches_are_bounded() {
+    ends(|| {
+        let pool = pool(1);
+        let (given, taken) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let (ready, all_given) = signal();
+        let outcome = Runner::new(&pool, 1).run(&[1], &[], |chunk| {
+            assert_eq!(chunk.batches(), 2);
+            chunk.in_order(
+                || {
+                    let number = given.fetch_add(1, SeqCst);
+                    assert!(number - taken.load(SeqCst) < 2, "{number}");
+                    if number == 1 {
+                        ready.send(()).unwrap();
+                    }
+                    Ok((number < 50).then_some(()))
+                },
+                |number, ()| {
+                    if number == 0 {
+                        wait(&all_given);
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                },
+                |_, ()| {
+                    taken.fetch_add(1, SeqCst);
+                    Ok(())
+                },
+            )
+        });
+        assert_eq!(error(&outcome), None);
+        assert_eq!(taken.into_inner(), 50);
+    });
+}
+
+/// Batch 0 is refused where it is taken, while batch 1 waits for the thread of
+/// the pool, which something else keeps until the batches are given up.
+#[test]
+fn a_batch_that_nobody_takes_is_not_computed() {
+    ends(|| {
+        struct Unblock(Sender<()>);
+        impl Drop for Unblock {
+            fn drop(&mut self) {
+                self.0.send(()).unwrap();
+            }
+        }
+        let pool = pool(1);
+        let (unblock, unblocked) = channel();
+        let blocker = Mutex::new(Some((Unblock(unblock), unblocked)));
+        let computed = Mutex::new(Vec::new());
+        let outcome = Runner::new(&pool, 1).run(&[1], &[], |chunk| {
+            let (unblock, unblocked) = blocker.lock().unwrap().take().unwrap();
+            let mut unblocked = Some(unblocked);
+            thread::scope(|scope| {
+                let mut number = 0;
+                let pool = &pool;
+                chunk.in_order(
+                    || {
+                        number += 1;
+                        if number == 2 {
+                            // Batch 0 is done when this runs.
+                            let unblocked = unblocked.take().unwrap();
+                            let (runs, is_running) = channel();
+                            scope.spawn(move || {
+                                pool.compute(move || {
+                                    runs.send(()).unwrap();
+                                    unblocked.recv().unwrap();
+                                })
+                            });
+                            is_running.recv().unwrap();
+                        }
+                        Ok(Some(()))
+                    },
+                    |number, ()| {
+                        computed.lock().unwrap().push(number);
+                        Ok(())
+                    },
+                    move |_, ()| {
+                        let _until_given_up = &unblock;
+                        Err(stage("refused"))
+                    },
+                )
+            })
+        });
+        assert_eq!(error(&outcome).unwrap().1, "refused");
+        assert_eq!(computed.into_inner().unwrap(), [0]);
+    });
+}
+
+/// Batch 1 fails once the stream panicked at batch 2, which one thread would
+/// not have come to.
+#[test]
+fn a_panic_of_the_stream_comes_after_the_batches_before_it() {
+    ends(|| {
+        let pool = pool(1);
+        for fails in [true, false] {
+            struct Panicked<'a>(&'a Mutex<Sender<()>>);
+            impl Drop for Panicked<'_> {
+                fn drop(&mut self) {
+                    self.0.lock().unwrap().send(()).unwrap();
+                }
+            }
+            let (sender, has_panicked) = signal();
+            let sender = Mutex::new(sender);
+            let outcome = Runner::new(&pool, 1).run(&[1], &[], |chunk| {
+                let mut number = 0;
+                chunk.in_order(
+                    || {
+                        number += 1;
+                        if number == 3 {
+                            let _panicked = Panicked(&sender);
+                            panic!("the stream");
+                        }
+                        Ok(Some(()))
+                    },
+                    |number, ()| {
+                        if number == 1 {
+                            wait(&has_panicked);
+                            if fails {
+                                return Err(stage("batch 1"));
+                            }
+                        }
+                        Ok(())
+                    },
+                    |_, ()| Ok(()),
+                )
+            });
+            let text = error(&outcome).unwrap().1;
+            assert!(
+                text.ends_with(if fails { "batch 1" } else { ": the stream" }),
+                "{text}"
+            );
+        }
+    });
+}
+
+/// Two chunks panic at once with one text at two places.
+#[test]
+fn panics_of_one_text_keep_their_places() {
+    ends(|| {
+        let pool = pool(2);
+        let runner = Runner {
+            keep_going: true,
+            ..Runner::new(&pool, 2)
+        };
+        let nothing = || std::hint::black_box(None::<()>);
+        for _ in 0..50 {
+            let both = Barrier::new(2);
+            let lines = [const { AtomicU64::new(0) }; 2];
+            let outcome = runner.run(&[1; 2], &[], |chunk| {
+                let line = &lines[chunk.index()];
+                chunk.compute(|| {
+                    both.wait();
+                    if chunk.index() == 0 {
+                        line.store(u64::from(line!()) + 1, SeqCst);
+                        nothing().unwrap();
+                    } else {
+                        line.store(u64::from(line!()) + 1, SeqCst);
+                        nothing().unwrap();
+                    }
+                })
+            });
+            for ((_, error), line) in outcome.failed.iter().zip(lines) {
+                let place = here(line.into_inner() as u32);
+                assert!(error.to_string().contains(&place), "{error} not at {place}");
+            }
+            assert_eq!(outcome.failed.len(), 2);
+        }
+    });
+}
+
+/// The system refuses a thread while others run: the run goes on, and asks again
+/// when one ended. It ends when nothing runs and it gives none.
+#[test]
+fn a_run_asks_again_for_a_thread() {
     ends(|| {
         let pool = pool(1);
         let shared = Shared {
@@ -251,28 +520,37 @@ fn a_run_goes_on_with_the_threads_it_gets() {
         };
         let none = || Err(std::io::Error::other("no thread left"));
         let started = Mutex::new(Vec::new());
-        let threads = AtomicUsize::new(0);
         let runner = Runner {
-            most: NonZeroUsize::new(5).unwrap(),
+            most: NonZeroUsize::new(4).unwrap(),
             ..Runner::new(&pool, 100)
         };
-        thread::scope(|scope| {
+        // Refused once, for chunk 2: chunks 2 to 5 run at once all the same.
+        let refused = AtomicBool::new(false);
+        let (both, four) = (Barrier::new(2), Barrier::new(4));
+        let warning = thread::scope(|scope| {
             runner.start(&shared, &[1; 9], &mut Peak::start(), |index| {
-                if threads.load(SeqCst) == 2 {
+                if index == 2 && !refused.swap(true, SeqCst) {
+                    both.wait();
                     return none();
                 }
-                threads.fetch_add(1, SeqCst);
                 started.lock().unwrap().push(index);
-                let (shared, threads) = (&shared, &threads);
+                let (shared, both, four) = (&shared, &both, &four);
                 scope.spawn(move || {
-                    // Free before the runner knows of it.
                     let _ended = Ended { shared, index };
-                    threads.fetch_sub(1, SeqCst);
+                    match index {
+                        0 => drop(both.wait()),
+                        2..6 => drop(four.wait()),
+                        _ => {}
+                    }
                 });
                 Ok(())
-            });
+            })
         });
         assert!(!shared.stop.is_set());
+        let Some(Warning::ThreadsRefused { running }) = &warning else {
+            panic!("{warning:?}");
+        };
+        assert!((1..=2).contains(running));
         assert_eq!(started.into_inner().unwrap(), (0..9).collect::<Vec<_>>());
         runner.start(&shared, &[1; 9], &mut Peak::start(), |_| none());
         let (place, error) = shared.stop.into_first().unwrap();
@@ -289,7 +567,7 @@ fn a_run_goes_on_with_the_threads_it_gets() {
 #[test]
 fn pieces_wait_in_memory_and_then_in_the_file() {
     ends(|| {
-        for (memory, spill, in_file) in [(1 << 20, None, false), (3000, Some(1 << 20), true)] {
+        for (memory, spill, in_file) in [(1 << 20, None, false), (20_000, Some(1 << 20), true)] {
             let pool = pool(2);
             let directory = Directory::new("wait");
             let spill = spill.map(|most| Spill::create(&directory.0, most).unwrap());
@@ -313,6 +591,7 @@ fn pieces_wait_in_memory_and_then_in_the_file() {
             assert_eq!(error(&outcome), None);
             assert_eq!(spilled.into_inner(), in_file);
             assert!(!sink.spilled());
+            assert_eq!(sink.held(), 0);
             drop(sink);
             assert_eq!(log.lines.len(), 23);
             assert_eq!(log.lines[..4], ["0:first", "0.", "1:0", "1:1"]);
@@ -336,7 +615,8 @@ fn a_producer_waits_when_everything_is_full() {
         for spill in spills {
             let pool = pool(1);
             let mut log = Log::default();
-            let sink = OrderedSink::new(&mut log, 0, spill);
+            // Room for the place of a piece in the file, not for a piece.
+            let sink = OrderedSink::new(&mut log, 1000, spill);
             let (ready, both_ready) = signal();
             let ended = AtomicUsize::new(0);
             let outcome = Runner {
@@ -355,12 +635,14 @@ fn a_producer_waits_when_everything_is_full() {
                     ready.send(()).unwrap();
                 }
                 for piece in 0..3 {
-                    chunk.push(&sink, format!("{piece} long enough").into_bytes())?;
+                    chunk.push(&sink, format!("{piece} {}", "x".repeat(2000)).into_bytes())?;
                     ended.fetch_add(1, SeqCst);
                 }
                 Ok(())
             });
             assert_eq!(error(&outcome), None);
+            assert_eq!(sink.held(), 0);
+            assert!(!sink.spilled(), "a place in the file was not given back");
             drop(sink);
             let expected = ["0", "1", "2"].map(|c| {
                 let line = |piece| format!("{c}:{piece}");
@@ -661,14 +943,14 @@ fn a_run_that_keeps_going_lists_the_chunks_that_failed() {
 fn an_interrupt_ends_the_run() {
     ends(|| {
         let pool = pool(1);
-        let interrupted = AtomicBool::new(false);
+        let interrupted = OnceLock::new();
         let (answer, server) = signal();
         let mut log = Log::default();
         let sink = OrderedSink::new(&mut log, 0, None);
         let release = || answer.send(()).unwrap();
         let runner = Runner {
             most: NonZeroUsize::new(3).unwrap(),
-            interrupted: &|| interrupted.load(SeqCst),
+            interrupted: &|| interrupted.get().copied(),
             release: &release,
             ..Runner::new(&pool, 100)
         };
@@ -678,7 +960,7 @@ fn an_interrupt_ends_the_run() {
             match chunk.index() {
                 // Waits for a server, then would go on.
                 0 => {
-                    interrupted.store(true, SeqCst);
+                    interrupted.set(Signal::Terminate).unwrap();
                     wait(&server);
                     chunk.compute(|| panic!("not computed any more"))
                 }
@@ -687,8 +969,11 @@ fn an_interrupt_ends_the_run() {
             }
         });
         let failure = outcome.error.unwrap();
-        assert!(matches!(failure.error, Error::Interrupted));
-        assert_eq!(failure.error.exit_status(), 130);
+        assert!(matches!(
+            failure.error,
+            Error::Interrupted(Signal::Terminate)
+        ));
+        assert_eq!(failure.error.exit_status(), 143);
         assert_eq!(stage("other").exit_status(), 1);
         assert_eq!(outcome.results, vec![None; 9]);
         assert!(outcome.failed.is_empty());
@@ -746,33 +1031,47 @@ enum Fault {
     None,
     Error,
     Panic,
+    /// The stream fails in place of the batch, or panics.
+    Stream(bool),
     /// An output refuses the piece, or panics.
     Refused(bool),
 }
 
 /// Random runs against a model that is one loop: chunks and batches that end in
 /// any order, faults of every kind, interrupts, two outputs, any memory.
-#[test]
-fn random_runs_equal_those_of_one_thread() {
-    ends(|| {
+fn random_runs(name: &'static str, numbers: std::ops::Range<u64>) {
+    ends(move || {
         let pools = Arc::new([1, 2, 4].map(pool));
-        let directory = Directory::new("stress");
+        let directory = Directory::new(name);
         // How often each way to end was seen: none may be missing.
         let mut seen = [0; 4];
-        for number in 0..900 {
+        let count = numbers.end - numbers.start;
+        for number in numbers {
             let way = random_run(number, &pools[number as usize % 3], &directory);
             seen[way] += 1;
         }
         // How many interrupts come before the end depends on the machine.
         assert!(seen[0] > 0, "{seen:?}");
-        assert!(seen[1..].iter().all(|&count| count > 30), "{seen:?}");
+        assert!(seen[1..].iter().all(|&seen| seen > count / 40), "{seen:?}");
         assert_eq!(directory.names(), [""; 0]);
     });
 }
 
+#[test]
+fn random_runs_equal_those_of_one_thread() {
+    random_runs("stress", 0..450);
+}
+
+/// It needs no fixture: the full check runs the ignored tests of this name.
+#[test]
+#[ignore = "takes some seconds"]
+fn large_fixtures_more_random_runs() {
+    random_runs("more-stress", 450..2000);
+}
+
 fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
     let draws = AtomicU64::new(0);
-    let draw = |below: u64| seed(number, 1, draws.fetch_add(1, SeqCst)) % below;
+    let draw = |below: u64| seed(number, 1, 0, draws.fetch_add(1, SeqCst)) % below;
     let keep_going = draw(2) == 0;
     // One run in two has faults, one in five an interrupt after some steps.
     let faulty = draw(2) == 0;
@@ -786,6 +1085,8 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
                         1 if faulty => Fault::Panic,
                         2 if faulty => Fault::Refused(false),
                         3 if faulty => Fault::Refused(true),
+                        4 if faulty => Fault::Stream(false),
+                        5 if faulty => Fault::Stream(true),
                         _ => Fault::None,
                     };
                     // The output, and how long the piece is.
@@ -817,6 +1118,8 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
                 }
                 Fault::Error => format!("error of {c}:{b}"),
                 Fault::Panic => ": a job panics".into(),
+                Fault::Stream(false) => format!("no batch {c}:{b}"),
+                Fault::Stream(true) => ": the stream panics".into(),
                 Fault::Refused(panics) => {
                     logs[output].fails.push((line.clone(), panics));
                     if panics {
@@ -862,7 +1165,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
     let [first, second] = &mut logs;
     let sink = |log| {
         let spill = (draw(2) == 0).then(|| Spill::create(&directory.0, draw(3000)).unwrap());
-        OrderedSink::new(log, draw(4) * 700, spill)
+        OrderedSink::new(log, draw(4) * 900, spill)
     };
     let sinks = [sink(first), sink(second)];
     let memory = 60 + draw(200);
@@ -872,7 +1175,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
     let runner = Runner {
         most: NonZeroUsize::new(1 + draw(6) as usize).unwrap(),
         keep_going,
-        interrupted: &|| steps.load(SeqCst) >= interrupt_after,
+        interrupted: &|| (steps.load(SeqCst) >= interrupt_after).then_some(Signal::Interrupt),
         release: &|| {
             releases.fetch_add(1, SeqCst);
         },
@@ -903,11 +1206,17 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
             }
         }
         let _leaves = Leaves(&running, c);
-        let mut batches = plan[c].iter();
+        let mut batches = plan[c].iter().enumerate();
         chunk.in_order(
             || {
                 pause();
-                Ok(batches.next())
+                match batches.next() {
+                    Some((b, (Fault::Stream(false), ..))) => {
+                        Err(stage(format!("no batch {c}:{b}")))
+                    }
+                    Some((_, (Fault::Stream(true), ..))) => panic!("the stream panics"),
+                    batch => Ok(batch.map(|(_, batch)| batch)),
+                }
             },
             |b, &(fault, output, length)| {
                 pause();
@@ -924,7 +1233,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
         )?;
         Ok(c)
     });
-    let left = sinks.each_ref().map(OrderedSink::spilled);
+    let left = sinks.each_ref().map(|sink| (sink.spilled(), sink.held()));
     drop(sinks);
 
     let told = |errors: &[(usize, Error)]| -> Vec<(usize, String)> {
@@ -932,7 +1241,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
         errors.iter().map(text).collect()
     };
     let same = |a: &(usize, String), b: &(usize, String)| a.0 == b.0 && a.1.ends_with(&b.1);
-    let interrupted = matches!(&outcome.error, Some(e) if matches!(e.error, Error::Interrupted));
+    let interrupted = matches!(&outcome.error, Some(e) if matches!(e.error, Error::Interrupted(_)));
     let written = [&logs[0].lines, &logs[1].lines];
     for (written, lines) in written.iter().zip(&lines) {
         // Never out of order, doubled or with a gap.
@@ -957,7 +1266,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
     match (error(&outcome), end) {
         (None, None) => {
             assert_eq!(written, [&lines[0], &lines[1]], "run {number}");
-            assert_eq!(left, [false; 2], "run {number}");
+            assert_eq!(left, [(false, 0); 2], "run {number}");
             for (c, result) in outcome.results.iter().enumerate() {
                 let ok = failed.iter().all(|(f, _)| *f != c);
                 assert_eq!(*result, ok.then_some(c));

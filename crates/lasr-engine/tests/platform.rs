@@ -33,6 +33,8 @@ fn resident_memory_follows_what_is_held() {
     assert!(before.resident >= MIB / 2, "{before:?}");
     assert!(before.resident <= 512 * MIB, "{before:?}");
     assert!(before.peak >= before.resident, "{before:?}");
+    // Physical memory, not addresses: nothing here held as much before.
+    assert!(before.peak <= 64 * MIB, "{before:?}");
 
     let held = black_box(touched(128 * MIB));
     let with = process_memory().unwrap();

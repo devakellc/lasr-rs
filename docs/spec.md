@@ -292,8 +292,8 @@ lasr-core     schema, columns, point cloud, regions, raster grid, CRS, errors
   `lasr-io` build the TLS crypto provider for their test server whatever the
   features, since Cargo has no optional development dependency.
 - **AR-5.** Calls to the operating system that the standard library does not
-  offer (memory available and used, the limit of a control group, interrupt
-  signals) live in one module, `platform`, of `lasr-engine`.
+  offer (memory available and used, what a control group leaves, the signals
+  that ask a program to stop) live in one module, `platform`, of `lasr-engine`.
 
 ## 4. Data model
 
@@ -1626,12 +1626,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   after the retries, and goes on with the others; the reader decides, and
   cancels the run when the unit fails it.
 
-When a run is cancelled (EN-43, EN-45), no request starts or is retried any
-more, every read that waits for the scheduler ends at once with an error
-that says the run was cancelled, and the HTTP client closes every
-connection it holds: a request blocked on its connection, for bytes or to
-send them, in a TLS handshake or a proxy's tunnel, ends at once; one that
-resolves a name or opens a TCP connection ends within those timeouts of
+When the I/O of a run is cancelled (EN-43, EN-45), no request starts or is
+retried any more, every read that waits for the scheduler ends at once with an
+error that says the run was cancelled, and the HTTP client closes every
+connection it holds: a request blocked on its connection, for bytes or to send
+them, in a TLS handshake or a proxy's tunnel, ends at once; one that resolves a
+name or opens a TCP connection ends within those timeouts of
 IO-8, 20 s with the defaults, and its result is dropped. On Windows, shutting
 a socket down does not wake a thread that waits for bytes on it: such a request
 ends when the server closes its side, as one does that reads the connection,
@@ -3374,24 +3374,32 @@ Before reading any point the planner decides what to read and how.
   over blocks of fixed size, 65,536 values, combined in index order, never in
   the order threads finish. lasR merges the partial results of chunks in the
   order threads finish (V40).
-- **EN-22.** The memory budget covers the whole process. Its default is 60 %
-  of the memory available at start, where available is the smaller of what
-  the system reports and the limit of the control group of the process; it is
-  a setting. What the system reports is `MemAvailable` of `/proc/meminfo` on
-  Linux, the free, inactive and purgeable pages of `host_statistics64` on
-  macOS, and `ullAvailPhys` of `GlobalMemoryStatusEx` on Windows. The limit is
-  the smallest of the group of the process and of those that it is in, of
-  version 1 or 2 (OQ-154). When neither can be told the budget is 1 GiB, with a
-  warning (OQ-153).
+- **EN-22.** The memory budget covers the whole process. Its default is 60 % of
+  the memory available at start, where available is the smaller of what the
+  system reports and what the control groups of the process leave; it is a
+  setting. What the system reports is `MemAvailable` of `/proc/meminfo` on
+  Linux, the free, inactive and purgeable pages of `host_statistics64` on macOS,
+  and `ullAvailPhys` of `GlobalMemoryStatusEx` on Windows. What the control
+  groups leave is the least over the group of the process and those that it is
+  in: the limit less what the group holds and cannot give back, which is all but
+  its file cache, so never more than the limit (OQ-154). In version 2 the limit
+  is the smaller of `memory.max` and `memory.high`, above which the kernel slows
+  a group down, what is held is `memory.current`, and the file cache is
+  `inactive_file` and `active_file` of `memory.stat`; in version 1 they are
+  `memory.limit_in_bytes`, `memory.usage_in_bytes`, and `total_inactive_file`
+  and `total_active_file`. A group without a limit does not count. When neither
+  can be told the budget is 1 GiB, with a warning (OQ-153).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
   chunks.
-- **EN-24.** Chunks are started in index order. A chunk is admitted when the
-  sum of the memory estimates of the running chunks plus its own fits what
-  EN-23 leaves, or when no chunk is running. At most two chunks for each thread
-  of the pool run at once, whatever the memory (OQ-153): each has a thread of
-  its own, and small chunks would otherwise all start.
+- **EN-24.** Chunks are started in index order. A chunk is admitted when the sum
+  of the memory estimates of the running chunks plus its own fits what EN-23
+  leaves, or when no chunk is running. At most two chunks for each thread of the
+  pool run at once, whatever the memory (OQ-153): each has a thread of its own,
+  and small chunks would otherwise all start. When the system refuses such a
+  thread while other chunks run, it is asked again once one of them has ended,
+  and the run gives one warning.
 - **EN-25.** A chunk whose estimate exceeds what EN-23 leaves runs alone. One
   warning for the run gives the number of such chunks, the first of them and the
   largest estimate, and suggests the `chunk` option when it applies.
@@ -3477,14 +3485,15 @@ pub trait StreamingStage: Stage {
   streaming mode, by the index of the batch in its chunk. The engine commits
   pieces in key order. A piece that arrives early waits in its final encoded
   form, in memory up to a limit that is part of the budget (EN-23), then in a
-  spill file (EN-37); when both are full the producer is held back. The limits
-  are 64 MiB and 16 GiB for each sink (OQ-153). A spill file that cannot be
-  written, as on a full disk, counts as full. The piece whose turn it is needs
-  no room and is never held back, and a chunk gives its pieces in their order:
-  the chunk that all others wait for thus always goes on, since it is the first
-  that has not ended and was started before them (EN-24). The sink is told when
-  a chunk has ended. One that failed in a run that keeps going (EN-44) is taken
-  back out of the output (OQ-151).
+  spill file (EN-37), whose list of pieces counts in the same limit and has a
+  quarter of it to itself; when both are full the producer is held back. The
+  limits are 64 MiB and 16 GiB for each sink (OQ-153). A spill file that cannot
+  be written, as on a full disk, counts as full. The piece whose turn it is
+  needs no room and is never held back, and a chunk gives its pieces in their
+  order: the chunk that all others wait for thus always goes on, since it is the
+  first that has not ended and was started before them (EN-24). The sink is told
+  when a chunk has ended. One that failed in a run that keeps going (EN-44) is
+  taken back out of the output (OQ-151).
 - **EN-31.** A reducer receives one partial result per chunk and combines
   them in chunk order in `finish`. Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
@@ -3563,7 +3572,9 @@ pub trait StreamingStage: Stage {
   ends what they wait for. Which of the later chunks completed, and left their
   per-chunk files (EN-39), does depend on time. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
-  location; one of a thread that reads headers for the catalog, or that opens an
+  location, which is that of another panic only when two of the same text come
+  at the same time and one was in a parallel loop, which hands it to another
+  thread; one of a thread that reads headers for the catalog, or that opens an
   EPT dataset, names the file that was read: the `ept.json`, or the tile when it
   came while a probe tile was opened. The message says that it is a defect of
   lasr-rs to be reported. The catalog of a run ends with it, and it is not taken
@@ -3606,16 +3617,18 @@ pub trait StreamingStage: Stage {
   hierarchy is read whole before any of its points, so that no chunk was made
   from it, and each query finds the same. So is one whose hierarchy is damaged
   (D84).
-- **EN-45.** An interrupt signal cancels the run at once, the chunks before a
-  failed one included: no chunk is started, no piece of an output is written and
-  no request is made any more, and running chunks stop at their next check. The
-  signal is `SIGINT`, and Ctrl-C and Ctrl-Break on Windows (OQ-155). A second
-  one ends the program at once, as if nobody listened, for a run that is stuck
-  where nothing is checked. A program that was started with `SIGINT` ignored, as
-  a shell starts what runs in the background, goes on ignoring it. The error of
-  the run is then the interrupt, also when a chunk had failed before, and the
-  exit status is 130 (CL-1); an interrupt that comes after the last chunk ended
-  changes nothing in them.
+- **EN-45.** A signal that asks the program to stop cancels the run at once, the
+  chunks before a failed one included: no chunk is started, no piece of an
+  output is written and no request is made any more, and running chunks stop at
+  their next check. The signals are `SIGINT`, `SIGTERM` and `SIGHUP`, and Ctrl-C
+  and Ctrl-Break on Windows (OQ-155). A second one, of any of them, ends the
+  program at once, as if nobody listened, for a run that is stuck where nothing
+  is checked. A program that was started with one of them ignored, as by `nohup`
+  or by a shell that starts it in the background, goes on ignoring that one. The
+  error of the run is then the signal, the first that came, also when a chunk
+  had failed before, and the exit status is 130 for `SIGINT` and on Windows, 143
+  for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes after the last
+  chunk ended changes nothing in them.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -4041,15 +4054,15 @@ Options common to `run` and `plan`:
 
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
-  is invalid, which includes every refusal at plan time (EN-10); 130 when
-  the run was interrupted. For `lasr run` and `lasr plan` a source that is
-  missing or cannot be read is found when the catalog is built, at plan time,
-  and gives 2. `lasr info` has no plan: it gives 1 when a source is missing or
-  cannot be read or the inputs make no catalog, and 2 only for what is wrong in
-  the command line itself, before any source is looked at (D101). A result that
-  cannot be written whole to standard output gives 1. A standard output that
-  was closed before the program started is the null device, on which Rust opens
-  it, and what is written there is written.
+  is invalid, which includes every refusal at plan time (EN-10); 130, 143 or 129
+  when a signal stopped the run (EN-45). For `lasr run` and `lasr plan` a source
+  that is missing or cannot be read is found when the catalog is built, at plan
+  time, and gives 2. `lasr info` has no plan: it gives 1 when a source is
+  missing or cannot be read or the inputs make no catalog, and 2 only for what
+  is wrong in the command line itself, before any source is looked at (D101). A
+  result that cannot be written whole to standard output gives 1. A standard
+  output that was closed before the program started is the null device, on which
+  Rust opens it, and what is written there is written.
 - **CL-2.** Standard output carries what the command was asked for and nothing
   else: the result JSON of `lasr run`, the plan of `lasr plan`, the JSON or the
   text of `lasr info`, the text of `lasr version` and `lasr help` (D102).
@@ -4761,8 +4774,8 @@ they stay cheap:
 | OQ-151 | What a merged output holds of a chunk that failed with `--keep-going`. In streaming mode the first batches of a chunk may be in the file when a later one fails, and EN-44 says only that the result lists nothing of a failed chunk. Options: (a) the sink is told that the chunk ended incomplete and takes back what it wrote of it, for a LAS or LAZ file by cutting it where the chunk began, as built in the runner (P2a-4b) and left to the writer (P2a-7); (b) the points written stay, and a file holds a part of a chunk without a word in it; (c) the pieces of a chunk wait until it is complete, which holds back a chunk larger than the limits of EN-30 for ever. Recommendation: (a) | Open |
 | OQ-152 | A panic in the work of a chunk, in a stage or while its points are decoded, with `--keep-going`. EN-44 ends the run for a panic while a header is read, a defect that says nothing of the file. Options: (a) the chunk has failed, as after any error of it, and the others run, as built: the stages are shared and never changed (6.5), so that nothing of the panic is left, and most such defects are met on the points of one chunk; the message says that it is a defect to be reported, and the exit status is 1; (b) the run ends. A panic of an output ends the run in both. Recommendation: (a) | Open |
 | OQ-153 | Numbers that EN-22, EN-24 and EN-30 leave open. As built, none measured: at most two chunks at once for each thread of the pool, so that some wait for data while others compute; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at each ordered output; a budget of 1 GiB when the system does not tell its memory. Options: (a) these, checked on the benchmark tiles and on the replay of the remote query by P2a-4f, which has readers and stages; (b) more chunks at once with few threads, for remote sources whose requests wait longer than the points take to decode, which read-ahead (IO-14) is to cover; (c) no limit of the spill file but the disk. Recommendation: (a) | Open |
-| OQ-154 | The limit of the control group when others share the group. EN-22 takes the limit itself, and what other processes of the group hold is not in it: a job of 8 GiB whose other program holds 6 has a budget of 4.8 GiB. Options: (a) the limit, as EN-22 says and as built; (b) at each level the limit less what the group holds and cannot give back (`memory.current` less `inactive_file` of `memory.stat`, as container tools show it), so that "available" means the same as for the system. `memory.high`, above which the kernel slows a process down and does not end it, would count as a limit too. Recommendation: (b) | Open |
-| OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, ends the program at once: the exit status is that of the signal, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to, as EN-45 says and as built; (b) `SIGTERM` cancels the run in the same way, with the exit status 143 that a shell gives for it. Recommendation: (b) | Open |
+| OQ-154 | The limit of the control group when others share the group. The limit itself says nothing of what other processes of the group hold: a job of 8 GiB whose other program holds 6 would have a budget of 4.8 GiB. Options: (a) the limit alone; (b) at each level the limit less what the group holds and cannot give back, so that "available" means the same as for the system, as built and as EN-22 says. What it can give back is its file cache, the inactive and the active part: both are taken back when memory is short, and the active one alone can be most of what a group holds (51 of 83 GB in one that was looked at), so that `memory.current` less `inactive_file`, which container tools show, would leave much too little. `memory.high`, above which the kernel slows a group down and does not end a process, counts as a limit too. Recommendation: (b) | Open |
+| OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, and `SIGHUP`, which comes when a terminal is closed, end a program that does not listen to them at once, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to; (b) both cancel the run in the same way, with the exit statuses 143 and 129 that a shell gives for them, and a second signal of any of the three ends the program, as built and as EN-45 says. On Windows only Ctrl-C and Ctrl-Break are listened to in both. Recommendation: (b) | Open |
 
 ## 15. References
 
@@ -6449,14 +6462,16 @@ P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
 - EN-43 says which error is the first: the one that a single thread would meet.
   The first in time would change from run to run. It costs the time that the
   chunks before the failed one still take, as IO-45 has it for the files of a
-  catalog. EN-45 says what an interrupt does, at once, and what a second does.
-- EN-24 bounds the chunks that run at once, EN-25 gives one warning for a run,
-  EN-28 says which peak is reported, and EN-30 why the producer that is waited
-  for is never held back.
+  catalog. EN-45 says what a signal does, at once, and what a second does, and
+  CL-1 has an exit status for each.
+- EN-22 takes from the limit of a control group what the group holds.
+- EN-24 bounds the chunks that run at once and says what a refused thread does,
+  EN-25 gives one warning for a run, EN-28 says which peak is reported, and
+  EN-30 why the producer that is waited for is never held back.
 - EN-37: a spill file has no name.
 - OQ-151 to OQ-155 ask about failed chunks in merged outputs, panics with
   `--keep-going`, the numbers above, control groups that are shared, and
-  `SIGTERM`.
+  `SIGTERM` and `SIGHUP`.
 - `rayon`, `libc` and `windows-sys`, which QR-12 lists, are dependencies of
   `lasr-engine` now; `windows-sys` in version 0.52, the one that the TLS of
   `lasr-io` brings.

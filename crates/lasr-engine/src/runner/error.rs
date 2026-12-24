@@ -7,8 +7,11 @@ use std::io;
 use std::panic;
 use std::path::PathBuf;
 use std::sync::{Mutex, Once, PoisonError};
+use std::thread::{self, ThreadId};
 
 use lasr_io::literal_message;
+
+use crate::platform::Signal;
 
 /// What ends a chunk, and the run with it unless it keeps going
 /// ([`concerns_run`](Self::concerns_run)).
@@ -37,8 +40,8 @@ pub enum Error {
     Threads(io::Error),
     /// The runner was called as it may not be, a defect of lasr-rs.
     Misused(&'static str),
-    /// The user interrupted the run (EN-45).
-    Interrupted,
+    /// A signal asked the program to stop (EN-45).
+    Interrupted(Signal),
     /// The chunk was told to stop, because the run ends for another reason.
     /// [`Chunk::check`](super::Chunk::check) gives it, and the runner drops it.
     Stopped,
@@ -55,7 +58,7 @@ impl Error {
             Self::Spill { .. }
             | Self::Threads(_)
             | Self::Misused(_)
-            | Self::Interrupted
+            | Self::Interrupted(_)
             | Self::Stopped => true,
         }
     }
@@ -63,7 +66,7 @@ impl Error {
     /// The exit status of a program whose run ended with this error (CL-1).
     pub fn exit_status(&self) -> u8 {
         match self {
-            Self::Interrupted => 130,
+            Self::Interrupted(signal) => signal.exit_status(),
             _ => 1,
         }
     }
@@ -71,7 +74,7 @@ impl Error {
     /// The error of a panic, from what `catch_unwind` gives.
     pub(super) fn panicked(payload: &(dyn Any + Send)) -> Self {
         Self::Panicked {
-            place: place_of(&text(payload)),
+            place: take_place(&text(payload)),
             message: literal_message(payload),
         }
     }
@@ -99,7 +102,11 @@ impl fmt::Display for Error {
                     "internal error, a defect of lasr-rs to be reported: {how}"
                 )
             }
-            Self::Interrupted => f.write_str("the run was interrupted"),
+            Self::Interrupted(signal) => f.write_str(match signal {
+                Signal::Interrupt => "the run was interrupted",
+                Signal::Terminate => "the run was told to terminate",
+                Signal::HangUp => "the run was stopped, since its terminal was closed",
+            }),
             Self::Stopped => f.write_str("the chunk was stopped, since the run ends"),
         }
     }
@@ -122,16 +129,23 @@ impl From<lasr_io::Error> for Error {
     }
 }
 
-/// The last panics: their texts and places. Only the hook of a panic is told
-/// its place, on the thread of the pool that panicked, and the pool hands the
-/// panic to the thread that waits for the job: the text finds the place again.
-/// Two panics of one text at two places at once can be taken for each other;
-/// each is a place where one was.
-static PLACES: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
+/// A panic that nobody caught yet.
+struct Panic {
+    thread: ThreadId,
+    text: String,
+    place: String,
+}
+
+/// The last panics. Only the hook of a panic is told its place. What catches a
+/// panic mostly does so on the thread that panicked, and finds it by that. A
+/// panic in a loop of rayon can be on another thread of the pool, which hands it
+/// on: then the text finds it, and two panics of one text at two places at once
+/// can be taken for each other. Each is a place where one was.
+static PANICS: Mutex<VecDeque<Panic>> = Mutex::new(VecDeque::new());
 
 /// More than the panics that can wait to be caught, one for each chunk that
 /// runs, on all but the largest machines.
-const MAX_PLACES: usize = 256;
+const MAX_PANICS: usize = 256;
 
 /// Notes the place of each panic from now on, and goes on to the hook that is
 /// there: the one of the program prints it (EN-43).
@@ -141,21 +155,31 @@ pub(super) fn note_places() {
         let next = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
             if let Some(place) = info.location() {
-                let mut places = PLACES.lock().unwrap_or_else(PoisonError::into_inner);
-                if places.len() == MAX_PLACES {
-                    places.pop_front();
+                let mut panics = PANICS.lock().unwrap_or_else(PoisonError::into_inner);
+                if panics.len() == MAX_PANICS {
+                    panics.pop_front();
                 }
-                places.push_back((text(info.payload()), place.to_string()));
+                panics.push_back(Panic {
+                    thread: thread::current().id(),
+                    text: text(info.payload()),
+                    place: place.to_string(),
+                });
             }
             next(info);
         }));
     });
 }
 
-fn place_of(text: &str) -> Option<String> {
-    let places = PLACES.lock().unwrap_or_else(PoisonError::into_inner);
-    let (_, place) = places.iter().rev().find(|(told, _)| told == text)?;
-    Some(place.clone())
+/// The place of a panic of this text that the calling thread caught.
+fn take_place(text: &str) -> Option<String> {
+    let mut panics = PANICS.lock().unwrap_or_else(PoisonError::into_inner);
+    let own = thread::current().id();
+    let found = panics
+        .iter()
+        .rposition(|panic| panic.thread == own && panic.text == text)
+        .or_else(|| panics.iter().rposition(|panic| panic.text == text))?;
+    // It is not found again, for a later one.
+    panics.remove(found).map(|panic| panic.place)
 }
 
 /// The start of the text of a panic. It is only compared, never shown.

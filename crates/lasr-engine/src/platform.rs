@@ -3,9 +3,9 @@
 //! signals (AR-5).
 //!
 //! - [`available_memory`] is what a budget is made from (EN-22), the smaller of
-//!   what the system reports and the limit of the control group;
+//!   what the system reports and what the control groups leave;
 //! - [`process_memory`] is what the process holds now and held at most (EN-28);
-//! - [`Interrupt`] says that the user asked the program to stop (EN-45).
+//! - [`Interrupt`] says that a signal asked the program to stop (EN-45).
 //!
 //! Every number is one of bytes. A number that the system does not tell is
 //! `None`, never a guess.
@@ -21,14 +21,14 @@
 //! list.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The memory that the process may use: the smaller of what the system says is
-/// available and the limit of the control group of the process, where there is
-/// one (EN-22). `None` when neither can be told.
+/// available and what the limits of the control groups of the process leave, where
+/// there are any (EN-22). `None` when neither can be told.
 pub fn available_memory() -> Option<u64> {
     #[cfg(target_os = "linux")]
-    let limit = cgroup::limit(std::path::Path::new("/"));
+    let limit = cgroup::available(std::path::Path::new("/"));
     #[cfg(not(target_os = "linux"))]
     let limit = None;
     match (system::available(), limit) {
@@ -52,17 +52,48 @@ pub fn process_memory() -> Option<ProcessMemory> {
     system::process()
 }
 
-/// Whether an interrupt came since [`Interrupt::listen`].
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+/// A signal that asks the program to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    /// `SIGINT`; Ctrl-C and Ctrl-Break on Windows.
+    Interrupt,
+    /// `SIGTERM`, as `docker stop`, `systemd` and batch systems send it. Never on
+    /// Windows.
+    Terminate,
+    /// `SIGHUP`, when the terminal is closed. Never on Windows.
+    HangUp,
+}
+
+impl Signal {
+    const ALL: [Self; 3] = [Self::Interrupt, Self::Terminate, Self::HangUp];
+
+    /// The exit status of a program that it stopped, 128 and the number of the
+    /// signal, as a shell gives it (CL-1).
+    pub fn exit_status(self) -> u8 {
+        match self {
+            Self::Interrupt => 130,
+            Self::Terminate => 143,
+            Self::HangUp => 129,
+        }
+    }
+
+    /// Its bit in a set, never 0.
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// The bit of the first signal since [`Interrupt::listen`], 0 before.
+static SIGNALLED: AtomicU8 = AtomicU8::new(0);
 /// Whether there is an [`Interrupt`].
 static LISTENING: AtomicBool = AtomicBool::new(false);
 
-/// Listens to the interrupt signal, `SIGINT` on Unix, Ctrl-C and Ctrl-Break on
-/// Windows, until it is dropped (EN-45). The first interrupt is noted, and the
-/// program goes on, to stop as after an error. A second one ends the program at
-/// once, as if nobody listened: it may be stuck where nothing is checked.
+/// Listens to the signals that ask the program to stop ([`Signal`]) until it is
+/// dropped (EN-45). The first is noted, and the program goes on, to stop as after
+/// an error. A second one, of any kind, ends the program at once, as if nobody
+/// listened: it may be stuck where nothing is checked.
 ///
-/// This is for a program. A library called from R or Python leaves the signal
+/// This is for a program. A library called from R or Python leaves the signals
 /// to them.
 #[derive(Debug)]
 pub struct Interrupt {
@@ -71,7 +102,8 @@ pub struct Interrupt {
 
 impl Interrupt {
     /// Starts to listen. On Unix a signal that the process was started to
-    /// ignore, as a shell starts what runs in the background, stays ignored.
+    /// ignore, as by `nohup` or a shell that starts it in the background, stays
+    /// ignored.
     ///
     /// # Errors
     ///
@@ -80,10 +112,10 @@ impl Interrupt {
         if LISTENING.swap(true, Ordering::SeqCst) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "the interrupt signal is listened to already",
+                "the signals are listened to already",
             ));
         }
-        INTERRUPTED.store(false, Ordering::SeqCst);
+        SIGNALLED.store(0, Ordering::SeqCst);
         match system::Handler::install() {
             Ok(handler) => Ok(Self { handler }),
             Err(error) => {
@@ -93,9 +125,10 @@ impl Interrupt {
         }
     }
 
-    /// Whether an interrupt came.
-    pub fn is_set(&self) -> bool {
-        INTERRUPTED.load(Ordering::SeqCst)
+    /// The first signal that came, if one did.
+    pub fn signal(&self) -> Option<Signal> {
+        let bit = SIGNALLED.load(Ordering::SeqCst);
+        Signal::ALL.into_iter().find(|signal| signal.bit() == bit)
     }
 }
 
@@ -107,7 +140,7 @@ impl Drop for Interrupt {
     }
 }
 
-/// The handler of `SIGINT`.
+/// The handler of the signals of Unix.
 #[cfg(unix)]
 mod signal {
     use std::io;
@@ -115,12 +148,19 @@ mod signal {
     use std::ptr;
     use std::sync::atomic::Ordering;
 
-    use super::INTERRUPTED;
+    use super::{SIGNALLED, Signal};
+
+    fn number(signal: Signal) -> libc::c_int {
+        match signal {
+            Signal::Interrupt => libc::SIGINT,
+            Signal::Terminate => libc::SIGTERM,
+            Signal::HangUp => libc::SIGHUP,
+        }
+    }
 
     pub(super) struct Handler {
-        /// What was done with the signal before, none once it is so again, or
-        /// when it was ignored and still is.
-        previous: Option<libc::sigaction>,
+        /// What was done before with the signals that are listened to.
+        previous: Vec<(Signal, libc::sigaction)>,
     }
 
     impl std::fmt::Debug for Handler {
@@ -129,63 +169,86 @@ mod signal {
         }
     }
 
-    /// It only stores a flag, one of the few things that a handler may do.
-    extern "C" fn note(_signal: libc::c_int) {
-        INTERRUPTED.store(true, Ordering::SeqCst);
+    /// It uses an atomic, `sigaction` and `raise`, which a handler may.
+    extern "C" fn note(came: libc::c_int) {
+        let Some(signal) = Signal::ALL.into_iter().find(|&s| number(s) == came) else {
+            return;
+        };
+        let first = SIGNALLED.compare_exchange(0, signal.bit(), Ordering::SeqCst, Ordering::SeqCst);
+        if first.is_err() {
+            // The second, of any kind, ends the program. It is held until the
+            // handler returns.
+            let _ = exchange(signal, Some(&default()));
+            // SAFETY: `raise` takes a number and may be called in a handler.
+            unsafe { libc::raise(came) };
+        }
     }
 
     impl Handler {
         pub(super) fn install() -> io::Result<Self> {
-            let previous = exchange(None)?;
-            if previous.sa_sigaction == libc::SIG_IGN {
-                return Ok(Self { previous: None });
+            let mut handler = Self {
+                previous: Vec::with_capacity(Signal::ALL.len()),
+            };
+            for signal in Signal::ALL {
+                if let Err(error) = handler.add(signal) {
+                    handler.remove();
+                    return Err(error);
+                }
             }
-            // SAFETY: `sigaction` is a C structure of integers, a set of
-            // signals and, on Linux, an optional function, for all of which
-            // zero bytes are a value: no flag, the empty set, no function.
-            let mut action: libc::sigaction = unsafe { MaybeUninit::zeroed().assume_init() };
+            Ok(handler)
+        }
+
+        fn add(&mut self, signal: Signal) -> io::Result<()> {
+            let previous = exchange(signal, None)?;
+            if previous.sa_sigaction == libc::SIG_IGN {
+                return Ok(());
+            }
+            let mut action = default();
             action.sa_sigaction = note as *const () as libc::sighandler_t;
-            // After the first signal the default action is back, which ends
-            // the program; calls that the signal finds waiting go on.
-            action.sa_flags = libc::SA_RESETHAND | libc::SA_RESTART;
-            exchange(Some(&action))?;
-            Ok(Self {
-                previous: Some(previous),
-            })
+            // Calls that the signal finds waiting go on.
+            action.sa_flags = libc::SA_RESTART;
+            self.previous.push((signal, previous));
+            exchange(signal, Some(&action)).map(drop)
         }
 
         pub(super) fn remove(&mut self) {
-            if let Some(previous) = self.previous.take() {
+            for (signal, previous) in self.previous.drain(..) {
                 // There is nobody to tell that it failed, which it cannot: the
                 // same call with the same signal succeeded before.
-                let _ = exchange(Some(&previous));
+                let _ = exchange(signal, Some(&previous));
             }
         }
     }
 
-    /// Has `SIGINT` end the program again, whatever it was started with.
-    #[cfg(test)]
-    pub(super) fn reset() {
-        // SAFETY: zero bytes are a value (see `install`), and `SIG_DFL` is 0.
-        let action: libc::sigaction = unsafe { MaybeUninit::zeroed().assume_init() };
-        exchange(Some(&action)).unwrap();
+    /// The action that ends the program.
+    fn default() -> libc::sigaction {
+        // SAFETY: `sigaction` is a C structure of integers, a set of signals
+        // and, on Linux, an optional function, for all of which zero bytes are
+        // a value: `SIG_DFL`, no flag, the empty set, no function.
+        unsafe { MaybeUninit::zeroed().assume_init() }
     }
 
-    /// Sets what is done with `SIGINT`, unless `action` is `None`, and gives
+    /// Has a signal end the program again, whatever it was started with.
+    #[cfg(test)]
+    pub(super) fn reset(signal: Signal) {
+        exchange(signal, Some(&default())).unwrap();
+    }
+
+    /// Sets what is done with a signal, unless `action` is `None`, and gives
     /// what was done with it before.
-    fn exchange(action: Option<&libc::sigaction>) -> io::Result<libc::sigaction> {
+    fn exchange(signal: Signal, action: Option<&libc::sigaction>) -> io::Result<libc::sigaction> {
         let new = action.map_or(ptr::null(), ptr::from_ref);
         let mut old = MaybeUninit::<libc::sigaction>::zeroed();
         // SAFETY: `new` is null, which changes nothing, or a valid action that
         // lives through the call, whose handler is `note`, which is safe in a
         // signal handler, or one that the system gave here before; `old` is
         // memory of the right size and alignment to write to.
-        let status = unsafe { libc::sigaction(libc::SIGINT, new, old.as_mut_ptr()) };
+        let status = unsafe { libc::sigaction(number(signal), new, old.as_mut_ptr()) };
         if status != 0 {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: the call succeeded, so it wrote the old action; zero bytes,
-        // which it started from, are a value too (see `install`).
+        // which it started from, are a value too (see `default`).
         Ok(unsafe { old.assume_init() })
     }
 }
@@ -221,17 +284,40 @@ mod system {
     }
 }
 
-/// The limits of the control groups of the process, of version 1 and 2, read
-/// from the files of the kernel.
+/// What the control groups of the process leave it, of version 1 and 2, read from
+/// the files of the kernel.
 #[cfg(target_os = "linux")]
 mod cgroup {
     use std::fs;
     use std::path::{Component, Path, PathBuf};
 
-    /// The smallest limit of the control group of the process and of those that
-    /// it is in, as far as they can be seen; `None` when there is none. `root`
-    /// is `/`, or a directory that stands for it in a test.
-    pub(super) fn limit(root: &Path) -> Option<u64> {
+    /// The files of a version: the limits, what the group holds, and the fields
+    /// of `memory.stat` that count its file cache, which the kernel takes back
+    /// when memory is short. All count the groups below too.
+    struct Files {
+        limits: &'static [&'static str],
+        held: &'static str,
+        cache: [&'static str; 2],
+    }
+
+    const VERSION_1: Files = Files {
+        limits: &["memory.limit_in_bytes"],
+        held: "memory.usage_in_bytes",
+        cache: ["total_inactive_file", "total_active_file"],
+    };
+
+    /// Above `memory.high` the kernel does not end a process but slows it down
+    /// until it hardly runs.
+    const VERSION_2: Files = Files {
+        limits: &["memory.max", "memory.high"],
+        held: "memory.current",
+        cache: ["inactive_file", "active_file"],
+    };
+
+    /// The least that the control group of the process, and those that it is in,
+    /// as far as they can be seen, leave of their limits; `None` when none has
+    /// one. `root` is `/`, or a directory that stands for it in a test.
+    pub(super) fn available(root: &Path) -> Option<u64> {
         let groups = fs::read_to_string(root.join("proc/self/cgroup")).ok()?;
         let mounts = fs::read_to_string(root.join("proc/self/mountinfo")).ok()?;
         let mounts: Vec<Mount> = mounts.lines().filter_map(Mount::parse).collect();
@@ -243,18 +329,55 @@ mod cgroup {
                 let mut parts = line.splitn(3, ':').skip(1);
                 let controllers = parts.next()?;
                 let group = Path::new(parts.next()?);
-                let file = match controllers {
-                    "" => "memory.max",
-                    list if list.split(',').any(|c| c == "memory") => "memory.limit_in_bytes",
+                let files = match controllers {
+                    "" => VERSION_2,
+                    list if list.split(',').any(|c| c == "memory") => VERSION_1,
                     _ => return None,
                 };
-                mounts
-                    .iter()
-                    .filter(|mount| mount.holds(controllers))
-                    .filter_map(|mount| smallest(root, mount, group, file))
+                let of_version = || mounts.iter().filter(|mount| mount.holds(controllers));
+                let mut places: Vec<(&Mount, &Path)> = of_version()
+                    .filter_map(|mount| Some((mount, mount.below(group)?)))
+                    .collect();
+                if places.is_empty() {
+                    // A container sees its own group as the root of the mount,
+                    // whatever its path is called.
+                    places = of_version().map(|mount| (mount, Path::new(""))).collect();
+                }
+                places
+                    .into_iter()
+                    .filter_map(|(mount, below)| {
+                        let at = root.join(mount.at.strip_prefix("/").unwrap_or(&mount.at));
+                        let levels = below.ancestors();
+                        levels.filter_map(|level| files.left(&at.join(level))).min()
+                    })
                     .min()
             })
             .min()
+    }
+
+    impl Files {
+        /// What one group leaves of its limits, `None` when it has none: the
+        /// least limit less what it holds but for its file cache. What it holds
+        /// counts as nothing when it cannot be told.
+        fn left(&self, group: &Path) -> Option<u64> {
+            let number = |file: &str| -> Option<u64> {
+                let text = fs::read_to_string(group.join(file)).ok()?;
+                text.trim().parse().ok()
+            };
+            // "max" is no limit, as is the number near 2⁶³ of version 1, which
+            // is more than any system has. The root has no file.
+            let limits = self.limits.iter().filter_map(|file| number(file));
+            let limit = limits.filter(|&limit| limit < NO_LIMIT).min()?;
+            let held = number(self.held).unwrap_or(0);
+            let stat = fs::read_to_string(group.join("memory.stat")).unwrap_or_default();
+            let cache = stat
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .filter(|(name, _)| self.cache.contains(name))
+                .filter_map(|(_, value)| value.trim().parse::<u64>().ok())
+                .fold(0, u64::saturating_add);
+            Some(limit.saturating_sub(held.saturating_sub(cache)))
+        }
     }
 
     /// A line of `/proc/self/mountinfo` for a control group.
@@ -287,6 +410,16 @@ mod cgroup {
             })
         }
 
+        /// The path of `group` below what is mounted, `None` when it is not
+        /// there.
+        fn below<'p>(&self, group: &'p Path) -> Option<&'p Path> {
+            let below = group.strip_prefix(&self.group).ok()?;
+            let normal = below
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+            normal.then_some(below)
+        }
+
         /// Whether the groups of these controllers, none for version 2, are
         /// there.
         fn holds(&self, controllers: &str) -> bool {
@@ -297,28 +430,6 @@ mod cgroup {
                 }
             }
         }
-    }
-
-    /// The smallest limit from the group down to what is mounted. A container
-    /// sees its own group as the root of the mount, whatever its path is
-    /// called: a path that is not below what is mounted stands for it.
-    fn smallest(root: &Path, mount: &Mount, group: &Path, file: &str) -> Option<u64> {
-        let below = group
-            .strip_prefix(&mount.group)
-            .ok()
-            .filter(|path| path.components().all(|c| matches!(c, Component::Normal(_))))
-            .unwrap_or(Path::new(""));
-        let at = root.join(mount.at.strip_prefix("/").unwrap_or(&mount.at));
-        below
-            .ancestors()
-            .filter_map(|path| {
-                // "max" is no limit, as is the number near 2⁶³ of version 1,
-                // which is more than any system has. The root has no file.
-                let text = fs::read_to_string(at.join(path).join(file)).ok()?;
-                text.trim().parse::<u64>().ok()
-            })
-            .filter(|&limit| limit < NO_LIMIT)
-            .min()
     }
 
     /// Version 1 says that there is no limit with 2⁶³ − 1 rounded down to a
@@ -431,7 +542,7 @@ mod system {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-    use super::{INTERRUPTED, ProcessMemory};
+    use super::{ProcessMemory, SIGNALLED, Signal};
 
     pub(super) fn available() -> Option<u64> {
         // SAFETY: a structure of integers, which zero bytes are a value of.
@@ -467,7 +578,7 @@ mod system {
     /// the handler before, which ends the program.
     pub(super) unsafe extern "system" fn note(event: u32) -> BOOL {
         let first = matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT)
-            && !INTERRUPTED.swap(true, Ordering::SeqCst);
+            && SIGNALLED.swap(Signal::Interrupt.bit(), Ordering::SeqCst) == 0;
         if first { TRUE } else { FALSE }
     }
 
@@ -501,8 +612,8 @@ mod tests {
             CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT,
         };
 
-        use super::Interrupt;
         use super::system::note;
+        use super::{Interrupt, Signal};
 
         // SAFETY: the handler may be called at any time, by any thread.
         let send = |event| unsafe { note(event) };
@@ -510,9 +621,9 @@ mod tests {
             let interrupt = Interrupt::listen().unwrap();
             assert!(Interrupt::listen().is_err());
             assert_eq!(send(CTRL_CLOSE_EVENT), FALSE);
-            assert!(!interrupt.is_set());
+            assert_eq!(interrupt.signal(), None);
             assert_eq!(send(event), TRUE);
-            assert!(interrupt.is_set());
+            assert_eq!(interrupt.signal(), Some(Signal::Interrupt));
             assert_eq!(send(event), FALSE);
         }
     }
@@ -526,7 +637,7 @@ mod tests {
         use std::thread;
         use std::time::Duration;
 
-        use crate::platform::{Interrupt, signal};
+        use crate::platform::{Interrupt, Signal, signal};
         use crate::runner::{Error, Pool, Runner};
 
         /// Which part this process plays, when it is the child of a test.
@@ -550,22 +661,24 @@ mod tests {
                 thread::sleep(Duration::from_secs(100));
                 std::process::exit(99);
             });
-            // The tests may run where the signal is ignored, as a script starts what
+            // The tests may run where a signal is ignored, as a script starts what
             // it runs in the background.
+            signal::reset(Signal::Terminate);
             if part != "ignored" {
-                signal::reset();
+                signal::reset(Signal::Interrupt);
+                signal::reset(Signal::HangUp);
             }
             let interrupt = Interrupt::listen().unwrap();
             assert!(Interrupt::listen().is_err());
-            assert!(!interrupt.is_set());
+            assert_eq!(interrupt.signal(), None);
             match part.as_str() {
                 "run" => {
                     let (pool, _) = Pool::global(1.try_into().unwrap()).unwrap();
                     let released = AtomicBool::new(false);
-                    let is_set = || interrupt.is_set();
+                    let signal = || interrupt.signal();
                     let release = || released.store(true, Ordering::SeqCst);
                     let mut runner = Runner::new(&pool, 1);
-                    runner.interrupted = &is_set;
+                    runner.interrupted = &signal;
                     runner.release = &release;
                     let outcome = runner.run(&[1, 1], &[], |chunk| {
                         say(&format!("chunk {}", chunk.index()));
@@ -576,12 +689,12 @@ mod tests {
                         chunk.check()
                     });
                     let failure = outcome.error.unwrap();
-                    assert!(matches!(failure.error, Error::Interrupted));
+                    assert!(matches!(failure.error, Error::Interrupted(_)));
                     std::process::exit(failure.error.exit_status().into());
                 }
                 "stuck" => {
                     say("ready");
-                    while !interrupt.is_set() {
+                    while interrupt.signal().is_none() {
                         thread::sleep(Duration::from_millis(1));
                     }
                     say("noted");
@@ -593,7 +706,10 @@ mod tests {
                     say("ready");
                     // The parent sends the signal, then closes the input.
                     std::io::stdin().lines().for_each(drop);
-                    std::process::exit(if interrupt.is_set() { 1 } else { 42 });
+                    std::process::exit(match interrupt.signal() {
+                        None => 42,
+                        Some(signal) => signal.exit_status().into(),
+                    });
                 }
                 "dropped" => {
                     drop(interrupt);
@@ -619,7 +735,7 @@ mod tests {
                 let program = std::env::current_exe().unwrap();
                 let mut command = if part == "ignored" {
                     let mut shell = Command::new("sh");
-                    shell.args(["-c", "trap '' INT; exec \"$0\" \"$@\""]);
+                    shell.args(["-c", "trap '' INT HUP; exec \"$0\" \"$@\""]);
                     shell.arg(program);
                     shell
                 } else {
@@ -646,9 +762,9 @@ mod tests {
                 assert!(found, "the child ended before {line:?}");
             }
 
-            fn interrupt(&self) {
+            fn send(&self, signal: &str) {
                 let id = self.child.id().to_string();
-                let status = Command::new("kill").args(["-INT", &id]).status().unwrap();
+                let status = Command::new("kill").args([signal, &id]).status().unwrap();
                 assert!(status.success());
             }
 
@@ -658,40 +774,60 @@ mod tests {
             }
         }
 
-        const SIGINT: i32 = 2;
+        /// The signals: how `kill` names them, their numbers and the statuses.
+        const SIGNALS: [(&str, i32, i32); 3] =
+            [("-INT", 2, 130), ("-TERM", 15, 143), ("-HUP", 1, 129)];
 
         #[test]
-        fn it_ends_a_run_with_status_130() {
-            let mut playing = Playing::start("run");
-            playing.wait_for("chunk 0");
-            playing.interrupt();
-            assert_eq!(playing.end().code(), Some(130));
+        fn a_signal_ends_a_run_with_its_status() {
+            for (signal, _, status) in SIGNALS {
+                let mut playing = Playing::start("run");
+                playing.wait_for("chunk 0");
+                playing.send(signal);
+                assert_eq!(playing.end().code(), Some(status));
+            }
+            let statuses = Signal::ALL.map(|signal| i32::from(signal.exit_status()));
+            assert_eq!(statuses, SIGNALS.map(|(_, _, status)| status));
         }
 
         #[test]
-        fn a_second_one_ends_a_program_that_is_stuck() {
-            let mut playing = Playing::start("stuck");
-            playing.wait_for("ready");
-            playing.interrupt();
-            playing.wait_for("noted");
-            playing.interrupt();
-            assert_eq!(playing.end().signal(), Some(SIGINT));
+        fn a_second_one_of_any_kind_ends_a_program_that_is_stuck() {
+            for (first, second) in [(0, 0), (0, 1), (1, 2), (2, 0)] {
+                let mut playing = Playing::start("stuck");
+                playing.wait_for("ready");
+                playing.send(SIGNALS[first].0);
+                playing.wait_for("noted");
+                playing.send(SIGNALS[second].0);
+                assert_eq!(playing.end().signal(), Some(SIGNALS[second].1));
+            }
         }
 
+        /// Of a program that ignores two of them, the third is noted, and the
+        /// two stay ignored after it.
         #[test]
-        fn it_stays_ignored_where_it_was() {
+        fn what_was_ignored_stays_so() {
             let mut playing = Playing::start("ignored");
             playing.wait_for("ready");
-            playing.interrupt();
+            playing.send("-INT");
+            playing.send("-HUP");
             assert_eq!(playing.end().code(), Some(42));
+
+            let mut playing = Playing::start("ignored");
+            playing.wait_for("ready");
+            for signal in ["-INT", "-TERM", "-INT", "-HUP"] {
+                playing.send(signal);
+            }
+            assert_eq!(playing.end().code(), Some(143));
         }
 
         #[test]
-        fn it_ends_the_program_when_nobody_listens_any_more() {
-            let mut playing = Playing::start("dropped");
-            playing.wait_for("ready");
-            playing.interrupt();
-            assert_eq!(playing.end().signal(), Some(SIGINT));
+        fn they_end_the_program_when_nobody_listens_any_more() {
+            for (signal, number, _) in SIGNALS {
+                let mut playing = Playing::start("dropped");
+                playing.wait_for("ready");
+                playing.send(signal);
+                assert_eq!(playing.end().signal(), Some(number));
+            }
         }
     }
 
@@ -733,8 +869,8 @@ mod tests {
                 Self(root)
             }
 
-            fn limit(&self) -> Option<u64> {
-                cgroup::limit(&self.0)
+            fn available(&self) -> Option<u64> {
+                cgroup::available(&self.0)
             }
         }
 
@@ -748,7 +884,7 @@ mod tests {
              35 24 0:30 / /sys/fs/cgroup rw,nosuid shared:9 - cgroup2 cgroup2 rw,nsdelegate\n";
 
         #[test]
-        fn the_smallest_limit_of_nested_groups_holds() {
+        fn the_least_of_nested_groups_holds() {
             let group = "0::/user.slice/job.scope\n";
             let files = |own, slice| {
                 [
@@ -764,7 +900,7 @@ mod tests {
                 ("2147483648\n", "1073741824\n", Some(1 << 30)),
             ] {
                 let root = Root::new("nested", group, V2, &files(own, slice));
-                assert_eq!(root.limit(), expected, "{own}{slice}");
+                assert_eq!(root.available(), expected, "{own}{slice}");
             }
             // The group of a job that was removed: those around it count.
             let root = Root::new(
@@ -773,7 +909,7 @@ mod tests {
                 V2,
                 &files("5\n", "2147483648\n"),
             );
-            assert_eq!(root.limit(), Some(2 << 30));
+            assert_eq!(root.available(), Some(2 << 30));
         }
 
         #[test]
@@ -783,12 +919,75 @@ mod tests {
                 ("namespace", "0::/\n", "/"),
                 ("above", "0::/../other\n", "/"),
                 ("elsewhere", "0::/docker/abc\n", "/docker/abc"),
-                ("unrelated", "0::/docker/abc\n", "/kubepods/x"),
+                ("renamed", "0::/docker/abc\n", "/kubepods/x"),
             ] {
                 let mounts = V2.replace("0:30 /", &format!("0:30 {mounted}"));
                 let root = Root::new(name, group, &mounts, &file);
-                assert_eq!(root.limit(), Some(256 << 20), "{name}");
+                assert_eq!(root.available(), Some(256 << 20), "{name}");
             }
+        }
+
+        /// A mount of another group says nothing of a process whose own is there.
+        #[test]
+        fn a_group_that_is_not_ours_does_not_count() {
+            let mounts = format!("{V2}36 24 0:30 /kubepods/x /mnt/other rw - cgroup2 cgroup2 rw\n");
+            for (own, expected) in [("max\n", None), ("2147483648\n", Some(2 << 30))] {
+                let files = [
+                    ("sys/fs/cgroup/job.scope/memory.max", own),
+                    ("mnt/other/memory.max", "1048576\n"),
+                ];
+                let root = Root::new("ours", "0::/job.scope\n", &mounts, &files);
+                assert_eq!(root.available(), expected);
+            }
+        }
+
+        /// What the group holds counts, but for its file cache, at each level.
+        #[test]
+        fn what_others_hold_is_not_available() {
+            let stat = "anon 700\ninactive_anon 9\nfile 250\ninactive_file 100\nactive_file 150\n";
+            for (max, high, current, stat, expected) in [
+                ("1000", "max", Some("950"), stat, Some(300)),
+                // `memory.high` is a limit too, also alone.
+                ("1000", "800", Some("950"), stat, Some(100)),
+                ("max", "800", Some("950"), stat, Some(100)),
+                // Never more than the limit, nor less than nothing.
+                ("1000", "max", Some("200"), stat, Some(1000)),
+                ("600", "max", Some("950"), stat, Some(0)),
+                // What cannot be told.
+                ("1000", "max", Some("400"), "", Some(600)),
+                ("1000", "max", None, stat, Some(1000)),
+                ("max", "max", Some("950"), stat, None),
+            ] {
+                let mut files = vec![
+                    ("sys/fs/cgroup/a/memory.max", max),
+                    ("sys/fs/cgroup/a/memory.high", high),
+                    ("sys/fs/cgroup/a/memory.stat", stat),
+                ];
+                files.extend(current.map(|text| ("sys/fs/cgroup/a/memory.current", text)));
+                let root = Root::new("held", "0::/a\n", V2, &files);
+                assert_eq!(root.available(), expected, "{max} {high} {current:?}");
+            }
+            // The group around has the larger limit and less of it left.
+            let files = [
+                ("sys/fs/cgroup/a/b/memory.max", "1000"),
+                ("sys/fs/cgroup/a/b/memory.current", "100"),
+                ("sys/fs/cgroup/a/memory.max", "5000"),
+                ("sys/fs/cgroup/a/memory.current", "4500"),
+            ];
+            let root = Root::new("around", "0::/a/b\n", V2, &files);
+            assert_eq!(root.available(), Some(500));
+            // Version 1, whose fields without `total_` are of the group alone.
+            let mounts = "34 24 0:29 / /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory\n";
+            let files = [
+                ("sys/fs/cgroup/memory/a/memory.limit_in_bytes", "1000"),
+                ("sys/fs/cgroup/memory/a/memory.usage_in_bytes", "950"),
+                (
+                    "sys/fs/cgroup/memory/a/memory.stat",
+                    "inactive_file 1\nactive_file 2\ntotal_inactive_file 100\ntotal_active_file 150\n",
+                ),
+            ];
+            let root = Root::new("held-v1", "4:memory:/a\n", mounts, &files);
+            assert_eq!(root.available(), Some(300));
         }
 
         #[test]
@@ -802,16 +1001,16 @@ mod tests {
             let outer = "sys/fs/cgroup/my memory/memory.limit_in_bytes";
             let none = "9223372036854771712\n";
             let root = Root::new("v1", group, mounts, &[(own, none), (outer, "536870912\n")]);
-            assert_eq!(root.limit(), Some(512 << 20));
+            assert_eq!(root.available(), Some(512 << 20));
             let root = Root::new("v1-none", group, mounts, &[(own, none), (outer, none)]);
-            assert_eq!(root.limit(), None);
+            assert_eq!(root.available(), None);
         }
 
         #[test]
         fn a_system_without_control_groups_has_no_limit() {
-            assert_eq!(cgroup::limit(Path::new("/nonexistent")), None);
+            assert_eq!(cgroup::available(Path::new("/nonexistent")), None);
             let root = Root::new("none", "", "", &[]);
-            assert_eq!(root.limit(), None);
+            assert_eq!(root.available(), None);
         }
     }
 }

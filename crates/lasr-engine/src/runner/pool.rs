@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use rayon::prelude::*;
 
@@ -45,14 +46,24 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// The system gives no threads.
+    /// The system gives no threads. The pool cannot be made again then, and every
+    /// later call gives the error too.
     pub fn global(threads: NonZeroUsize) -> Result<(Self, Option<Warning>), Error> {
+        // Rayon tries once in a process, and panics in what asks for the pool
+        // after that failed.
+        static FAILED: Mutex<Option<String>> = Mutex::new(None);
+        let mut failed = FAILED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(error) = &*failed {
+            return Err(Error::Threads(io::Error::other(error.clone())));
+        }
         let built = builder(threads).build_global();
         if let Err(error) = &built
             && std::error::Error::source(error).is_some()
         {
-            return Err(Error::Threads(io::Error::other(error.to_string())));
+            let error = failed.insert(error.to_string()).clone();
+            return Err(Error::Threads(io::Error::other(error)));
         }
+        drop(failed);
         let held = NonZeroUsize::new(rayon::current_num_threads()).unwrap_or(NonZeroUsize::MIN);
         let warning = (held != threads).then_some(Warning::PoolKept {
             asked: threads,
@@ -90,10 +101,12 @@ impl Pool {
     /// thread of the pool itself. A panic of the job, or of what it started on
     /// other threads of the pool, is an error (EN-20).
     pub(super) fn compute<T: Send>(&self, job: impl FnOnce() -> T + Send) -> Result<T, Error> {
-        caught(|| match &self.own {
+        // Caught on the thread of the job, which knows the place of its panic.
+        let job = || caught(job);
+        match &self.own {
             Some(own) => own.install(job),
             None => rayon::scope(|_| job()),
-        })
+        }
     }
 
     /// Runs `body` on the calling thread, which gives jobs to the pool through
@@ -195,21 +208,24 @@ pub fn sum(values: &[f64]) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// The seed of what a stage draws at random for a batch of a chunk (EN-41),
-/// from the seed of the run and these two numbers alone. A chunk that is not
-/// cut into batches is batch 0. The function is a part of the result of a run,
-/// and does not change.
-pub fn seed(run: u64, chunk: u64, batch: u64) -> u64 {
+/// The seed of what a stage draws at random (EN-41), from four numbers alone:
+/// the seed of the run; the index of the chunk, before an automatic split; the
+/// number of the piece when a split cut the chunk (EN-12), 0 when none did; and
+/// the batch, 0 for a chunk that is not cut into batches. The place of a chunk
+/// in the order of the run is not among them, since it moves when an earlier
+/// chunk is cut. The function is a part of the result of a run, and does not
+/// change.
+pub fn seed(run: u64, index: u64, piece: u64, batch: u64) -> u64 {
     // SplitMix64 (Steele, Lea and Flood 2014), a permutation of the 64-bit
-    // numbers, over each number in turn: two batches of a chunk, and two
-    // chunks, never share a seed at the same place of the other number.
+    // numbers, over each number in turn: seeds that differ in one number
+    // alone are never the same.
     let mix = |state: u64, number: u64| {
         let mut z = (state ^ number).wrapping_add(0x9e37_79b9_7f4a_7c15);
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    mix(mix(mix(0, run), chunk), batch)
+    mix(mix(mix(mix(0, run), index), piece), batch)
 }
 
 #[cfg(test)]
@@ -246,7 +262,7 @@ mod tests {
     fn sums_have_the_same_bits_on_any_number_of_threads() {
         // Values of very different sizes, whose sum depends on the order.
         let values: Vec<f64> = (0..5 * BLOCK + 17)
-            .map(|i| f64::from_bits(seed(7, 0, i as u64) >> 2 | 1 << 61).rem_euclid(1e12) - 3e11)
+            .map(|i| f64::from_bits(seed(7, 0, 0, i as u64) >> 2 | 1 << 61).rem_euclid(1e12) - 3e11)
             .collect();
         let mut expected = 0.0;
         for (index, block) in values.chunks(BLOCK).enumerate() {
@@ -285,14 +301,16 @@ mod tests {
 
     #[test]
     fn seeds_differ_and_never_change() {
-        assert_eq!(seed(0, 0, 0), SEEDS[0]);
-        assert_eq!(seed(1, 2, 3), SEEDS[1]);
-        let mut seen: Vec<u64> = (0..100 * 100).map(|i| seed(42, i / 100, i % 100)).collect();
+        assert_eq!(seed(0, 0, 0, 0), SEEDS[0]);
+        assert_eq!(seed(1, 2, 3, 4), SEEDS[1]);
+        let mut seen: Vec<u64> = (0..30 * 30 * 30)
+            .map(|i| seed(42, i / 900, i / 30 % 30, i % 30))
+            .collect();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 100 * 100);
+        assert_eq!(seen.len(), 30 * 30 * 30);
     }
 
     // Computed apart, in Python.
-    const SEEDS: [u64; 2] = [0x2382_75bc_38fc_be91, 0xd073_4750_fde3_62b3];
+    const SEEDS: [u64; 2] = [0x2130_748a_aac8_0268, 0xd55c_cd4a_eb3c_cafb];
 }

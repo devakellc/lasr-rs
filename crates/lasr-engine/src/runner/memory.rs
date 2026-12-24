@@ -44,7 +44,7 @@ pub fn too_large(estimates: &[u64], memory: u64, cut: bool) -> Option<Warning> {
     })
 }
 
-/// What the user is told of how a run is set up.
+/// What the user is told of how a run is set up and goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Warning {
@@ -57,6 +57,12 @@ pub enum Warning {
         asked: NonZeroUsize,
         /// Those there are.
         held: NonZeroUsize,
+    },
+    /// The system refused a thread for a chunk while others ran: fewer chunks
+    /// ran at once than might have.
+    ThreadsRefused {
+        /// How many ran when it refused the first.
+        running: usize,
     },
     /// The memory of the system cannot be told.
     MemoryUnknown,
@@ -86,6 +92,11 @@ impl fmt::Display for Warning {
             Self::PoolKept { asked, held } => write!(
                 f,
                 "the process has a pool of {held} threads already: it is used, and not {asked}"
+            ),
+            Self::ThreadsRefused { running } => write!(
+                f,
+                "the system gave no thread for another chunk while {running} ran: the run is slower \
+                 than it might be"
             ),
             Self::MemoryUnknown => write!(
                 f,

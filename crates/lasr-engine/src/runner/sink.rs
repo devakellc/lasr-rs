@@ -104,7 +104,7 @@ struct State<'a, P> {
     given: BTreeMap<usize, u64>,
     ended: BTreeMap<usize, End>,
     /// The bytes of the pieces in memory, with [`Self::ENTRY`] for each piece
-    /// that waits.
+    /// that waits, there or in the file.
     held: u64,
     space: Space,
     /// Whether the spill file takes no more, since it could not be written.
@@ -161,7 +161,9 @@ pub(super) type Failed = (Place, Error);
 
 impl<'a, P: Piece> OrderedSink<'a, P> {
     /// An output that `commit` writes, with pieces that wait in at most
-    /// `memory` bytes, beside one for each chunk that runs, then in `spill`.
+    /// `memory` bytes, beside one for each chunk that runs, then in `spill`. A
+    /// quarter of the memory is for the places of the pieces in the file, when
+    /// there is one.
     pub fn new(commit: &'a mut dyn Commit<P>, memory: u64, spill: Option<Spill>) -> Self {
         Self {
             memory,
@@ -192,6 +194,16 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
         self.run.load(Ordering::SeqCst) == run
     }
 
+    /// The bytes that wait in memory, as they are counted.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> u64 {
+        self.state().held
+    }
+
+    /// What is counted for a piece beside its bytes.
+    #[cfg(test)]
+    pub(super) const ENTRY: u64 = State::<P>::ENTRY;
+
     /// Whether pieces are in the spill file.
     #[cfg(test)]
     pub(super) fn spilled(&self) -> bool {
@@ -210,10 +222,15 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
             if state.over || stop.stops(place.chunk) {
                 return Ok(());
             }
+            let spill = self.spill.as_ref().filter(|_| !state.closed);
+            let room = match spill {
+                Some(_) => self.memory - self.memory / 4,
+                None => self.memory,
+            };
             let counted = entry.saturating_add(piece.held() as u64);
             // The piece whose turn it is needs no room: it is written next, by
             // this thread or by the one that writes now.
-            if key == state.next || state.held.saturating_add(counted) <= self.memory {
+            if key == state.next || state.held.saturating_add(counted) <= room {
                 state.held = state.held.saturating_add(counted);
                 let waiting = Waiting {
                     piece,
@@ -224,10 +241,9 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
                 state.waiting.insert(key, waiting);
                 break;
             }
-            // The places of the pieces in the file are in memory too, up to as
-            // much again.
-            if let Some(spill) = self.spill.as_ref().filter(|_| !state.closed)
-                && state.held.saturating_add(entry) <= self.memory.saturating_mul(2).max(1 << 20)
+            // The places of the pieces in the file are in memory too.
+            if let Some(spill) = spill
+                && state.held.saturating_add(entry) <= self.memory
             {
                 let bytes = piece.take_bytes();
                 if let Some(extent) = state.space.take(bytes.len(), spill.most()) {

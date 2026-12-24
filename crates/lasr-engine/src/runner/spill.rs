@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn places_never_overlap() {
         for run in 0..200 {
-            let mut draws = (0..).map(|i| seed(run, 0, i));
+            let mut draws = (0..).map(|i| seed(run, 0, 0, i));
             let mut draw = |below: u64| draws.next().unwrap() % below;
             let mut space = Space::default();
             let mut used = [false; 64];

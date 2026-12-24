@@ -1069,7 +1069,7 @@ seven parts need only what phase 1 left.
 |---|---|---|
 | P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing | |
 | P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public | |
-| P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink. Done 2026-12-24 | |
+| P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, what a control group leaves, the signals that stop a run (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink. Done 2026-12-24 | |
 | P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42) | |
 | P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74) | |
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49) | |
@@ -1095,6 +1095,8 @@ closure for each chunk; its module text says what the closure may do.
   are collected with `try_map` and sums made with `reduce_blocks`: collecting
   into a `Result` with rayon gives any of the errors, not the first. `head n` is
   taken in `take`, on one thread. The numbers of OQ-153 are checked there.
+  `Chunk::seed` takes the index of the chunk before a split and the number of
+  the piece, which the chunk of P2a-3a knows, not `Chunk::index`.
 - P2a-5a and P2a-5b. A spill file is made with `Spill::create` once the
   directory of its output is there, before anything is read. Per-chunk files are
   committed at the end of the closure, after `Chunk::check`.
@@ -1104,11 +1106,11 @@ closure for each chunk; its module text says what the closure may do.
 - P2a-7. `Commit` writes the merged file, and `end_chunk` with `complete` false
   takes a chunk back out of it (OQ-151), which `LasWriter` cannot do yet. `Run`
   needs the two methods of `Piece` that take its bytes out and put them back.
-- P2a-8. `Interrupt::listen` once the command line is read, its `is_set` for
+- P2a-8. `Interrupt::listen` once the command line is read, its `signal` for
   `Runner::interrupted`, `Error::exit_status` for CL-1, `threads` and
-  `default_budget` with their warnings. It looks at `is_set` again before it
-  commits merged files. The panic hook of the program is set before the first
-  run, which adds its own in front.
+  `default_budget` with their warnings, and those of `Outcome::warnings`. It
+  looks at `signal` again before it commits merged files. The panic hook of the
+  program is set before the first run, which adds its own in front.
 
 What P2a-1 leaves to the packages that build on it:
 

@@ -1,5 +1,5 @@
 //! The global pool of the process (EN-18), which is made once: a process of its
-//! own, and one test.
+//! own, and one test that makes it. The other runs in a child.
 
 use lasr_engine::runner::{Pool, Runner, Warning};
 
@@ -40,4 +40,35 @@ fn the_first_run_makes_the_pool_and_the_next_keep_it() {
 
 fn name() -> String {
     std::thread::current().name().unwrap_or_default().to_owned()
+}
+
+/// A process that may not have the memory for the stack of a thread, by far:
+/// every call says so, where rayon would panic at the second.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pool_that_the_system_refuses_is_an_error_each_time() {
+    use std::process::Command;
+
+    const PART: &str = "LASR_TEST_POOL";
+    if std::env::var_os(PART).is_some() {
+        for _ in 0..2 {
+            let error = Pool::global(2.try_into().unwrap()).unwrap_err();
+            assert!(error.to_string().starts_with("no thread can be started: "));
+        }
+        std::process::exit(42);
+    }
+    let status = Command::new("sh")
+        .args(["-c", "ulimit -v 4000000; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_pool_that_the_system_refuses_is_an_error_each_time",
+        ])
+        // The test itself is then on the first thread, which has its stack.
+        .arg("--test-threads=1")
+        .env("RUST_MIN_STACK", (64_u64 << 30).to_string())
+        .env(PART, "")
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(42));
 }

@@ -77,12 +77,14 @@ pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
 pub use self::spill::Spill;
 
+use crate::platform::Signal;
+
 use self::memory::Peak;
 use self::pool::{caught, on_pool};
 use self::stop::{Place, Stop};
 
-/// How often the thread that started a run looks at the interrupt signal and
-/// at the memory when nothing else happens.
+/// How often the thread that started a run looks for a signal, and at the
+/// memory, when nothing else happens.
 const LOOK: Duration = Duration::from_millis(50);
 
 /// How chunks are run. [`Runner::new`] gives what most callers want, and the
@@ -105,9 +107,10 @@ pub struct Runner<'a> {
     pub keep_going: bool,
     /// The seed of the run (EN-41).
     pub seed: u64,
-    /// Whether the user interrupted the run (EN-45), asked again and again:
-    /// [`Interrupt::is_set`](crate::platform::Interrupt::is_set) in a program.
-    pub interrupted: &'a (dyn Fn() -> bool + Sync),
+    /// The signal that asks the run to stop, once there is one (EN-45), asked
+    /// again and again: [`Interrupt::signal`](crate::platform::Interrupt::signal)
+    /// in a program.
+    pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
     /// Called once when a run ends early, as soon as no chunk that still counts
     /// runs: it frees the chunks that wait for remote data, for which it calls
     /// [`ByteSources::cancel`](lasr_io::ByteSources::cancel) (EN-43).
@@ -126,7 +129,7 @@ impl<'a> Runner<'a> {
                 .saturating_mul(NonZeroUsize::MIN.saturating_add(1)),
             keep_going: false,
             seed: 0,
-            interrupted: &|| false,
+            interrupted: &|| None,
             release: &|| {},
         }
     }
@@ -137,7 +140,7 @@ impl<'a> Runner<'a> {
     /// chunk ended, also one that gave it nothing.
     ///
     /// The calling thread, which must be none of the pool, starts the chunks
-    /// and looks at the interrupt signal.
+    /// and looks for a signal.
     pub fn run<T: Send>(
         &self,
         estimates: &[u64],
@@ -163,13 +166,14 @@ impl<'a> Runner<'a> {
 
         // Every one is marked, so that one given twice is noticed.
         let fresh = sinks.iter().filter(|s| s.use_once(shared.id)).count() == sinks.len();
+        let mut warnings = Vec::new();
         if on_pool() {
             shared.misused("a run was started on a thread of the pool");
         } else if !fresh {
             shared.misused("an ordered output was given to a run twice");
         } else {
             thread::scope(|scope| {
-                self.start(&shared, estimates, &mut peak, |index| {
+                let warning = self.start(&shared, estimates, &mut peak, |index| {
                     let (shared, results, failed, work) = (&shared, &results, &failed, &work);
                     thread::Builder::new()
                         .name(format!("chunk-{index}"))
@@ -183,6 +187,7 @@ impl<'a> Runner<'a> {
                         })
                         .map(drop)
                 });
+                warnings.extend(warning);
             });
         }
 
@@ -191,17 +196,17 @@ impl<'a> Runner<'a> {
             shared.misused("an ordered output lacks pieces");
         }
         let mut failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let interrupted = shared.stop.is_interrupted();
+        let signal = shared.stop.signal();
         let mut error = shared.stop.into_first().map(|(place, error)| Failure {
             chunk: Some(place.chunk).filter(|&chunk| chunk < count),
             error,
         });
-        if interrupted {
+        if let Some(signal) = signal {
             // The error may not be the one that would have been the first.
             failed.extend(error.take().and_then(|e| Some((e.chunk?, e.error))));
             error = Some(Failure {
                 chunk: None,
-                error: Error::Interrupted,
+                error: Error::Interrupted(signal),
             });
         } else if let Some(chunk) = error.as_ref().and_then(|e| e.chunk) {
             // Which of the later chunks ran depends on the threads.
@@ -212,21 +217,25 @@ impl<'a> Runner<'a> {
             results: results.into_inner().unwrap_or_else(PoisonError::into_inner),
             failed,
             error,
+            warnings,
             peak_memory: peak.end(),
         }
     }
 
     /// Starts the chunks in their order, each when it fits (EN-24), until all
-    /// ended or the run stops.
+    /// ended or the run stops. Gives a warning when the system refused a thread.
     fn start(
         &self,
         shared: &Shared<'_>,
         estimates: &[u64],
         peak: &mut Peak,
         spawn: impl Fn(usize) -> std::io::Result<()>,
-    ) {
+    ) -> Option<Warning> {
         let mut next = 0;
-        let mut most = self.most.get();
+        // The chunks that ran when the system refused a thread: it is asked again
+        // once one of them ended.
+        let mut refused = None;
+        let mut warning = None;
         let mut released = false;
         let mut release = || {
             if !std::mem::replace(&mut released, true) {
@@ -238,8 +247,10 @@ impl<'a> Runner<'a> {
             if ended && (next == estimates.len() || shared.stop.is_set()) {
                 break;
             }
-            if !shared.stop.is_interrupted() && (self.interrupted)() {
-                shared.stop.interrupt();
+            if !shared.stop.is_interrupted()
+                && let Some(signal) = (self.interrupted)()
+            {
+                shared.stop.interrupt(signal);
                 shared.wake();
             }
             peak.look();
@@ -252,6 +263,10 @@ impl<'a> Runner<'a> {
                 }
             }
             let mut running = lock(&shared.running);
+            if refused.is_some_and(|count| running.len() < count) {
+                refused = None;
+            }
+            let most = refused.unwrap_or(self.most.get());
             while next < estimates.len() && running.len() < most && !shared.stop.is_set() {
                 let sum = running
                     .values()
@@ -273,8 +288,10 @@ impl<'a> Runner<'a> {
                             };
                             shared.stop.fail(place, Error::Threads(error));
                         } else {
-                            // As many as the system lets run, then.
-                            most = running.len();
+                            let running = running.len();
+                            refused = Some(running);
+                            warning.get_or_insert(Warning::ThreadsRefused { running });
+                            break;
                         }
                     }
                 }
@@ -286,6 +303,7 @@ impl<'a> Runner<'a> {
         if shared.stop.is_set() {
             release();
         }
+        warning
     }
 }
 
@@ -314,6 +332,8 @@ pub struct Outcome<T> {
     pub failed: Vec<(usize, Error)>,
     /// What ended the run before all chunks had run.
     pub error: Option<Failure>,
+    /// What the user is to be told of the run, beside what was known before it.
+    pub warnings: Vec<Warning>,
     /// The highest resident memory of the process during the run (EN-28),
     /// `None` when the system does not tell.
     pub peak_memory: Option<u64>,
@@ -433,15 +453,17 @@ pub struct Chunk<'r> {
 }
 
 impl Chunk<'_> {
-    /// Its index.
+    /// Its place in the order of the run, and of the outputs.
     pub fn index(&self) -> usize {
         self.index
     }
 
-    /// The seed of what is drawn at random for a batch of it (EN-41), 0 when it
-    /// has none.
-    pub fn seed(&self, batch: u64) -> u64 {
-        seed(self.shared.seed, self.index as u64, batch)
+    /// The seed of what is drawn at random (EN-41), from that of the run and the
+    /// three numbers that [`seed`](fn@seed) describes. The index is that of the
+    /// chunk before an automatic split, and not [`index`](Self::index), its place
+    /// in the order of the run.
+    pub fn seed(&self, index: u64, piece: u64, batch: u64) -> u64 {
+        seed(self.shared.seed, index, piece, batch)
     }
 
     /// Whether it is to stop. A long job asks this from time to time, on any
@@ -505,7 +527,9 @@ impl Chunk<'_> {
         let over = AtomicBool::new(false);
         let (over, job) = (&over, &job);
         let (sender, receiver) = mpsc::channel();
-        self.shared.pool.scope(|scope| {
+        // `next` and `take` are dropped when no batch is taken any more, before
+        // the wait for the jobs that were given.
+        self.shared.pool.scope(move |scope| {
             let result = caught(|| {
                 let (mut given, mut taken) = (0, 0);
                 let mut end = None;
@@ -519,7 +543,7 @@ impl Chunk<'_> {
                     }
                     if end.is_none() && given - taken < most {
                         self.check()?;
-                        match next() {
+                        match caught(&mut next).flatten() {
                             Ok(Some(batch)) => {
                                 let (sender, number) = (sender.clone(), given);
                                 scope.spawn(move |_| {
