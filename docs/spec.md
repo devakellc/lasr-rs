@@ -3566,16 +3566,21 @@ Before reading any point the planner decides what to read and how.
   are smaller, so that they take half of it at most (`with_budget`, D222).
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
-  leaves, or when no chunk is running. At most two chunks for each thread of the
-  pool run at once, whatever the memory (D214): each has a thread of its own,
-  and small chunks would otherwise all start. When the system refuses such a
-  thread while other chunks run, it is asked again once one of them has ended,
-  and the run gives one warning; when none runs any more, it is asked again for
-  half a second, since a thread leaves the system a moment after its chunk
-  ended.
+  leaves, or when no chunk is running. The estimate of a chunk is asked for when
+  the one before it was started, and no further ahead, since it may need the
+  hierarchy of a remote source (EN-14). The other chunks run and end meanwhile.
+  An estimate that fails is an error of its chunk (EN-43, EN-44). At most two
+  chunks for each thread of the pool run at once, whatever the memory (D214):
+  each has a thread of its own, and small chunks would otherwise all start. When
+  the system refuses such a thread while other chunks run, it is asked again
+  once one of them has ended, and the run gives one warning; when none runs any
+  more, it is asked again for half a second, since a thread leaves the system a
+  moment after its chunk ended.
 - **EN-25.** A chunk whose estimate exceeds what EN-23 leaves runs alone. One
-  warning for the run gives the number of such chunks, the first of them and the
-  largest estimate, and suggests the `chunk` option when it applies.
+  warning, when the run has ended, gives the number of such chunks, the first of
+  them and the largest estimate, and suggests the `chunk` option when it
+  applies. When the error of a chunk ended the run, the chunks after that one do
+  not count.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
@@ -6841,9 +6846,10 @@ P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
   catalog. EN-45 says what a signal does, at once, and what later ones do, and
   CL-1 has an exit status for each.
 - EN-22 takes from the limit of a control group what the group holds.
-- EN-24 bounds the chunks that run at once and says what a refused thread does,
-  EN-25 gives one warning for a run, EN-28 says which peak is reported, and
-  EN-30 why the producer that is waited for is never held back.
+- EN-24 bounds the chunks that run at once and says when an estimate is asked
+  for and what a refused thread does, EN-25 gives one warning at the end of a
+  run, EN-28 says which peak is reported, and EN-30 why the producer that is
+  waited for is never held back.
 - EN-37: a spill file has no name. It is a scratch file of P2a-5a.
 - OQ-151 to OQ-155 are answered (D212 to D216): failed chunks in merged
   outputs, panics with `--keep-going`, the numbers of the runner, control groups

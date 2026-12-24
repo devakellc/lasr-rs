@@ -1,5 +1,5 @@
 //! The memory of a run (EN-22 to EN-25, EN-28), and what the user is told
-//! before it starts.
+//! of it.
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -28,17 +28,13 @@ pub fn chunk_memory(budget: u64, reserved: &[u64]) -> u64 {
         .fold(budget, |left, &bytes| left.saturating_sub(bytes))
 }
 
-/// The warning of EN-25, one for the run: the chunks whose estimates exceed
-/// `memory`, what is left for chunks, run alone. `cut` says whether the `chunk`
-/// option would make smaller ones, which the warning then suggests.
-pub fn too_large(estimates: &[u64], memory: u64, cut: bool) -> Option<Warning> {
-    let above = |&(_, &estimate): &(usize, &u64)| estimate > memory;
-    let mut large = estimates.iter().enumerate().filter(above);
-    let (first, _) = large.next()?;
+/// The warning of EN-25, one for the run, of the chunks whose estimates exceed
+/// `memory`, what is left for chunks: their places, in order, and estimates.
+pub(super) fn too_large(large: &[(usize, u64)], memory: u64, cut: bool) -> Option<Warning> {
     Some(Warning::ChunksTooLarge {
-        count: 1 + large.count(),
-        first,
-        largest: *estimates.iter().max()?,
+        count: large.len(),
+        first: large.first()?.0,
+        largest: large.iter().map(|&(_, estimate)| estimate).max()?,
         memory,
         cut,
     })
@@ -204,14 +200,13 @@ mod tests {
     #[test]
     fn chunks_above_the_budget_are_told_once() {
         assert_eq!(too_large(&[], 0, true), None);
-        assert_eq!(too_large(&[5, 10], 10, true), None);
-        let one = too_large(&[5 << 20, 11 << 20], 10 << 20, false).unwrap();
+        let one = too_large(&[(1, 11 << 20)], 10 << 20, false).unwrap();
         assert_eq!(
             one.to_string(),
             "chunk 1 needs 11.0 MiB of memory, and there are 10.0 MiB for chunks: it runs alone \
              and may exceed the budget"
         );
-        let two = too_large(&[5, 11, 3 << 30, 1], 10, true).unwrap();
+        let two = too_large(&[(1, 11), (2, 3 << 30)], 10, true).unwrap();
         assert_eq!(
             two.to_string(),
             "2 chunks, the first of them chunk 1, need up to 3.0 GiB of memory, and there are 10 \

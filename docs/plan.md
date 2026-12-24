@@ -1241,6 +1241,12 @@ closure for each chunk; its module text says what the closure may do.
   `Chunk::seed` takes the index of the chunk before a split and the number of
   the piece, both from the chunk of the plan; `Chunk::place` of the runner is
   that of the plan, when the estimates are given in that order.
+  `Runner::run_asking` asks for the estimate of a chunk when its turn comes, for
+  a `ReadPlan` of P2a-3b that lists a window of chunks at a time (EN-14): its
+  closure keeps the window, leaves the units of a chunk where the work finds
+  them, and gives a `ReadError` as `Error::Run` when its `concerns_run` says so,
+  and as `Error::Stage` otherwise. `Runner::cut` says for the warning of EN-25,
+  now in `Outcome::warnings`, whether `chunk` would help.
 - P2a-5a and P2a-5b. A spill file is made with `Spill::new` of what
   `OutputFiles::scratch` gives for its output, before anything is read (EN-10).
   Per-chunk files are committed at the end of the closure, after `Chunk::check`.

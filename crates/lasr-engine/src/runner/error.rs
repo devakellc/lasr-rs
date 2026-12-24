@@ -22,6 +22,9 @@ pub enum Error {
     Io(lasr_io::Error),
     /// What a stage says of its chunk.
     Stage(Box<dyn std::error::Error + Send + Sync>),
+    /// An error of a caller that is not of one chunk, and ends the run also when
+    /// it keeps going.
+    Run(Box<dyn std::error::Error + Send + Sync>),
     /// A panic in the work of a chunk or in an output, a defect of lasr-rs.
     Panicked {
         /// The file, line and column in the code, when they are known.
@@ -51,7 +54,8 @@ impl Error {
         match self {
             Self::Io(error) => error.concerns_run(),
             Self::Stage(_) | Self::Panicked { .. } => false,
-            Self::Spill(_)
+            Self::Run(_)
+            | Self::Spill(_)
             | Self::Threads(_)
             | Self::Misused(_)
             | Self::Interrupted(_)
@@ -81,7 +85,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => error.fmt(f),
-            Self::Stage(error) => error.fmt(f),
+            Self::Stage(error) | Self::Run(error) => error.fmt(f),
             Self::Panicked { place, message } => write!(
                 f,
                 "internal error, a defect of lasr-rs to be reported: a panic at {}: {message}",
@@ -111,7 +115,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => error.source(),
-            Self::Stage(error) => error.source(),
+            Self::Stage(error) | Self::Run(error) => error.source(),
             Self::Spill(error) | Self::Threads(error) => Some(error),
             _ => None,
         }
