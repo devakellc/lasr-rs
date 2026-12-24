@@ -43,6 +43,9 @@ pub struct Description {
     pub loads: Option<Loads>,
     /// The buffer it needs; `None` for none (EN-15).
     pub buffer: Option<BufferNeed>,
+    /// Whether it measures lengths or angles in space, so that points with geographic
+    /// coordinates are refused at plan time (D343).
+    pub measures_space: bool,
     /// Whether what it makes depends on the order in which it gets the
     /// points, be it by the last bit of a sum (EN-21), so that the points of a
     /// chunk must come in reading order.
@@ -416,6 +419,7 @@ impl Description {
             attributes: Attributes::default(),
             loads: None,
             buffer: None,
+            measures_space: false,
             needs_order: false,
             keeps_chunks: None,
             memory: Memory::default(),
@@ -535,6 +539,7 @@ impl Description {
                 d.loads = Some(Loads::Densification);
                 // As in lasR (`LASRptd::need_buffer`), whatever its parameters.
                 d.buffer = Some(BufferNeed::of_metres(30.0));
+                d.measures_space = true;
                 // Of the lowest points of a cell the first counts.
                 d.needs_order = true;
                 d.memory.per_point += CLASS;

@@ -61,12 +61,14 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             plan: &chunk,
             points: None,
             times: AtomicU8::new(0),
+            densified: 0,
         };
         if !self.plan.reads(&chunk) {
             let state = self.stages.begin(&running)?;
             return self.stages.end(&running, state);
         }
         let (listed, admission) = window.begin(self.plan, place, self.batches, self.memory);
+        running.densified = listed.estimate.densified;
         let units = listed.units.clone();
         let _ending = Ending {
             run: self,
@@ -306,7 +308,9 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         self.batches(running, supply, sources, most, then, take)
     }
 
-    /// All points of a chunk, in reading order (EN-26).
+    /// All points of a chunk, in reading order (EN-26); for a stage that goes by the
+    /// points around a point, in the order of the catalog, so that chunks that share a
+    /// voxel or a cell keep the same of several equal points (D345).
     fn load(
         &self,
         running: &RunningChunk<'_>,
@@ -333,11 +337,17 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let memory = admission.estimate.saturating_add(more.ceil() as u64);
                 running.runner.needs(memory);
             }
-            parts.push(points);
+            parts.push((source, points));
             Ok(())
         };
         let then = |_, points| Ok(points);
         self.batches(running, supply, sources, admission.most, then, take)?;
+        if self.plan.goes_by_neighbours() {
+            // A chunk by file reads its own file first.
+            let of_chunk = running.plan.sources();
+            parts.sort_by_key(|&(source, _)| of_chunk[source].index);
+        }
+        let parts = parts.into_iter().map(|(_, points)| points).collect();
         let joined = running.runner.compute(|| join(schema.schema(), parts))?;
         joined.map_err(of_cloud)
     }

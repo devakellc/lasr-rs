@@ -490,6 +490,11 @@ impl<'c> StageChunk<'c> {
         self.running.runner()
     }
 
+    /// The bytes that the estimate of the chunk has for a triangulation of its points.
+    pub(super) fn densified(&self) -> u64 {
+        self.running.densified()
+    }
+
     /// The chunk of the plan: its name, its place, its core region.
     pub fn plan(&self) -> &'c plan::Chunk {
         self.running.plan()

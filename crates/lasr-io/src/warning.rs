@@ -772,7 +772,7 @@ impl Gathered {
 
 /// A CRS in a few words, for a message: `EPSG:26917 with the vertical
 /// EPSG:5703`, `a geographic CRS without code`.
-pub(crate) fn describe(info: &CrsInfo) -> String {
+pub fn describe(info: &CrsInfo) -> String {
     let kind = match info.horizontal_kind {
         Some(CrsKind::Projected) => "a projected CRS",
         Some(CrsKind::Geographic) => "a geographic CRS",

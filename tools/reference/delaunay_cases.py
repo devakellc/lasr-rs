@@ -7,7 +7,8 @@ lasR's spikefree (ST-16), and ptd.txt: the classes of lasR's classify_with_ptd
 ptd_large.txt: those of three whole clouds, for its test of the large fixtures. For
 each cloud it has a line `S <name> <points> <distance> <angle> <res> <spacing>`, and
 lines `C` with two points in each hexadecimal digit, the first in the higher bits: 1
-for ground, 2 for an outlier, 0 for the rest.
+for ground, 2 for an outlier, 0 for the rest. ptd_jittered.txt has the same of a
+cloud that is made here, whose every outlier has to agree.
 
 Run inside the reference image, through run.sh:
 
@@ -180,6 +181,26 @@ def ground_sets(lasr: Path):
     yield "line", "0.01 1 30 5 0.25 50", [(137 * i, 30, i % 7) for i in range(60)]
 
 
+def jittered():
+    """20,000 points for classify_with_ptd, one in each square of 0.7 m, in steps of
+    0.05 mm: none lies on a side of a triangle. Slopes with plants, and points far
+    below and above. The numbers are such that lasR finds the same when it leaves no
+    cell out (V322). crates/lasr-algo/tests/ptd_golden.rs makes the same."""
+    numbers = random_numbers(4)
+    for i in range(20000):
+        x = i % 142 * 14000 + next(numbers) % 14000
+        y = i // 142 * 14000 + next(numbers) % 14000
+        z = x // 20 + abs(y - 1000000) // 16 + next(numbers) % 1200
+        kind = next(numbers) % 40
+        if kind < 8:
+            z += next(numbers) % 80000
+        elif kind == 8:
+            z -= next(numbers) % 40000
+        elif kind == 9:
+            z += next(numbers) % 180000
+        yield x, y, z
+
+
 PTD = ["ptd/PTD.cpp", "hporro/delaunay.cpp", "hporro/index.cpp",
        "hporro/pred3d.cpp"]
 
@@ -193,14 +214,19 @@ def large(lasr: Path) -> str:
         length, count = struct.unpack_from("<HI", data, 105)
         points = b"".join(data[r:r + 12] for r in
                           range(start, start + count * length, length))
-        found = run(lasr, "ptd_cases.cpp", PTD, data[131:179] + points,
-                    "2", "30", "10", "0.25")
-        assert len(found) == count
-        lines.append(f"S {name} {count} 2 30 10 0.25\n")
-        code = [{1: 0, 2: 1, 7: 2}[c] for c in found] + [0]
-        digits = "".join(f"{4 * a + b:x}" for a, b in
-                         zip(code[:-1:2], code[1::2], strict=True))
-        lines.extend(f"C {digits[i:i + 96]}\n" for i in range(0, len(digits), 96))
+        lines.append(coded(lasr, name, data[131:179] + points, count))
+    return "".join(lines)
+
+
+def coded(lasr: Path, name: str, cloud: bytes, count: int) -> str:
+    """The lines `S` and `C` of a cloud."""
+    found = run(lasr, "ptd_cases.cpp", PTD, cloud, "2", "30", "10", "0.25")
+    assert len(found) == count
+    code = [{1: 0, 2: 1, 7: 2}[c] for c in found] + [0]
+    digits = "".join(f"{4 * a + b:x}" for a, b in
+                     zip(code[:-1:2], code[1::2], strict=True))
+    lines = [f"S {name} {count} 2 30 10 0.25\n"]
+    lines.extend(f"C {digits[i:i + 96]}\n" for i in range(0, len(digits), 96))
     return "".join(lines)
 
 
@@ -257,6 +283,10 @@ def tables(lasr: Path):
         text.extend(f"P {x} {y} {z}\n" for x, y, z in points)
     yield "ptd.txt", table(lasr, "ptd_cases.cpp", PTD, text)
     yield "ptd_large.txt", large(lasr)
+    points = list(jittered())
+    cloud = struct.pack("<6d", *[0.00005] * 3, *[0.0] * 3)
+    cloud += b"".join(struct.pack("<iii", *p) for p in points)
+    yield "ptd_jittered.txt", coded(lasr, "jittered", cloud, len(points))
 
 
 def main() -> int:

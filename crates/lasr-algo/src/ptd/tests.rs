@@ -45,6 +45,7 @@ const STEEP: Parameters = Parameters {
     spacing: 0.25,
     buffer: 30.0,
     max_iter: 50,
+    outlier: 0.75,
 };
 
 #[test]
@@ -74,8 +75,8 @@ fn outliers_are_those_of_one_loop_over_the_vertices() {
         let before = want.clone();
         for v in 0..want.len() {
             if !want[v] {
-                want[v] = ground.is_outlier(v, &around[v], &want);
-                asked += usize::from(want[v] != ground.is_outlier(v, &around[v], &before));
+                want[v] = ground.is_outlier(v, &around[v], &want, 0.75);
+                asked += usize::from(want[v] != ground.is_outlier(v, &around[v], &before, 0.75));
             }
         }
     }
@@ -346,6 +347,7 @@ fn parameters_out_of_range_are_errors() {
             },
         ),
         ("buffer_size", Parameters { buffer: -1.0, ..p }),
+        ("outlier", Parameters { outlier: 0.0, ..p }),
     ] {
         match go(wrong) {
             Err(Error::Parameter { name: found, .. }) => assert_eq!(found, name),

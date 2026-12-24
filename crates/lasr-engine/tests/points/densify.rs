@@ -3,7 +3,8 @@
 //! and against what lasR wrote.
 
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -35,27 +36,33 @@ struct Run {
     ended: Ended,
     points: Vec<PointCloud>,
     memory: u64,
+    /// The memory that a chunk counted with before these stages and after them, the most.
+    counted: [u64; 2],
+    /// What the plan warned of.
+    warnings: Vec<String>,
 }
 
-/// Runs these stages on a file, by a grid of this size. `began` gets the time at which
-/// the points came to a `nothing`.
+/// Runs these stages on files, by a grid of this size or for 0 by file. `began` gets the
+/// time at which the points came to a `nothing`.
 fn run_with(
-    file: &std::path::Path,
+    files: &[&std::path::Path],
     size: f64,
     stages: &[Value],
     threads: usize,
     began: &OnceLock<Instant>,
     interrupted: &(dyn Fn() -> Option<Signal> + Sync),
 ) -> Result<Run, String> {
-    let path = file.to_str().unwrap();
-    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let paths = files.iter().map(|file| file.to_str().unwrap());
+    let paths = paths.map(|path| path.strip_prefix(r"\\?\").unwrap_or(path));
+    let paths: Vec<&str> = paths.collect();
     let output = std::env::temp_dir().join("no_file_of_lasr_rs.las");
     let mut all = vec![
-        json!({"algoname": "build_catalog", "files": [path], "chunk": size}),
+        json!({"algoname": "build_catalog", "files": paths, "chunk": size}),
         json!({"algoname": "reader"}),
         json!({"algoname": "nothing", "loop": true}),
     ];
     all.extend(stages.iter().cloned());
+    all.push(json!({"algoname": "nothing", "loop": true, "uid": "after"}));
     all.push(json!({"algoname": "write_las", "output": output}));
     let text = json!({ "pipeline": all }).to_string();
     let read = pipeline::read(text.as_bytes()).map_err(|error| error.to_string())?;
@@ -68,9 +75,17 @@ fn run_with(
     let first = plan.chunks().get(0).unwrap();
     let memory = plan.units(&first).unwrap().estimate.memory;
     let kept = Mutex::default();
+    let counted = [const { AtomicU64::new(0) }; 2];
     let own = |setup: &Setup<'_, '_>| match setup.stage().operation() {
+        Operation::Nothing { .. } if setup.stage().uid() == Some("after") => Some(Own::new(
+            Points(|chunk: &StageChunk<'_>, _: &mut PointCloud| {
+                counted[1].fetch_max(chunk.runner().counts_with(), Relaxed);
+                Ok(())
+            }),
+        )),
         Operation::Nothing { .. } => Some(Own::new(Points(
-            |_: &StageChunk<'_>, _: &mut PointCloud| {
+            |chunk: &StageChunk<'_>, _: &mut PointCloud| {
+                counted[0].fetch_max(chunk.runner().counts_with(), Relaxed);
                 began.get_or_init(Instant::now);
                 Ok(())
             },
@@ -88,15 +103,51 @@ fn run_with(
         ended,
         points,
         memory,
+        counted: counted.map(AtomicU64::into_inner),
+        warnings: plan.warnings().iter().map(ToString::to_string).collect(),
     })
 }
 
 fn run(size: f64, stages: &[Value], threads: usize) -> Vec<PointCloud> {
-    let run = run_with(&small(), size, stages, threads, &OnceLock::new(), &|| None).unwrap();
-    let message = run.ended.message;
-    assert!(message.is_none(), "{stages:?}: {message:?}");
-    run.points
+    run_of(&[&small()], size, stages, threads).points
 }
+
+fn run_of(files: &[&Path], size: f64, stages: &[Value], threads: usize) -> Run {
+    let run = run_with(files, size, stages, threads, &OnceLock::new(), &|| None).unwrap();
+    let message = &run.ended.message;
+    assert!(message.is_none(), "{stages:?}: {message:?}");
+    run
+}
+
+/// A copy of [`small`] or of another file with changes to its bytes, by name.
+struct Copy(PathBuf);
+
+impl Copy {
+    fn of(file: &Path, name: &str, change: impl FnOnce(&mut Vec<u8>)) -> Self {
+        let mut bytes = std::fs::read(file).unwrap();
+        change(&mut bytes);
+        let name = format!("lasr-rs-densify-{}-{name}.las", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Multiplies numbers of a header, by their places.
+fn multiply(bytes: &mut [u8], places: std::ops::Range<usize>, by: f64) {
+    for number in bytes[places].as_chunks_mut::<8>().0 {
+        *number = (f64::from_le_bytes(*number) * by).to_le_bytes();
+    }
+}
+
+/// The scales, the offsets and the box of a header.
+const PLACES: std::ops::Range<usize> = 131..227;
 
 /// One chunk.
 const ONE: f64 = 1e6;
@@ -113,8 +164,8 @@ fn classes(cloud: &PointCloud) -> Vec<u8> {
 }
 
 /// The classes that a stage leaves, point by point, with what the kernel finds among the
-/// points that match, for a unit of so many metres.
-fn model(cloud: &PointCloud, stage: &Value, metres: f64) -> Vec<u8> {
+/// points that match, for units of the coordinates and the heights of so many metres.
+fn model(cloud: &PointCloud, stage: &Value, [metres, of_heights]: [f64; 2]) -> Vec<u8> {
     let document = json!({"pipeline": [{"algoname": "reader"}, stage],
                           "processing": {"files": ["a.las"]}});
     let read = pipeline::read(document.to_string().as_bytes()).unwrap();
@@ -128,6 +179,7 @@ fn model(cloud: &PointCloud, stage: &Value, metres: f64) -> Vec<u8> {
         panic!()
     };
     parameters.buffer = ring.unwrap_or(30.0 / metres);
+    parameters.outlier = 0.75 / of_heights;
     let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
     let mask = filter.map(|filter| filter.evaluate(cloud));
     let matches = |point| mask.as_ref().is_none_or(|mask: &Mask| mask.contains(point));
@@ -200,7 +252,7 @@ fn ground_and_outliers_get_their_classes_and_other_points_lose_that_of_the_groun
         json!({"filter": "Z < -1e9"}),
     ] {
         let stage = densify(more);
-        let expected = model(whole, &stage, 1.0);
+        let expected = model(whole, &stage, [1.0; 2]);
         let mut stages = before();
         stages.push(stage.clone());
         let threads: &[usize] = match stage["class"] == 200 {
@@ -233,18 +285,245 @@ fn the_ring_is_so_many_metres_away() {
         panic!("one chunk")
     };
     let us_foot = 1200.0 / 3937.0;
-    let differ = |stage: &Value| model(whole, stage, us_foot) != model(whole, stage, 1.0);
+    let [of, bare] = [[us_foot; 2], [1.0, us_foot]];
+    let differ = |stage: &Value| model(whole, stage, of) != model(whole, stage, bare);
     let angles = [10, 20, 40, 60, 80].into_iter();
     let mut stages = angles.flat_map(|angle| {
         [1, 4, 16].map(|distance| densify(json!({"angle": angle, "distance": distance})))
     });
     let stage = stages.find(differ).expect("the ring makes no difference");
     println!("{stage}");
-    let expected = model(whole, &stage, us_foot);
+    let expected = model(whole, &stage, of);
     let mut stages = before();
     stages.push(json!({"algoname": "set_crs", "epsg": 2229}));
     stages.push(stage);
     assert_eq!(classes(&run(ONE, &stages, 2)[0]), expected);
+}
+
+/// D342: a vertex is an outlier from 0.75 m on, by the unit of the vertical CRS, and
+/// without one by that of the coordinates.
+#[test]
+fn outliers_stand_out_by_so_many_metres() {
+    // Almost level, but for a point in 20 that is up to 5 higher; none has a class.
+    let rough = Copy::of(&small(), "rough", |bytes| {
+        let start = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        let points = bytes[start..].as_chunks_mut::<30>().0;
+        for (i, point) in points.iter_mut().take(3002).enumerate() {
+            let above = if i % 20 == 0 { i % 500 } else { i % 7 };
+            point[8..12].copy_from_slice(&(20_000 + above as i32).to_le_bytes());
+            point[16] = 1;
+        }
+    });
+    let run = |stages: &[Value]| run_of(&[&rough.0], ONE, stages, 2).points;
+    let [whole] = &run(&before())[..] else {
+        panic!("one chunk")
+    };
+    let us_foot = 1200.0 / 3937.0;
+    let stage = densify(json!({"angle": 60, "distance": 8, "buffer_size": 30}));
+    let compound = |unit: &str| {
+        let wkt = format!(
+            r#"COMPD_CS["both",PROJCS["a",GEOGCS["b"],UNIT["US survey foot",0.3048006096012192]],VERT_CS["c",{unit}]]"#
+        );
+        json!({"algoname": "set_crs", "wkt": wkt})
+    };
+    let mut found = Vec::new();
+    for (crs, of_heights) in [
+        (json!({"algoname": "set_crs", "epsg": 26917}), 1.0),
+        (json!({"algoname": "set_crs", "epsg": 2229}), us_foot),
+        (compound(r#"UNIT["metre",1]"#), 1.0),
+        (compound(r#"UNIT["foot",0.3048]"#), 0.3048),
+        // It says none.
+        (compound(r#"AXIS["Up",UP]"#), us_foot),
+    ] {
+        let mut stages = before();
+        stages.extend([crs.clone(), stage.clone()]);
+        let got = classes(&run(&stages)[0]);
+        assert!(got == model(whole, &stage, [us_foot, of_heights]), "{crs}");
+        found.push(count(&got, 7));
+    }
+    assert!(found[0] > found[1] && found[1] > 0, "{found:?}");
+}
+
+/// D342: files whose heights are in units that are known and differ are told of, once;
+/// one that does not say its unit is no reason, nor is it one after a `set_crs`.
+#[test]
+fn heights_of_two_units_are_told_of() {
+    let with = |name: &str, unit: u16| {
+        let file = golden::path("tests/data/synthetic/crs/geotiff_projected_vertical.las");
+        // The keys 4096 and 4099, of the vertical CRS and its unit.
+        let keys = |crs: u16, unit: u16| {
+            [4096, 0, 1, crs, 4099, 0, 1, unit]
+                .map(u16::to_le_bytes)
+                .concat()
+        };
+        Copy::of(&file, name, |bytes| {
+            let old = keys(5703, 9001);
+            let at = bytes.windows(16).position(|w| w == old).unwrap();
+            bytes[at..at + 16].copy_from_slice(&keys(0, unit));
+        })
+    };
+    let files = [
+        ("metres", 9001),
+        ("feet", 9003),
+        ("more", 9003),
+        ("none", 0),
+    ];
+    let [metres, feet, more, none] = files.map(|(name, unit)| with(name, unit));
+    let told = |files: &[&Copy], stages: &[Value]| {
+        let files: Vec<&Path> = files.iter().map(|file| &*file.0).collect();
+        run_of(&files, ONE, stages, 1).warnings
+    };
+    let stage = densify(json!({}));
+    let [warning] = &told(
+        &[&metres, &none, &feet, &more],
+        &[stage.clone(), stage.clone()],
+    )[..] else {
+        panic!("one warning")
+    };
+    assert!(warning.starts_with("stage 4, 'classify_with_ptd' takes all heights"));
+    assert!(
+        warning.contains("in metre, but 2 of the sources"),
+        "{warning}"
+    );
+    let set = json!({"algoname": "set_crs", "epsg": 26917});
+    for (files, stages) in [
+        ([&metres, &none], vec![stage.clone()]),
+        ([&none, &feet], vec![stage.clone()]),
+        ([&feet, &more], vec![stage.clone()]),
+        ([&metres, &feet], vec![]),
+        ([&metres, &feet], vec![set, stage]),
+    ] {
+        assert_eq!(told(&files, &stages), [""; 0], "{stages:?}");
+    }
+}
+
+/// D343: refused where the CRS of the points is geographic when they come to the stage,
+/// whatever the sources say.
+#[test]
+fn geographic_coordinates_are_refused() {
+    let data = golden::path("tests/data/synthetic/crs");
+    let geographic = data.join("geotiff_geographic.las");
+    let set = |epsg: u32| json!({"algoname": "set_crs", "epsg": epsg});
+    let fine = |file: &Path, stages: &[Value]| {
+        let run = run_with(&[file], ONE, stages, 1, &OnceLock::new(), &|| None);
+        run.map(drop)
+    };
+    let stage = densify(json!({}));
+    for (file, stages) in [
+        (&geographic, vec![stage.clone()]),
+        (&small(), vec![set(4326), stage.clone()]),
+        (&geographic, vec![set(26917), set(4326), stage.clone()]),
+    ] {
+        let error = fine(file, &stages).unwrap_err();
+        let place = stages.len() + 3;
+        let start = format!("stage {place}, 'classify_with_ptd': ");
+        assert!(error.starts_with(&start), "{error}");
+        assert!(error.contains("geographic coordinates (EPSG:4"), "{error}");
+        assert!(error.contains("project them") && error.contains("`set_crs`"));
+    }
+    for (file, stages) in [
+        (&geographic, vec![set(26917), stage.clone()]),
+        (&data.join("none.las"), vec![stage.clone()]),
+        // Behind the stage it does not matter.
+        (&small(), vec![stage.clone(), set(4326)]),
+        (&geographic, vec![]),
+    ] {
+        assert_eq!(fine(file, &stages), Ok(()), "{stages:?}");
+    }
+}
+
+/// D345: of points at one height in a cell of `spacing` that lie in two files, the one
+/// that comes first in the catalog counts, whichever file a chunk reads first. Every
+/// chunk by file here has all points, so that it finds what one chunk finds.
+#[test]
+fn of_two_files_every_chunk_takes_the_same_point() {
+    // Every other point, with heights in steps of 2 m.
+    let half = |odd: usize| {
+        Copy::of(&small(), &format!("half-{odd}"), |bytes| {
+            let start = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+            let points = bytes.split_off(start);
+            let points = &points.as_chunks::<30>().0[..3002];
+            for point in points.iter().skip(odd).step_by(2) {
+                let mut point = point.to_vec();
+                let z = i32::from_le_bytes(point[8..12].try_into().unwrap());
+                point[8..12].copy_from_slice(&(z / 200 * 200).to_le_bytes());
+                bytes.extend(point);
+            }
+            bytes[247..255].copy_from_slice(&1501_u64.to_le_bytes());
+        })
+    };
+    let [a, b] = [half(0), half(1)];
+    let stages = [densify(json!({"spacing": 2}))];
+    let mut ground = Vec::new();
+    for files in [[&*a.0, &*b.0], [&*b.0, &*a.0]] {
+        let of = |size| {
+            let clouds = run_of(&files, size, &stages, 4).points;
+            let cores = clouds.iter().flat_map(|cloud| rows(cloud)[0].clone());
+            let mut cores: Vec<Row> = cores.collect();
+            cores.sort_unstable();
+            (clouds.len(), cores)
+        };
+        let ((one, whole), (two, by_file)) = (of(ONE), of(0.0));
+        assert_eq!((one, two, whole.len()), (1, 2, 3002));
+        assert!(whole == by_file);
+        ground.push(whole);
+    }
+    // Which point it is matters here.
+    assert!(ground[0] != ground[1]);
+}
+
+/// EN-24: a chunk whose points lie beyond the box that their file declares counts with
+/// the memory of the triangulation that they need in place of that of its estimate, and
+/// with all that it counted with beside it.
+#[test]
+fn points_beyond_the_declared_box_count_in_the_memory_of_the_chunk() {
+    // Ten times the points side by side, on 1280 m, and a box of 1 m, which is the chunk.
+    let file = Copy::of(&small(), "box", |bytes| {
+        let start = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        let points = bytes[start..].as_chunks::<30>().0[..3002].to_vec();
+        for part in 1..10 {
+            for point in &points {
+                let mut point = *point;
+                let x = i32::from_le_bytes(point[..4].try_into().unwrap());
+                point[..4].copy_from_slice(&(x + part * 3200).to_le_bytes());
+                bytes.extend(point);
+            }
+        }
+        bytes[247..255].copy_from_slice(&30_020_u64.to_le_bytes());
+        multiply(bytes, 131..147, 4.0);
+        for (place, at) in [(179, 500_000.0), (195, 4_400_000.0)] {
+            bytes[place..place + 8].copy_from_slice(&f64::to_le_bytes(at + 1.0));
+            bytes[place + 8..place + 16].copy_from_slice(&f64::to_le_bytes(at));
+        }
+    });
+    // The chunk is the box, with a buffer of 30 m around it.
+    let parameters = Densification {
+        spacing: 1.0,
+        ..Densification::default()
+    };
+    let memory = |[x0, y0, x1, y1]: [f64; 4]| {
+        let [x, y] = [500_000.0, 4_400_000.0];
+        let bounds = lasr_core::BoundingBox::new(x + x0, y + y0, x + x1, y + y1);
+        ptd::memory(30_020, &bounds.unwrap(), &parameters)
+    };
+    let planned = memory([-30.0, -30.0, 31.0, 31.0]);
+    let stage = densify(json!({"spacing": 1}));
+    let summary = json!({"algoname": "summarise", "metrics": ["z_max"]});
+    for stages in [vec![stage.clone()], vec![summary, stage]] {
+        let run = run_of(&[&file.0], 0.0, &stages, 1);
+        let [cloud] = &run.points[..] else {
+            panic!("one chunk")
+        };
+        assert_eq!(cloud.len(), 30_020);
+        let ends = |column: &[i32]| {
+            let (low, high) = (column.iter().min().unwrap(), column.iter().max().unwrap());
+            [low, high].map(|&v| f64::from(v) * 0.04)
+        };
+        let ([x0, x1], [y0, y1]) = (ends(cloud.x()), ends(cloud.y()));
+        let more = memory([x0, y0, x1, y1]) - planned;
+        assert!(more > 1 << 20, "{more}");
+        assert_eq!(run.counted[1], run.counted[0] + more);
+    }
 }
 
 /// Chunks that are loaded side by side give what they give one after the other. Each has
@@ -270,7 +549,7 @@ fn chunks_side_by_side_give_the_same_classes() {
 fn the_estimate_of_a_chunk_has_the_triangulation() {
     let of = |spacing: f64| {
         let stage = densify(json!({"spacing": spacing}));
-        let run = run_with(&small(), ONE, &[stage], 1, &OnceLock::new(), &|| None);
+        let run = run_with(&[&small()], ONE, &[stage], 1, &OnceLock::new(), &|| None);
         run.unwrap().memory
     };
     let bounds = lasr_core::BoundingBox::new(-1e6, -1e6, 1e6, 1e6).unwrap();
@@ -294,7 +573,7 @@ fn the_estimate_of_a_chunk_has_the_triangulation() {
 #[test]
 fn what_cannot_be_done_is_told() {
     let refused = |stages: &[Value]| {
-        let run = run_with(&small(), ONE, stages, 1, &OnceLock::new(), &|| None);
+        let run = run_with(&[&small()], ONE, stages, 1, &OnceLock::new(), &|| None);
         run.err().unwrap()
     };
     let error = refused(&[densify(json!({"spacing": 0}))]);
@@ -306,7 +585,7 @@ fn what_cannot_be_done_is_told() {
     let error = refused(&[gone, densify(json!({}))]);
     assert!(error.contains("Classification"), "{error}");
     let fine = densify(json!({"spacing": 1e-30}));
-    let run = run_with(&small(), ONE, &[fine], 2, &OnceLock::new(), &|| None);
+    let run = run_with(&[&small()], ONE, &[fine], 2, &OnceLock::new(), &|| None);
     let error = run.unwrap().ended.message.unwrap();
     assert!(error.contains("classify_with_ptd"), "{error}");
     assert!(error.contains("spacing"), "{error}");
@@ -334,7 +613,7 @@ fn large_fixtures_a_run_is_stopped_in_the_middle() {
         };
         let file = large("Topography.las");
         let run = run_with(
-            &file,
+            &[&file],
             ONE,
             std::slice::from_ref(&stage),
             threads,
@@ -347,6 +626,34 @@ fn large_fixtures_a_run_is_stopped_in_the_middle() {
         assert!(run.ended.message.is_some());
         assert!(ended_after < Duration::from_secs(1), "{ended_after:?}");
         println!("{threads} threads: {ended_after:?}");
+    }
+}
+
+/// D342: a file in feet with every parameter converted has the outliers of the file in
+/// metres, but for rounding: the cells begin at whole units.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_outliers_in_feet_are_those_in_metres() {
+    let stage = |metres: f64| {
+        json!({"algoname": "classify_with_ptd", "res": 10.0 / metres,
+               "distance": 2.0 / metres, "spacing": 0.25 / metres})
+    };
+    let us_foot = 1200.0 / 3937.0;
+    for name in ["Topography", "MixedConifer", "Megaplot"] {
+        let file = large(&format!("{name}.las"));
+        let feet = Copy::of(&file, name, |bytes| multiply(bytes, PLACES, 1.0 / us_foot));
+        let of = |file: &Path, epsg: u32, metres: f64| {
+            let set = json!({"algoname": "set_crs", "epsg": epsg});
+            let run = run_of(&[file], ONE, &[set, stage(metres)], 4);
+            let classes = classes(&run.points[0]);
+            [2, 7].map(|class| count(&classes, class))
+        };
+        let (metres, feet) = (of(&file, 26917, 1.0), of(&feet.0, 2229, us_foot));
+        println!("{name}: ground and class 7 {metres:?} in metres, {feet:?} in feet");
+        for (metres, feet) in metres.into_iter().zip(feet) {
+            let off = metres.abs_diff(feet);
+            assert!(off <= metres / 5 + 20, "{name}: {metres} {feet}");
+        }
     }
 }
 

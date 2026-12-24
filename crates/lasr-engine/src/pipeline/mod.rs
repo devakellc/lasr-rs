@@ -588,6 +588,7 @@ fn single(of: &ptd::Parameters) -> ptd::Parameters {
         spacing: as_single(of.spacing),
         buffer: as_single(of.buffer),
         max_iter: of.max_iter,
+        outlier: of.outlier,
     }
 }
 

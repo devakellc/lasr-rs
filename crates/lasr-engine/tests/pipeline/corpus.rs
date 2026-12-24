@@ -267,6 +267,27 @@ fn constructors_make_what_the_reader_reads() {
     assert_eq!(seen.len(), 18, "{seen:?}");
 }
 
+/// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
+#[test]
+fn a_rotation_of_the_seed_cells_is_told_of() {
+    for (rotation, told) in [(json!(30), 1), (json!(0), 0), (json!(null), 0)] {
+        let mut stage = json!({"algoname": "classify_with_ptd", "rotation": rotation});
+        if rotation.is_null() {
+            stage.as_object_mut().unwrap().remove("rotation");
+        }
+        let text = json!({"processing": {"files": ["a.las"]},
+            "pipeline": [{"algoname": "reader"}, stage]});
+        let warnings = read(&text).unwrap().warnings;
+        let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(warnings.len(), told, "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|w| w.contains("rotation") && w.contains("not turned"))
+        );
+    }
+}
+
 /// What `classify_with_ptd` is without its keys, as the engine of lasR has it, and with
 /// all of them, in single precision; the constructor makes the same.
 #[test]

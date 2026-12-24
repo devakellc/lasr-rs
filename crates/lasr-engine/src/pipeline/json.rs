@@ -299,6 +299,13 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
     if !output.is_empty() && !operation.takes_output() {
         warnings.unused_output(&stage_name);
     }
+    if let Some((key, reason)) = object.without_effect {
+        warnings.push(PipelineWarning::NoEffect {
+            stage: Some(stage_name.clone()),
+            key,
+            reason,
+        });
+    }
     let connect = match operation.links().takes {
         [] => None,
         _ => object.text("connect").map_err(|r| refused(r.into()))?,
@@ -465,7 +472,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
         "classify_with_ptd" => {
             // As `LASRptd::set_parameters` has them, not as the builder of lasR. That
             // reads a `rotation` too, and makes no use of it.
-            object.number("rotation")?;
+            if object.number("rotation")?.is_some_and(|angle| angle != 0.0) {
+                object.without_effect = Some((
+                    "rotation",
+                    "the cells of this stage are not turned, nor are those of lasR",
+                ));
+            }
             let of = ptd::Parameters::default();
             let mut or = |key, default| -> Result<f64, String> {
                 Ok(object.number(key)?.unwrap_or(default))
@@ -476,6 +488,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 res: or("res", of.res)?,
                 spacing: or("spacing", of.spacing)?,
                 buffer: of.buffer,
+                outlier: of.outlier,
                 max_iter: match object.integer("max_iter")? {
                     None => of.max_iter,
                     Some(count) => match i32::try_from(count) {
@@ -618,12 +631,17 @@ const INTEGERS: &str = "an array of integers";
 #[derive(Default)]
 struct Object<'a> {
     members: BTreeMap<String, &'a RawValue>,
+    /// A key that was read and changes nothing, and why.
+    without_effect: Option<(&'static str, &'static str)>,
 }
 
 impl<'a> Object<'a> {
     fn new(raw: &'a RawValue) -> Option<Self> {
         let members = serde_json::from_str(raw.get()).ok()?;
-        Some(Self { members })
+        Some(Self {
+            members,
+            without_effect: None,
+        })
     }
 
     fn take(&mut self, key: &str) -> Option<&'a RawValue> {

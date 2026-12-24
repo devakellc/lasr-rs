@@ -21,6 +21,9 @@ fn failed(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::Stage(Box::new(error))
 }
 
+/// How far outliers lie from the plane of the vertices around them, in metres (D342).
+const OUTLIER: f64 = 0.75;
+
 /// The stage. The points that its filter leaves out are not looked at, and keep their
 /// class (V300).
 pub(super) fn ground<'p>(
@@ -30,9 +33,11 @@ pub(super) fn ground<'p>(
     class: u8,
 ) -> impl Execute + use<'p> {
     let stage: &'p Stage = setup.stage();
+    let (plan, index) = (setup.plan(), setup.index());
     let parameters = ptd::Parameters {
         // That of lasR is a length in metres, as the need of the stage (D253).
-        buffer: ring.unwrap_or(parameters.buffer / setup.plan().metres_of_unit(setup.index())),
+        buffer: ring.unwrap_or(parameters.buffer / plan.metres_of_unit(index)),
+        outlier: OUTLIER / plan.metres_of_height(index),
         ..parameters
     };
     Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
@@ -56,8 +61,11 @@ pub(super) fn ground<'p>(
     })
 }
 
-/// Counts what the triangulation takes for the points as they are, which can lie beyond
-/// the box that their source declares, by which the chunk was let in.
+/// Counts what the triangulation of the points as they are takes beyond that of the
+/// estimate: they can lie beyond the box that their source declares, by which the chunk
+/// was let in, and be more than it says. What the chunk holds beside it, its cloud, its
+/// rasters and products, is counted already. A second stage of the kind adds to the
+/// first, whose triangulation is gone, so that the chunk counts with too much then.
 fn make_room(
     chunk: &StageChunk<'_>,
     cloud: &PointCloud,
@@ -78,10 +86,10 @@ fn make_room(
         return;
     };
     let points = matched.map_or(cloud.len(), Mask::count);
-    let width: usize = attributes.iter().map(|a| a.storage().size()).sum();
-    let cloud = cloud.len() * (width + 1);
     let bytes = ptd::memory(points as u64, &bounds, parameters);
-    chunk.runner().needs(bytes.saturating_add(cloud as u64));
+    chunk
+        .runner()
+        .needs_more(bytes.saturating_sub(chunk.densified()));
 }
 
 /// The points of the class that match lose it, as in lasR, where also the others do.

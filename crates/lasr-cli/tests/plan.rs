@@ -458,6 +458,9 @@ fn refusals_of_plan_time() {
     let times = r#""synthetic/gps/adjusted.las", "synthetic/gps/week.las""#;
     let times = write("f.json", pipeline(times, later));
     let twice = write("e.json", pipeline(&format!("{WEST}, {WEST}"), SUMMARISE));
+    let ground = r#", {"algoname": "classify_with_ptd"}"#;
+    let degrees = r#""synthetic/crs/geotiff_geographic.las""#;
+    let degrees = write("g.json", pipeline(degrees, ground));
     let two = scratch.0.join("r.json").to_str().unwrap().to_owned();
     let directory = scratch.0.to_str().unwrap();
     for (arguments, part) in [
@@ -471,6 +474,7 @@ fn refusals_of_plan_time() {
         (&[&twice], "west.las"),
         // What a stage refuses, by the headers.
         (&[&times], "GPS times of two encodings"),
+        (&[&degrees], "geographic coordinates (EPSG:4269)"),
         (&[&good, "--report", &good], "it is an input of the run"),
         (&[&good, "--report", &two, "--result", &two], "--report"),
         (&[&good, "--result", directory], "it is a directory"),

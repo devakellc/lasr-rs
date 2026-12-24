@@ -1331,11 +1331,14 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   outlier (class 7) in one only (D320). The first seed (V335) is named and does
   not count. Which of these points are outliers is compared one by one only on
   points of which none lies on a side of a triangle
-  (`tests/golden/delaunay/ptd.txt`). This is weaker than what P3-0 had set, that
-  of the points that either makes outliers at most 1 in 100 are so in one only:
-  lasR's choice follows the order of its lists (V344), and lasR built with
-  another compiler is as far from itself, so that no program but its own can meet
-  it. Of 1,269 outliers on `Topography.las` 540 are so in one only.
+  (`tests/golden/delaunay/ptd.txt`), and there every one must be lasR's: 315 of
+  the 20,000 points of `ptd_jittered.txt`, where a `distance` of 1.9, a
+  `spacing` of 0.3, an `angle` or a `res` that is off, or another limit for
+  outliers shows. This is weaker than what P3-0 had set, that of the points that
+  either makes outliers at most 1 in 100 are so in one only: lasR's choice
+  follows the order of its lists (V344), and lasR built with another compiler is
+  as far from itself, so that no program but its own can meet it. Of 1,269
+  outliers on `Topography.las` 540 are so in one only.
 - The DTM pipeline takes no more wall time than lasR on a benchmark tile, with 1
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.

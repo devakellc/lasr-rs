@@ -42,7 +42,7 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Product, describe};
+use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
@@ -124,6 +124,9 @@ pub struct ChunkEstimate {
     /// The bytes that it needs for each point that a loaded chunk keeps, with the
     /// stage that needs most.
     pub per_point: f64,
+    /// The bytes of [`memory`](Self::memory) that are there for one triangulation of the
+    /// points, the largest (ST-19).
+    pub densified: u64,
 }
 
 /// What a chunk reads.
@@ -186,6 +189,8 @@ pub struct ReadPlan<'c> {
     descriptions: Vec<Description>,
     /// The metres in one unit of the coordinates where each stage is.
     units: Vec<f64>,
+    /// The metres in one unit of the heights where each stage is.
+    units_of_heights: Vec<f64>,
     mode: Mode,
     decoded: Decoded,
     chunks: Chunks,
@@ -219,15 +224,9 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
 
 /// The buffer that each stage needs, with that of the stages that it reads from
 /// (EN-15, ST-10).
-/// `latitude` is that farthest from the equator, should the coordinates be angles.
-fn needs(
-    pipeline: &Pipeline,
-    crs: Option<&Crs>,
-    latitude: f64,
-    descriptions: &[Description],
-) -> Vec<Need> {
+/// `units` are the metres in one unit of the coordinates where each stage is.
+fn needs(pipeline: &Pipeline, units: &[f64], descriptions: &[Description]) -> Vec<Need> {
     let by_area = queries(pipeline).is_empty();
-    let units = units(pipeline, crs, latitude);
     let own: Vec<_> = (units.iter().zip(descriptions))
         .map(|(unit, description)| {
             description.buffer.map(|need| Need {
@@ -242,9 +241,9 @@ fn needs(
     add_up(&own, |stage| pipeline.connection(stage))
 }
 
-/// The metres in one unit of the coordinates where each stage is, by the CRS of the
-/// first source (DM-39) or of a `set_crs`.
-fn units(pipeline: &Pipeline, crs: Option<&Crs>, latitude: f64) -> Vec<f64> {
+/// The CRS of the points where each stage is: that of the first source (DM-39) or of a
+/// `set_crs`.
+fn crs_of_stages(pipeline: &Pipeline, crs: Option<&Crs>) -> Vec<Option<Crs>> {
     let mut crs = crs.cloned();
     let stages = pipeline.stages().iter();
     stages
@@ -254,7 +253,7 @@ fn units(pipeline: &Pipeline, crs: Option<&Crs>, latitude: f64) -> Vec<f64> {
                 let given = Crs::given(*epsg, wkt.as_deref());
                 crs = given.ok().flatten().map(|given| given.crs);
             }
-            metres_of_unit(crs.as_ref(), latitude)
+            crs.clone()
         })
         .collect()
 }
@@ -268,6 +267,14 @@ fn metres_of_unit(crs: Option<&Crs>, latitude: f64) -> f64 {
         return 111_320.0 * latitude.abs().min(89.0).to_radians().cos();
     }
     let unit = info.and_then(|info| info.linear_unit.as_ref());
+    unit.map_or(1.0, |unit| unit.factor)
+}
+
+/// The metres in one unit of the heights: that of the vertical CRS where it is known,
+/// else that of the coordinates, else 1 (D342).
+fn metres_of_height(crs: Option<&Crs>) -> f64 {
+    let info = crs.map(Crs::info);
+    let unit = info.and_then(|info| info.vertical_unit.as_ref().or(info.linear_unit.as_ref()));
     unit.map_or(1.0, |unit| unit.factor)
 }
 
@@ -286,13 +293,13 @@ fn farthest_y(catalog: &Catalog, queries: &[Query]) -> f64 {
         .map_or(of_sources, |of_queries| of_queries.min(of_sources))
 }
 
-/// Whether a need in metres takes its unit from the CRS of the catalog: that of a stage
-/// before every `set_crs`.
-fn converts_by_catalog(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
+/// Whether a need in metres takes its unit from the CRS of the catalog, or a stage is
+/// checked by it: one before every `set_crs`.
+fn goes_by_the_crs(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
     let all = pipeline.stages().iter().zip(descriptions);
     let mut before =
         all.take_while(|(stage, _)| !matches!(stage.operation(), Operation::SetCrs { .. }));
-    before.any(|(_, d)| d.buffer.is_some_and(|need| need.metres > 0.0))
+    before.any(|(_, d)| d.measures_space || d.buffer.is_some_and(|need| need.metres > 0.0))
 }
 
 /// The depth limit of the reader (IO-35).
@@ -370,14 +377,20 @@ impl<'c> ReadPlan<'c> {
         let options = pipeline.catalog();
         let queries = queries(pipeline);
         // A VPC may leave the CRS to the file (DM-39).
-        if converts_by_catalog(pipeline, &descriptions) {
+        if goes_by_the_crs(pipeline, &descriptions) {
             catalog.fill_those(sources, |index| index == 0)?;
         }
+        let crs = crs_of_stages(pipeline, catalog.crs());
+        checks::measures_space(pipeline, &descriptions, &crs)?;
+        warnings.extend(checks::units_of_heights(pipeline, &descriptions, catalog));
         let latitude = farthest_y(catalog, queries);
+        let units: Vec<f64> = (crs.iter())
+            .map(|crs| metres_of_unit(crs.as_ref(), latitude))
+            .collect();
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            let needs = needs(pipeline, &units, &descriptions);
             Buffer::new(options.buffer, needs)?
         };
         let cutting = Cutting {
@@ -401,7 +414,11 @@ impl<'c> ReadPlan<'c> {
             catalog,
             sources,
             settings,
-            units: units(pipeline, catalog.crs(), latitude),
+            units,
+            units_of_heights: crs
+                .iter()
+                .map(|crs| metres_of_height(crs.as_ref()))
+                .collect(),
             descriptions,
             mode,
             chunks,
@@ -687,6 +704,13 @@ impl<'c> ReadPlan<'c> {
         &self.decoded
     }
 
+    /// Whether a stage goes by the points around a point (ST-19), of equal ones by the
+    /// first.
+    pub(crate) fn goes_by_neighbours(&self) -> bool {
+        let mut loads = self.descriptions.iter().map(|d| d.loads);
+        loads.any(|loads| loads == Some(Loads::Densification))
+    }
+
     /// What the stages say of themselves, in order.
     pub fn descriptions(&self) -> &[Description] {
         &self.descriptions
@@ -967,6 +991,12 @@ impl<'c> ReadPlan<'c> {
         self.units.get(stage).copied().unwrap_or(1.0)
     }
 
+    /// The metres in one unit of the heights where a stage is: 1 without a CRS that says
+    /// it (D342).
+    pub fn metres_of_height(&self, stage: usize) -> f64 {
+        self.units_of_heights.get(stage).copied().unwrap_or(1.0)
+    }
+
     /// The bytes that finding the ground among so many points of a chunk and its buffer
     /// takes (ST-19).
     fn densified(&self, chunk: &Chunk, points: f64, of: &ptd::Parameters) -> u64 {
@@ -1023,13 +1053,17 @@ impl<'c> ReadPlan<'c> {
             decoding: whole_number(decoding),
             batch: whole_number(batch),
             per_point,
+            densified,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadPlan, ReadSettings, needs, whole_number};
+    use super::{
+        ReadPlan, ReadSettings, crs_of_stages, metres_of_height, metres_of_unit, needs,
+        whole_number,
+    };
     use crate::describe::{BufferNeed, describe};
     use crate::pipeline;
     use crate::runner::tests::Directory;
@@ -1094,7 +1128,10 @@ mod tests {
             (Some(2229), 60.0, feet),
         ] {
             let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
-            let needs = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            let units: Vec<f64> = (crs_of_stages(&pipeline, crs.as_ref()).iter())
+                .map(|crs| metres_of_unit(crs.as_ref(), latitude))
+                .collect();
+            let needs = needs(&pipeline, &units, &descriptions);
             assert!(
                 (needs[1].distance - first - 1.0).abs() < 1e-9,
                 "{epsg:?} {needs:?}"
@@ -1102,6 +1139,31 @@ mod tests {
             assert_eq!(needs[3].distance, 21.0);
             assert_eq!(needs[2].distance, 0.0);
         }
+    }
+
+    /// D342: of heights that a vertical CRS has, those of the coordinates beside it, or
+    /// metres.
+    #[test]
+    fn the_unit_of_the_heights_is_that_of_the_vertical_crs() {
+        let foot = 1200.0 / 3937.0;
+        for (horizontal, vertical, metres) in [
+            (None, None, 1.0),
+            (Some(26917), None, 1.0),
+            (Some(2229), None, foot),
+            (Some(2229), Some(5703), 1.0),
+            (Some(2229), Some(6360), foot),
+            (Some(26917), Some(8228), 0.3048),
+            // A vertical code that is not known.
+            (Some(2229), Some(5030), foot),
+        ] {
+            let crs = Crs::from_codes(horizontal, vertical);
+            assert_eq!(
+                metres_of_height(Some(&crs)),
+                metres,
+                "{horizontal:?} {vertical:?}"
+            );
+        }
+        assert_eq!(metres_of_height(None), 1.0);
     }
 
     /// A VPC that declares no CRS has its first file opened for the unit of a need in
@@ -1136,6 +1198,8 @@ mod tests {
             ];
             all.extend(stages.iter().map(|name| match *name {
                 "set_crs" => serde_json::json!({"algoname": "set_crs", "epsg": 2229}),
+                // With no need in metres.
+                "classify_with_ptd" => serde_json::json!({"algoname": name, "buffer_size": 5}),
                 name => serde_json::json!({"algoname": name}),
             }));
             let text = serde_json::json!({ "pipeline": all }).to_string();
@@ -1165,6 +1229,12 @@ mod tests {
         near(buffer(broken, 20.0, &["set_crs", "filter"]), 0.5 + feet);
         near(buffer(broken, 0.0, &["filter"]), 0.5);
         let error = buffer(broken, 20.0, &["filter", "set_crs"]).unwrap_err();
+        assert!(error.contains("broken.las"), "{error}");
+        // D343: so for a stage that measures in space.
+        let stages = ["filter", "classify_with_ptd"];
+        let error = buffer(&geographic, 0.0, &stages).unwrap_err();
+        assert!(error.contains("geographic coordinates"), "{error}");
+        let error = buffer(broken, 0.0, &stages).unwrap_err();
         assert!(error.contains("broken.las"), "{error}");
     }
 

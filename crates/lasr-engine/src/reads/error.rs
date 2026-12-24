@@ -6,7 +6,7 @@ use std::sync::Arc;
 use lasr_algo::{AttributeError, Unread};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
-use lasr_io::{Error, Warning};
+use lasr_io::{Error, Location, Warning};
 
 use super::FarSource;
 use crate::describe::OneChunk;
@@ -78,6 +78,13 @@ pub enum ReadError {
         reason: OneChunk,
         /// How many there are.
         chunks: usize,
+    },
+    /// A stage that measures in space, and points with geographic coordinates (D343).
+    Geographic {
+        /// The stage.
+        stage: StageName,
+        /// The CRS of the points where it is, in a few words.
+        crs: String,
     },
     /// An output that cannot be written (EN-34, EN-35).
     Output(OutputError),
@@ -187,6 +194,13 @@ impl fmt::Display for ReadError {
                 "the chunk {chunk} would hold some {points:.0} points at once, and a chunk holds \
                  at most {MAX_POINTS}: give a `chunk` size, or smaller queries"
             ),
+            Self::Geographic { stage, crs } => write!(
+                f,
+                "{stage}: the points have geographic coordinates ({crs}), X and Y in degrees \
+                 beside Z in a unit of length, in which the ground cannot be found: project them \
+                 before the run; or, when they do not have this CRS, give theirs with a `set_crs` \
+                 before the stage"
+            ),
             Self::AfterMatrix {
                 stage,
                 moved,
@@ -246,6 +260,18 @@ pub enum ReadWarning {
         /// How they differ.
         disagreement: CodeDisagreement,
     },
+    /// A stage that takes the unit of the heights from the first source, where another
+    /// has a known one that differs (D342).
+    Heights {
+        /// The stage.
+        stage: StageName,
+        /// The first source, and the name of its unit.
+        first: (Location, String),
+        /// The first that differs, and the name of its unit.
+        other: (Location, String),
+        /// How many differ.
+        count: usize,
+    },
     /// A stage that reads GPS times of two encodings (D137).
     GpsTimes {
         /// The stage.
@@ -269,6 +295,16 @@ impl fmt::Display for ReadWarning {
                 stage,
                 disagreement,
             } => write!(f, "{stage}: {disagreement}"),
+            Self::Heights {
+                stage,
+                first: (first, unit),
+                other: (other, others),
+                count,
+            } => write!(
+                f,
+                "{stage} takes all heights as those of the first source, {first}, in {unit}, \
+                 but {count} of the sources have another unit, {other} the first with {others}"
+            ),
             Self::GpsTimes { stage, sources } => write!(
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \

@@ -17,7 +17,7 @@
 //!    that is seen from none of its corners at `angle` or more from the plane, is
 //!    ground and goes into the triangulation at once. This is done over and over,
 //!    `max_iter` times at most, until a pass adds fewer than one point to 2,000.
-//! 5. A vertex of the triangulation that is more than 0.75 away from a plane
+//! 5. A vertex of the triangulation that is more than `outlier` away from a plane
 //!    that most of the vertices around it share is an outlier. This is done twice.
 //!
 //! # The order decides
@@ -62,9 +62,7 @@ const MOST_ON_SIDE: f64 = 1000.0;
 /// The points of a ring with so many on each side.
 const MOST_VIRTUAL: usize = 4 * MOST_ON_SIDE as usize;
 
-/// Outliers lie farther than this from the plane of the vertices around them, and
-/// how many of these are asked. lasR has both as numbers without a unit.
-const OUTLIER: f64 = 0.75;
+/// How many vertices around it say whether one is an outlier.
 const AROUND: usize = 12;
 
 /// How many planes are tried.
@@ -93,6 +91,9 @@ pub struct Parameters {
     /// The most passes over the candidates. With 0 the seeds are the ground, and no
     /// outlier is looked for.
     pub max_iter: u32,
+    /// Outliers lie farther than this from the plane of the vertices around them, in
+    /// the unit of the heights. Above 0. lasR has 0.75 whatever the unit (V346).
+    pub outlier: f64,
 }
 
 impl Default for Parameters {
@@ -105,6 +106,7 @@ impl Default for Parameters {
             spacing: 0.25,
             buffer: 30.0,
             max_iter: 50,
+            outlier: 0.75,
         }
     }
 }
@@ -356,6 +358,7 @@ fn check(p: &Parameters) -> Result<(), Error> {
             p.buffer >= 0.0 && p.buffer.is_finite(),
             "0 or a number above it",
         ),
+        ("outlier", p.outlier, above(p.outlier), ABOVE),
     ];
     match all.into_iter().find(|&(_, _, right, _)| !right) {
         None => Ok(()),
@@ -733,6 +736,7 @@ impl<'a> Ground<'a> {
 
     /// Which vertices are outliers.
     fn outliers(&self, parameters: &Parameters, stop: &Stop<'_>) -> Result<Vec<bool>, Error> {
+        let limit = parameters.outlier;
         let around = self.around(parameters, stop)?;
         let mut outliers = vec![false; self.vertices.len()];
         for _ in 0..2 {
@@ -742,7 +746,9 @@ impl<'a> Ground<'a> {
             let before = outliers.clone();
             let found: Vec<bool> = (0..self.vertices.len())
                 .into_par_iter()
-                .map(|v| before[v] || !stop.skips(v) && self.is_outlier(v, &around[v], &before))
+                .map(|v| {
+                    before[v] || !stop.skips(v) && self.is_outlier(v, &around[v], &before, limit)
+                })
                 .collect();
             for (v, found) in found.into_iter().enumerate() {
                 stop.check_at(v)?;
@@ -752,7 +758,7 @@ impl<'a> Ground<'a> {
                         .into_iter()
                         .any(|&n| outliers[n as usize] != before[n as usize]);
                 outliers[v] = if again {
-                    self.is_outlier(v, &around[v], &outliers)
+                    self.is_outlier(v, &around[v], &outliers, limit)
                 } else {
                     found
                 };
@@ -801,7 +807,13 @@ impl<'a> Ground<'a> {
 
     /// Whether a vertex is far from the plane through three of the vertices around
     /// it, tried at random, that most of the others are near.
-    fn is_outlier(&self, vertex: usize, around: &[u32; AROUND], outliers: &[bool]) -> bool {
+    fn is_outlier(
+        &self,
+        vertex: usize,
+        around: &[u32; AROUND],
+        outliers: &[bool],
+        limit: f64,
+    ) -> bool {
         let mut near = [[0.0; 3]; AROUND];
         let mut count = 0;
         for &n in around {
@@ -830,7 +842,7 @@ impl<'a> Ground<'a> {
             let shorter = 1.0 / square.sqrt();
             let normal = normal.map(|v| v * shorter);
             let far = -dot(normal, near[i]);
-            let on = |at: &&[f64; 3]| (dot(normal, **at) + far).abs() < OUTLIER * 0.75;
+            let on = |at: &&[f64; 3]| (dot(normal, **at) + far).abs() < limit * 0.75;
             let on = near.iter().filter(on).count();
             if best.is_none_or(|(most, _, _)| on > most) {
                 best = Some((on, normal, far));
@@ -840,7 +852,7 @@ impl<'a> Ground<'a> {
             }
         }
         let at = self.vertices[vertex].at;
-        best.is_some_and(|(_, normal, far)| (dot(normal, at) + far).abs() > OUTLIER)
+        best.is_some_and(|(_, normal, far)| (dot(normal, at) + far).abs() > limit)
     }
 }
 

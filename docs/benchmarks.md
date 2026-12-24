@@ -3556,17 +3556,22 @@ one only. The stage asks for 30 m. Whole, the clouds have 24,508, 7,649 and
 - From 5 m on a wider buffer gains little, so what is left is not mainly at the
   edges. The cells of `spacing` and of `res` start at the box of the points of
   each chunk, and the numbers of the vertices, which seed the planes that find
-  outliers, are its own. With 80 m every chunk of `MixedConifer.las` holds the
-  whole cloud.
+  outliers, are its own. lasR in the same chunks of 100 m differs from lasR on
+  the whole `Topography.las` in 183 points too (found by the review of the
+  stage), so that this belongs to the method. With 80 m every chunk of
+  `MixedConifer.las` holds the whole cloud.
 
-What the bare 0.75 does (OQ-307): the clouds with their steps read as feet, and
-`distance`, `res`, `spacing` and the ring converted.
+What the bare 0.75 of lasR does (OQ-307): the clouds with their steps read as
+feet, and `distance`, `res`, `spacing` and the ring converted.
 
 | Cloud | Metres: ground | Outliers | Feet: ground | Outliers |
 |---|---|---|---|---|
 | `Topography.las` | 24,508 | 975 | 15,639 | 9,832 |
 | `MixedConifer.las` | 7,649 | 63 | 7,057 | 708 |
 | `Megaplot.las` | 10,488 | 335 | 8,936 | 1,870 |
+
+With the 0.75 m of D342 the stage finds 24,445 and 1,026 in feet, 7,634 and 94,
+and 10,502 and 312: as in metres but for the cells, which begin at whole units.
 
 What `lasr plan` tells of a chunk of the benchmark tile 502378, 45,243,335
 points on 1 km², with `summarise` after the stage, and the points of the buffer

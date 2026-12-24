@@ -155,6 +155,8 @@ pub struct RunningChunk<'r> {
     points: Option<(Arc<Schema>, usize)>,
     /// What [`TileTimes`] holds.
     times: AtomicU8,
+    /// The bytes that its estimate has for a triangulation.
+    densified: u64,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -166,6 +168,11 @@ impl<'r> RunningChunk<'r> {
     /// The chunk of the plan: its name, its core region, its index.
     pub fn plan(&self) -> &'r plan::Chunk {
         self.plan
+    }
+
+    /// The bytes that its estimate has for a triangulation of its points (ST-19).
+    pub(crate) fn densified(&self) -> u64 {
+        self.densified
     }
 
     /// Whether points of it are read. Not when no stage needs any, or the first

@@ -748,6 +748,15 @@ impl Chunk<'_> {
         }
     }
 
+    /// The bytes that it counts with now: its estimate, or what [`needs`](Self::needs)
+    /// said since.
+    pub fn counts_with(&self) -> u64 {
+        lock(&self.shared.running)
+            .get(&self.place)
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// It took so many bytes that no estimate knew of, beside all others.
     pub(crate) fn needs_more(&self, bytes: u64) {
         if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {

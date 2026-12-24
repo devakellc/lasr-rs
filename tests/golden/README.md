@@ -35,6 +35,7 @@ tests/golden/
   delaunay/spikefree.txt   surfaces of lasR's spikefree
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
   delaunay/ptd_large.txt   the same of three whole clouds
+  delaunay/ptd_jittered.txt  the same of 20,000 points, 315 of them outliers
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
@@ -436,7 +437,10 @@ that of the first seed (V335), and those of
 `crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
 of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
 [delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
-of the large fixtures beside it, by D320.
+of the large fixtures beside it, by D320. `delaunay/ptd_jittered.txt` has those
+of 20,000 generated points in the same format: every class, that of each outlier
+too, must be lasR's. The points were chosen by lasR alone: those on which it
+finds the same when it leaves no cell out (V322).
 
 ## Filters of rasters
 

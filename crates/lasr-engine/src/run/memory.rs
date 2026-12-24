@@ -179,6 +179,7 @@ mod tests {
             decoding: 3 * MIB,
             batch: 10 * MIB,
             per_point: 0.0,
+            densified: 0,
         };
         let of = |mode, units, memory| {
             let admission = Admission::of(&estimate, mode, units, 9, memory * MIB);
