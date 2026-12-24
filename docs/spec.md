@@ -4042,7 +4042,6 @@ pub trait Execute: Sync {
   (`delete_points`) deletes the points that match, and with no condition it
   deletes every point. Points are also removed by the `sampling_*` stages and by
   `filter_grid`.
-
 - **EN-30.** An ordered sink receives pieces keyed by the place of the chunk in
   the order of chunks, which unlike its index (DM-17, EN-12) has no gaps and is
   that of one chunk only and, in streaming mode, by the index of the batch in
@@ -4546,49 +4545,6 @@ added (FX-16).
   of 1 m, a window of 3 m and an edge at 1.25, the western chunk reads to 2.25
   and misses a point at 2.5 of the cell from 1 to 2, which it writes (V161).
 
-### 7.5 Spatial indexes
-
-The stages of phase 3 and later ask them what is near a point or inside a shape:
-`lasr_algo::index`. In lasR these are the k-d tree of nanoflann,
-`GridPartition`, `FastGridPartition2D` and `Grouper`.
-
-- **SX-1.** There are three indexes: a k-d tree, in the plane or in space, which
-  finds the nearest point, the `k` nearest, all within a radius, the `k` nearest
-  within a radius, and how many are within a radius, up to a number at which it
-  stops; a partition of the plane, which finds the points of a box, a circle and
-  a triangle; and groups, the points of each cell of a raster (DM-29) or of any
-  other key. They are built from the stored coordinates (DM-13) of all points or
-  of those of a mask, and never find another. A stage with a filter (EN-29)
-  builds its index of the points that match, so that `k` neighbours are `k` that
-  match (V307).
-- **SX-2.** Distances are computed on the stored integers, in steps of the finest
-  scale, and not on coordinates (OQ-260). When the scales are equal or multiples
-  of one another, the square of a distance between two points is exact up to 2⁵³
-  steps, 94 km in steps of 1 mm: points at the same distance are at the same
-  distance wherever the cloud lies, and `0.3` is three steps of `0.1`. A place
-  that is no point of the cloud is given by its coordinates and is as near to its
-  steps as `f64` allows. The points of a box are decided on coordinates (DM-16),
-  those of a triangle, whose corners are points, on integers without rounding.
-- **SX-3.** Circles and spheres are open, a point at the radius itself is
-  outside, and boxes and triangles are closed, as in lasR (OQ-261). A point at
-  the place of the query is found like any other: a point of the cloud is its own
-  neighbour, or a duplicate with a lower number is in its place. A radius that is
-  not above 0, and a place that is not a number, find nothing.
-- **SX-4.** Points at the same distance are in the order of the points, and the
-  first of them are among the `k` nearest. Points within a radius or a shape are
-  given in the order of the points. No result depends on how an index was built
-  or on the number of threads (EN-40).
-- **SX-5.** Indexes are built and used on the pool of EN-18. A query writes into
-  a buffer that its caller keeps. The memory of an index grows with the number of
-  points alone, whatever their box and the number of cells, and is known before
-  it is built (EN-13): at most 14 bytes a point for a tree in the plane, 18 in
-  space, 18 for a partition and 42 while it is built, and 32 for groups while they
-  are built.
-- **SX-6.** No cloud that a file can hold makes an index slow for its size alone:
-  any number of points on one spot, on a line, or in groups far apart. A partition
-  whose points are in a few of its cells is a tree in their place. What a query
-  finds still takes its time.
-
 ### 7.4 Voxels and cells
 
 The stages `sampling_voxel`, `sampling_pixel`, `sampling_poisson`,
@@ -4679,6 +4635,49 @@ are marked (DM-10).
   and `bcts_1` 2.23, 2.29, 2.44, 2.07 and 6.64 MB. It is worth its time for
   points in no order. A COPC file written by lasR has the same size whatever the
   order (67.3 to 67.4 MB).
+
+### 7.5 Spatial indexes
+
+The stages of phase 3 and later ask them what is near a point or inside a shape:
+`lasr_algo::index`. In lasR these are the k-d tree of nanoflann,
+`GridPartition`, `FastGridPartition2D` and `Grouper`.
+
+- **SX-1.** There are three indexes: a k-d tree, in the plane or in space, which
+  finds the nearest point, the `k` nearest, all within a radius, the `k` nearest
+  within a radius, and how many are within a radius, up to a number at which it
+  stops; a partition of the plane, which finds the points of a box, a circle and
+  a triangle; and groups, the points of each cell of a raster (DM-29) or of any
+  other key. They are built from the stored coordinates (DM-13) of all points or
+  of those of a mask, and never find another. A stage with a filter (EN-29)
+  builds its index of the points that match, so that `k` neighbours are `k` that
+  match (V307).
+- **SX-2.** Distances are computed on the stored integers, in steps of the finest
+  scale, and not on coordinates (OQ-260). When the scales are equal or multiples
+  of one another, the square of a distance between two points is exact up to 2⁵³
+  steps, 94 km in steps of 1 mm: points at the same distance are at the same
+  distance wherever the cloud lies, and `0.3` is three steps of `0.1`. A place
+  that is no point of the cloud is given by its coordinates and is as near to its
+  steps as `f64` allows. The points of a box are decided on coordinates (DM-16),
+  those of a triangle, whose corners are points, on integers without rounding.
+- **SX-3.** Circles and spheres are open, a point at the radius itself is
+  outside, and boxes and triangles are closed, as in lasR (OQ-261). A point at
+  the place of the query is found like any other: a point of the cloud is its own
+  neighbour, or a duplicate with a lower number is in its place. A radius that is
+  not above 0, and a place that is not a number, find nothing.
+- **SX-4.** Points at the same distance are in the order of the points, and the
+  first of them are among the `k` nearest. Points within a radius or a shape are
+  given in the order of the points. No result depends on how an index was built
+  or on the number of threads (EN-40).
+- **SX-5.** Indexes are built and used on the pool of EN-18. A query writes into
+  a buffer that its caller keeps. The memory of an index grows with the number of
+  points alone, whatever their box and the number of cells, and is known before
+  it is built (EN-13): at most 14 bytes a point for a tree in the plane, 18 in
+  space, 18 for a partition and 42 while it is built, and 32 for groups while they
+  are built.
+- **SX-6.** No cloud that a file can hold makes an index slow for its size alone:
+  any number of points on one spot, on a line, or in groups far apart. A partition
+  whose points are in a few of its cells is a tree in their place. What a query
+  finds still takes its time.
 
 ## 8. Stage catalogue
 
