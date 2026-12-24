@@ -959,8 +959,17 @@ impl Table {
                 ),
             });
         }
-        // As many as the table has, which was decoded, or fewer.
-        let mut units = Vec::with_capacity(self.entries.len());
+        // Those that the count needs: a table may have millions more.
+        let mut held = 0u64;
+        let needed = self.entries.iter().take_while(|e| {
+            let more = held < count;
+            held += match chunking {
+                Chunking::Fixed(s) => u64::from(s),
+                _ => e.points,
+            };
+            more
+        });
+        let mut units = Vec::with_capacity(needed.count());
         let mut first = 0u64;
         let mut at = self.start;
         for (i, e) in self.entries.iter().enumerate() {
@@ -1392,6 +1401,9 @@ mod tests {
         // Fewer points than the chunks hold: the chunks needed, a warning.
         let (units, beyond) = fixed.units(c, 15).unwrap();
         assert_eq!(units.len(), 2);
+        // Room for no other: the catalog may keep the list (D74).
+        let many = table(&vec![(0, 50); 10_000]);
+        assert!(many.units(c, 15).unwrap().0.capacity() < 10);
         assert_eq!(units[1].records, 10..15);
         assert_eq!(units[1].coding, Coding::Chunk(Held::Exactly(10)));
         assert_eq!(

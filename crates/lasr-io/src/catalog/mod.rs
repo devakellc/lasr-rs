@@ -509,7 +509,14 @@ impl Catalog {
     /// Opens the file of the source at `index` to read its points: one that is
     /// remote without a request when the catalog kept its header (D74), which
     /// it does unless its records are long. A file that was not opened yet
-    /// fills its source ([`fill`](Self::fill)). What the file
+    /// fills its source ([`fill`](Self::fill)).
+    ///
+    /// Of a remote file that was replaced since the catalog read its header,
+    /// only another length is noticed (IO-1), by the first read. One of the same
+    /// length is read with the old header, until `ETag` and `Last-Modified` are
+    /// kept too (OQ-163, P2a-4e).
+    ///
+    /// What the file
     /// [tolerated](LasFile::warnings) until now is among the
     /// [`warnings`](Self::warnings) of the catalog.
     ///

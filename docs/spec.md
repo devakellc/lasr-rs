@@ -2228,12 +2228,14 @@ proxy; and URLs with their query string at the trace level of its logs
   thread of the pool waits (EN-19). A chunk of formats 0 to 5 is decoded as its
   bytes come. The layers of a chunk of formats 6 to 10 lie one after the other
   and are decoded side by side, so that such a chunk is held whole, within the
-  bound of EN-42. Measured in a release build on a local file of 212 MB and 45
-  million points of format 6 without its table, in batches of 16,384 points: the
-  process held 10 MB at its peak, and one thread decoded 1.9 million points a
-  second, as many as from the same file with its table, chunk by chunk. A read of
-  a range that is no cursor starts at the first point each time, and holds as
-  little of the bytes.
+  bound of EN-42. After an outage each range in flight gives its own error, so
+  that a cursor may fail up to four times before it goes on; no point is lost or
+  given twice. Measured in a release build on a local tile of 212 MB without its
+  table, all its 45 million points of format 6 read in batches of 16,384: the
+  process held 9 MB at its peak, and one thread decoded 1.30 million points a
+  second, against 1.26 million from the tile with its table, chunk by chunk, on
+  a loaded machine. A read of a range that is no cursor starts at the first point
+  each time, and holds as little of the bytes.
 - **IO-30.** For point formats 6 to 10 the reader decodes only the layers that
   hold the attributes the pipeline uses (EN-11). The mapping is the one of the
   `laz` crate: Z, classification, flags, intensity, scan angle, user data,
@@ -2359,8 +2361,10 @@ proxy; and URLs with their query string at the trace level of its logs
   file, its records among it, when that takes at most 16 KiB beside the schema,
   which it keeps in any case, and drops it otherwise (D74): `Catalog::open` then
   gives the file without a request, and with one when the header was dropped.
-  The length of the object is kept with it, so that a file that changed since is
-  an error (IO-1). A local file is opened again, which costs no request. An
+  The length of the object is kept with it, so that a file that has another
+  length since is an error (IO-1). One that was replaced by a file of the same
+  length is read with the old header, and nothing says so: OQ-163 is about it.
+  A local file is opened again, which costs no request. An
   ordinary header takes 1 to 3 KB, 6 KB with 25 described extra attributes; a
   catalog of 1,000 copies of a `bcts` tile, whose header takes 2.2 KB, made 7 to
   8 MB more resident in all, and the bound allows 164 MB for 10,000 files. Every
@@ -3553,7 +3557,10 @@ pub trait StreamingStage: Stage {
   (IO-15). A range is as long as its reader asks for. What is read of the
   records of a file is bounded whatever its header or its server says (IO-33,
   D134). A LAZ file is not asked for in larger pieces than a unit may take,
-  `LasFile::with_max_unit_bytes`, 4 GiB unless a run gives its budget (EN-22).
+  `LasFile::with_max_unit_bytes`, 4 GiB unless a run gives its budget (EN-22):
+  the whole of it, not what other chunks leave. A unit up to that is read, alone
+  and with the warning of EN-25 when it has to be; only one beyond it is too
+  long.
   Chunks that are longer together are fetched one after the other, and a longer
   chunk of formats 0 to 5, like a file without a usable chunk table, in the
   pieces of IO-29. A longer chunk of formats 6 to 10, and a chunk table whose
@@ -4753,8 +4760,9 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
-| OQ-161 | A chunk of point formats 6 to 10, or the list of the chunks of a table, that takes more than a run may hold of a unit (EN-42), in a file that may be sound. Options: (a) an error that ends the run, `--keep-going` or not, and says the length and the limit, as built: nothing is lost in silence, and the same run gives the same points on a machine with more memory; (b) the chunk fails, and `--keep-going` leaves it out: what a run gives then depends on the memory of the machine; (c) each layer is streamed from its own range, so that no chunk is too long: up to 9 requests and more side by side for each chunk, and work inside the decoder of `laz`, for a chunk of more than 4 GiB by default, where ordinary writers put 50,000 points in one. Recommended: (a) | Open |
+| OQ-161 | A chunk of point formats 6 to 10, or the list of the chunks of a table, that takes more than a run may hold of a unit (EN-42), in a file that may be sound. Options: (a) an error that ends the run, `--keep-going` or not, and says the length and the limit, as built: nothing is lost in silence, and the same run gives the same points on a machine with more memory; (b) the chunk fails, and `--keep-going` leaves it out: what a run gives then depends on the memory of the machine; (c) each layer is streamed from its own range, so that no chunk is too long: up to 9 requests and more side by side for each chunk, and work inside the decoder of `laz`, for a chunk of more than 4 GiB by default, where ordinary writers put 50,000 points in one; (d) such a unit is read alone, with a warning, up to a fixed limit. Recommended: (a), with the whole memory budget of the run as the limit (EN-22). It covers (d): a unit up to the whole budget is read alone, with the warning of EN-25, and one beyond it could not be held | Open |
 | OQ-162 | How much of a remote header the catalog keeps for the reader of the points (D74, IO-33). Options: (a) up to 16 KiB a file, as built: ordinary headers take 1 to 6 KB and cost no second request, one of 99 fixtures, with 45 KB, costs one, and 10,000 files hold 164 MB at the very most; (b) every header, up to 6 MB for a hostile one, so that no file costs a second request and a catalog has no useful bound; (c) up to a sum for the whole catalog, which spares more requests, and makes them depend on the order in which the files are read. Recommended: (a) | Open |
+| OQ-163 | A remote file that is replaced by another of the same length between the catalog and the read of its points. Before D74 its header was read again with the points; now the points are read with the header that the catalog kept, without a word. IO-1 promises only that another length is an error. Options: (a) the length only, as built; (b) the catalog also keeps `ETag` and `Last-Modified`, and where one differs at the first answer for the points, the header is read again: one that is the same goes on, since servers behind a balancer give different tags for one file, and another one is the error that the file changed. It costs a request only where a tag differs. Recommended: (b), in P2a-4e | Open |
 
 ## 15. References
 
@@ -6442,6 +6450,7 @@ P2a-4d reads a LAZ file without a usable chunk table in one pass (2026-12-24):
 - EN-42 bounds what a chunk table makes the reader ask for, and IO-33 what the
   list of the chunks takes, which it gave without the units (OQ-161).
 - IO-33 says what the catalog keeps of a header for the reader of the points,
-  the second step of D74 (OQ-162). The schema of a file is no longer copied for
-  the catalog, which lowers the figures of headers with many descriptors, by up
-  to 4 MB; the table of the resident memory was measured before that.
+  the second step of D74 (OQ-162), and what it does not notice (OQ-163). The
+  schema of a file is no longer copied for the catalog, which lowers the figures
+  of headers with many descriptors, by up to 4 MB; the table of the resident
+  memory was measured before that.

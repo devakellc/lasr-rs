@@ -275,7 +275,9 @@ fn read_unit(file: &Arc<LasFile>, unit: &Unit, all: &Selected, data: &[u8], mete
                     }
                     Ok(None) => panic!("{read} points in batches, of {}", unit.len()),
                     Err(e) => {
-                        assert!(read as u64 + size > n, "part of what was read: {e}");
+                        // Only a batch that ends beyond them may fail.
+                        let end = unit.len().min(read as u64 + size);
+                        assert!(end > n, "part of what was read: {e}");
                         check_error(&e, data.len(), meter);
                         break;
                     }

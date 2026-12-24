@@ -59,8 +59,10 @@ pub enum Decoded {
 /// [`fetch`](Self::fetch) when that asks for it.
 ///
 /// An error of [`fetch`](Self::fetch) leaves the cursor where it was: called
-/// again, it asks for what did not arrive, and for nothing twice. After any
-/// other error the cursor gives only errors.
+/// again, it asks for what did not arrive, and for nothing twice. Each range in
+/// flight gives its own error, so that after an outage it may fail up to four
+/// times, once for each, before the cursor goes on; no point is lost or given
+/// twice. After any other error the cursor gives only errors.
 pub struct UnitCursor {
     file: Arc<LasFile>,
     selected: Arc<Selected>,

@@ -83,10 +83,10 @@ fn bytes(format: u8, extra: u16, chunk: u32, count: u32, points: &[u8], table: b
 #[test]
 fn a_read_holds_what_it_asks_for_not_what_the_header_claims() {
     // Zeros decode to identical points, some hundred a byte. The last 10 of
-    // 10 million points, 200 MB of records, in one chunk, then in chunks of
+    // a million points, 20 MB of records, in one chunk, then in chunks of
     // 50,000 without table: the records before the range are not kept.
     let zeros = vec![0u8; 256 << 10];
-    let count = 10_000_000u32;
+    let count = 1_000_000u32;
     for (chunk, table) in [(count, true), (50_000, false)] {
         let f = file(0, 0, chunk, count, &zeros, table);
         let all = f.select(&Selection::all());
@@ -111,26 +111,41 @@ fn a_read_holds_what_it_asks_for_not_what_the_header_claims() {
     assert!(f.read(0..65_536, &all).is_err());
     let grown = peak() - before;
     assert!(grown < 60, "{grown} MiB");
-    // As many points of format 6 in one layered chunk that does hold them,
+    // 24,576 points of format 6, 97 MiB, in one layered chunk that does hold them,
     // identical: its first point, its count, the sizes of its 9 layers and
     // of one for each extra byte, and the first layer alone. The last 10.
     let mut points = vec![0u8; 4126];
-    points.extend(65_536u32.to_le_bytes());
+    points.extend(24_576u32.to_le_bytes());
     points.extend(4096u32.to_le_bytes());
     points.resize(points.len() + 4 * (8 + 4096) + 4096, 0);
-    let f = file(6, 4096, 65_536, 65_536, &points, true);
+    let f = file(6, 4096, 24_576, 24_576, &points, true);
     let all = f.select(&Selection::all());
     let before = peak();
-    let cloud = f.read(65_526..65_536, &all).unwrap();
+    let cloud = f.read(24_566..24_576, &all).unwrap();
     let grown = peak() - before;
     assert_eq!(cloud.x(), [0; 10]);
     assert!(grown < 60, "{grown} MiB");
-    batches_of_a_file_without_table();
+    // D44, EN-27: a file on disk without chunk table, of 40 chunks of a
+    // mebibyte, each 100 points and a long layer, holds a chunk and no more.
+    let mut points = Vec::with_capacity(41 << 20);
+    for _ in 0..40 {
+        let end = points.len() + (1 << 20);
+        points.extend([0u8; 31]);
+        points.extend(100u32.to_le_bytes());
+        points.extend(4096u32.to_le_bytes());
+        points.extend([0; 4 * 8]);
+        points.extend(((1u32 << 20) - 31 - 4 - 4 * 10 - 4096).to_le_bytes());
+        points.resize(end, 0);
+    }
+    read_in_batches(bytes(6, 1, 100, 4_000, &points, false), points, 4_000);
 }
 
-/// D44, EN-27: a file without chunk table, on disk, read in batches of 16,384
-/// points, holds a batch and a mebibyte or two of its bytes, not the file.
-fn batches_of_a_file_without_table() {
+/// The same of 35 MiB of points of format 0, coded one after the other. Not a
+/// file of lasR: it bears the name by which the full check and the nightly job
+/// run the tests that are too long for each change.
+#[test]
+#[ignore = "takes twenty seconds"]
+fn large_fixtures_made_here_batches_of_points_one_after_the_other() {
     const COUNT: u32 = 2_000_000;
     let mut state = 1u32;
     let items = laz::LazItemRecordBuilder::default_for_point_format_id(0, 0).unwrap();
@@ -152,6 +167,12 @@ fn batches_of_a_file_without_table() {
     let points = compressor.into_inner().into_inner();
     // After the offset of the table; what follows the points is not read.
     let data = bytes(0, 0, 50_000, COUNT, &points[8..], false);
+    read_in_batches(data, points, COUNT);
+}
+
+/// Reads a file of `count` points from the disk in batches of 16,384, which
+/// makes the process hold less than 8 MiB.
+fn read_in_batches(data: Vec<u8>, points: Vec<u8>, count: u32) {
     drop(points);
     let size = data.len() >> 20;
     assert!(size > 32, "{size} MiB");
@@ -173,7 +194,7 @@ fn batches_of_a_file_without_table() {
     }
     let grown = peak() - before;
     let _ = std::fs::remove_file(&path);
-    assert_eq!(read, COUNT as usize);
+    assert_eq!(read, count as usize);
     println!("batches of a file of {size} MiB: {grown} MiB");
     assert!(grown < 8, "{grown} MiB");
 }

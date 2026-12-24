@@ -448,13 +448,13 @@ What P1-9 leaves:
 - The limits of records of IO-33 (D134) are three constants of
   `las/records.rs` and two of `las/laz.rs`. What a header takes within them is
   checked since P1-9d, and `MAX_DESCRIPTORS` of `las/extra_bytes.rs` limits
-  the descriptors that are read (D166). They do not cover point data: a chunk
-  whose length a table claims is asked for whole, up to 4 GiB, a node of a COPC
-  file as long as its hierarchy claims, up to 2 GiB, checked only against the
-  length of the file and the bytes of the other nodes and pages (`Tree::claim`),
-  and a file without a usable chunk table up to the length that its server
-  gives; P2a-4, which reads batches within a budget, bounds them (EN-22). It
-  must count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
+  the descriptors that are read (D166). Point data has a bound of its
+  own since P2a-4d (EN-42): a chunk, a file without a usable chunk table and the
+  list of the units, up to 800 MB for 10,000,000 chunks (IO-33), within
+  `LasFile::with_max_unit_bytes`. A node of a COPC file is still asked for
+  whole, as long as its hierarchy claims, up to 2 GiB, checked only against the
+  length of the file and the bytes of the other nodes and pages (`Tree::claim`):
+  P2a-4c bounds it. P2a-4 counts the units in its estimates (EN-23).
 - P2a-4 and P2a-6. An attribute whose descriptor was not read (D166) cannot be
   named. No stage runs yet, so that nothing asks for one: a condition, a metric
   or a stage that names an attribute the points do not have, of a file that
@@ -1059,7 +1059,7 @@ seven parts need only what phase 1 left.
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49) | |
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage) | |
 | P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | P2a-3a, P2a-6a |
-| P2a-4e | The replay of the remote benchmark query, and QR-4 on the reads alone | P2a-4c |
+| P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (OQ-163) | P2a-4c |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
@@ -1080,7 +1080,10 @@ What P2a-4d leaves:
   time; only the stages after it run in parallel. Its ranges are batches of one
   range each, which the gate of IO-14 always lets start: what the cursors of a
   run may hold, 16 MiB each or the longest chunk of formats 6 to 10, goes into
-  the estimates (EN-23).
+  the estimates (EN-23). The bound that a file is given is the whole budget of
+  the run (EN-22), not what is left of it: a unit whose estimate is beyond what
+  EN-23 leaves runs alone with the warning of EN-25, and only one beyond the
+  budget is an error (EN-42). After an outage `fetch` may fail up to four times.
 - P2a-4f opens the files of a catalog with `Catalog::open`. A COPC file is made
   from it with `CopcFile::new`. The warnings that a file has then are among
   those of the catalog; only later ones are new.

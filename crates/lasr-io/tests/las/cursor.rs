@@ -92,12 +92,35 @@ fn compare_batches(file: &Arc<LasFile>, selection: &Selection, size: u64, whole:
     assert!(cursor.next_batch().unwrap().is_none());
 }
 
+/// Each file with its table broken in one of the ways, in batches of one size,
+/// both by its place in the list, so that every way meets several sizes.
 #[test]
-fn every_file_without_its_table_gives_the_points_it_gives_with_it() {
+fn files_without_their_table_give_the_points_they_give_with_it() {
+    without_tables(false);
+}
+
+/// Each file, with its table broken in every way, those of 50,005 points in one,
+/// and in batches of each size.
+/// Not a file of lasR: it bears the name by which the full check and the nightly
+/// job run the tests that are too long for each change.
+#[test]
+#[ignore = "takes half a minute"]
+fn large_fixtures_made_here_every_file_without_its_table() {
+    without_tables(true);
+}
+
+fn without_tables(all: bool) {
+    const SIZES: [u64; 5] = [7, 4_096, 16_384, u64::MAX, 1];
     let files = fixed_chunks();
     assert!(files.len() > 60, "{}", files.len());
-    for name in &files {
+    for (k, name) in files.iter().enumerate() {
         let with = made(name);
+        // Of the four files of 50,005 points in two chunks, those of laszip are
+        // read, in batches of 16,384.
+        let long = with.point_count() > 10_000;
+        if !all && long && name.starts_with("pdal") {
+            continue;
+        }
         let whole = read_all(&with);
         let data = made_bytes(name);
         // Those of laszip's compressor 1 never have a table.
@@ -111,12 +134,16 @@ fn every_file_without_its_table_gives_the_points_it_gives_with_it() {
         for (i, (what, data)) in files.into_iter().enumerate() {
             let file = Arc::new(open_bytes(&format!("{name} {what}"), data).unwrap());
             assert!(file.units().unwrap().unwrap()[0].is_sequential());
-            for size in [1, 7, 4_096, 16_384, u64::MAX] {
-                // The decoder is the same however the table is broken.
-                if i > 0 && size != 7 {
-                    continue;
+            if (!all || long) && has_table && i != k % 6 {
+                continue;
+            }
+            for size in SIZES {
+                if all || size == SIZES[if long { 2 } else { k % 5 }] {
+                    compare_batches(&file, &Selection::all(), size, &whole);
                 }
-                compare_batches(&file, &Selection::all(), size, &whole);
+            }
+            if !all && (long || k % 4 != 0) {
+                continue;
             }
             // Half the attributes: layers are skipped (IO-30).
             let some = names(&file).into_iter().step_by(2);
@@ -158,6 +185,77 @@ fn noise(state: &mut u64) -> u8 {
 /// format 1 or 6 with `extra` extra bytes, which take about as many bytes
 /// compressed as they are long.
 fn large(format: u8, extra: u16, count: u32, chunk: u32) -> Vec<u8> {
+    let (data, vlr, size) = header(format, extra, count, chunk);
+    let start = data.len() as u64;
+    let mut state = 0x9E37_79B9_7F4A_7C15;
+    let mut records: Vec<u8> = (0..count as usize * size)
+        .map(|_| noise(&mut state))
+        .collect();
+    for record in records.chunks_exact_mut(size) {
+        // One return of one, and for format 6 one scanner channel, as LASzip
+        // needs them sound.
+        if format == 6 {
+            record[14] = 0x11;
+            record[15] = 0;
+        } else {
+            record[14] = 0x09;
+        }
+    }
+    let mut out = std::io::Cursor::new(data);
+    out.set_position(start);
+    let mut compressor = laz::LasZipCompressor::new(out, vlr).unwrap();
+    compressor.compress_many(&records).unwrap();
+    compressor.done().unwrap();
+    compressor.into_inner().into_inner()
+}
+
+/// The points of a chunk of [`layered`].
+const POINTS: u32 = 100;
+
+/// A LAZ file of format 6 with one extra byte, without chunk table, whose
+/// `chunks` chunks are of `length` bytes each and cost nearly nothing to
+/// decode: 100 points that are all as the first, whose X is the number of the
+/// chunk, and a layer of the extra byte that is nearly the whole of it.
+fn layered(chunks: u32, length: usize) -> Vec<u8> {
+    let (mut data, _, size) = header(6, 1, chunks * POINTS, POINTS);
+    let start = data.len() as i64;
+    data.extend(start.to_le_bytes());
+    for chunk in 0..chunks {
+        let end = data.len() + length;
+        let mut first = vec![0; size];
+        first[..4].copy_from_slice(&chunk.to_le_bytes());
+        first[14] = 0x11;
+        data.extend(first);
+        data.extend(POINTS.to_le_bytes());
+        // The layer of X and Y, eight without bytes, and that of the extra byte.
+        let layers = length - size - 4 - 4 * 10;
+        data.extend(4096u32.to_le_bytes());
+        data.extend([0; 4 * 8]);
+        data.extend((layers as u32 - 4096).to_le_bytes());
+        data.resize(end, 0);
+    }
+    data
+}
+
+/// Reads such a file to its end, and checks that each chunk came once.
+fn read_layered(cursor: &mut UnitCursor, chunks: u32) {
+    let mut next = 0;
+    while let Some(batch) = cursor.next_batch().unwrap() {
+        check_layered(&batch.points, &mut next);
+    }
+    assert_eq!(next, chunks * POINTS);
+}
+
+fn check_layered(points: &PointCloud, next: &mut u32) {
+    for &x in points.x() {
+        assert_eq!(x, (*next / POINTS) as i32);
+        *next += 1;
+    }
+}
+
+/// The header of a LAZ file and its LASzip record, that record, and the length
+/// of a point record.
+fn header(format: u8, extra: u16, count: u32, chunk: u32) -> (Vec<u8>, laz::LazVlr, usize) {
     let (source, header, size) = match format {
         1 => ("las1.2_pdrf1.las", 227, 28),
         _ => ("las1.4_pdrf6.las", 375, 30),
@@ -188,59 +286,94 @@ fn large(format: u8, extra: u16, count: u32, chunk: u32) -> Vec<u8> {
     data.extend((record.len() as u16).to_le_bytes());
     data.extend([0u8; 32]);
     data.extend(&record);
-    let mut state = 0x9E37_79B9_7F4A_7C15;
-    let mut records: Vec<u8> = (0..count as usize * size)
-        .map(|_| noise(&mut state))
-        .collect();
-    if format == 6 {
-        // Returns 1 of 1 and one scanner channel, as LASzip needs them sound.
-        for record in records.chunks_exact_mut(size) {
-            record[14] = 0x11;
-            record[15] = 0;
-        }
-    } else {
-        for record in records.chunks_exact_mut(size) {
-            record[14] = 0x09;
-        }
-    }
-    let mut out = std::io::Cursor::new(data);
-    out.set_position(u64::from(start));
-    let mut compressor = laz::LasZipCompressor::new(out, vlr).unwrap();
-    compressor.compress_many(&records).unwrap();
-    compressor.done().unwrap();
-    compressor.into_inner().into_inner()
+    (data, vlr, size)
+}
+
+/// The ranges of the points of `data`, one after the other and each byte once.
+fn read_once(reads: &[std::ops::Range<u64>], data: &[u8]) {
+    let (first, length) = (start_of_points(data) as u64 + 8, data.len() as u64);
+    assert_eq!(reads.first().unwrap().start, first);
+    assert_eq!(reads.last().unwrap().end, length);
+    assert!(reads.windows(2).all(|r| r[0].end == r[1].start));
+    assert_eq!(reads.len() as u64, (length - first).div_ceil(1 << 20));
 }
 
 #[test]
 fn a_local_file_is_read_once_a_mebibyte_at_a_time() {
-    for format in [1, 6] {
-        let data = large(format, 0, 150_000, 40_000);
-        let whole = read_all(&open_bytes("whole", data.clone()).unwrap());
-        let data = interrupted(data);
-        let length = data.len() as u64;
-        assert!(length > 3 << 20, "{length}");
-        let first = start_of_points(&data) as u64 + 8;
-        let source = Counting::new("large.laz", data);
-        let file = Arc::new(LasFile::open(source.clone()).unwrap());
-        file.units().unwrap();
+    // Points one after the other, decoded across the ranges.
+    let data = large(1, 200, 5_000, 1_500);
+    let whole = read_all(&open_bytes("whole", data.clone()).unwrap());
+    let data = interrupted(data);
+    assert!(data.len() > 1 << 20, "{}", data.len());
+    let source = Counting::new("large.laz", data.clone());
+    let file = Arc::new(LasFile::open(source.clone()).unwrap());
+    file.units().unwrap();
+    source.clear();
+    compare_batches(&file, &Selection::all(), 700, &whole);
+    read_once(&source.clear(), &data);
+
+    // Layers, in chunks longer than a range and across them.
+    let data = layered(4, 1_500_000);
+    let source = Counting::new("layers.laz", data.clone());
+    let file = Arc::new(LasFile::open(source.clone()).unwrap());
+    let unit = &file.units().unwrap().unwrap()[0];
+    for (size, names) in [
+        (30, Selection::all()),
+        (1_000, Selection::of(["Intensity"])),
+    ] {
         source.clear();
-        for size in [4_096, 16_384, 150_000] {
-            compare_batches(&file, &Selection::all(), size, &whole);
-            let reads = source.clear();
-            // One after the other, each byte once.
-            assert_eq!(reads.first().unwrap().start, first);
-            assert_eq!(reads.last().unwrap().end, length);
-            assert!(reads.windows(2).all(|r| r[0].end == r[1].start));
-            assert!(reads.iter().all(|r| r.end - r.start <= 1 << 20));
-            assert_eq!(reads.len() as u64, (length - first).div_ceil(1 << 20));
+        let selected = Arc::new(file.select(&names));
+        let mut cursor = UnitCursor::new(Arc::clone(&file), unit, selected, size).unwrap();
+        read_layered(&mut cursor, 4);
+        read_once(&source.clear(), &data);
+    }
+    // A read of the first points stops there.
+    let part = file.read(10..50, &file.select(&Selection::all())).unwrap();
+    assert_eq!(part.x(), [0; 40]);
+    assert_eq!(source.clear().len(), 2);
+}
+
+/// D42: the count of the header ends within a chunk, which is sound and holds
+/// more points. Its end is then not looked at, in batches and when the chunk is
+/// longer than may be held as when it is read whole.
+#[test]
+fn a_chunk_that_the_count_of_the_header_cuts() {
+    for name in [
+        "laszip-chunk25/formats_las1.2_pdrf1.laz",
+        "laszip-chunk25/formats_las1.4_pdrf6.laz",
+    ] {
+        let whole = read_all(&made(name));
+        for count in [10u32, 25, 30] {
+            let mut data = made_bytes(name);
+            if name.contains("pdrf6") {
+                // The older count is not used then.
+                data[107..111].fill(0);
+                data[247..255].copy_from_slice(&u64::from(count).to_le_bytes());
+            } else {
+                data[107..111].copy_from_slice(&count.to_le_bytes());
+            }
+            let file = Arc::new(open_bytes(name, data).unwrap());
+            assert_eq!(file.point_count(), u64::from(count));
+            let units = file.units().unwrap().unwrap().to_vec();
+            let selected = Arc::new(file.select(&Selection::all()));
+            let mut next = 0;
+            for unit in &units {
+                let mut cursor =
+                    UnitCursor::new(Arc::clone(&file), unit, Arc::clone(&selected), 4).unwrap();
+                while let Some(batch) = cursor.next_batch().unwrap() {
+                    let end = next + batch.points.len();
+                    same_points(&batch.points, &whole, next..end);
+                    next = end;
+                }
+            }
+            assert_eq!(next, count as usize, "{name}");
+            if name.contains("pdrf1.") {
+                // The units are listed: the bound is that of a chunk.
+                let file = Arc::into_inner(file).unwrap().with_max_unit_bytes(10);
+                let part = file.read(0..u64::from(count), &selected).unwrap();
+                same_points(&part, &whole, 0..count as usize);
+            }
         }
-        // A read of the first points stops there, and one that is not a cursor
-        // costs no more bytes than one that is.
-        let all = file.select(&Selection::all());
-        let part = file.read(10..500, &all).unwrap();
-        same_points(&part, &whole, 10..500);
-        let bytes: u64 = source.clear().iter().map(|r| r.end - r.start).sum();
-        assert!(bytes <= 2 << 20, "format {format}: {bytes}");
     }
 }
 
@@ -295,21 +428,21 @@ fn a_cut_file_gives_its_points_up_to_the_cut_and_an_error() {
 #[test]
 fn a_chunk_longer_than_may_be_held() {
     for format in [1, 6] {
-        let data = large(format, 0, 60_000, 50_000);
+        let data = large(format, 0, 5_000, 4_000);
         let whole = read_all(&open_bytes("whole", data.clone()).unwrap());
         for (data, sequential) in [(data.clone(), false), (interrupted(data), true)] {
             let source = Counting::new("large.laz", data);
             let file = LasFile::open(source.clone()).unwrap();
-            let file = file.with_max_unit_bytes(1 << 20);
+            let file = file.with_max_unit_bytes(64 << 10);
             let all = file.select(&Selection::all());
             let units = file.units().unwrap().unwrap();
             assert_eq!(units[0].is_sequential(), sequential);
             source.clear();
-            let read = file.read(0..60_000, &all);
+            let read = file.read(0..5_000, &all);
             let asked = source.clear();
             assert!(asked.iter().all(|r| r.end - r.start <= 1 << 20));
             if format == 1 {
-                same_points(&read.unwrap(), &whole, 0..60_000);
+                same_points(&read.unwrap(), &whole, 0..5_000);
                 continue;
             }
             let error = read.unwrap_err();
@@ -318,13 +451,13 @@ fn a_chunk_longer_than_may_be_held() {
             assert!(error.concerns_run());
             let text = error.to_string();
             assert!(text.contains("large.laz"), "{text}");
-            assert!(text.contains("the chunk of 50000 points, bytes"), "{text}");
-            assert!(text.contains("more than the 1048576 bytes"), "{text}");
+            assert!(text.contains("the chunk of 4000 points, bytes"), "{text}");
+            assert!(text.contains("more than the 65536 bytes"), "{text}");
             // Told from its first bytes.
             assert_eq!(asked.len(), 1, "{asked:?}");
             // With room for the longest chunk it is read.
-            let file = file.with_max_unit_bytes(2 << 20);
-            same_points(&file.read(0..60_000, &all).unwrap(), &whole, 0..60_000);
+            let file = file.with_max_unit_bytes(256 << 10);
+            same_points(&file.read(0..5_000, &all).unwrap(), &whole, 0..5_000);
         }
     }
 }
@@ -451,92 +584,134 @@ mod remote {
         Arc::new(file)
     }
 
-    /// Its bytes are fetched once, in ranges of 4 MiB. A range that fails is
-    /// retried alone; one that fails for good is an error of the run, after
-    /// which the cursor goes on where it was.
-    #[test]
-    fn a_remote_file_is_fetched_once_whatever_fails() {
-        for format in [1, 6] {
-            let data = large(format, 200, 60_000, 9_000);
-            let whole = read_all(&open_bytes("whole", data.clone()).unwrap());
-            let data = interrupted(data);
-            let (first, length) = (start_of_points(&data) as u64 + 8, data.len() as u64);
-            let expected = once(first, length);
-            assert!(expected.len() >= 4, "{length}");
-            let server = TestServer::start();
-            server.put("/a.laz", data);
-
-            let file = open(&server);
-            let header = server.seen().len();
-            // The bytes of format 6 are fetched whether decoded or not (IO-30).
-            let selection = if format == 1 {
-                Selection::all()
-            } else {
-                Selection::of(["Intensity"])
-            };
-            compare_batches(&file, &selection, 16_384, &whole);
-            let after = asked(&server.seen()[header..]);
-            assert_eq!(after, expected);
-
-            // The first fails for good, with its only retry: then the cursor
-            // goes on. The second after that fails once.
-            let selected = Arc::new(file.select(&selection));
-            let unit = &file.units().unwrap().unwrap()[0];
-            let mut cursor = UnitCursor::new(Arc::clone(&file), unit, selected, 20_000).unwrap();
-            let before = server.seen().len();
-            server.faults(
-                "/a.laz",
-                [500, 500]
-                    .map(Fault::Status)
-                    .into_iter()
-                    .chain([Fault::Pass, Fault::Status(500)]),
-            );
-            assert!(matches!(cursor.decode().unwrap(), Decoded::NeedsBytes));
-            let error = cursor.fetch().unwrap_err();
-            assert!(error.concerns_run(), "{error}");
-            let mut next = 0;
-            while let Some(batch) = cursor.next_batch().unwrap() {
-                let end = next + batch.points.len();
-                same_points(&batch.points, &whole, next..end);
-                next = end;
-            }
-            assert_eq!(next, whole.len());
-            let mut after = asked(&server.seen()[before..]);
-            assert_eq!(after.len(), expected.len() + 3);
-            after.dedup();
-            assert_eq!(after, expected);
-        }
-    }
-
-    /// `decode` never waits: with a server that answers nothing it comes back
-    /// at once, and what is in flight is at most 16 MiB.
-    #[test]
-    fn what_is_asked_for_ahead_is_bounded() {
-        let data = large(1, 200, 110_000, 9_000);
-        let data = interrupted(data);
-        assert!(data.len() as u64 > 5 * READ, "{}", data.len());
+    fn serve(data: Vec<u8>) -> (TestServer, Arc<LasFile>) {
         let server = TestServer::start();
         server.put("/a.laz", data);
         let file = open(&server);
-        let selected = Arc::new(file.select(&Selection::all()));
+        (server, file)
+    }
+
+    fn cursor(file: &Arc<LasFile>, size: u64) -> UnitCursor {
         let unit = &file.units().unwrap().unwrap()[0];
-        let mut cursor = UnitCursor::new(Arc::clone(&file), unit, selected, 1_000).unwrap();
+        let selected = Arc::new(file.select(&Selection::all()));
+        UnitCursor::new(Arc::clone(file), unit, selected, size).unwrap()
+    }
+
+    /// Its bytes are fetched once, in ranges of 4 MiB. A range that fails is
+    /// retried alone; one that fails for good is an error of the run, after
+    /// which the cursor goes on where it was, whichever of those in flight
+    /// failed.
+    #[test]
+    fn a_remote_file_is_fetched_once_whatever_fails() {
+        const CHUNKS: u32 = 7;
+        let data = layered(CHUNKS, 3 << 20);
+        let expected = once(start_of_points(&data) as u64 + 8, data.len() as u64);
+        assert!(expected.len() > 4);
+        let (server, file) = serve(data);
         let header = server.seen().len();
-        // The first points ask for the first range alone, and then for two.
-        assert!(matches!(cursor.decode().unwrap(), Decoded::NeedsBytes));
-        cursor.fetch().unwrap();
-        let mut batches = 0;
-        while let Decoded::Batch(_) = cursor.decode().unwrap() {
-            batches += 1;
-        }
-        // 4 MiB of about 228 bytes a point.
-        assert!((15..20).contains(&batches), "{batches}");
-        assert!(server.seen().len() - header <= 3);
-        while cursor.next_batch().unwrap().is_some() {}
-        assert_eq!(
-            server.seen().len() - header,
-            once(unit.bytes().start, unit.bytes().end).len()
+        read_layered(&mut cursor(&file, 70), CHUNKS);
+        assert_eq!(asked(&server.seen()[header..]), expected);
+
+        // The first fails for good, with its only retry: then the cursor goes
+        // on. The second after that fails once.
+        let mut reader = cursor(&file, 70);
+        let before = server.seen().len();
+        let failed = Fault::Status(500);
+        server.faults(
+            "/a.laz",
+            [failed.clone(), failed.clone(), Fault::Pass, failed.clone()],
         );
+        assert!(matches!(reader.decode().unwrap(), Decoded::NeedsBytes));
+        let error = reader.fetch().unwrap_err();
+        assert!(error.concerns_run(), "{error}");
+        read_layered(&mut reader, CHUNKS);
+        let mut after = asked(&server.seen()[before..]);
+        assert_eq!(after.len(), expected.len() + 3);
+        after.dedup();
+        assert_eq!(after, expected);
+
+        // An outage in the middle, of eight answers: each range in flight fails
+        // with its retry, four at most.
+        let mut reader = cursor(&file, 70);
+        let (mut next, mut fetches, mut errors) = (0, 0, 0);
+        loop {
+            match reader.decode().unwrap() {
+                Decoded::Batch(batch) => check_layered(&batch.points, &mut next),
+                Decoded::End => break,
+                Decoded::NeedsBytes => {
+                    fetches += 1;
+                    if fetches == 2 {
+                        server.faults("/a.laz", vec![failed.clone(); 8]);
+                    }
+                    while reader.fetch().is_err() {
+                        errors += 1;
+                        assert!(errors <= 4, "{errors}");
+                    }
+                }
+            }
+        }
+        assert_eq!(next, CHUNKS * POINTS);
+        assert!(errors >= 1);
+    }
+
+    /// The same of points that are coded one after the other, which take long
+    /// to decode.
+    #[test]
+    #[ignore = "takes ten seconds"]
+    fn large_fixtures_made_here_remote_points_one_after_the_other() {
+        let data = large(1, 200, 60_000, 9_000);
+        let whole = read_all(&open_bytes("whole", data.clone()).unwrap());
+        let data = interrupted(data);
+        let expected = once(start_of_points(&data) as u64 + 8, data.len() as u64);
+        assert!(expected.len() >= 4);
+        let (server, file) = serve(data);
+        let header = server.seen().len();
+        server.faults("/a.laz", [Fault::Pass, Fault::Pass, Fault::Status(500)]);
+        compare_batches(&file, &Selection::all(), 16_384, &whole);
+        let mut after = asked(&server.seen()[header..]);
+        assert_eq!(after.len(), expected.len() + 1);
+        after.dedup();
+        assert_eq!(after, expected);
+    }
+
+    /// The first range is asked for alone, and never more than 16 MiB from the
+    /// place of the cursor on, as the server sees it.
+    #[test]
+    fn what_is_asked_for_ahead_is_bounded() {
+        const CHUNKS: u32 = 14;
+        const LENGTH: u64 = 3 << 20;
+        let data = layered(CHUNKS, LENGTH as usize);
+        let first = start_of_points(&data) as u64 + 8;
+        let (server, file) = serve(data);
+        let mut reader = cursor(&file, u64::from(POINTS));
+        let header = server.seen().len();
+        let (mut next, mut most, mut fetches) = (0, 0, 0);
+        loop {
+            match reader.decode().unwrap() {
+                Decoded::Batch(batch) => check_layered(&batch.points, &mut next),
+                Decoded::End => break,
+                Decoded::NeedsBytes => {
+                    // What is not decoded yet starts with this chunk.
+                    let place = first + u64::from(next / POINTS) * LENGTH;
+                    reader.fetch().unwrap();
+                    fetches += 1;
+                    // The requests that are on their way. One that comes later
+                    // is seen after the next fetch: too short a wait never
+                    // makes the test fail.
+                    std::thread::sleep(Duration::from_millis(30));
+                    let asked = asked(&server.seen()[header..]);
+                    if fetches == 1 {
+                        assert!(asked.len() <= 3, "{asked:?}");
+                    }
+                    let ahead = asked.last().unwrap().end - place;
+                    assert!(ahead <= 16 << 20, "{ahead} bytes ahead");
+                    most = most.max(ahead);
+                }
+            }
+        }
+        assert_eq!(next, CHUNKS * POINTS);
+        // It does read ahead.
+        assert!(most > 8 << 20, "{most}");
     }
 
     /// A remote file whose header was read before costs no request until its

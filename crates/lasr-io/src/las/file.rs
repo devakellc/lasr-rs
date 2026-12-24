@@ -227,19 +227,19 @@ pub struct FileHeader {
 impl FileHeader {
     /// About how many bytes it holds, beside the schema
     /// ([`LasFile::shared_schema`]): its records, where its attributes are,
-    /// its units when they were listed, and the warnings. It grows with what
-    /// the file says.
+    /// its units when they were listed, and the warnings, with the room that
+    /// their lists have to spare. It grows with what the file says.
     pub fn held_bytes(&self) -> usize {
-        fn list<T>(items: &[T]) -> usize {
-            std::mem::size_of_val(items)
+        fn list<T>(items: &Vec<T>) -> usize {
+            items.capacity() * std::mem::size_of::<T>()
         }
-        let records = |records: &[Record]| {
+        let records = |records: &Vec<Record>| {
             let held = records
                 .iter()
                 .map(|r| r.payload.bytes().map_or(0, <[u8]>::len));
             list(records) + held.sum::<usize>()
         };
-        let warnings = |warnings: &[Warning]| {
+        let warnings = |warnings: &Vec<Warning>| {
             // The text of a warning, which holds what the file says.
             let held = warnings.iter().map(|w| 2 * w.to_string().len());
             list(warnings) + held.sum::<usize>()
@@ -573,8 +573,9 @@ impl LasFile {
     /// The same file, of which at most `bytes` are held at once of the
     /// compressed bytes of a unit, and of the list of its units (EN-42): what a
     /// chunk table or a server claims is asked for up to there. The default is
-    /// [`MAX_UNIT_BYTES`]; a run gives what its budget of memory leaves
-    /// (EN-22).
+    /// [`MAX_UNIT_BYTES`]; a run gives its whole budget of memory (EN-22), not
+    /// what other chunks leave of it: a unit up to that is read, alone and with
+    /// a warning when it has to be (EN-25), and only one beyond it is an error.
     ///
     /// A chunk of point formats 0 to 5 that is longer is still read, in pieces.
     /// One of formats 6 to 10 must be held whole and is an error, and so is a
