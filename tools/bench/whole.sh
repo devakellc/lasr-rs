@@ -31,7 +31,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 read -ra parts <<<"${PARTS:-cells raster memory remote second}"
 for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_EPT_IMAGE:-lasr-rs-ept:67b1cb14}"; do
-    docker image inspect "$image" >/dev/null
+    timeout 60 docker image inspect "$image" >/dev/null
 done
 cargo build --release -p lasr-cli
 cargo build --release -p lasr-engine --example compute

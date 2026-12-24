@@ -34,6 +34,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,8 @@ def noaa() -> list:
     return found[:TILES]
 
 
+# The seconds after which a run hangs that should have ended by its own bounds.
+OVERDUE = 1500
 HOSTS = {"usgs": usgs, "noaa": noaa}
 
 
@@ -99,13 +102,17 @@ def run(arguments) -> None:
                                 "HOST_SECONDS": str(arguments.seconds)}
             return subprocess.Popen([*build, "scheduler::hosts::run_against_a_host", "--", "--ignored",
                                      "--nocapture"], env=env, text=True, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT)
+                                    stderr=subprocess.STDOUT, start_new_session=True)
 
         for name in arguments.runs:
             for group in [list(files)] if name == "long" else [[host] for host in files]:
                 running = [(host, begin(host, name)) for host in group]
                 for host, process in running:
-                    out, _ = process.communicate()
+                    try:
+                        out, _ = process.communicate(timeout=OVERDUE + (arguments.seconds if name == "long" else 0))
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        out, _ = process.communicate()
                     # The first may follow what the harness prints on its line.
                     lines = re.findall(r"(?:LIMITS|ERROR|RESULT) run=.*", out)
                     for line in lines:
@@ -147,7 +154,7 @@ def main() -> None:
     one.add_argument("--hosts", nargs="*", choices=list(HOSTS), default=list(HOSTS))
     one.add_argument("--runs", nargs="+", choices=RUNS, default=list(RUNS))
     one.add_argument("--seconds", type=int, default=3600)
-    one.add_argument("--tiles", nargs="+", default=[], metavar="NAME=FILE")
+    one.add_argument("--tiles", nargs="+", action="extend", default=[], metavar="NAME=FILE")
     commands.add_parser("tables").add_argument("log")
     arguments = parser.parse_args()
     (run if arguments.command == "run" else tables)(arguments)

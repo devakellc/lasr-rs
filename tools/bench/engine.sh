@@ -27,7 +27,8 @@
 #
 # PARTS, "tile tiles" for example, and ROUNDS, 7 by default, make it shorter: of
 # seven, two may be disturbed and there is a verdict all the same. CPUS, a list for
-# taskset, is for a trial on a machine that others use.
+# taskset, is for a trial on a machine that others use. For a second run of the night:
+# UNCHECKED=1 leaves out the comparison of the points, NO_REPLAY=1 the replay.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -50,10 +51,10 @@ cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "
 
 read -ra parts <<<"${PARTS:-tile tiles memory most fine beyond small look}"
 python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${parts[@]}" \
-    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"}
+    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${UNCHECKED:+--unchecked}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
-if [ -d "${LASR_RS_DATA:-}/replay" ]; then
-    time taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \
+if [ -d "${LASR_RS_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
+    time timeout -k 30 3300 taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \
         --ignored --nocapture replay >"$OUT/replay.log" 2>&1
 fi
 echo "done: $OUT/tables.md"

@@ -3766,13 +3766,14 @@ sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
 | Order | Script, part | For | Length, estimated |
 |---|---|---|---|
 | 1 | `night.sh`: checks and builds | what is missing is said here | 10 min |
-| 2 | `engine.sh`: every part, and the replay | QR-1, QR-2, QR-4, QR-7, D214 | 3 h 15 min |
+| 2 | `engine.sh`: `tile`, `tiles`, `memory`, and the replay | QR-1, QR-2, QR-4, QR-7 | 1 h 40 min |
 | 3 | `whole.sh`, `cells` | the raster is that of lasR | 5 min |
 | 4 | `whole.sh`, `raster` | QR-3, QR-6 | 1 h 50 min |
 | 5 | `whole.sh`, `memory` | QR-7 | 10 min |
 | 6 | `whole.sh`, `remote` | QR-5 | 25 min |
 | 7 | `whole.sh`, `second` | OQ-6, the second host | 5 min |
-| 8 | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
+| 8 | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 35 min |
+| 9 | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
 
 That is some seven and three quarter hours; the lengths follow from the CPU time
 on cut tiles, from the times of P0-6 and from the bounds of each run. The most
@@ -3780,10 +3781,12 @@ of 4 is one thread: `PARTS="cells raster" tools/bench/whole.sh` with `ROUNDS=5`
 takes an hour and a half, but then no round may be disturbed.
 
 - **Before the night**, at any hour, since nothing is timed: lasR's check of the
-  points of the full tiles, which was tried on cut ones alone. If it fails in the
-  night, `engine.sh` ends in its first minutes. It takes about 15 minutes, 8 CPUs
-  and 20 GB of memory, by estimate:
+  points of the full tiles, without which `engine.sh` measures nothing. It passed
+  on 2026-12-24, on 8 CPUs of a busy machine in 45 minutes:
   `CPUS=0-7 PARTS="tile tiles" ROUNDS=0 tools/bench/engine.sh OUT`.
+- **What hangs**: a process that takes 55 minutes is ended and its part given up,
+  which the tables say; the next part begins. When docker starts no container
+  within three minutes, the parts that need it are given up at once.
 - **Idle**: the whole machine, from the first part to the last. Each part waits
   up to ten minutes while others keep more than half a CPU busy, then ends its
   script; the other script is still begun. `remote` also needs a network that
@@ -3797,7 +3800,7 @@ takes an hour and a half, but then no round may be disturbed.
   that of NOAA five times some 400 MB, 2 GB; and by `hosts.py` up to 1.35 GB from
   each, of which the size of the tiles decides half.
 - The tree must have no changes, and `OUT` must not exist. What came out is in
-  `OUT/engine/tables.md` and `OUT/whole/tables.md`; the logs go to
+  `tables.md` in `OUT/engine`, `OUT/whole` and `OUT/rest`; the logs go to
   `tools/bench/results`.
 
 ### How the program is held against lasR

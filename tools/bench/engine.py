@@ -55,7 +55,8 @@ for a ratio when neither process was disturbed. lasR and the engine each run onc
 over the same small file, untimed, before a process times anything.
 Before it begins, and before each part, it waits until others keep fewer than
 QUIET CPUs busy, for PATIENCE seconds at most, and then ends: without --cpus it
-does not measure on a machine that others use.
+does not measure on a machine that others use. A process that takes LIMIT seconds
+hangs: it is ended, its part is given up, which the tables say, and the next begins.
 """
 
 import argparse
@@ -82,6 +83,8 @@ TILES = [f"USGS_LPC_CA_NorthCoastRanges_B23_{name}.laz"
 PARTS = ("tile", "tiles", "memory", "most", "fine", "beyond", "small", "look")
 # The CPUs that others may keep busy, over WATCH seconds, and the time to wait.
 QUIET, WATCH, PATIENCE = 0.5, 10, 600
+# The seconds after which a process hangs: many times what the longest of them takes.
+LIMIT = int(os.environ.get("LIMIT", 3300))
 # The scale of the tiles, whose offsets are 0.
 SCALE = 0.01
 # What the sum of a coordinate may be off by, in metres, since R adds it up in floating
@@ -106,6 +109,50 @@ CUTS = {"file": (0, 0), "buffer": (20, 0), "grid": (10, 250), "fine": (5, 20), "
 COARSE = ("file", "buffer", "grid")
 # What warms the engine up: lasR's small example, which warms lasR up.
 SMALL = ROOT / "tests/data/lasr/las14_pdrf6.laz"
+
+
+class Hung(Exception):
+    """A process that did not end in time."""
+
+
+def in_time(command: list) -> list:
+    """A command in a container that is ended there, and the container with it."""
+    return ["timeout", "-k", "30", str(LIMIT), *command]
+
+
+def finished(command: list, **options):
+    """Runs a command, and ends it when it hangs: one in a container a little later
+    than `in_time`, for when docker is what hangs."""
+    limit = LIMIT + 120 if "docker" in command else LIMIT
+    try:
+        done = subprocess.run(command, timeout=limit, **options)
+    except subprocess.TimeoutExpired:
+        raise Hung(f"no end after {limit} s: {' '.join(command)}") from None
+    if done.returncode == 124 and "docker" in command:
+        raise Hung(f"no end after {LIMIT} s: {' '.join(command)}")
+    return done
+
+
+def docker_answers() -> bool:
+    command = ["docker", "run", "--rm", "--network", "none", IMAGE, "true"]
+    try:
+        return subprocess.run(command, timeout=180, check=False).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def each_part(bench, names: list, do, without_docker: tuple) -> None:
+    """Does each part. One in which something hangs is given up."""
+    for name in names:
+        if not bench.cpus_given:
+            wait_for_quiet()
+        try:
+            if name not in without_docker and not docker_answers():
+                raise Hung("docker starts no container")
+            do(name)
+        except Hung as why:
+            bench.write({"part": "given up", "of": name, "why": str(why)})
+            print(f"{name}: GIVEN UP, {why}", file=sys.stderr)
 
 
 class Bench:
@@ -141,7 +188,7 @@ class Bench:
         used = self.of_threads(threads)
         before, start = cpu_times(), time.monotonic()
         own = children()
-        done = subprocess.run(command_on(used, command), text=True, capture_output=True, check=False)
+        done = finished(command_on(used, command), text=True, capture_output=True, check=False)
         seconds = time.monotonic() - start
         after, own = cpu_times(), children() - own
         fields = {}
@@ -206,9 +253,10 @@ class Bench:
         command += ["--mount", f"type=bind,src={ROOT / 'tools/bench'},dst={ROOT / 'tools/bench'},readonly"]
         command += [IMAGE, "bash", "-c",
                     '"$@"; status=$?; sed -n "s/^usage_usec/CONTAINER/p" /sys/fs/cgroup/cpu.stat; '
-                    "exit $status", "lasr", "taskset", "-c", self.of_threads(threads), "Rscript",
-                    ROOT / "tools/bench/engine.R", "/opt/lasr/rlib", how, threads, case,
-                    *CUTS[cut], *files]
+                    "exit $status", "lasr", *in_time(
+                        ["taskset", "-c", self.of_threads(threads), "Rscript",
+                         ROOT / "tools/bench/engine.R", "/opt/lasr/rlib", how, threads, case,
+                         *CUTS[cut], *files])]
         return self.process(command, threads, who="lasr", case=f"{name}-{case.split(':')[0]}", **what)
 
     def doubled(self, files: list) -> dict:
@@ -218,8 +266,8 @@ class Bench:
                    f"{os.getuid()}:{os.getgid()}"]
         for path in (self.data, ROOT / "tools/bench"):
             command += ["--mount", f"type=bind,src={path},dst={path},readonly"]
-        command += [IMAGE, "taskset", "-c", self.of_threads(4), "python3", ROOT / "tools/bench/doubled.py",
-                    *files]
+        command += [IMAGE, *in_time(["taskset", "-c", self.of_threads(4), "python3",
+                                     ROOT / "tools/bench/doubled.py", *files])]
         return self.process(command, 4, who="las2las", case="doubled", part="check")["fields"]
 
     def index(self) -> None:
@@ -241,11 +289,12 @@ class Bench:
     def las2las(self, source, to: Path) -> Path:
         """Makes a file with LAStools, unless it is there."""
         if not to.exists():
-            subprocess.run(
+            finished(
                 ["docker", "run", "--rm", "--network", "none", "--user",
                  f"{os.getuid()}:{os.getgid()}", "--mount",
-                 f"type=bind,src={self.data},dst={self.data}", IMAGE, "/usr/local/bin/las2las",
-                 "-i", source, "-o", to], check=True, capture_output=True)
+                 f"type=bind,src={self.data},dst={self.data}", IMAGE,
+                 *in_time(["/usr/local/bin/las2las", "-i", str(source), "-o", str(to)])],
+                check=True, capture_output=True)
         return to
 
     def reference(self) -> Path:
@@ -481,13 +530,17 @@ def run(arguments) -> None:
             same_points(bench, arguments.parts)
         if set(arguments.parts) & {"tiles", "fine"}:
             bench.index()
-        for name in arguments.parts:
-            if not arguments.cpus:
-                wait_for_quiet()
+
+        def do(name: str) -> None:
             for n in range(bench.rounds):
                 globals()[name](bench, n + 1)
                 print(f"{name}: round {n + 1} of {bench.rounds}", file=sys.stderr)
+
+        each_part(bench, arguments.parts, do, ("most", "memory", "beyond"))
         bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
+    except Hung as why:
+        # What comes before the parts, without which none is of use.
+        sys.exit(f"not measured: {why}")
     finally:
         shutil.rmtree(bench.work)
 
@@ -500,6 +553,7 @@ class Log:
         if not entries or not cut and entries[-1]["part"] != "done":
             sys.exit("the log is cut: the script did not reach its end (--cut)")
         self.setup = entries[0]
+        self.given_up = [e for e in entries if e["part"] == "given up"]
         self.every = every
         self.runs = {}
         for e in entries:
@@ -532,6 +586,11 @@ def wall(entry: dict) -> float:
     return float(fields["wall_s"] if "wall_s" in fields else fields["median_s"])
 
 
+def tell_given_up(log) -> None:
+    for e in log.given_up:
+        print(f"**The part `{e['of']}` was given up**, its rounds are not all here: {e['why'][:200]}\n")
+
+
 def spread(values: list, digits: int = 2) -> str:
     if not values:
         return "-"
@@ -559,7 +618,7 @@ def of_tile(log: Log) -> None:
           ["Pair", "Threads", "Median (range)", "Rounds that count", "Target met"], rows)
     names = {key[1:3] for key in log.runs if key[0] == "tile"}
     table("One tile, seconds", ["What", *map(str, threads)],
-          [[f"{who}, {case}", *(spread([wall(e) for e in log.runs["tile", who, case, t, None, None, None, None]
+          [[f"{who}, {case}", *(spread([wall(e) for e in log.runs.get(("tile", who, case, t, None, None, None, None), [])
                                        if not log.disturbed(e)]) for t in threads)]
            for who, case in sorted(names)])
 
@@ -625,6 +684,7 @@ def main() -> None:
     setup = log.setup
     print(f"Commit {setup['commit'][:12]}, {setup['changes']} files changed, {setup['at']}, "
           f"{setup['cpu']}, {setup['cpus']} CPUs, {setup['rounds']} rounds.\n")
+    tell_given_up(log)
     for name in arguments.tables or TABLES:
         TABLES[name](log)
 

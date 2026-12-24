@@ -147,7 +147,7 @@ class Whole(Bench):
         return [*full, image, "bash", "-c",
                 'echo "RESULT commit=$LASR_COMMIT"; "$@"; status=$?; '
                 'sed -n "s/^usage_usec/CONTAINER/p" /sys/fs/cgroup/cpu.stat; exit $status',
-                "lasr", *command]
+                "lasr", *engine.in_time(command)]
 
 
 NAMES = {"time": "concurrent_points", "files": "concurrent_files", "nested": "nested"}
@@ -250,17 +250,20 @@ def run(arguments) -> None:
             # By file lasR also reads what lies on the edge of a file from those that
             # touch it: an index spares it the rest of them.
             bench.index()
-        for name in arguments.parts:
-            if not arguments.cpus:
-                engine.wait_for_quiet()
+
+        def do(name: str) -> None:
             if name == "cells":
                 cells(bench)
-                continue
+                return
             rounds = {"memory": 3, "remote": arguments.passes, "second": arguments.passes}.get(name, bench.rounds)
             for n in range(rounds):
                 globals()[name](bench, n + 1)
                 print(f"{name}: round {n + 1} of {rounds}", file=sys.stderr)
+
+        engine.each_part(bench, arguments.parts, do, ("memory", "second"))
         bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
+    except engine.Hung as why:
+        sys.exit(f"not measured: {why}")
     finally:
         shutil.rmtree(bench.work)
 
@@ -427,6 +430,7 @@ def main() -> None:
     setup = log.setup
     print(f"Commit {setup['commit'][:12]}, {setup['changes']} files changed, {setup['at']}, "
           f"{setup['cpu']}, {setup['cpus']} CPUs, {setup['rounds']} rounds.\n")
+    engine.tell_given_up(log)
     parts = {key[0] for key in log.runs}
     needs = {"scaling": "raster"}
     for name in arguments.tables or TABLES:
