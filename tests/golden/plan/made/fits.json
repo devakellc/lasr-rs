@@ -1,0 +1,16 @@
+{
+  "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld","Overlap"]},
+  "buffer": 12.0,
+  "chunks": [
+    {"bounds":[500016.0,4400000.02,500047.99,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":227866,"memory":186632,"points_decoded":3002,"points_kept":3002},"index":0,"name":"ept","piece":null,"sources":[0],"stopped_at":null,"whole":"fits"}
+  ],
+  "estimate": {"bytes":227866,"bytes_once":227866,"chunks_over_memory":0,"largest_memory":186632,"points_decoded":3002,"points_kept":3002},
+  "kept_whole_by": null,
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "loaded",
+  "requested": {"bytes":0,"requests":0},
+  "sources": [
+    {"kind":"ept","location":"small/ept.json","point_count":3002}
+  ],
+  "threads": 1
+}

@@ -30,6 +30,10 @@ tests/golden/
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
   info/pdal.json           what pdal info gives for the sources of info/
+  plan/<case>.json         what lasr plan --json prints for a case of the corpus
+  plan/<case>.txt          what lasr plan prints for it, of some cases
+  plan/large/<case>.json   the same for a case over the data directory
+  plan/made/<name>.*       both for pipelines that plan.rs makes
   laz/made/<writer>/<name>.laz       a LAZ file laszip or PDAL made (laz.py)
   laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
   laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>
@@ -47,6 +51,10 @@ the parts of a path. They were reviewed when they were committed, and
 `run.sh info` compares them with PDAL. The head of
 [info.rs](../../crates/lasr-cli/tests/info.rs) says how they are written
 again.
+
+Those of `plan/` record what lasr-rs prints too (EN-17), run in the same places
+with one thread and 4 GiB of memory. The head of
+[plan.rs](../../crates/lasr-cli/tests/plan.rs) says how they are written again.
 
 The summaries of `laz/` are those of the point clouds of a case: the points
 are what LAStools' `laszip` decompresses from the file. Those of `made/`
