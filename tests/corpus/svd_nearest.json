@@ -1,0 +1,70 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 10.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "3be39ffa872c"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "0541451ecf38",
+      "xmax": [
+        481312.0
+      ],
+      "xmin": [
+        481300.0
+      ],
+      "ymax": [
+        3812992.0
+      ],
+      "ymin": [
+        3812980.0
+      ]
+    },
+    {
+      "algoname": "svd",
+      "always_up": false,
+      "features": "*",
+      "filter": [],
+      "k": 10,
+      "output": "",
+      "r": 0.0,
+      "uid": "f76aa5c4f6a0"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/features.las",
+      "uid": "079504fa4316"
+    }
+  ],
+  "processing": {
+    "buffer": 10.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

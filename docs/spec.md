@@ -394,6 +394,8 @@ with evidence; the step is named.
 | D368 | `svd` where there is no direction | Not a number for the normal, the inclination and `coeff`, and for the ratios as in lasR (FX-35). Answers OQ-358 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D374 | The `filter` of `local_maximum` with `connect` | An error at plan time, whose text names `min_height` (ST-31). Answers OQ-359 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D375 | How many triangles a feature of `triangulate` holds | At most 50,000: a chunk with more writes several features, in the order of ST-34. Answers OQ-360 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D384 | `svd` with fewer than three neighbours | All λ are 0, and what follows from them is as in D368: no plane can be told from two points (FX-35, V445) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D386 | A cell at half of `max_cr` from the seed | It is outside, and the squares of the distances are compared as `f32`, not as `f64` as in lasR, where the last bits of a centre decide (FX-33, V442): the answer must not hang on the chunk | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5070,21 +5072,29 @@ stages are in 8.6.
     the mean of the cells of the region, taken before the four are looked at
     (V387, OQ-353);
   - are not above 1.05 × the height of the seed;
-  - have their centre nearer to the seed than half of `max_cr`, a diameter.
+  - have their centre nearer to the seed than half of `max_cr`, a diameter. The
+    squares of the two distances are compared as `f32`, as in ST-21, so that a
+    cell at the limit is outside in every chunk, whatever the last bits of its
+    centre are (V442, D386).
 
   It ends with a round in which no cell joined. Of two seeds in one cell the
   higher has the region, of equal ones the first (V389). A seed whose cell has
-  no data or is not there has none. The result is a label for each cell, the
-  number of the seed in the list or none, as `u32`.
+  no data or is not there has none (V440), nor has one whose height is not
+  finite; an infinite height of a cell is no data (V441). `max_cr` is not below
+  0 (V443), and all parameters are numbers, all but `th_tree` finite. The result
+  is a label for each cell, the number of the seed in the list or none, as
+  `u32`, and the seeds without a region.
 - **FX-34.** *Outline of triangles.* The polygons that the kept triangles of a
   triangulation cover: one for each set of triangles that hang together by their
   sides, with the holes in it. The sides of the border (`border` of the
   triangulation) are followed from triangle to triangle around their corners,
   within the set; a ring that comes to a corner a second time is cut there into
   two. Each set then has one ring that runs counterclockwise, the outer one, and
-  the others are its holes, so that nothing has to be searched for, and every
-  polygon is valid (V392). Rings start at their first corner by X and then Y,
-  and polygons come in the order of these corners.
+  the others are its holes, and every polygon is valid (V392). Rings that come
+  from one border belong together. The set of a hole that touches no other ring
+  has to be found: a sweep over the sides does it, so that the memory goes by
+  the sides of the border and not by the triangles. Rings start at their first
+  corner by X and then Y, and polygons come in the order of these corners.
 - **FX-35.** *Shape of the neighbours.* For a point and its neighbours, itself
   among them, the covariance of their places with *n* − 1, computed from places
   relative to the point, and its eigenvalues, λ1 ≥ λ2 ≥ λ3 ≥ 0, with directions
@@ -5099,8 +5109,8 @@ stages are in 8.6.
     amount is positive, and with `always_up` the Z of the normal is not
     negative. lasR leaves the sign to Eigen.
   - With fewer than three neighbours, or all of them at one place, the
-    eigenvalues, their sum and omnivariance are 0, as in lasR, and all else is
-    not a number (OQ-358, V396).
+    eigenvalues, their sum and omnivariance are 0, and all else is not a number
+    (D368, D384, V396, V445).
 
 ## 8. Stage catalogue
 
@@ -6673,7 +6683,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V393 | In chunks `hulls` with `connect` outlines the triangles of the buffer too: `Topography.las`, ground, `max_edge` 15, chunks of 100 m: 16 polygons that overlap, 121,549 square units together, where their union has 65,512 and the outline of one chunk 65,658 (run in the reference image) | The triangles that the chunk owns (ST-33) | The parts add up to the whole |
 | V394 | `svd` and `neighborhood_metrics` ask for no buffer. `MixedConifer.las`, `k` 10, chunks of 50 m: 2,181 of 37,657 points have other features than in one chunk; with a buffer of 1 m 323, of 2 m 41, of 5 and of 10 m one, whose neighbours are equally near (run in the reference image) | A need of `r`, or of 10 m, and a warning (ST-35, OQ-357) | Defect |
 | V395 | A tree without a neighbour has `count` −9999 in `neighborhood_metrics`, and −9999 for every other metric (run in the reference image) | 0, and nothing for the others (ST-36) | A count is a count, and no mean is −9999 |
-| V396 | With fewer than three neighbours, or all at one place, `svd` gives the normal (1, 0, 0) and an inclination of 90 degrees; the ratios are not a number (run in the reference image) | Neither a direction nor an inclination: not a number (FX-35, OQ-358) | They look like a vertical wall |
+| V396 | With all neighbours at one place, or `k` alone and a cloud with fewer than `k` points, `svd` gives λ 0, the normal (1, 0, 0) and an inclination of 90 degrees; the ratios are not a number (run in the reference image) | Neither a direction nor an inclination: not a number (FX-35, OQ-358) | They look like a vertical wall |
 | V397 | `triangulate` with an `output` writes one feature a chunk, however many triangles it has (`triangulate.cpp`, read). GDAL 3.8.4 opens no GeoJSON file with a feature that takes more than 200 MiB of its memory, about 198,600 triangles with Z (measured on files of lasr-rs, P4a-1) | Features of at most 50,000 triangles (ST-34, OQ-360) | A file that is written can be read |
 | V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
 | V441 | `region_growing` takes infinite heights for heights. A cell of −∞ under a seed makes a crown of all that is above `th_tree`, and a seed of ∞ lets no cell join whose height is not above a share of the mean alone; a seed that is not a number has its one cell (lasR's code run in the reference image) | An infinite height is no data, as in `pit_fill`, and a seed whose height is not finite has no crown (FX-33) | No height of a tree; arithmetic with it says nothing |
@@ -9211,4 +9221,4 @@ P4a-3, the kernel of crowns (2026-12-24), in `lasr_algo::crowns`:
 - It is FX-33 as the plan of phase 4 has it, with D363 and D366, and gives lasR's
   crowns in every cell from lasR's seeds.
 - New: V440 to V443, what lasR does with seeds and heights without data, at the
-  limit of the distance and with a `max_cr` below 0.
+  limit of the distance and with a `max_cr` below 0. FX-33 has them, and D386.

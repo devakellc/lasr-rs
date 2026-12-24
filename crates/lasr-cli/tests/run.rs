@@ -21,7 +21,11 @@ use running::Running;
 use serde_json::Value;
 
 /// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+const NOT_YET: [&str; 3] = [
+    "does not run this stage yet",
+    "is planned for phase 3",
+    "is planned for phase 4",
+];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
 const LEAST: (usize, usize) = (145, 21);

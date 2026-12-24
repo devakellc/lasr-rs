@@ -1,0 +1,12 @@
+[
+  {
+    "local_maximum": [
+      "@OUT@/tops.geojson"
+    ]
+  },
+  {
+    "write_las": [
+      "@OUT@/stored.laz"
+    ]
+  }
+]
