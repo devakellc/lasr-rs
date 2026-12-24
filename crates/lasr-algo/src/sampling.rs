@@ -23,7 +23,7 @@ use rayon::prelude::*;
 
 pub use poisson::poisson;
 
-use crate::cells::{CellError, Cells, Coordinates, Lattice};
+use crate::cells::{CellError, Cells, Coordinates, Lattice, extremes};
 use crate::mask::Mask;
 
 /// In which order points are looked at, the first being kept.
@@ -33,7 +33,12 @@ pub enum Order {
     Cloud,
     /// A random one, made by this seed from the coordinates of each point, so
     /// that two chunks that share a seed order the points they both read in the
-    /// same way. Points at one place are in the order of the cloud.
+    /// same way, also when a conversion without loss gave them another scale or
+    /// offset (FX-18). Points at one place are in the order of the cloud.
+    ///
+    /// Two stages in a row must not share it: a point that the first kept has a
+    /// low rank among those around it, and the second would see the same. A
+    /// stage takes [`Order::of_stage`].
     Random(u64),
 }
 
@@ -68,16 +73,91 @@ fn mix(state: u64) -> u64 {
 }
 
 impl Order {
-    /// What orders a point before the others; its number decides between equals.
+    /// The random order of a stage (EN-41): the seed of the run mixed with the
+    /// place of the stage in the pipeline, counted from 0, and with nothing of
+    /// the chunk. It is a part of the result of a run and does not change.
+    pub fn of_stage(run: u64, stage: u32) -> Self {
+        Self::Random(mix(mix(run) ^ u64::from(stage)))
+    }
+}
+
+/// What orders the points of a cloud: the least rank first, and of equal ones
+/// the first in the cloud.
+struct Ranks {
+    seed: u64,
+    steps: [Step; 3],
+}
+
+impl Ranks {
+    /// `None` for the order of the cloud.
+    fn new(order: Order, coordinates: &Coordinates) -> Option<Self> {
+        let Order::Random(seed) = order else {
+            return None;
+        };
+        Some(Self {
+            seed: mix(seed),
+            steps: [0, 1, 2].map(|axis| Step::of(coordinates.scaling(axis).scale())),
+        })
+    }
+
     #[inline]
-    fn rank(self, at: [f64; 3]) -> u64 {
-        match self {
-            Self::Cloud => 0,
-            // `+ 0.0`: -0 and 0 are one place.
-            Self::Random(seed) => at
-                .iter()
-                .fold(mix(seed), |state, v| mix(state ^ (v + 0.0).to_bits())),
+    fn of(&self, at: [f64; 3]) -> u64 {
+        let places = at.iter().zip(&self.steps);
+        places.fold(self.seed, |state, (&v, step)| mix(state ^ step.place(v)))
+    }
+}
+
+/// The decimal step that the coordinates of an axis are rounded to before they
+/// are ranked: a hundredth of the first digit of the scale, 0.0001 for scales of
+/// 0.01 and 0.025. The `f64` of one place differ in their last bits with the
+/// offset they were made from, which the rounding takes away.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    /// The step is 10 to this power.
+    power: i32,
+    /// How many steps make 1, or how many units make a step: the one that is a
+    /// whole number.
+    whole: f64,
+}
+
+impl Step {
+    fn of(scale: f64) -> Self {
+        // By way of the shortest decimal, which is exact and the same on every
+        // machine; logarithms and powers are not.
+        let digits = format!("{scale:e}");
+        let power = digits
+            .split_once('e')
+            .and_then(|(_, power)| power.parse().ok());
+        let power: i32 = power.unwrap_or(0) - 2;
+        let whole = format!("1e{}", power.abs())
+            .parse()
+            .unwrap_or(f64::INFINITY);
+        Self { power, whole }
+    }
+
+    /// One number for one place, whatever the step: that of its shortest decimal.
+    #[inline]
+    fn place(self, coordinate: f64) -> u64 {
+        let steps = if self.power < 0 {
+            coordinate * self.whole
+        } else {
+            coordinate / self.whole
+        };
+        let steps = steps.round();
+        // Beyond, steps are finer than `f64`.
+        if steps.is_nan() || steps.abs() >= (1u64 << 53) as f64 {
+            return coordinate.to_bits();
         }
+        let mut digits = steps.abs() as u64;
+        if digits == 0 {
+            return 0;
+        }
+        let mut power = self.power;
+        while digits.is_multiple_of(10) {
+            digits /= 10;
+            power += 1;
+        }
+        (digits << 1 | u64::from(steps < 0.0)) ^ (power as u64) << 54
     }
 }
 
@@ -165,19 +245,22 @@ pub fn grid(
     res: f64,
     keep: Extreme,
 ) -> Result<Mask, CellError> {
+    if let Some(kept) = extremes(coordinates, points, res, keep == Extreme::Highest)? {
+        return Ok(but(points, &kept));
+    }
     let cells = Cells::of(&Lattice::cells(res)?, coordinates, points)?;
     let z = |point: u32| coordinates.along(2, point as usize);
     Ok(extreme(&cells, points, keep, z))
 }
 
 fn first(cells: &Cells, coordinates: &Coordinates, points: &Mask, order: Order) -> Mask {
-    if order == Order::Cloud {
+    let Some(ranks) = Ranks::new(order, coordinates) else {
         return all_but(cells, points, |of| of[0]);
-    }
+    };
     all_but(cells, points, |of| {
         let ranked = of
             .iter()
-            .map(|&point| (order.rank(coordinates.at(point as usize)), point));
+            .map(|&point| (ranks.of(coordinates.at(point as usize)), point));
         ranked.min().map_or(of[0], |(_, point)| point)
     })
 }
@@ -209,6 +292,10 @@ fn all_but(cells: &Cells, points: &Mask, keep: impl Fn(&[u32]) -> u32 + Sync) ->
         .with_min_len(CELLS)
         .map(|cell| keep(&cells.points[cells.range(cell)]))
         .collect();
+    but(points, &kept)
+}
+
+fn but(points: &Mask, kept: &[u32]) -> Mask {
     let mut gone = points.clone();
     kept.iter().for_each(|&point| gone.remove(point as usize));
     gone

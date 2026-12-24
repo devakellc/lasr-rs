@@ -77,6 +77,17 @@ impl<'a> Coordinates<'a> {
         [0, 1, 2].map(|axis| self.along(axis, point))
     }
 
+    /// The scale and offset of an axis.
+    pub(crate) fn scaling(&self, axis: usize) -> Scaling {
+        self.scaling[axis]
+    }
+
+    /// The stored integer of a point on an axis.
+    #[inline]
+    pub(crate) fn stored(&self, axis: usize, point: usize) -> i32 {
+        self.stored[axis][point]
+    }
+
     #[inline]
     pub(crate) fn along(&self, axis: usize, point: usize) -> f64 {
         self.scaling[axis].coordinate(self.stored[axis][point])
@@ -432,20 +443,17 @@ fn cut<T>(mut rest: &mut [T], lengths: impl Iterator<Item = usize>) -> Vec<&mut 
         .collect()
 }
 
-/// `narrow`: how many bits the narrower word has, 64; less in the tests.
-fn group(
+/// What [`Packing`] takes off the numbers on each axis, and the largest that is
+/// left with the one above it; `None` when the mask has no point.
+type Spans = ([i64; 3], [u64; 3]);
+
+fn spans(
     lattice: &Lattice,
     coordinates: &Coordinates,
     points: &Mask,
-    neighbours: bool,
-    narrow: u32,
-) -> Result<(Cells, Vec<Neighbours>), CellError> {
-    let empty = Cells {
-        points: Vec::new(),
-        starts: vec![0],
-    };
+) -> Result<Option<Spans>, CellError> {
     let Some(bounds) = coordinates.bounds(points) else {
-        return Ok((empty, Vec::new()));
+        return Ok(None);
     };
     let mut below = [0; 3];
     let mut widths = [0; 3];
@@ -469,6 +477,93 @@ fn group(
         below[i] = a.min(b) - 1;
         widths[i] = a.abs_diff(b) + 2;
     }
+    Ok(Some((below, widths)))
+}
+
+/// The highest or the lowest point of each cell, of equal ones the first, found
+/// in an array of all the cells of the box: quicker than putting the points
+/// together where there are few cells for each point. `None` where there are
+/// more than [`ROOM`] for each point and thread, or where two stored Z can be one
+/// `f64`, between which this would not see a tie.
+pub(crate) fn extremes(
+    coordinates: &Coordinates,
+    points: &Mask,
+    size: f64,
+    highest: bool,
+) -> Result<Option<Vec<u32>>, CellError> {
+    let lattice = Lattice::cells(size)?;
+    let Some((below, widths)) = spans(&lattice, coordinates, points)? else {
+        return Ok(Some(Vec::new()));
+    };
+    let scaling = coordinates.scaling(2);
+    let most = scaling.scale().abs() * -f64::from(i32::MIN) + scaling.offset().abs();
+    // Between two steps there are then other numbers. Not so for infinity.
+    let apart = most * (4.0 * f64::EPSILON) < scaling.scale().abs();
+    let [rows, columns] = [widths[1] - 1, widths[2] - 1];
+    let threads = rayon::current_num_threads();
+    let room = (points.count() * ROOM / threads) as u64;
+    let Some(cells) = rows.checked_mul(columns).filter(|&n| apart && n <= room) else {
+        return Ok(None);
+    };
+    // A word for each cell: Z, and then the number of the point, turned so that
+    // the greatest is the one to keep; 0 where there is none, which no point
+    // gives, since a cloud has none of the number `u32::MAX`.
+    let turn = if highest == (scaling.scale() > 0.0) {
+        1 << 31
+    } else {
+        !(1u32 << 31)
+    };
+    let mut of_each = (0..threads)
+        .into_par_iter()
+        .map(|thread| {
+            let mut best = vec![0u64; cells as usize];
+            let blocks = points.len().div_ceil(WORK);
+            for block in blocks * thread / threads..blocks * (thread + 1) / threads {
+                let start = block * WORK;
+                for i in points.iter_block(start, WORK.min(points.len() - start)) {
+                    let point = start + i;
+                    let [_, row, column] = lattice.numbers(coordinates, point);
+                    let cell =
+                        (row - below[1] - 1) as u64 * columns + (column - below[2] - 1) as u64;
+                    let z = coordinates.stored(2, point) as u32 ^ turn;
+                    let word = u64::from(z) << 32 | u64::from(!(point as u32));
+                    let best = &mut best[cell as usize];
+                    *best = word.max(*best);
+                }
+            }
+            best
+        })
+        .collect::<Vec<_>>();
+    let mut best = of_each.pop().unwrap_or_default();
+    for other in of_each {
+        best.par_iter_mut()
+            .with_min_len(WORK)
+            .zip(other)
+            .for_each(|(best, other)| *best = other.max(*best));
+    }
+    let found = best.into_iter().filter(|&word| word != 0);
+    Ok(Some(found.map(|word| !(word as u32)).collect()))
+}
+
+/// How many cells an array may have for each point, all threads together: they
+/// take the memory of sorting, 32 bytes a point.
+const ROOM: usize = 4;
+
+/// `narrow`: how many bits the narrower word has, 64; less in the tests.
+fn group(
+    lattice: &Lattice,
+    coordinates: &Coordinates,
+    points: &Mask,
+    neighbours: bool,
+    narrow: u32,
+) -> Result<(Cells, Vec<Neighbours>), CellError> {
+    let empty = Cells {
+        points: Vec::new(),
+        starts: vec![0],
+    };
+    let Some((below, widths)) = spans(lattice, coordinates, points)? else {
+        return Ok((empty, Vec::new()));
+    };
     let mut packing = Packing {
         below,
         tables: None,
@@ -789,6 +884,13 @@ mod tests {
         assert_eq!(number(0.3, 0.1), 3.0);
         assert_eq!(number(-0.3, 0.1), -3.0);
         assert_eq!(number(0.299, 0.1), 2.0);
+        // By 1e-14 less than a side, and by the 1e-6 of DM-29, is on it; by more is
+        // not.
+        assert_eq!([1e-14, 9e-7].map(|by| number(3.0 - by, 1.0)), [3.0, 3.0]);
+        assert_eq!([2e-6, 1e-3].map(|by| number(3.0 - by, 1.0)), [2.0, 2.0]);
+        // Beyond 5 × 10⁸ voxels more is: 1.8e-5 at 10¹⁰.
+        assert_eq!(number(1e10 - 1e-5, 1.0), 1e10);
+        assert_eq!(number(1e10 - 1e-4, 1.0), 1e10 - 1.0);
         // Every step of 0.001 around 10⁷, each a voxel of its own.
         let step = Scaling::new(0.001, 10_000_000.0).unwrap();
         for stored in -2000..2000 {
@@ -804,6 +906,70 @@ mod tests {
             [-2.0, -2.0, 0.0, 0.0]
         );
         assert_eq!(row.number(2.01), -3.0);
+    }
+
+    /// Numbers of exactly as many bits as a word has, one less and one more: the
+    /// numbers of the axes and that of the point fill it.
+    #[test]
+    fn words_that_are_just_full() {
+        let n = 200;
+        let point_bits = 8;
+        for (narrow, bits_of_all) in [(64, 64), (64, 128)] {
+            for off in [-1i32, 0, 1] {
+                // The same number of bits on each axis but the last.
+                let of_cells = (bits_of_all + off) as u32 - point_bits;
+                let each = [of_cells / 3, of_cells / 3, of_cells - 2 * (of_cells / 3)];
+                // An axis of b bits holds the numbers up to 2^b − 1: the voxels
+                // 1 to 2^b − 2, and one below and above.
+                let mut state = 1;
+                let stored = each.map(|_| {
+                    let mut axis: Vec<i32> = (0..n)
+                        .map(|_| {
+                            let near = below(&mut state, 3) as i32;
+                            [near - i32::MAX, near, i32::MAX - near][below(&mut state, 3) as usize]
+                        })
+                        .collect();
+                    (axis[0], axis[1]) = (-i32::MAX, i32::MAX);
+                    axis
+                });
+                let sizes = each.map(|b| 2.0 * f64::from(i32::MAX) / ((1u64 << b) - 3) as f64);
+                let coordinates =
+                    Coordinates::new([0, 1, 2].map(|i| &*stored[i]), scaling(1.0, 0.0));
+                let lattice = Lattice::voxels(sizes).unwrap();
+                let points = Mask::all(n);
+                let (_, widths) = spans(&lattice, &coordinates, &points).unwrap().unwrap();
+                let total = widths.map(bits).iter().sum::<u32>() + bits(n as u64);
+                assert_eq!(total as i32, bits_of_all + off);
+                let (cells, around) = by_map(&lattice, &coordinates, &points);
+                let (found, touching) =
+                    group(&lattice, &coordinates, &points, true, narrow).unwrap();
+                assert_eq!(found, cells, "{total}");
+                for (touching, around) in touching.iter().zip(&around) {
+                    let mut touching: Vec<_> = touching.iter().collect();
+                    touching.sort_unstable();
+                    assert_eq!(&touching, around, "{total}");
+                }
+            }
+        }
+    }
+
+    /// Z that `f64` does not tell apart are a tie, which the array cannot see.
+    #[test]
+    fn an_array_of_cells_only_where_it_sees_every_tie() {
+        let stored = [vec![0; 9], vec![0; 9], (0..9).collect::<Vec<i32>>()];
+        let of = |offset, n| {
+            let scaling = [0.0, 0.0, offset].map(|offset| Scaling::new(CENTI, offset).unwrap());
+            let coordinates = Coordinates::new([0, 1, 2].map(|i| &*stored[i]), scaling);
+            let points = Mask::from_fn(9, |i| i < n);
+            extremes(&coordinates, &points, 1.0, true).unwrap()
+        };
+        assert_eq!(of(0.0, 9), Some(vec![8]));
+        assert_eq!(of(0.0, 0), Some(vec![]));
+        assert_eq!(of(1e15, 9), None);
+        // One cell for each point and thread is much; four are too many.
+        let far = [vec![0, 100_000], vec![0, 0], vec![0, 0]];
+        let coordinates = Coordinates::new([0, 1, 2].map(|i| &*far[i]), scaling(CENTI, 0.0));
+        assert_eq!(extremes(&coordinates, &Mask::all(2), 1.0, true), Ok(None));
     }
 
     #[test]
@@ -822,6 +988,22 @@ mod tests {
         };
         assert_eq!(of(100.0, -1e11).unwrap().len(), 2);
         let error = of(1e4, 0.0).unwrap_err();
+        // The one farthest from 0, whichever end it is.
+        let far = f64::from(i32::MAX) * 1e4;
+        for (scale, offset, coordinate) in [
+            (1e4, 0.0, far),
+            (-1e4, 0.0, -far),
+            (1e4, -2.0 * far, -2.0 * far),
+        ] {
+            let error = of(scale, offset).unwrap_err();
+            assert_eq!(
+                error,
+                CellError::TooFine {
+                    size: 1.0,
+                    coordinate
+                }
+            );
+        }
         assert!(error.to_string().contains("too fine"), "{error}");
         // Beyond f64.
         assert!(matches!(of(1e300, 0.0), Err(CellError::TooFine { .. })));

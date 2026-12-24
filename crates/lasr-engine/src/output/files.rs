@@ -1,7 +1,7 @@
 //! Files written under a temporary name and renamed when they are complete
 //! (EN-36, EN-37, EN-39).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -41,6 +41,12 @@ struct State {
     next: u64,
     /// The files under their temporary names.
     open: BTreeMap<u64, PathBuf>,
+    /// The final names of the files that were created, and neither committed nor
+    /// discarded, be they open or dropped.
+    unnamed: HashSet<PathBuf>,
+    /// The names of those that were committed, but for the ones of chunks that ended
+    /// well.
+    named: HashSet<PathBuf>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
 }
@@ -119,6 +125,7 @@ impl OutputFiles {
         let id = state.next;
         state.next += 1;
         state.open.insert(id, path.clone());
+        state.unnamed.insert(output.target().to_owned());
         drop(state);
         Ok(OutputFile {
             run: Arc::clone(&self.0),
@@ -138,16 +145,31 @@ impl OutputFiles {
     ///
     /// What the system refuses; a run that has ended.
     pub fn scratch(&self, output: &OutputPath) -> Result<ScratchFile, OutputError> {
+        let beside = match (&self.0.scratch, output.target().file_name()) {
+            (Some(dir), Some(name)) => dir.join(name),
+            _ => output.target().to_owned(),
+        };
+        self.nameless(output, &beside)
+    }
+
+    /// Makes sure that files can be created in the directory of an output, and
+    /// creates it: a scratch file is made there, and gone. Before anything is read,
+    /// once for each directory (EN-10).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`scratch`](Self::scratch).
+    pub fn probe(&self, output: &OutputPath) -> Result<(), OutputError> {
+        self.nameless(output, output.target()).map(drop)
+    }
+
+    fn nameless(&self, output: &OutputPath, beside: &Path) -> Result<ScratchFile, OutputError> {
         let mut state = self.0.lock();
         if state.ended {
             return Err(OutputError::Ended {
                 name: output.shown(),
             });
         }
-        let beside = match (&self.0.scratch, output.target().file_name()) {
-            (Some(dir), Some(name)) => dir.join(name),
-            _ => output.target().to_owned(),
-        };
         let dir = beside.parent().unwrap_or(Path::new(""));
         let dir = shown(dir);
         let mut options = OpenOptions::new();
@@ -163,7 +185,7 @@ impl OutputFiles {
                 .custom_flags(0x0400_0000 | 0x0000_0100)
                 .share_mode(0);
         }
-        let created = create_new(&beside, &options, &mut state.made, random);
+        let created = create_new(beside, &options, &mut state.made, random);
         #[cfg(not(windows))]
         let created = created.and_then(|(file, path)| {
             fs::remove_file(&path)?;
@@ -177,6 +199,22 @@ impl OutputFiles {
                 error,
             }),
         }
+    }
+
+    /// Whether an output was created, and neither committed nor discarded: a defect
+    /// of who wrote it, when all went well.
+    pub(crate) fn is_unnamed(&self, output: &OutputPath) -> bool {
+        self.0.lock().unnamed.contains(output.target())
+    }
+
+    /// Whether an output was committed.
+    pub(crate) fn is_named(&self, output: &OutputPath) -> bool {
+        self.0.lock().named.contains(output.target())
+    }
+
+    /// The chunk of an output ended well: nobody will ask for it.
+    pub(crate) fn settle(&self, output: &OutputPath) {
+        self.0.lock().named.remove(output.target());
     }
 
     /// Ends the run, well or not: every file that is not committed is removed,
@@ -230,7 +268,9 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 /// An output that is being written, empty at first, for reading and writing.
-/// Dropped, it is removed: only [`commit`](Self::commit) gives it its name.
+/// Only [`commit`](Self::commit) gives it its name. Dropped, it is removed, which is
+/// for a chunk that fails and a run that ends early; one that is not wanted though all
+/// went well is [discarded](Self::discard).
 ///
 /// It has no buffer. The errors of `Write` and `Seek` are those of the system,
 /// which do not name the file: a writer of a format does.
@@ -293,6 +333,8 @@ impl OutputFile {
             match fs::rename(&self.path, self.output.target()) {
                 Ok(()) => {
                     state.open.remove(&self.id);
+                    state.unnamed.remove(self.output.target());
+                    state.named.insert(self.output.target().to_owned());
                     return Ok(());
                 }
                 Err(error) if may_pass(&error, wait) => {
@@ -302,6 +344,19 @@ impl OutputFile {
                 }
                 Err(error) => return Err(failed("give its name to", error)),
             }
+        }
+    }
+
+    /// Removes the file, which is not to be there after all, also when incomplete
+    /// files are kept. One that cannot be removed now is tried again at the end of the
+    /// run, and told then ([`OutputFiles::end`]).
+    pub fn discard(mut self) {
+        // Closed first: some systems remove no open file.
+        self.file = None;
+        let mut state = self.run.lock();
+        state.unnamed.remove(self.output.target());
+        if state.open.contains_key(&self.id) && remove(&self.path).is_ok() {
+            state.open.remove(&self.id);
         }
     }
 

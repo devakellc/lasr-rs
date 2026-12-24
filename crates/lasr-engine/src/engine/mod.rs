@@ -1,0 +1,293 @@
+//! Runs a pipeline: its stages over the chunks of a [`ReadPlan`], to their results
+//! (6.4 to 6.10 of the specification).
+//!
+//! [`Engine::new`] makes the stages of a plan, and refuses what they cannot do.
+//! [`Engine::run`] runs them, with everything around them: the files of the run, its
+//! progress and its logs, chunks that fail, warnings, the result and the report. What
+//! a stage is to the engine is [`Execute`], whose text is for the author of a stage;
+//! the stages themselves are in `stages`.
+
+mod chunk;
+mod contract;
+mod dynamic;
+mod ended;
+pub(crate) mod join;
+mod stages;
+mod telling;
+
+use std::collections::HashSet;
+use std::fmt;
+use std::io::Write;
+use std::time::Instant;
+
+pub use contract::{Execute, Message, Needs, Points, Setup, StageChunk, StageRun};
+pub use ended::{Ended, FailedChunk};
+pub use stages::{Own, Refused};
+
+use crate::output::{OutputError, OutputFiles, OutputPath};
+use crate::platform::Signal;
+use crate::reads::ReadPlan;
+use crate::run::{RunSettings, run};
+use crate::runner::{
+    Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, chunk_memory, note_places,
+};
+use chunk::{Slot, Work};
+use ended::{Closing, LateWarnings};
+use join::{Joined, OfRun};
+use telling::Telling;
+
+/// The stages of a run, ready to go.
+pub struct Engine<'p, 'c> {
+    plan: &'p ReadPlan<'c>,
+    stages: Vec<Slot<'p>>,
+}
+
+impl fmt::Debug for Engine<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Engine")
+            .field("plan", &self.plan)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How a run is run.
+#[non_exhaustive]
+pub struct Settings<'a> {
+    /// The threads that compute.
+    pub pool: &'a Pool,
+    /// The memory budget (EN-22), that of the settings of the sources too.
+    pub budget: u64,
+    /// Writes the files of the run, and is ended with it.
+    pub files: &'a OutputFiles,
+    /// Whether the run goes on after a chunk that failed (EN-44).
+    pub keep_going: bool,
+    /// The seed of the run (EN-41).
+    pub seed: u64,
+    /// The signal that asks the run to stop, once there is one (EN-45).
+    pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
+    /// Prints what the run tells while it goes on, and at its end what it found by
+    /// then, one message at a time. A progress line is out of the way meanwhile.
+    pub tell: &'a (dyn Fn(Message<'_>) + Sync),
+    /// Where the progress is shown: standard error, and whether it is a terminal;
+    /// `None` shows none (`--no-progress`).
+    pub screen: Option<(Box<dyn Write + Send>, bool)>,
+    /// `progress_file` (EN-48), as the plan's claims give it, like the others.
+    pub progress_file: Option<&'a OutputPath>,
+    /// `log_file`.
+    pub log_file: Option<&'a OutputPath>,
+    /// `profile_file`.
+    pub profile_file: Option<&'a OutputPath>,
+    /// `--result`: the file that takes the result (EN-9).
+    pub result_file: Option<&'a OutputPath>,
+    /// `--report`: the file that takes the report (EN-49).
+    pub report_file: Option<&'a OutputPath>,
+    /// What the user was warned of before the run, for the report: of the pipeline,
+    /// the settings, the catalog ([`Catalog::warnings`](lasr_io::Catalog::warnings))
+    /// and the plan ([`ReadPlan::warnings`]). The engine tells only what comes after.
+    pub warnings: Vec<String>,
+}
+
+impl<'a> Settings<'a> {
+    /// A run that stops at the first error, that nobody interrupts, and that tells
+    /// nothing.
+    pub fn new(pool: &'a Pool, budget: u64, files: &'a OutputFiles) -> Self {
+        Self {
+            pool,
+            budget,
+            files,
+            keep_going: false,
+            seed: 0,
+            interrupted: &|| None,
+            tell: &|_| {},
+            screen: None,
+            progress_file: None,
+            log_file: None,
+            profile_file: None,
+            result_file: None,
+            report_file: None,
+            warnings: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Debug for Settings<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Settings")
+            .field("pool", &self.pool)
+            .field("budget", &self.budget)
+            .field("keep_going", &self.keep_going)
+            .field("seed", &self.seed)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An error of an output of the run.
+fn of_output(error: OutputError) -> Error {
+    Error::Run(Box::new(error))
+}
+
+impl<'p, 'c> Engine<'p, 'c> {
+    /// Makes the stages of a planned run. Nothing is created.
+    ///
+    /// # Errors
+    ///
+    /// What a stage refuses before a point is read (EN-10).
+    pub fn new(plan: &'p ReadPlan<'c>) -> Result<Self, Refused> {
+        Self::with(plan, |_| None)
+    }
+
+    /// As [`new`](Self::new), with stages of the caller in the places for which `own`
+    /// gives one. Their descriptions stay those that the plan has.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`new`](Self::new), of the other stages.
+    pub fn with(
+        plan: &'p ReadPlan<'c>,
+        mut own: impl FnMut(&Setup<'p, 'c>) -> Option<Own<'p>>,
+    ) -> Result<Self, Refused> {
+        let of = |index| {
+            let setup = Setup::new(plan, index);
+            match own(&setup) {
+                Some(own) => Ok(own.into_slot()),
+                None => stages::made(&setup),
+            }
+        };
+        let stages = (0..plan.pipeline().stages().len()).map(of);
+        Ok(Self {
+            stages: stages.collect::<Result<_, _>>()?,
+            plan,
+        })
+    }
+
+    /// Runs the chunks, ends every file of the run, and gives the results of the
+    /// stages in the order of the pipeline. The result and the report are written
+    /// here when they have a file, before the progress says 100 (D207).
+    ///
+    /// The calling thread, none of the pool, waits until the run has ended.
+    pub fn run(mut self, mut settings: Settings<'p>) -> Ended {
+        let (plan, start) = (self.plan, Instant::now());
+        let late = LateWarnings::before(plan);
+        let telling = Telling::start(plan, &mut settings, start);
+        let telling = match telling {
+            Ok(telling) => telling,
+            Err(error) => return Ended::before(plan, &settings, start, of_output(error)),
+        };
+        let mut closing = Closing::new(plan, &telling, &settings, late);
+        let error = self.chunks(&settings, &telling, &mut closing);
+        closing.end(error)
+    }
+
+    /// Everything up to the results of the stages. Gives the error that ended the run.
+    fn chunks(
+        &mut self,
+        settings: &Settings<'p>,
+        telling: &Telling<'_, 'c>,
+        closing: &mut Closing<'_, 'c>,
+    ) -> Option<Failure> {
+        let plan = self.plan;
+        // Where a panic was, also of a call outside of the chunks.
+        let _places = note_places();
+        let of_run = |error| Failure { chunk: None, error };
+        // Before anything is read (EN-10).
+        let mut dirs = HashSet::new();
+        for output in plan.outputs().iter() {
+            if dirs.insert(output.target().parent())
+                && let Err(error) = settings.files.probe(output)
+            {
+                return Some(of_run(of_output(error)));
+            }
+        }
+        let threads = settings.pool.threads().get();
+        let mut needs = Needs::default();
+        for (index, stage) in self.stages.iter_mut().enumerate() {
+            let Some(stage) = stage else { continue };
+            let prepared = caught(|| {
+                let of = stage.needs(threads);
+                stage.prepare(settings.files).map(|()| of)
+            });
+            let of = match prepared.flatten() {
+                Ok(of) => of,
+                Err(error) => {
+                    let error = chunk::named(error, || contract::name(plan.pipeline(), index));
+                    return Some(of_run(error));
+                }
+            };
+            needs.run = needs.run.saturating_add(of.run);
+            needs.chunk = needs.chunk.saturating_add(of.chunk);
+        }
+        let mut reading = RunSettings::default().with_budget(settings.budget);
+        reading.beside = needs.chunk;
+        let mut sources = plan.catalog().sources().iter();
+        let io = if sources.any(|source| source.location().is_remote()) {
+            plan.sources().settings().scheduler.reserved_bytes()
+        } else {
+            0
+        };
+        let waiting = join::memory(settings.budget);
+        let reserved = [needs.run, reading.reserved_bytes(plan), io, waiting];
+        let mut runner = Runner::new(settings.pool, chunk_memory(settings.budget, &reserved));
+        runner.keep_going = settings.keep_going;
+        runner.seed = settings.seed;
+        runner.interrupted = settings.interrupted;
+        let warn = |warning: crate::runner::Warning| telling.of_run(warning.to_string());
+        runner.warn = &warn;
+        let ended = |place, result: Result<(), &Error>| telling.ended(place, result);
+        runner.ended = &ended;
+
+        let tell = |message: Message<'_>| telling.message(message);
+        let run_of = OfRun {
+            crs: plan.catalog().crs(),
+            pool: settings.pool,
+            files: settings.files,
+            tell: &tell,
+        };
+        let mut of_stages = Vec::new();
+        for (index, stage) in self.stages.iter().enumerate() {
+            let Some(stage) = stage else { continue };
+            match caught(|| stage.sink()) {
+                Ok(sink) => of_stages.extend(sink),
+                Err(error) => {
+                    let error = chunk::named(error, || contract::name(plan.pipeline(), index));
+                    return Some(of_run(error));
+                }
+            }
+        }
+        let mut joined = Joined::new(plan, &self.stages, run_of);
+        let mut outcome = {
+            let sink = OrderedSink::new(&mut joined, waiting, None);
+            let mut sinks: Vec<&dyn Ordered> = vec![&sink];
+            sinks.append(&mut of_stages);
+            let work = Work {
+                plan,
+                stages: &self.stages,
+                files: settings.files,
+                joined: &sink,
+                telling,
+            };
+            run(plan, &runner, reading, &sinks, &work)
+        };
+        let mut error = outcome.outcome.error.take();
+        if error.is_none() {
+            let check = || match (settings.interrupted)() {
+                Some(signal) => Err(Error::Interrupted(signal)),
+                None => Ok(()),
+            };
+            let finished = caught(|| joined.finish(check)).flatten();
+            let mut files = (0..self.stages.len()).filter_map(|k| plan.outputs().of_run(k));
+            let is_forgotten = files.any(|file| settings.files.is_unnamed(file));
+            let finished = finished.and_then(|results| match is_forgotten {
+                true => Err(Error::Misused(
+                    "a stage neither commits nor discards its file of the run",
+                )),
+                false => Ok(results),
+            });
+            match finished {
+                Ok(results) => closing.results = results,
+                Err(failed) => error = Some(of_run(failed)),
+            }
+        }
+        closing.ran(outcome, &joined.counted);
+        error
+    }
+}

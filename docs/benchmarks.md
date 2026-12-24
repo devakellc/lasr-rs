@@ -3336,7 +3336,13 @@ a `shuffle_size` of 0. The points kept are equal in number but for
 
 - On one thread lasR is faster where it looks at the points in their order and
   its registry of all voxels of the box fits in memory: `filter_grid`, 0.75
-  against 1.15 s, and `sampling_poisson` at 2 m, 1.66 against 2.7 s.
+  against 1.15 s, `sampling_voxel` at 0.5 m, 0.98 against 1.21 s, and
+  `sampling_poisson` at 2 m, 1.66 against 2.7 s.
+- The numbers of lasR's voxels collide in `sampling_poisson` alone, where they are
+  C `int`s: a box of more than 2³¹ voxels wraps, and points far from each other
+  are compared, which costs time and changes nothing. Those of `sampling_voxel`
+  have 64 bits since v0.23, `classify_with_ivf` compares the three numbers, and
+  a grid of more cells than an `int` counts is refused (V63). Here none collide.
 - A map of voxels filled one point after the other, the obvious way, took
   1.44 s for the first point of each voxel of 0.5 m, about as long as the kernel
   on one thread, and 4.9 s for `sampling_poisson` at 2 m, where the kernel took

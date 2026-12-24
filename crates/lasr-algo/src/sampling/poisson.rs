@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use rayon::prelude::*;
 
-use super::Order;
+use super::{Order, Ranks};
 use crate::cells::{CellError, Cells, Coordinates, Lattice, Neighbours};
 use crate::mask::Mask;
 
@@ -96,7 +96,8 @@ struct Voxel {
 }
 
 struct Sampler {
-    order: Order,
+    /// `None` for the order of the cloud.
+    ranks: Option<Ranks>,
     square: f64,
     /// The voxels, and one that starts where the last ends.
     voxels: Vec<Voxel>,
@@ -119,10 +120,9 @@ impl Sampler {
     ) -> Result<Self, CellError> {
         let lattice = Lattice::neighbourhoods(distance, coordinates, points);
         let (mut cells, neighbours) = Cells::with_neighbours(&lattice, coordinates, points)?;
-        if let Order::Random(_) = order {
-            sort_each(&mut cells, |point| {
-                order.rank(coordinates.at(point as usize))
-            });
+        let ranks = Ranks::new(order, coordinates);
+        if let Some(ranks) = &ranks {
+            sort_each(&mut cells, |point| ranks.of(coordinates.at(point as usize)));
         }
         let voxel = |&start| Voxel {
             start,
@@ -131,7 +131,7 @@ impl Sampler {
             waits_for: AtomicU32::new(0),
         };
         Ok(Self {
-            order,
+            ranks,
             square: distance * distance,
             voxels: cells.starts.par_iter().map(voxel).collect(),
             places: cells
@@ -163,7 +163,7 @@ impl Sampler {
                     .map_init(Vec::new, |around, voxel| {
                         self.advance(voxel, around).then_some(voxel)
                     })
-                    .flatten()
+                    .flatten_iter()
                     .collect();
                 moved
                     .into_par_iter()
@@ -283,7 +283,11 @@ impl Sampler {
 
     #[inline]
     fn rank(&self, place: usize) -> (u64, u32) {
-        (self.order.rank(self.places[place]), self.points[place])
+        let rank = self
+            .ranks
+            .as_ref()
+            .map_or(0, |ranks| ranks.of(self.places[place]));
+        (rank, self.points[place])
     }
 }
 

@@ -325,6 +325,95 @@ fn the_random_order_is_one_order() {
     assert_ne!(of(1), of(2));
 }
 
+/// The points kept for a seed are a part of the result of a run: they do not
+/// change, and each of X, Y and Z has a say.
+#[test]
+fn the_random_order_never_changes() {
+    let points: Vec<[i32; 3]> = (0..512).map(|i| [i % 8, i / 8 % 8, i / 64]).collect();
+    let cloud = Cloud::new(&points, 0.25, [500_000.0, -4_000_000.0, 100.0]);
+    let all = Mask::all(points.len());
+    let kept = |order| {
+        let gone = sampling::voxels(&cloud.coordinates(), &all, 1.0, order).unwrap();
+        left(&all, &gone)
+    };
+    assert_eq!(
+        kept(Order::Random(42)),
+        [3, 133, 164, 185, 316, 329, 371, 479]
+    );
+    assert_eq!(
+        kept(Order::of_stage(42, 3)),
+        [51, 77, 108, 219, 286, 387, 487, 507]
+    );
+}
+
+/// The points that a first stage kept have no better or worse chance in the
+/// next: beside 50 points of which the first stage leaves one, a lone point is
+/// kept every other time.
+#[test]
+fn two_stages_in_a_row_draw_differently() {
+    let mut random = Random(17);
+    let mut points = Vec::new();
+    for voxel in 0..2000 {
+        for point in 0..51 {
+            let [x, y, z] = [0; 3].map(|_| random.within(1, 98));
+            points.push([voxel * 200 + if point == 0 { 100 } else { 0 } + x, y, z]);
+        }
+    }
+    let cloud = Cloud::new(&points, 0.01, [0.0; 3]);
+    let coordinates = cloud.coordinates();
+    let all = Mask::all(points.len());
+    let lone = |second: Order| {
+        let gone = sampling::voxels(&coordinates, &all, 1.0, Order::of_stage(1, 1)).unwrap();
+        let first = Mask::from_fn(points.len(), |i| !gone.contains(i));
+        assert_eq!(first.count(), 4000);
+        let gone = sampling::voxels(&coordinates, &first, 2.0, second).unwrap();
+        let kept = left(&first, &gone);
+        kept.iter().filter(|&&i| i % 51 == 0).count()
+    };
+    let found = lone(Order::of_stage(1, 2));
+    assert!((900..1100).contains(&found), "{found}");
+    // The test can tell.
+    assert!(lone(Order::of_stage(1, 1)) < 200);
+}
+
+/// The scale and offset that a chunk converts its points to (DM-14) do not
+/// change which point is kept, where the conversion loses nothing.
+#[test]
+fn the_random_order_keeps_through_a_conversion_without_loss() {
+    let mut random = Random(23);
+    let points: Vec<[i32; 3]> = (0..20_000)
+        .map(|_| [0; 3].map(|_| random.within(-1500, 1500)))
+        .collect();
+    // Around these places, in steps of 0.01: the scale, how many steps of it make
+    // one, and the offset in steps of 0.01.
+    for place in [0i64, 30_000_000, -940_000_000] {
+        let of = |scale: f64, steps: i64, offset: i64| {
+            let points: Vec<[i32; 3]> = points
+                .iter()
+                .map(|p| p.map(|v| ((i64::from(v) + place - offset) * steps) as i32))
+                .collect();
+            Cloud::new(&points, scale, [offset as f64 / 100.0; 3])
+        };
+        let all = Mask::all(points.len());
+        let whole = of(0.01, 1, 0);
+        let kept = |cloud: &Cloud| {
+            let coordinates = cloud.coordinates();
+            sampling::voxels(&coordinates, &all, 1.0, RANDOM).unwrap()
+        };
+        for cloud in [
+            of(0.01, 1, 3),
+            of(0.01, 1, place + 7),
+            of(-0.01, -1, place - 1),
+            of(0.001, 10, place + 3),
+            of(0.0001, 100, place),
+            of(0.005, 2, place - 13),
+            of(0.0025, 4, place + 1),
+        ] {
+            assert!(kept(&cloud) == kept(&whole), "{:?}", cloud.scaling[0]);
+        }
+    }
+}
+
 /// 0 and -0 are one place, which a source can give as either.
 #[test]
 fn the_random_order_does_not_see_the_sign_of_0() {
