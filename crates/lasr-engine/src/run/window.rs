@@ -19,14 +19,15 @@ use crate::reads::{
 };
 
 /// Whether the chunks of a run share units: those that cut files, by a grid, by
-/// queries or by themselves (EN-12). A chunk by file reads the whole of its own, and
-/// strips of its neighbours for the buffer, which are decoded again (OQ-9).
+/// queries or by themselves (EN-12), and those by file that read their neighbours for
+/// a buffer. Without one, each file is of one chunk.
 pub(super) fn shares(plan: &ReadPlan<'_>) -> bool {
     let chunks = plan.chunks();
-    let mut all = chunks.iter();
-    let cuts = plan.pipeline().catalog().chunk != 0.0
-        || all.any(|c| c.query().is_some() || c.piece().is_some());
-    cuts && chunks.len() > 1 && plan.mode() != Mode::NoPoints
+    if chunks.len() < 2 || plan.mode() == Mode::NoPoints {
+        return false;
+    }
+    let shares = |c: Chunk| c.query().is_some() || c.piece().is_some() || c.sources().len() > 1;
+    plan.pipeline().catalog().chunk != 0.0 || chunks.iter().any(shares)
 }
 
 /// Whether a piece of a file is read in one go after another: through a cursor when

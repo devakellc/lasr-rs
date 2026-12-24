@@ -261,6 +261,9 @@ pub struct Decoded {
     pub units: u64,
     /// Their points, before any was dropped.
     pub points: u64,
+    /// The pieces of files of which X and Y alone were decoded, to see where their
+    /// points lie, and which the chunk that did so did not need (IO-49).
+    pub looked: u64,
 }
 
 /// How a run ended.
@@ -317,6 +320,7 @@ struct Run<'r, 'c, S> {
     shortfalls: Mutex<Shortfalls>,
     units: AtomicU64,
     points: AtomicU64,
+    looked: AtomicU64,
 }
 
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
@@ -366,6 +370,7 @@ pub fn run<S: Stages>(
         shortfalls: Mutex::default(),
         units: AtomicU64::new(0),
         points: AtomicU64::new(0),
+        looked: AtomicU64::new(0),
     };
     let release = || plan.sources().cancel();
     let mut runner = *runner;
@@ -390,6 +395,7 @@ pub fn run<S: Stages>(
         decoded: Decoded {
             units: state.units.load(Ordering::Relaxed),
             points: state.points.load(Ordering::Relaxed),
+            looked: state.looked.load(Ordering::Relaxed),
         },
     }
 }

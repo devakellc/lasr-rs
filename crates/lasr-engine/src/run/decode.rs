@@ -41,6 +41,9 @@ pub(super) struct Source<'r, 'c> {
     pub(super) selection: Selection,
     /// The selection prepared for a file; a tile has its own.
     pub(super) selected: Option<Arc<Selected>>,
+    /// That of X and Y alone, for a file in layers of which the chunk needs a part and
+    /// that has no index.
+    pub(super) plane: Option<Selected>,
     pub(super) indexed: Option<Arc<Indexed>>,
     /// Whether it was read for the buffer alone and loses an attribute.
     pub(super) is_stripped: bool,
@@ -72,6 +75,23 @@ impl Raw {
     }
 }
 
+/// What a job read of a unit.
+pub(super) enum Read {
+    Points(Raw),
+    /// X and Y alone: none of its points lies where the chunk needs any.
+    Beside(Raw),
+    /// Nothing: a tile that is left out.
+    LeftOut,
+}
+
+/// What a chunk decoded of a batch.
+pub(super) struct DecodedBatch {
+    pub(super) points: u64,
+    pub(super) held: StoredBox,
+    /// Whether it was X and Y alone.
+    pub(super) is_look: bool,
+}
+
 /// What a job gives of a batch.
 pub(super) struct Taken<T> {
     /// What becomes of its points; `None` without any.
@@ -79,8 +99,8 @@ pub(super) struct Taken<T> {
     pub(super) found: Found,
     /// The points that lost an attribute which the plan did not tell of.
     pub(super) stripped: u64,
-    /// The points decoded and their box, when this chunk decoded them.
-    pub(super) decoded: Option<(u64, StoredBox)>,
+    /// What this chunk decoded, when no other did.
+    pub(super) decoded: Option<DecodedBatch>,
 }
 
 /// Which points of a batch a chunk keeps, and as what.
@@ -138,7 +158,13 @@ impl<S> Run<'_, '_, S> {
     }
 
     /// The strays among the points that a chunk decodes, or would by itself.
-    fn strays(&self, source: usize, id: UnitId, raw: &Raw, candidates: Option<&Mask>) -> Found {
+    pub(super) fn strays(
+        &self,
+        source: usize,
+        id: UnitId,
+        raw: &Raw,
+        candidates: Option<&Mask>,
+    ) -> Found {
         let chunks = self.plan.chunks();
         let Some(candidates) = candidates else {
             let (mut outside, mut without) = (0, 0);

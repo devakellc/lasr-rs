@@ -10,6 +10,11 @@
 //! go, and such a chunk decodes the piece again when its turn comes, for itself and
 //! for those after it.
 //!
+//! Until the box of a piece of a file is known, the first chunk may decode it for
+//! nothing: none of the points is its own, and what the others would take finds no
+//! room. Where that is likely it looks at X and Y alone first, and leaves a piece that
+//! it does not need to the others, who then know its box (IO-49).
+//!
 //! No chunk waits for ever. A piece that is one unit is decoded in one job of the
 //! pool, which waits for nothing once the bytes are here. A file read through a
 //! cursor takes many jobs, given by the coordinator of the chunk that claimed it,
@@ -82,6 +87,9 @@ struct State {
     /// The bytes that wait, by the place of their chunk and the piece.
     waiting: BTreeMap<(usize, usize), u64>,
     held: u64,
+    /// The first chunk for which there was no room, until half of it is free again:
+    /// what is decoded for this one and those after it is likely to go.
+    without_room: Option<usize>,
 }
 
 impl State {
@@ -101,14 +109,20 @@ impl State {
         }
     }
 
+    fn lacks_room(&mut self, place: usize) {
+        self.without_room = Some(self.without_room.map_or(place, |first| first.min(place)));
+    }
+
     /// Makes room for a chunk by letting go what chunks after it wait for.
     /// Whether there is enough then.
     fn room(&mut self, place: usize, bytes: u64, most: u64) -> bool {
         while self.held.saturating_add(bytes) > most {
             let last = self.waiting.last_key_value().map(|(&key, _)| key);
             let Some((of, unit)) = last.filter(|&(of, _)| of > place) else {
+                self.lacks_room(place);
                 return false;
             };
+            self.lacks_room(of);
             self.forget(of, unit);
             if let Some(piece) = self.pieces.get_mut(&unit) {
                 piece.without.insert(of);
@@ -298,9 +312,27 @@ impl Claim<'_> {
     /// Whether anything can wait for a chunk: not when what waits for chunks
     /// before it takes all the room.
     pub(super) fn has_room(&self, place: usize) -> bool {
-        let state = self.shared.state();
+        let mut state = self.shared.state();
         let last = state.waiting.last_key_value().map(|(&(of, _), _)| of);
-        state.held < self.shared.most || last.is_some_and(|last| last > place)
+        let has_room = state.held < self.shared.most || last.is_some_and(|last| last > place);
+        if !has_room {
+            state.lacks_room(place);
+        }
+        has_room
+    }
+
+    /// The chunks that would keep what is decoded for them now, as far as can be told.
+    pub(super) fn keepers(&self) -> Vec<usize> {
+        let first = {
+            let mut state = self.shared.state();
+            if state.held < self.shared.most / 2 {
+                state.without_room = None;
+            }
+            state.without_room.unwrap_or(usize::MAX)
+        };
+        let mut others = self.others();
+        others.retain(|&place| place < first);
+        others
     }
 
     /// Gives a chunk nothing of the piece, which it will decode itself.

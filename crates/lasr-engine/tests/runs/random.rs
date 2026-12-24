@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::bytes;
 use super::engine::{Input, keep, pipeline, pool, rows};
-use super::made::{Cube, Directory, KINDS, Kind, directory, write_in_chunks};
+use super::made::{Cube, Directory, KINDS, Kind, directory, extended, write_in_chunks};
 use super::whole;
 
 /// Numbers at random, the same for a seed.
@@ -138,7 +138,12 @@ pub fn files(r: &mut Rng, kind: Kind) -> (Vec<String>, Directory) {
     let count = if kind == Kind::Ept { 1 } else { 1 + r.below(3) };
     let of = |f| {
         let chunk = Some(r.one(&[30, 7, 100]));
-        let path = write_in_chunks(&directory, &format!("f{f}"), &file(r), kind, CUBE, chunk);
+        let mut data = file(r);
+        // Every other one, whose records have 28 bytes after 227.
+        if kind == Kind::Laz && (data.len() - 227) / 28 % 2 == 0 {
+            data = extended(data);
+        }
+        let path = write_in_chunks(&directory, &format!("f{f}"), &data, kind, CUBE, chunk);
         if kind == Kind::Laz && r.below(3) == 0 {
             let bytes = without_table(std::fs::read(&path).unwrap());
             std::fs::write(&path, bytes).unwrap();

@@ -192,6 +192,12 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             Turn::Claimed(claim) => Some(Arc::new(claim)),
             Turn::Alone => None,
         };
+        // While it waited, another may have seen where the points of the piece lie.
+        if !self.run.plan.may_hold(of, place).map_err(error_of)? {
+            drop(claim);
+            self.pass_over(unit);
+            return Ok(None);
+        }
         if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &of.unit)
             && window::is_serial(plain.file(), piece, self.run.settings.record_bytes)
         {

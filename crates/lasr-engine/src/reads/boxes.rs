@@ -152,6 +152,12 @@ impl PieceBoxes {
         }
     }
 
+    /// Whether the box of the piece of these records is known.
+    pub fn knows(&self, records: &Range<u64>) -> bool {
+        self.find(records)
+            .is_some_and(|(at, _)| self.boxes[at].get().is_some())
+    }
+
     /// Whether the piece of these records may hold a point of a region, `None`
     /// for everywhere: it may as long as its box is not known.
     pub fn may_hold(&self, records: &Range<u64>, region: Option<&Region>) -> bool {
