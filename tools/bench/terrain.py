@@ -19,6 +19,7 @@ from pathlib import Path
 # 200 by 200 m of the first benchmark tile.
 SQUARE = {"xmin": [502500.0], "ymin": [4378500.0], "xmax": [502700.0], "ymax": [4378700.0]}
 SQUARE_POINTS = 1_601_917
+# Of lasR, whose range is taken, and one more that is held against it as lasr-rs is.
 RUNS = 20
 
 CLOUDS = {
@@ -78,7 +79,7 @@ def pipelines():
             pit_fill(),
         ], 1
         yield f"{name}_first", name, [
-            *surface(["ReturnNumber == 1"], 0.5), pit_fill()], RUNS
+            *surface(["ReturnNumber == 1"], 0.5), pit_fill()], RUNS + 1
         yield f"{name}_csf", name, [
             {"algoname": "classify_with_csf", "uid": "c", "slope_smooth": False,
              "class_threshold": 0.5, "cloth_resolution": 0.5, "iterations": 500,
@@ -224,21 +225,27 @@ def cells(work, name, suffix, relative, allowed, most):
 
 
 def outside(work, name, suffix):
-    """The cells outside the range of the runs of lasR, widened by 1 mm."""
+    """The cells outside the range of the runs of lasR, widened by 1 mm, and those of a
+    further run of lasR."""
     import numpy as np
 
     _, ours = two_rasters(work, name, suffix)
+    more = raster(work / "lasr" / f"{name}.{RUNS}{suffix}.tif")[1]
     runs = np.array([raster(work / "lasr" / f"{name}.{at}{suffix}.tif")[1]
                      for at in range(RUNS)])
     has = runs != -9999
     low = np.where(has, runs, np.inf).min(0)
     high = np.where(has, runs, -np.inf).max(0)
-    empty = ours == -9999
-    beyond = np.where(empty, has.all(0), ~has.any(0) | (ours < low - 1e-3) | (ours > high + 1e-3))
-    far = np.where(empty | ~has.any(0), 0.0, np.maximum(low - ours, ours - high)).max()
-    count = int((~empty | has.any(0)).sum())
-    is_met = int(beyond.sum()) * 1000 <= count
-    return count, f"{int(beyond.sum())} outside", f"{max(far, 0.0):.3g} m", is_met
+
+    def beyond(of):
+        is_out = ~has.any(0) | (of < low - 1e-3) | (of > high + 1e-3)
+        return int(np.where(of == -9999, has.all(0), is_out).sum())
+
+    both = (ours != -9999) & has.any(0)
+    far = np.where(both, np.maximum(low - ours, ours - high), 0.0).max()
+    count = int(((ours != -9999) | has.any(0)).sum())
+    differ = f"{beyond(ours)} outside; of a further run of lasR {beyond(more)}"
+    return count, differ, f"{max(far, 0.0):.3g} m", beyond(ours) * 1000 <= count
 
 
 def two_clouds(work, name):
@@ -296,7 +303,7 @@ def rows(work: Path):
                lambda name, allowed=allowed: cells(work, name, "", True, allowed, None))
     for name in THREE:
         for what, suffix in (("First returns", ""), ("First returns, `pit_fill`", "_filled")):
-            yield (what, name, "1 in 1,000", f"{name}_first",
+            yield (what, name, "1 in 1,000 (*)", f"{name}_first",
                    lambda name, suffix=suffix: outside(work, name, suffix))
     for name in THREE:
         yield ("`classify_with_csf`", name, "none", f"{name}_csf",
@@ -323,6 +330,9 @@ def table(work: Path) -> int:
             result, is_met = f"| {error} | | {allowed}", False
         all_met = all_met and is_met
         print(f"| {line} | {CLOUDS[of]} | {result} | {'yes' if is_met else 'no'} |")
+    print(f"\n(*) Outside the range of {RUNS} runs of lasR, widened by 1 mm. Evidence beside "
+          "the exit, which\nthe ten runs of the golden file chm_tin_first decide (D413). "
+          "docs/benchmarks.md, P3-2,\nsays how far the choice of the runs moves these numbers.")
     return 0 if all_met else 1
 
 
