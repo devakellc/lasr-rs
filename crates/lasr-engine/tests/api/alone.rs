@@ -158,7 +158,7 @@ fn a_program_may_leave_its_directory() {
         let mut said = Vec::new();
         let outcome = run.wait_with(|event| {
             if !matches!(event, Event::Progress(_)) {
-                said.push(event.to_string());
+                said.push(event.to_string().replace('\\', "/"));
             }
         });
         (outcome, said)
@@ -224,8 +224,9 @@ fn a_program_may_leave_its_directory() {
             .collect();
         let (outcome, said) = start(&|| Run::info(&locations));
         assert_eq!(outcome.kind(), Kind::Completed, "{said:?}");
-        let info = outcome.info().unwrap().to_string();
-        assert!(info.starts_with("in/tiles"), "{info}");
+        // Windows joins the names that a directory or a VPC lists in its own way.
+        let info = outcome.info().unwrap().to_string().replace('\\', "/");
+        assert!(info.starts_with("in/tiles/"), "{info}");
         std::fs::remove_dir_all(&out).unwrap();
     }
     // A name in a message is the one that was given.
