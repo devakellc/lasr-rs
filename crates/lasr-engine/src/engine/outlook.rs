@@ -4,7 +4,7 @@
 use super::stages::{Making, Refused, made};
 use super::{Needs, RunKind, Setup, join};
 use crate::reads::ReadPlan;
-use crate::run::RunSettings;
+use crate::run::{Beside, RunSettings};
 use crate::runner;
 
 /// What the stages of a planned run say of it, without a run.
@@ -17,8 +17,8 @@ pub struct Outlook {
     pub warnings: Vec<String>,
     /// What is left of the budget for the chunks (EN-23), in bytes.
     pub chunk_memory: u64,
-    /// What the stages take for each chunk beside its points.
-    pub beside: u64,
+    /// What the stages take for a chunk beside its points.
+    pub beside: Beside,
 }
 
 impl Outlook {
@@ -43,21 +43,22 @@ impl Outlook {
         Ok(Self {
             warnings: making.warnings,
             chunk_memory: memory(plan, budget, needs).1,
-            beside: needs.chunk,
+            beside: needs.beside(),
         })
     }
 }
 
 /// How a run reads whose stages need so much, and the memory for its chunks: the
-/// budget without what the I/O layer takes, what waits at the outputs and for the
+/// budget without what the I/O layer takes, what raster files keep unpacked, what waits at the outputs and for the
 /// results of the stages, and the points that chunks share (EN-23, EN-31).
 pub(super) fn memory(plan: &ReadPlan<'_>, budget: u64, needs: Needs) -> (RunSettings, u64) {
     let mut reading = RunSettings::default().with_budget(budget);
-    reading.beside = needs.chunk;
+    reading.beside = needs.beside();
     let reserved = [
         needs.run,
         reading.reserved_bytes(plan),
         plan.io_memory(),
+        plan.raster_stores(),
         join::memory(budget),
     ];
     (reading, runner::chunk_memory(budget, &reserved))

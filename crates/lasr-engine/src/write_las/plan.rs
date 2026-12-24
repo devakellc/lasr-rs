@@ -123,12 +123,15 @@ pub struct LasMemory {
     /// stage that writes, what the threads of the pool take to encode a run each,
     /// for any stage.
     pub run: u64,
-    /// For each chunk that runs, whatever its size (EN-24): the points that are
-    /// gathered, and the records that wait for the one before them, of as many
-    /// runs as a chunk encodes at once
-    /// ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than those of
-    /// all points of the sources of the chunk that has the most.
+    /// For each chunk that runs: what a COPC file of its own takes (IO-66).
     pub chunk: u64,
+    /// For each point of a chunk that runs (EN-24): the point, which is gathered,
+    /// and its record, which waits for the one before it.
+    pub point: u64,
+    /// The most that a chunk takes so: the points of as many runs as it encodes at
+    /// once ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than
+    /// those of all points of the sources of the chunk that has the most.
+    pub at_most: u64,
 }
 
 /// What waits of the points of a chunk for one stage.
@@ -704,7 +707,8 @@ impl<'c> LasOutputs<'c> {
             run = run.saturating_add(WAITING_MEMORY);
         }
         let runs = waiting.run.saturating_mul(threads.saturating_add(1));
-        let mut chunk = runs.min(waiting.most).saturating_mul(waiting.bytes);
+        // A COPC file of a chunk takes this whatever the points of the chunk are.
+        let mut chunk = 0;
         if let Some(copc) = &waiting.copc {
             let is_merged = self.merged.contains_key(&stage);
             let share = CopcMemory::of(budget, is_merged);
@@ -712,11 +716,16 @@ impl<'c> LasOutputs<'c> {
                 let most = copc.expected.map(|expected| expected.points);
                 run = run.saturating_add(copc.memory(share, most));
             } else {
-                chunk = chunk.saturating_add(copc.memory(share, Some(waiting.most)));
+                chunk = copc.memory(share, Some(waiting.most));
             }
             run = run.saturating_add(copc.encoding_memory(threads));
         }
-        LasMemory { run, chunk }
+        LasMemory {
+            run,
+            chunk,
+            point: waiting.bytes,
+            at_most: runs.min(waiting.most).saturating_mul(waiting.bytes),
+        }
     }
 }
 

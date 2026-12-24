@@ -55,9 +55,7 @@ pub(super) const TRIANGULATION: Unsupported = Unsupported::Planned(3);
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "sort" | "sampling_voxel" | "sampling_pixel" | "sampling_poisson" | "filter_grid"
-        | "triangulate" | "load_raster" | "focal" | "pit_fill" | "spikefree"
-        | "classify_with_ivf" | "classify_with_ptd" => Unsupported::Planned(3),
+        "triangulate" | "focal" | "pit_fill" | "spikefree" => Unsupported::Planned(3),
         "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
             Unsupported::Planned(4)
         }

@@ -147,7 +147,9 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         let memory = self.outputs.memory(self.index, threads, self.run.budget);
         Needs {
             run: memory.run,
+            point: memory.point,
             chunk: memory.chunk,
+            at_most: memory.at_most,
         }
     }
 

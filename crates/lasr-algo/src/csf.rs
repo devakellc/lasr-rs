@@ -218,20 +218,32 @@ fn particles(min: f64, max: f64, resolution: f64) -> f64 {
     ((max - min) / resolution).floor() + 2.0 * BORDER
 }
 
+/// Why a cloth does not reach the ground everywhere: of the points there few are ground
+/// then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Hanging {
+    /// `iterations` were used up while a part of it still fell: how far that went in the
+    /// last step, along the vertical. More of them let it fall farther.
+    ///
+    /// A cloth that only sags where nothing holds it does not fall, however few its
+    /// steps. Nor may one on steep ground that is held up beside it, though it has not
+    /// arrived.
+    Falling(f64),
+    /// A step is so short that the first goes less than the 0.005 at which the simulation
+    /// ends, whatever the points and `iterations`: `time_step` is below about 0.4.
+    StepTooShort,
+}
+
 /// What [`classify`] finds.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Ground {
     /// Whether each point is ground, in the order of the points.
     pub points: Vec<bool>,
-    /// How far a part of the cloth went in the last step, along the vertical, when it
-    /// was still falling at the end: it did not reach the points there, of which few are
-    /// ground then. `None` for a cloth that only sags where nothing holds it, however
-    /// few its steps.
-    ///
-    /// Either `iterations` were used up, or `time_step` is so small, below about 0.4,
-    /// that the first step already counts as standing still.
-    pub falling: Option<f64>,
+    /// Why the cloth did not arrive, when that shows. `None` with 0 `iterations`, with
+    /// which nothing was to fall.
+    pub hanging: Option<Hanging>,
 }
 
 /// Which points are ground. Without points there is none.
@@ -273,10 +285,10 @@ pub fn classify(
     let points = Points { x, y, z };
     let job = Job::new(parameters, threads, stop);
     let cloth = Cloth::of(points, &job)?;
-    let (heights, falling) = drape(points, &cloth, &job)?;
+    let (heights, hanging) = drape(points, &cloth, &job)?;
     let points = cloth.near(points, &heights, &job);
     job.check()?;
-    Ok(Ground { points, falling })
+    Ok(Ground { points, hanging })
 }
 
 /// What is asked for, and whether it still is.
@@ -470,23 +482,23 @@ fn range(values: &[f64], job: &Job<'_>) -> (f64, f64) {
         .reduce(|| none, widen)
 }
 
-/// The heights of the cloth once it has fallen, upside down, and [`Ground::falling`].
+/// The heights of the cloth once it has fallen, upside down, and [`Ground::hanging`].
 fn drape(
     points: Points<'_>,
     cloth: &Cloth,
     job: &Job<'_>,
-) -> Result<(Vec<f64>, Option<f64>), Error> {
+) -> Result<(Vec<f64>, Option<Hanging>), Error> {
     let heights::Ground { heights, stuck } = heights::ground(points, cloth, job)?;
     let stuck = job.parameters.slope_smooth.then_some(stuck);
     let simulation::Fallen {
         mut positions,
         mut movable,
-        falling,
+        hanging,
     } = simulation::run(&heights, cloth, job)?;
     if let Some(stuck) = stuck {
         smoothing::run(&mut positions, &mut movable, &heights, stuck, cloth, job)?;
     }
-    Ok((positions, falling))
+    Ok((positions, hanging))
 }
 
 /// Room for a value of each particle and some more, or an error when the system has no
