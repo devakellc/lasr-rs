@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use rayon::prelude::*;
 
 use super::{Order, Ranks};
-use crate::cells::{CellError, Cells, Coordinates, Lattice, Neighbours};
 use crate::mask::Mask;
+use crate::voxels::{CellError, Cells, Coordinates, Lattice, Neighbours};
 
 /// Voxels fewer than these are not worth a second thread.
 const FEW: usize = 256;

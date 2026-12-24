@@ -28,6 +28,9 @@ tests/golden/
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
+  delaunay/triangles.txt   triangulations, from lasR's delaunator
+  raster_filters/          what lasR's focal and pit_fill make of rasters
+  index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -350,6 +353,41 @@ the number of cells, which no case reaches: both give the same file.
 
 The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
+
+## Triangulations
+
+`delaunay/triangles.txt` is made by
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) in the reference
+image with lasR's own delaunator (`tools/reference/run.sh delaunay`), of the
+stored X and Y of 500 ground points of lasR's `Topography.las` and of five
+generated sets: 1,480 points and 2,674 triangles. The format is at the head of
+[delaunay_cases.cpp](../../tools/reference/delaunay_cases.cpp). Between points
+on one circle the sides are those that the order of the points gives; the stage
+of lasR moves the points at random first.
+
+The tier 1 test is `crates/lasr-algo/tests/delaunay_golden.rs`: every triangle
+with no fourth point on its circle must be in both triangulations, and the
+circle of every other triangle of lasR's must be empty too.
+
+## Filters of rasters
+
+`raster_filters/` is not made from a corpus run:
+[raster_filter_cases.py](../../tools/reference/raster_filter_cases.py) calls the
+functions of lasR's own library in the reference image
+(`tools/reference/run.sh filters`). `golden.py` neither compares nor removes the
+directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <raster>` for each input, whose
+cells are the first band of `<raster>` of this directory, or are in `cells.f32`
+when that is `-`, and after it a line for each case: `focal <fun> <size> <res>`
+or `pit_fill <lap_size> <thr_lap> <thr_spk> <med_size> <dil_radius>`.
+`cells.f32` holds, in the order of the lines, the cells of each input marked `-`
+and those that lasR makes in each case, little-endian `f32`, no data −9999.
+
+The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
+bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
+141 cells of V310.
 
 ## The fixtures as PDAL reads them
 

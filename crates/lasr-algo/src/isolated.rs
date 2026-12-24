@@ -7,8 +7,8 @@
 
 use rayon::prelude::*;
 
-use crate::cells::{CellError, Cells, Coordinates, Lattice};
 use crate::mask::Mask;
+use crate::voxels::{CellError, Cells, Coordinates, Lattice};
 
 /// The points of `points` that are isolated: there are fewer than `n` of these
 /// points in the 26 voxels around theirs. The stage `classify_with_ivf` gives

@@ -9,9 +9,9 @@ use std::num::NonZeroU16;
 use lasr_core::{Column, Error, PointCloud, Values};
 use rayon::prelude::*;
 
-use crate::cells::{CellError, Cells, Coordinates, Lattice};
 use crate::mask::Mask;
 use crate::removal::WORK;
+use crate::voxels::{CellError, Cells, Coordinates, Lattice};
 
 /// The side of the cells of the stage `sort`, in metres. The caller converts it
 /// to the unit of the CRS: 164.04 for feet, where lasR takes 15.24 (FX-22).

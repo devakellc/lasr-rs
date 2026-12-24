@@ -23,8 +23,8 @@ use rayon::prelude::*;
 
 pub use poisson::poisson;
 
-use crate::cells::{CellError, Cells, Coordinates, Lattice, extremes};
 use crate::mask::Mask;
+use crate::voxels::{CellError, Cells, Coordinates, Lattice, extremes};
 
 /// In which order points are looked at, the first being kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

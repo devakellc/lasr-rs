@@ -13,5 +13,10 @@ lasr-core = { path = "../lasr-core" }
 # QR-12: the loops over a large cloud run on the pool of the engine (EN-18).
 rayon = "1.12"
 
+[dev-dependencies]
+# Shewchuk's predicates, against which those of `plane` are tested; the product
+# computes on integers and does without (QR-13).
+robust = "1.2"
+
 [lints]
 workspace = true
