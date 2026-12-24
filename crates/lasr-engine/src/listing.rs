@@ -89,7 +89,8 @@ impl<'p, 'c> Listing<'p, 'c> {
                 reads.done(&chunk);
                 match listed {
                     Ok((_, mut estimate)) => {
-                        estimate.memory = estimate.memory.saturating_add(outlook.beside);
+                        let beside = outlook.beside.of(estimate.reads.decoded);
+                        estimate.memory = estimate.memory.saturating_add(beside);
                         totals.add(&estimate, place, outlook.chunk_memory);
                         estimates.push(Some(estimate));
                     }
@@ -144,8 +145,8 @@ impl<'p, 'c> Listing<'p, 'c> {
             self.estimates.len(),
             size(self.outlook.chunk_memory),
             size(largest),
-            if self.outlook.beside >= self.outlook.chunk_memory {
-                // Also the smallest, but the stages take it for each thread.
+            if self.outlook.beside.most() >= self.outlook.chunk_memory {
+                // What the stages take at most goes by the threads.
                 "; fewer threads need less"
             } else if cut {
                 "; the `chunk` option makes smaller chunks"

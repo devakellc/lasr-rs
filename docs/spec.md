@@ -3907,7 +3907,10 @@ Before reading any point the planner decides what to read and how.
   in a file without an order, and for an octree, whose root has points
   everywhere. So a chunk waits when a wrong box could take the run beyond its
   budget, and only then (OQ-294); it holds nothing while it waits, and one alone
-  starts in any case. No warning follows from it (EN-25). At most two
+  starts in any case. What a stage holds beside the points of the chunk counts
+  too: what it takes for each point, for all points that the chunk decodes, up
+  to the most that it holds at once, as the points that `write_las` has waiting
+  to be encoded. No warning follows from it (EN-25). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -7570,3 +7573,8 @@ P2a-4i, chunks wait for the first units (2026-12-24):
   system keeps can take the process beyond it, and stays open (OQ-296): D223 holds
   no longer that a run stays within its budget without a setting of the allocator.
 - New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296. OQ-191 is built.
+
+P2a-4j, what a stage takes for the points of a chunk (2026-12-24):
+
+- EN-24: it goes by the points that the chunk decodes, up to a most, and no longer
+  counts with the most for every chunk.
