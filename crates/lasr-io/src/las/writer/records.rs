@@ -18,7 +18,10 @@ use lasr_core::crs::{
 };
 use lasr_core::record::{Payload, Record};
 
-use super::super::extra_bytes::{Described, LISTED, is_bare_from, is_made_of, text, until_nul};
+use super::super::extra_bytes::{
+    Described, LISTED, is_bare_from, is_made_of, text, typed_attribute, until_nul,
+};
+use super::super::format::{PointFormat, RESERVED_NAMES};
 use super::super::laz::{LASZIP_RECORD, LASZIP_USER};
 use super::super::records::{EXTRA_BYTES, LASF_SPEC};
 use crate::warning::WarningKind;
@@ -139,10 +142,22 @@ pub(super) fn projection(
             if same && source.iter().all(|r| !(is_keys(r) && r.extended)) {
                 return Ok(Projection::Source);
             }
-            // Rebuilt as ordinary records when they fit, as a WKT is.
-            let mut records = records.clone();
-            for r in &mut records {
-                r.extended = r.payload.len() > MAX_VLR as u64;
+            // Every one that the source has, also those that its CRS does not
+            // use: a source can hold several key directories.
+            let mut records = if same {
+                source.iter().filter(|r| is_keys(r)).cloned().collect()
+            } else {
+                records.clone()
+            };
+            // Ordinary records when all fit, as a WKT is. Else each stays what
+            // it is, so that the first of a kind is the first still.
+            let fits = |r: &Record| is_read(r) && r.payload.len() <= MAX_VLR as u64;
+            if records.iter().all(fits) {
+                records.iter_mut().for_each(|r| r.extended = false);
+            } else if !same {
+                for r in &mut records {
+                    r.extended = !fits(r);
+                }
             }
             Ok(Projection::Keys(records))
         }
@@ -405,6 +420,108 @@ pub(super) fn extra(
     others.iter().for_each(|d| all.extend(*d));
     let records = all.chunks(DESCRIPTORS_PER_RECORD * EXTRA_BYTES_DESCRIPTOR);
     Ok(Extra::Made(records.map(extra_record).collect()))
+}
+
+/// The records of a source whose extra-bytes records are copied, where the
+/// descriptors of the attributes `changed` have no minimum, maximum and no-data
+/// value any more: a stage wrote other values. `described` are the attributes
+/// of the descriptors, in their order.
+pub(super) fn without_ranges(
+    source: &[Record],
+    described: &[&Attribute],
+    changed: &[String],
+) -> Vec<Record> {
+    let from_extended = {
+        let own = Described::of(source.iter().filter(|r| !r.extended));
+        own.all().next().is_none()
+    };
+    let mut attributes = described.iter();
+    let mut records = source.to_vec();
+    let own = records
+        .iter_mut()
+        .filter(|r| r.extended == from_extended && r.is(LASF_SPEC, EXTRA_BYTES));
+    for record in own {
+        let Payload::Bytes(payload) = &mut record.payload else {
+            // Those after it describe what is not known.
+            break;
+        };
+        for d in payload.as_chunks_mut::<EXTRA_BYTES_DESCRIPTOR>().0 {
+            if extra_bytes_size(d) == 0 {
+                continue;
+            }
+            let Some(attribute) = attributes.next() else {
+                return records;
+            };
+            if changed.iter().any(|name| name == attribute.name()) {
+                d[3] &= !0x07;
+                d[40..112].fill(0);
+            }
+        }
+    }
+    records
+}
+
+/// The warning of the attributes, opaque bytes in the points, that a reader of
+/// the written file finds under their own names, with their values: those of a
+/// source that gives a name twice, of which a stage removed the first (IO-23).
+/// None when there is none, as for every copy of a source, whose reader would
+/// have found them too.
+pub(super) fn returned(described: &[&Attribute]) -> Option<WarningKind> {
+    let mut seen = HashSet::new();
+    let (mut names, mut count) = (Vec::new(), 0);
+    for attribute in described {
+        let Some(d) = attribute.descriptor() else {
+            seen.insert(text(cut(attribute.name_in_file())));
+            continue;
+        };
+        let name = text(&d[4..36]);
+        let is_read = (1..=10).contains(&d[2])
+            && !name.is_empty()
+            && !RESERVED_NAMES.contains(&name.as_str())
+            && canonical_of_alias(&name).is_none()
+            && !seen.contains(&name)
+            && typed_attribute(d, d[2], d[3], &name).is_ok();
+        if is_read {
+            if names.len() < LISTED {
+                names.push(name.clone());
+            }
+            count += 1;
+        }
+        seen.insert(name);
+    }
+    (count > 0).then_some(WarningKind::AttributesReturn { names, count })
+}
+
+/// The warning of the attributes that PDAL takes for dimensions of its own,
+/// with the descriptors in `records`, in a LAS 1.4 file of the format `format`
+/// (D141). PDAL 2.9 compares the names of the scalar ones without regard to
+/// case.
+pub(super) fn taken_by_pdal(records: &[Record], format: PointFormat) -> Option<WarningKind> {
+    let is_dimension = |name: &str| match name {
+        "x" | "y" | "z" | "intensity" | "returnnumber" | "numberofreturns" | "classification"
+        | "class" | "synthetic" | "keypoint" | "withheld" | "overlap" | "userdata"
+        | "user_data" | "pointsourceid" | "edgeofflightline" | "scandirectionflag"
+        | "scanangle" | "scananglerank" => true,
+        "gpstime" => format.has_gps_time(),
+        "red" | "green" | "blue" => format.has_rgb(),
+        "scanchannel" => format.is_extended(),
+        "infrared" => format.has_nir(),
+        _ => false,
+    };
+    let mut names: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for d in Described::of(records.iter()).all() {
+        let name = text(&d[4..36]);
+        if (1..=10).contains(&d[2])
+            && is_dimension(&name.to_ascii_lowercase())
+            && seen.insert(name.clone())
+            && names.len() < LISTED
+        {
+            names.push(name);
+        }
+    }
+    let count = seen.len() as u64;
+    (count > 0).then_some(WarningKind::AttributesOfPdal { names, count })
 }
 
 /// Those of the descriptors, which describe the extra bytes from byte `at`,

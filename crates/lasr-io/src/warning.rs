@@ -442,6 +442,23 @@ pub enum WarningKind {
         /// The name in the file.
         written: String,
     },
+    /// Attributes that a reader of a written file finds although a stage
+    /// removed those of their names: the source gave each name twice, and the
+    /// bytes of the second stay with their descriptor (IO-23, D26).
+    AttributesReturn {
+        /// The names of the first 8.
+        names: Vec<String>,
+        /// The number of all.
+        count: u64,
+    },
+    /// Attributes of a written file that PDAL takes for dimensions of its own,
+    /// by their names (D141).
+    AttributesOfPdal {
+        /// The names of the first 8.
+        names: Vec<String>,
+        /// The number of all.
+        count: u64,
+    },
     /// The source of a written file holds a CRS as a WKT and as GeoTIFF key
     /// records: the WKT is written, not the keys (IO-26, V52).
     GeoKeysNotWritten,
@@ -622,6 +639,8 @@ impl WarningKind {
             Self::S3RegionOfBucket { .. } => "S3RegionOfBucket",
             Self::AttributesNotWritten { .. } => "AttributesNotWritten",
             Self::AttributeNameCut { .. } => "AttributeNameCut",
+            Self::AttributesReturn { .. } => "AttributesReturn",
+            Self::AttributesOfPdal { .. } => "AttributesOfPdal",
             Self::GeoKeysNotWritten => "GeoKeysNotWritten",
             Self::CrsNotWritten { .. } => "CrsNotWritten",
             Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
@@ -765,6 +784,16 @@ pub(crate) fn describe(info: &CrsInfo) -> String {
             format!("{horizontal} with a vertical part without code")
         }
         _ => horizontal,
+    }
+}
+
+/// The first names of a list of `count`, for a message.
+fn listed(names: &[String], count: u64) -> String {
+    let more = count.saturating_sub(names.len() as u64);
+    let names = names.join("', '");
+    match more {
+        0 => format!("'{names}'"),
+        more => format!("'{names}' and {more} more"),
     }
 }
 
@@ -1173,6 +1202,19 @@ impl fmt::Display for Warning {
                 f,
                 "the name of the attribute '{name}' is longer than the 32 bytes of an \
                  extra-bytes descriptor; it is written as '{written}'"
+            ),
+            WarningKind::AttributesReturn { names, count } => write!(
+                f,
+                "it holds attributes under the names of attributes that were removed, with \
+                 other values: {}. Their source gives these names twice, and only the first \
+                 of each can be removed",
+                listed(names, *count)
+            ),
+            WarningKind::AttributesOfPdal { names, count } => write!(
+                f,
+                "PDAL takes attributes of these names for its own dimensions, and will show \
+                 their values in the place of those of the points: {}",
+                listed(names, *count)
             ),
             WarningKind::GeoKeysNotWritten => write!(
                 f,

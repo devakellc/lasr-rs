@@ -85,6 +85,8 @@ impl Input {
                 extended_source: self.file.header().point_format().is_extended(),
                 single_source: true,
                 timed_sources: &timed(&self.file),
+                most_points: None,
+                changed: &[],
             },
         )
     }

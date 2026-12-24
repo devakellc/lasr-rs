@@ -77,6 +77,8 @@ fn a_writer_holds_a_run_and_not_the_file() {
                 extended_source: false,
                 single_source: true,
                 timed_sources: &[],
+                most_points: None,
+                changed: &[],
             },
         )
         .unwrap();
@@ -120,6 +122,8 @@ fn widest_run() {
         extended_source: false,
         single_source: true,
         timed_sources: &[],
+        most_points: None,
+        changed: &[],
     };
     let plan = LasPlan::new(&options, &content).unwrap();
     let n = plan.runs(1_000_000).next().unwrap().end;
@@ -141,5 +145,6 @@ fn widest_run() {
     plan.encode(Piece::default(), &cloud, 0..n).unwrap();
     let grown = peak() - before;
     println!("{grown} MiB for a run of {n} points of 4,126 bytes");
-    assert!((30..220).contains(&grown), "{grown} MiB");
+    let most = plan.encoding_memory() >> 20;
+    assert!((30..most).contains(&grown), "{grown} MiB of {most}");
 }
