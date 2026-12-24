@@ -31,6 +31,7 @@ mod number;
 pub mod operand;
 pub mod plane;
 pub mod removal;
+pub mod spikefree;
 
 pub use attributes::{AttributeError, Change, Descriptors};
 pub use counts::{Bins, Counts, core_points};

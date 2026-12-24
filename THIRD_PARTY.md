@@ -14,6 +14,8 @@ listed here names its origin and license in a comment at its top as well.
 | `crates/lasr-algo/src/counts.rs` | What `summarise` counts and the bins of its histograms (spec ST-3): `LASRsummary::process`, `merge` | lasR, `src/LASRstages/summary.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/delaunay/` | The Delaunay triangulation: the sweep by distance from a centre, the hull with its hash and the turning of sides (spec AL-1): `Delaunator::Delaunator`, `legalize`, `hash_key`, `add_triangle`, `link`. The tests of `clockwise` and `in_circle` are not ported; the sweep differs as the head of `sweep.rs` says | delaunator, as patched in lasR, `src/vendor/delaunator/delaunator.cpp` | `c16f7aa9` (`v0.23`) | MIT, Copyright (c) 2018 Volodymyr Bilonenko |
 | `crates/lasr-algo/src/delaunay/incremental.rs` | The Delaunay triangulation to which points are added, with triangles that can be frozen (spec AL-6 to AL-8): the outer square, `addPointInside`, `addPointInEdge`, `legalize`, `flip` and the frozen triangles of `Triangulation`. The tests, the search for a triangle and the notes of changes are not ported | hporro, as changed in lasR, `src/vendor/hporro/delaunay.cpp` and `delaunay.h` | `c16f7aa9` (`v0.23`) | MIT, Copyright (c) 2020 Heinich Porro, Copyright (c) 2026 Jean-Romain Roussel |
+| `crates/lasr-algo/src/spikefree.rs` | The surface of `spikefree` (spec AL-9): the points that go in first, the rule that freezes a triangle, the freeze distance from the density: `Spikefree::Spikefree`, `pre_insert_point`, `pre_tin`, `insert_point`, `freeze`, `get_z`; and the cells for them, `Grid` of hporro's `index.cpp` | Spikefree of lasR, `src/vendor/spikefree/Spikefree.cpp` and `Spikefree.h`; hporro, as changed in lasR | `c16f7aa9` (`v0.23`) | MIT, Copyright (c) 2026 Jean-Romain Roussel; hporro as above |
+| `crates/lasr-algo/src/spikefree.rs` | What the stage does with the parameters, the order of the points and the centres of the cells: `LASRspikefree::process`, `Grid::x_from_col`, `y_from_row` | lasR, `src/LASRstages/spikefree.cpp`, `src/LASRcore/Grid.h` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/attributes.rs` | Which names a stage that adds, edits, keeps or removes attributes accepts, and the value an edit stores (spec ST-4 to ST-7) | lasR, `src/LASRstages/addattribute.cpp`, `edit.cpp` and `addrgb.h`, `src/LASRcore/PointCloud.cpp`, `src/LASRreaders/PointSchema.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-io/src/las/header.rs` | Which faults of a LAS header are errors and which are tolerated (spec IO-22, IO-24): `LASreaderLAS::open` and `LASheader::check` | LASlib, `src/vendor/LASlib/lasreader_las.cpp` and `lasdefinitions.hpp` of lasR | `c16f7aa9` (`v0.23`) | LGPL-2.1 |
 | `crates/lasr-io/src/las/records.rs` | Variable-length records that the header counts but that do not fit before the points, and payloads cut at the point data, with a warning (IO-24) | LASlib, `src/vendor/LASlib/lasreader_las.cpp` of lasR | `c16f7aa9` (`v0.23`) | LGPL-2.1 |
@@ -56,9 +58,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Notice of hporro
+## Notice of hporro and Spikefree
 
-Its license asks the same.
+Their licenses ask the same. That of Spikefree is this one with the second of
+the two names alone.
 
 ```text
 MIT License

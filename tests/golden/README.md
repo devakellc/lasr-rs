@@ -28,6 +28,7 @@ tests/golden/
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
+  delaunay/spikefree.txt   surfaces of lasR's spikefree
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -340,6 +341,14 @@ and the rule are at the head of
 [frozen_cases.cpp](../../tools/reference/frozen_cases.cpp). The tier 1 test is
 `crates/lasr-algo/tests/frozen_golden.rs`: every triangle and which are frozen
 must be the same, but for the 8 points.
+
+`delaunay/spikefree.txt` is made by the same step with lasR's own `spikefree`:
+five generated clouds of a canopy, 3,460 points, with a fixed `freeze_distance`
+and with 0, some of whose points a filter leaves out. No two points have one
+height, so that lasR leaves nothing open. The format is at the head of
+[spikefree_cases.cpp](../../tools/reference/spikefree_cases.cpp). The tier 1 test
+is `crates/lasr-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
+relative, and the same cells without data.
 
 ## The fixtures as PDAL reads them
 

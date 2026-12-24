@@ -3381,6 +3381,81 @@ taskset -c 9 target/release/examples/incremental gen spread 1000000 spread.xyz
 taskset -c 9 target/release/examples/incremental insert spread.xyz
 ```
 
+## `spikefree` (P3b-3b)
+
+`lasr_algo::spikefree` beside lasR (`v0.23`, the reference image, the whole
+pipeline of reading and `spikefree`), on 2026-12-24, with a `freeze_distance` of
+1 and a `height_buffer` of 0.5 where nothing else is said. "Square" is 200 by
+200 m of the tile 502378, 1,601,917 points, as in P3-0.
+
+Cells of 0.5 m that differ by more than 10⁻⁵ relative; none has data in one
+only:
+
+| Cloud | Cells with data | Whole | Distinct heights | X and Y moved too |
+|---|---|---|---|---|
+| `Topography.las`, the first point of each height | 326,920 | 0 | | |
+| `Topography.las` | 326,940 | 0 | 0 | |
+| `MixedConifer.las` | 32,375 | 25 | 18 | 0 |
+| Square | 160,000 | 732 | 337 | 1, 0 |
+
+- "Distinct heights": points of one height are moved apart by less than a step
+  of Z, in the order of AL-9, so that lasR has the same order. What is left are
+  points on one circle and points on a side. They go when X and Y get random
+  digits below their step: 6 bits, and 12 bits for the 0.
+- lasR given the points of the square in other orders changes up to 458 cells of
+  its own (P3-0).
+- With a `freeze_distance` of 2: 0, 112 (`height_buffer` 0.3) and 876. With one
+  of 0 and cells of 1 m: 10 of 81,776 on `Topography.las` and 26 of 8,099 on
+  `MixedConifer.las`; with distinct heights 0 and 3.
+
+The square takes 2.6 to 3.0 s of CPU time, and lasR's pipeline 16.0 to 16.3,
+three runs of each. The machine had a load of 100 to 240 on 36 CPUs, so that
+times on the clock say little: 3.9 to 7.0 s and 16.3 to 16.6. The peak is 158 MB
+with the file and its columns, about 66 MB, and 286 MB for lasR's process.
+
+- Sorting takes about 0.1 s and the cells 0.15; the rest is finding the
+  triangles of the points and inserting them, on one thread.
+- Finding the triangles of a batch of points on all threads before the first
+  goes in made it slower, 4.3 to 7.0 s on 1 to 8 threads against 3.0 to 4.1 in
+  the same rounds: at 40 points for each square metre most triangles have
+  changed when their point comes. Threads gain where chunks run side by side.
+
+A raster of 1,000,000 points of one height, seconds on the clock, one run each
+at a load of about 160. "Mixed" is AL-9 as built, "one triangle" has three
+points of a canopy whose triangle one of the points freezes, so that the order
+of X and Y is kept, and "hash" is option (b) of OQ-304.
+
+| Step | X, then Y | Mixed | One triangle | Hash |
+|---|---|---|---|---|
+| 0.01 m | not run | 6.7 | not run | not run |
+| 0.1 m | more than 25 | 3.9 | 22.3 | 1.8 |
+| 0.16 m | not run | 10.1 | 10.9 | 2.6 |
+| 1 m | 3.0 | 3.9 | 6.7 | 2.9 |
+| 10 m | not run | 6.0 | not run | not run |
+
+With 360,000 points, 0.01 and 10 m apart, the order of X and Y took 15.0 and
+18.5 s, and mixed 2.6 and 2.7.
+
+`Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
+more than 1 mm and 1 m apart, and that have data in one only:
+
+| Buffer, m | Distance 1 | Distance 0 | Distance 0, cells from the corner of each chunk (V339) | Data in one only |
+|---|---|---|---|---|
+| 0 | 28,716, 5,029 | 35,621, 8,895 | 66,672, 23,935 | 2,746 |
+| 2 | 17,814, 866 | 19,748, 1,806 | | 536 |
+| 5 | 10,915, 141 | 10,946, 155 | 46,870, 17,778 | 487 |
+| 10 | 5,436, 129 | 5,436, 129 | 41,988, 17,948 | 344 |
+| 20 | 1,407, 142 | 1,407, 142 | 37,959, 17,961 | 284 |
+| 40 | 229, 100 | 229, 100 | 36,781, 17,919 | 264 |
+| 160 | 0, 0 | 0, 0 | | 0 |
+
+```sh
+cargo build --release -p lasr-algo --example spikefree
+target/release/examples/spikefree square.las 0.5 1 0.5
+target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
+target/release/examples/spikefree flat 1000 10 1
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
