@@ -33,7 +33,7 @@ test-callback.R	callback works with default args	aside
 test-callback.R	callback works with many args	aside		
 test-chunk.R	processing by chunks works	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
 test-classify_noise.R	classify noise with ipf fails if r < 0	builds		
-test-classify_noise.R	classify noise with ipf works	differs	V305: lasR looks as far as the root of the radius; a radius of 2 here gives its counts for 4	ans$npoints_per_class (`actual`) not equal to c(`1` = 60267, `2` = 7954, `9` = 3889, `18` = 1293) (`expected`). `actual`: 61332 8159 3897 15 `expected`: 60267 7954 3889 1293 | ans$npoints_per_class (`actual`) not equal to c(`1` = 56907, `2` = 7365, `9` = 3860, `18` = 5271) (`expected`). `actual`: 61313 8158 3897 35 `expected`: 56907 7365 3860 5271
+test-classify_noise.R	classify noise with ipf works	differs	V305: lasR looks as far as the root of the radius; a radius of 2 here gives its counts for 4	ans$npoints_per_class (`actual`) not equal to c(`1` = 60267, `2` = 7954, `9` = 3889, `18` = 1293) (`expected`). `actual`: 61332 8159 3897 15 `expected`: 60267 7954 3889 1293 | ans$npoints_per_class (`actual`) not equal to c(`1` = 56907, `2` = 7365, `9` = 3860, `18` = 5271) (`expected`). `actual`: 61313 8158 3897 35 `expected`: 56907 7365 3860 5271 | said: warning: stage 3, 'classify_with_ipf' looks for neighbours within its `radius`, 4, where lasR looks within the square root of the number: what lasR finds with 4 is found here with 2
 test-classify_noise.R	classify noise with ivf support filter	pass		
 test-classify_noise.R	classify noise with ivf works	pass		
 test-classify_noise.R	classify noise with ivf works using unorder map	lasr	skip: Reason: Not testable with new API	Reason: Not testable with new API
@@ -96,7 +96,7 @@ test-hulls.R	hulls works with multiple files	waits:hulls		ERROR Error: error: st
 test-hulls.R	hulls works with triangulation	lasr	fail: ERROR Error: 'st_exterior_ring' is not an exported object from 'namespace:sf'	ERROR Error: error: stage 4, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
 test-lidR-compatibility.R	lasR supports a LAS from lidR	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
 test-lidR-compatibility.R	lasR supports a LAScatalog from lidR	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
-test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for	ERROR Error: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_dsm_5m.tif: it has 1 band, and band 2 is asked for
+test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for	ERROR Error: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_dsm_5m.tif: it has 1 band, and band 2 is asked for | said: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_1.laz: it is no TIFF file: it starts with 'LASF'
 test-load.R	load raster works	pass		
 test-local_maximum.R	.build_ws_lut handles scalar, function, and bad input	builds		
 test-local_maximum.R	local maximum can flag the points	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
@@ -144,7 +144,7 @@ test-pipelines.R	normalize & dtm	waits:transform_with		ERROR Error: error: stage
 test-pipelines.R	pipleline info works	builds		
 test-pipelines.R	processor does not fails without reader	waits:local_maximum		ERROR Error: error: stage 2, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
 test-pits_fill.R	pits filling works (no streaming)	pass		
-test-pits_fill.R	pits filling works with multiple files	differs	V296: lasR's noise makes the triangulation anew in every run, so that two runs of lasR differ in 2,446 cells here; ours differs from one in 2,740, and one more cell has data	mean(chm[], na.rm = T) (`actual`) not equal to 334.963 (`expected`). `actual`: 334.963 `expected`: 334.963 | mean(sto[], na.rm = T) (`actual`) not equal to 334.995 (`expected`). `actual`: 334.996 `expected`: 334.995 | sum(is.na(sto[])) (`actual`) not equal to 88555L (`expected`). `actual`: 88554 `expected`: 88555
+test-pits_fill.R	pits filling works with multiple files	differs	V296: lasR's noise makes the triangulation anew in every run, so that two runs of lasR differ in 2,446 cells here; ours differs from one in 2,740, and one more cell has data	mean(chm[], na.rm = T) (`actual`) not equal to 334.963 (`expected`). `actual`: 334.963 `expected`: 334.963 | mean(sto[], na.rm = T) (`actual`) not equal to 334.995 (`expected`). `actual`: 334.996 `expected`: 334.995 | sum(is.na(sto[])) (`actual`) not equal to 88555L (`expected`). `actual`: 88554 `expected`: 88555 | said: warning: 153 cells of the raster have a value that points that their chunks did not read could change, and 36903 have none and could have one; a `buffer` larger than 31.75 makes them fewer
 test-print.R	convenient filters work	builds		
 test-print.R	filter_usage works	builds		
 test-print.R	prints works with complex pipeline	builds		
@@ -253,7 +253,7 @@ test-svd.R	geometry_features works with radius	waits:svd		ERROR Error: error: st
 test-svd.R	knn with deleted points does not crash	waits:svd		`exec(pipeline, on = f)` threw an unexpected error. Message: error: stage 4, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs Class: simpleError/error/condition
 test-transform_with.R	hag() does not discard points outside the hull of the ground points (#270)	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
 test-transform_with.R	tw can normalize	waits:transform_with		ERROR Error: error: stage 4, 'transform_with': this version of lasr-rs does not run this stage yet
-test-transform_with.R	tw can normalize with a raster	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
+test-transform_with.R	tw can normalize with a raster	pass		
 test-transform_with.R	tw can normalize with extrabyte	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
 test-transform_with.R	tw can normalize with extrabyte and sets scale and offsets	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
 test-transform_with.R	tw can rotate with a matrix 	pass		

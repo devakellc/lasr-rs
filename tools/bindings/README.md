@@ -47,8 +47,8 @@ gives:
 3. `check` passes, and the list goes into the commit of the change.
 
 `write` is for a change of the tests or of the image: it asks lasR anew which tests
-pass there. The list belongs to the program of the commit it is in; it was first
-made with that of `8366da33`.
+pass there. The list belongs to the program of the commit it is in; it was last
+made with that of `42af63f1`.
 
 What the check does not see:
 

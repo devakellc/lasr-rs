@@ -4488,15 +4488,15 @@ has without one (284 of `max`; the mask of DM-31).
 processors, on a machine that did much else (a load of 150 on 36 processors):
 308 s through lasR, 214 and 228 s through `lasr run`. Three runs of the program
 gave every test the same class and, but for the names of temporary files and
-ports, the same text. The list was made with lasr-rs at 8366da33, which has the
-stages of phase 3 but for `transform_with` a raster or a triangulation.
+ports, the same text. The list is that of lasr-rs at 42af63f1. At 8366da33, which
+had no `transform_with` a raster yet, 104 tests passed with a run and 57 waited.
 
 | Class | Tests |
 |---|---|
-| Pass, with a run of lasr-rs | 104 |
+| Pass, with a run of lasr-rs | 105 |
 | Pass without one: the test only makes pipelines | 96 |
 | Pass, but lasR alone ran, for `callback` | 20 |
-| Wait for a stage | 57 |
+| Wait for a stage | 56 |
 | Not supported by decision: data of R and its code, PCD, `write_vpc`, `write_lax` | 56 |
 | Another text of an error (D402) | 22 |
 | Another result, or another refusal | 29 |
