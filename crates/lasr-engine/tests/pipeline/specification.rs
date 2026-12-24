@@ -180,10 +180,10 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 37,
+        supported, 38,
         "of phase 2, eighteen of phase 3 and two of phase 5"
     );
-    assert_eq!(refused.len(), 12, "{refused:?}");
+    assert_eq!(refused.len(), 11, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
