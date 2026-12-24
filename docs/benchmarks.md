@@ -4337,6 +4337,34 @@ each of their crowns has cells whose centre is beyond the box of the file
 (V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
 4,383 by file and 4,514 in one chunk (V381).
 
+## P4a-3: the crowns of trees
+
+2026-12-24, the machine of 36 processors while other work ran on it, at a load
+of some 120: the figures are rough, and the two programs ran one after the
+other, not side by side. `crates/lasr-algo/examples/crowns.rs` makes rasters of
+2,000 by 2,000 cells and grows the crowns with `lasr_algo::crowns::grow`; lasR's
+class `LASRregiongrowing` grew them from the same file in the reference image
+(`crown_cases time`). Both work on one thread. The least of five runs in
+milliseconds, with the default parameters:
+
+| Raster | Trees | Cells in crowns | lasR | lasr-rs |
+|---|---|---|---|---|
+| trees 6 cells apart | 111,556 | 3,999,999 | 4,629 | 473 |
+| trees 12 cells apart, rough | 27,889 | 3,914,918 | 6,508 | 522 |
+| one crown over noise, `max_cr` 10⁶ | 1 | 1,875,880 | not run | 13,588 (one run) |
+
+- The labels of the first two are those of lasR in all 8,000,000 cells.
+- lasR goes over every cell of every region in each round. Here a region is left
+  out once a round added nothing to it, and a cell once no neighbour of it can
+  join.
+- The third is no forest, and shows what a hard case costs: one crown over noise
+  has a long border for as many rounds as it is wide. The caller can stop it.
+  The review of the kernel, on the same busy machine: 3.6 s for such a crown of
+  0.72 million cells and 25.6 s for one of 2.87 million, so that the time grows
+  as the power 1.4 of the cells, not as their square. `max_cr` bounds it.
+- Memory: at most 40 bytes a cell, 104 a crown and 12 a tree (`crowns::bytes`,
+  held by a test).
+
 ## P4a-2: tops of trees
 
 2026-12-24, the machine of 36 processors, while other work ran on it: a load of

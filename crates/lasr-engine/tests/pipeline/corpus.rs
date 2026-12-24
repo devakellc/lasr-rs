@@ -39,27 +39,17 @@ const REFUSED: [(&str, &str); 6] = [
     ),
 ];
 
-/// Whether a case has a stage of which not all keys are read yet, and that has no
-/// constructor: P4c-2 brings them, and takes this out.
-fn is_partly_read(case: &Value) -> bool {
-    let mut stages = case["pipeline"].as_array().unwrap().iter();
-    stages.any(|stage| stage["algoname"] == "region_growing")
-}
-
 #[test]
 fn every_pipeline_is_read_without_a_warning() {
     let (mut refused, mut waiting) = (Vec::new(), Vec::new());
     for (name, file) in cases() {
-        let text = load(&file);
-        let is_partly_read = is_partly_read(&text);
-        match read(&text) {
-            Ok(_) if is_partly_read => {}
+        match read(&load(&file)) {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
                 let error = error.to_string();
                 let planned =
                     ["3", "4"].map(|phase| format!("it is planned for phase {phase} of lasr-rs"));
-                if is_partly_read || planned.iter().any(|planned| error.ends_with(planned)) {
+                if planned.iter().any(|planned| error.ends_with(planned)) {
                     waiting.push(name);
                 } else {
                     refused.push((name, error));
@@ -285,6 +275,12 @@ fn construct(json: &Value) -> Stage {
             let (n, class) = (n.try_into().unwrap(), class.try_into().unwrap());
             stages::classify_with_ivf(&res, n, class, &filter)
         }
+        "region_growing" => {
+            let [raster, seeds] = ["connect1", "connect2"].map(|key| string(take(key)));
+            let limits = ["th_tree", "th_seed", "th_cr", "max_cr"];
+            let [tree, seed, mean, most] = limits.map(|key| number(take(key)));
+            stages::region_growing(raster, seeds, tree, seed, mean, most, output)
+        }
         "sort" => stages::sort_points(boolean(take("spatial"))),
         "classify_with_csf" => {
             let mut single = |k| number(take(k)) as f32;
@@ -346,9 +342,6 @@ fn constructors_make_what_the_reader_reads() {
         }
         println!("{name}");
         let json = load(&file);
-        if is_partly_read(&json) {
-            continue;
-        }
         let (catalog, elements) = json["pipeline"].as_array().unwrap().split_first().unwrap();
         assert_eq!(catalog["algoname"], "build_catalog");
         let processing = &json["processing"];

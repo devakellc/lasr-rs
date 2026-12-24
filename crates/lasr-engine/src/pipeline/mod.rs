@@ -642,9 +642,9 @@ impl Operation {
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
-            Self::Svd { .. } => "svd",
             Self::LocalMaximum { .. } => "local_maximum",
             Self::RegionGrowing { .. } => "region_growing",
+            Self::Svd { .. } => "svd",
             Self::NeighborhoodMetrics { .. } => "neighborhood_metrics",
         }
     }
@@ -699,8 +699,8 @@ impl Operation {
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
-                | Self::Svd { .. }
                 | Self::LocalMaximum { .. }
+                | Self::Svd { .. }
                 | Self::NeighborhoodMetrics { .. }
         )
     }
@@ -712,7 +712,6 @@ impl Operation {
                 self,
                 Self::WriteLas { .. }
                     | Self::LocalMaximum { .. }
-                    | Self::RegionGrowing { .. }
                     | Self::NeighborhoodMetrics { .. }
             )
     }
@@ -876,7 +875,6 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
-            Self::Svd { k, r, .. } => neighbours(*k, *r),
             Self::NeighborhoodMetrics { k, r, metrics } => {
                 let names = metrics.names();
                 let again = (1..names.len()).find(|&at| names[..at].contains(&names[at]));
@@ -925,6 +923,15 @@ impl Operation {
                 }
                 positive("max_cr", *max_cr)
             }
+            Self::Svd { k, r, .. } => match Near::of(*k, *r) {
+                Ok(Some(_)) if r.is_finite() => Ok(()),
+                Ok(None) => Err(
+                    "it needs a number of neighbours in `k`, a radius in `r`, or \
+                                 both, above 0"
+                        .into(),
+                ),
+                _ => Err("`r` must be a number from 0".into()),
+            },
             _ => Ok(()),
         }
     }
@@ -1117,7 +1124,8 @@ impl Pipeline {
     /// The names of the bands of the raster that the stage at a place makes, in their
     /// order, an empty one for a band without a name; none for a stage that makes no
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
-    /// out of another those of that one, as in lasR; else one band without a name.
+    /// out of another those of that one, as in lasR, and for `region_growing` the first of
+    /// them; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
         let makes_raster = |stage: &usize| {
             self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
@@ -1127,7 +1135,14 @@ impl Pipeline {
         }
         let mut taken = self.connections(index).iter().map(|&(_, from)| from);
         if let Some(from) = taken.find(makes_raster) {
-            return self.bands(from);
+            let mut bands = self.bands(from);
+            if matches!(
+                self.stages[index].operation(),
+                Operation::RegionGrowing { .. }
+            ) {
+                bands.truncate(1);
+            }
+            return bands;
         }
         match self.stages[index].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),

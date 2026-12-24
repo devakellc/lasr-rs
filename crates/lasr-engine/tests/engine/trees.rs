@@ -592,16 +592,6 @@ fn defects_are_told() {
     }
 }
 
-/// Until the stages are there, a run that has them is refused before it reads a point.
-#[test]
-fn the_stage_of_crowns_is_refused_until_it_is_there() {
-    let input = Input::new(&tiles(), &json!({}), &stages());
-    let plan = input.plan();
-    let refused = Engine::new(&plan).err().unwrap().to_string();
-    let expected = "'region_growing': this version of lasr-rs does not run this stage yet";
-    assert!(refused.contains(expected), "{refused}");
-}
-
 /// EN-23: the table of the numbers takes room of the chunks as it grows.
 #[test]
 fn the_numbers_hold_chunks_back() {

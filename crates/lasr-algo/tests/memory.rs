@@ -8,11 +8,12 @@
 use std::hint::black_box;
 use std::num::NonZeroUsize;
 
+use lasr_algo::cells::Cells;
 use lasr_algo::index::{Groups, KdTree, Partition, Points};
 use lasr_algo::shape::{self, Near, shapes};
 use lasr_algo::tops::{Tops, Windows};
-use lasr_algo::{ipf, sor, tops};
-use lasr_core::Scaling;
+use lasr_algo::{crowns, ipf, sor, tops};
+use lasr_core::{Cell, Scaling};
 use peak_alloc::PeakAlloc;
 
 #[global_allocator]
@@ -23,13 +24,18 @@ const SMALL: u64 = 16 << 10;
 
 /// Builds something that says it takes `said` bytes at most, and takes most of them.
 fn check<T>(what: &str, said: u64, build: impl FnOnce() -> T) {
+    check_from(what, said / 10 * 9, said, build);
+}
+
+/// Builds something that takes at least `least` of the bytes that it says.
+fn check_from<T>(what: &str, least: u64, said: u64, build: impl FnOnce() -> T) {
     let before = ALLOCATOR.current_usage();
     ALLOCATOR.reset_peak_usage();
     drop(black_box(build()));
     let taken = (ALLOCATOR.peak_usage() - before) as u64;
     println!("{what}: {taken} bytes of {said}");
     assert!(taken <= said + SMALL, "{what}: {taken} of {said}");
-    assert!(taken + SMALL >= said / 10 * 9, "{what}: {taken} of {said}");
+    assert!(taken + SMALL >= least, "{what}: {taken} of {said}");
 }
 
 const POINTS: usize = 50_000;
@@ -109,4 +115,40 @@ fn the_work_takes_the_memory_that_it_says() {
         let said = mask + ipf::bytes(POINTS, few);
         check("ipf of few", said, || ipf::isolated(&some, 1.0, 6).unwrap());
     });
+
+    // A crown over a raster, most of whose cells keep a neighbour that is too low, so that
+    // its border grows to them; and as many seeds as cells, each in its own or all in one.
+    const SIDE: usize = 300;
+    let low = |i: usize| (i % SIDE) % 3 == 1 && i / SIDE != 0;
+    let heights: Vec<f32> = (0..SIDE * SIDE)
+        .map(|i| if low(i) { 5.0 } else { 30.0 })
+        .collect();
+    let cells = Cells::new(&heights, SIDE, SIDE, -9999.0).unwrap();
+    let centres: Vec<f64> = (0..SIDE).map(|i| i as f64).collect();
+    let parameters = crowns::Parameters {
+        max_cr: 1e6,
+        ..crowns::Parameters::default()
+    };
+    let seed = |i: usize, height: usize| crowns::Seed {
+        x: (i % SIDE) as f64,
+        y: (i / SIDE) as f64,
+        height: 30.0 + height as f64 * 1e-9,
+        cell: Some(Cell {
+            row: (i / SIDE) as u32,
+            col: (i % SIDE) as u32,
+        }),
+    };
+    let everywhere: Vec<_> = (0..SIDE * SIDE).map(|i| seed(i, 0)).collect();
+    let in_one: Vec<_> = (0..SIDE * SIDE).map(|i| seed(0, i)).collect();
+    for (what, seeds) in [
+        ("one crown", &everywhere[..1]),
+        ("crowns of one cell", &everywhere),
+        ("crowns in one cell", &in_one),
+    ] {
+        let said = crowns::bytes(SIDE * SIDE, seeds.len());
+        check_from(what, said / 7, said, || {
+            let grown = crowns::grow(&cells, [&centres; 2], seeds, &parameters, &|| false);
+            grown.unwrap()
+        });
+    }
 }

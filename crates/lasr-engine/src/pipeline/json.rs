@@ -658,12 +658,6 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             n: count(object, "n", 0, "points from 0")?,
             class: class(object, 18)?,
         },
-        "svd" => Operation::Svd {
-            k: count(object, "k", 0, "neighbours from 0")?,
-            r: object.number("r")?.unwrap_or(0.0),
-            features: features(&object.text("features")?.unwrap_or_default())?,
-            always_up: object.boolean("always_up")?.unwrap_or(false),
-        },
         "neighborhood_metrics" => Operation::NeighborhoodMetrics {
             k: count(object, "k", 0, "neighbours from 0")?,
             r: object.number("r")?.unwrap_or(0.0),
@@ -685,6 +679,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             th_seed: object.number("th_seed")?.unwrap_or(0.45),
             th_cr: object.number("th_cr")?.unwrap_or(0.55),
             max_cr: object.number("max_cr")?.unwrap_or(20.0),
+        },
+        "svd" => Operation::Svd {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            features: features(&object.text("features")?.unwrap_or_default())?,
+            always_up: object.boolean("always_up")?.unwrap_or(false),
         },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
