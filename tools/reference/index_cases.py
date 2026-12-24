@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/index/queries.txt: the neighbours of points and the
-points of shapes that lasR's own indexes find (spec AL-1 to AL-5), for the tier 1
+points of shapes that lasR's own indexes find (spec SX-1 to SX-5), for the tier 1
 test of lasr-algo.
 
 Run inside the reference image, through run.sh:

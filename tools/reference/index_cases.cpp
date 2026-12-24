@@ -1,4 +1,4 @@
-// Neighbours and points of shapes as lasR finds them (spec AL-1 to AL-5): this
+// Neighbours and points of shapes as lasR finds them (spec SX-1 to SX-5): this
 // program is compiled against lasR's own nanoflann, GridPartition and Shape in
 // the reference image by index_cases.py, with the compiler and flags R built
 // lasR with, and prints the table that tests/golden/index/queries.txt holds.

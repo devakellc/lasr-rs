@@ -1,0 +1,317 @@
+//! The end of a run: what it gives, its last warnings, and its report (EN-9,
+//! EN-49).
+
+use std::fmt;
+use std::time::Instant;
+
+use lasr_io::MAX_OPEN_FILES;
+
+use super::Settings;
+use super::chunk::Counted;
+use super::contract::name;
+use super::telling::{Telling, begun, shown};
+use crate::output::{Leftovers, write_text};
+use crate::reads::ReadPlan;
+use crate::report::{Outcome, RunReport, StageReport, Volume};
+use crate::result::{StageResult, to_json};
+use crate::run::RunOutcome;
+use crate::runner::{Error, Failure};
+
+/// A chunk that failed while the run went on (EN-44).
+#[derive(Debug)]
+pub struct FailedChunk {
+    /// Its index ([`Chunk::index`](crate::plan::Chunk::index)).
+    pub index: usize,
+    /// Its name.
+    pub name: String,
+    /// Why.
+    pub error: Error,
+    /// The names of the files that it had committed by then, which are there, whole,
+    /// and in no result.
+    pub files: Vec<String>,
+}
+
+/// The message for the user.
+impl fmt::Display for FailedChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            index, name, error, ..
+        } = self;
+        write!(f, "chunk {index}, {name}: {}", shown(error))
+    }
+}
+
+/// How a run ended. Everything that it tells while it goes on, and its last warnings,
+/// went to [`Settings::tell`]; what is here is for the caller to tell, but for the
+/// failed chunks, each of which was told when it failed.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct Ended {
+    /// What the stages return, in the order of the pipeline (EN-9); empty when an
+    /// error ended the run.
+    pub results: Vec<StageResult>,
+    /// What ended the run early.
+    pub error: Option<Failure>,
+    /// The message of that error, with the chunk that it is of.
+    pub message: Option<String>,
+    /// The chunks that failed while the run went on, in their order.
+    pub failed: Vec<FailedChunk>,
+    /// The report, which was written when it has a file, unless `unwritten` says that
+    /// it was not.
+    pub report: RunReport,
+    /// What the run left that is no output.
+    pub leftovers: Leftovers,
+    /// The result or the report that could not be written, each as its message.
+    pub unwritten: Vec<String>,
+}
+
+impl Ended {
+    /// A run that did not begin. Its report is written all the same: that of an
+    /// earlier run may be there.
+    pub(super) fn before(
+        plan: &ReadPlan<'_>,
+        settings: &Settings<'_>,
+        start: Instant,
+        error: Error,
+    ) -> Self {
+        let message = shown(&error);
+        let mut report = begun(plan, settings);
+        report.outcome = Outcome::Failed(message.clone());
+        let mut ended = Self {
+            error: Some(Failure { chunk: None, error }),
+            message: Some(message),
+            leftovers: settings.files.end(),
+            ..Self::default()
+        };
+        ended.reported(report, settings, start);
+        ended
+    }
+
+    /// Takes the report, and writes it when it has a file.
+    fn reported(&mut self, mut report: RunReport, settings: &Settings<'_>, start: Instant) {
+        report.time = start.elapsed();
+        if let Some(file) = settings.report_file
+            && let Err(error) = write_text(file, &report.to_json())
+        {
+            self.unwritten.push(error.to_string());
+        }
+        self.report = report;
+    }
+}
+
+/// The warnings that come while the points are read.
+pub(super) struct LateWarnings {
+    /// Those that the catalog had before.
+    of_catalog: usize,
+}
+
+impl LateWarnings {
+    pub(super) fn before(plan: &ReadPlan<'_>) -> Self {
+        Self {
+            of_catalog: plan.catalog().warnings().len(),
+        }
+    }
+
+    /// What the run found, once nothing is read any more.
+    fn after(&self, plan: &ReadPlan<'_>) -> Vec<String> {
+        let of_sources = plan.warnings_of_sources();
+        let mut all: Vec<String> = of_sources.iter().map(ToString::to_string).collect();
+        let catalog = plan.catalog();
+        let mut late = catalog.warnings();
+        late.drain(..self.of_catalog.min(late.len()));
+        late.extend(catalog.totals());
+        late.extend(plan.sources().warnings());
+        all.extend(late.iter().map(ToString::to_string));
+        for (source, pages, points) in plan.missing_pages() {
+            all.push(format!(
+                "{}: {} pages of its COPC hierarchy could not be read and are left out, with all \
+                 that they list: {points} of the points that its header counts are in no page \
+                 that was read",
+                catalog.sources()[source].location(),
+                pages.count()
+            ));
+        }
+        if let Some(most) = lasr_io::open_files_lowered() {
+            all.push(format!(
+                "the system lets this process hold {most} local files open for reading, less than \
+                 the {MAX_OPEN_FILES} that it asks for: files are closed and opened again, which \
+                 takes time when a run reads many; a higher limit of open files (`ulimit -n`) \
+                 helps"
+            ));
+        }
+        all
+    }
+}
+
+/// Ends a run, well or not.
+pub(super) struct Closing<'t, 'c> {
+    plan: &'t ReadPlan<'c>,
+    telling: &'t Telling<'t, 'c>,
+    settings: &'t Settings<'t>,
+    late: LateWarnings,
+    pub(super) results: Vec<StageResult>,
+    ran: Option<RunOutcome<()>>,
+    counted: Vec<Counted>,
+}
+
+impl<'t, 'c> Closing<'t, 'c> {
+    pub(super) fn new(
+        plan: &'t ReadPlan<'c>,
+        telling: &'t Telling<'t, 'c>,
+        settings: &'t Settings<'t>,
+        late: LateWarnings,
+    ) -> Self {
+        Self {
+            plan,
+            telling,
+            settings,
+            late,
+            results: Vec::new(),
+            ran: None,
+            counted: Vec::new(),
+        }
+    }
+
+    /// Takes what the runner and the stages say of the chunks.
+    pub(super) fn ran(&mut self, outcome: RunOutcome<()>, counted: &[Counted]) {
+        self.ran = Some(outcome);
+        self.counted = counted.to_vec();
+    }
+
+    pub(super) fn end(mut self, error: Option<Failure>) -> Ended {
+        let (plan, telling, settings) = (self.plan, self.telling, self.settings);
+        // The last read and the last commit are behind, or are ended here.
+        let leftovers = settings.files.end();
+        let message = error.as_ref().map(|failure| match failure.chunk {
+            Some(place) => {
+                telling.last(place, &failure.error);
+                telling.of_chunk(place, &failure.error)
+            }
+            None => shown(&failure.error),
+        });
+        let mut ran = self.ran.take();
+        let of_runner = ran.iter().flat_map(|ran| &ran.outcome.warnings);
+        of_runner.for_each(|warning| telling.of_run(warning.to_string()));
+        if let Some(ran) = &ran {
+            for (&source, strays) in &ran.strays {
+                if strays.stripped > 0 {
+                    let source = plan.catalog().sources()[source].location();
+                    telling.of_run(format!(
+                        "{source}: {} of its points belong to chunks of other files, which lack \
+                         some of its attributes, and lost these: they lie outside the box that \
+                         the file declares",
+                        strays.stripped
+                    ));
+                }
+            }
+        }
+        (self.late.after(plan).into_iter()).for_each(|warning| telling.of_run(warning));
+
+        let mut report = telling.report();
+        report.outcome = match (&error, &message) {
+            (Some(failure), _) if matches!(failure.error, Error::Interrupted(_)) => {
+                Outcome::Interrupted
+            }
+            (_, Some(message)) => Outcome::Failed(message.clone()),
+            _ => Outcome::Completed,
+        };
+        self.fill(&mut report, ran.as_ref());
+        leftovers
+            .kept
+            .iter()
+            .for_each(|file| report.partial_file(file));
+
+        let failed = ran
+            .as_mut()
+            .map(|ran| std::mem::take(&mut ran.outcome.failed));
+        let failed = failed.into_iter().flatten().filter_map(|(place, error)| {
+            let chunk = plan.chunks().get(place)?;
+            Some(FailedChunk {
+                index: chunk.index(),
+                name: chunk.name().to_owned(),
+                error,
+                files: (0..plan.pipeline().stages().len())
+                    .filter_map(|stage| plan.outputs().of_chunk(stage, place))
+                    .filter(|file| settings.files.is_named(file))
+                    .map(|file| file.name().to_owned())
+                    .collect(),
+            })
+        });
+        let failed: Vec<FailedChunk> = failed.collect();
+        for chunk in &failed {
+            report.failed_chunk(chunk.index, &chunk.name, &chunk.error, &chunk.files);
+        }
+        let mut ended = Ended {
+            results: self.results,
+            error,
+            message,
+            failed,
+            report: RunReport::default(),
+            leftovers,
+            unwritten: Vec::new(),
+        };
+        if let Some(file) = settings.result_file.filter(|_| ended.error.is_none())
+            && let Err(error) = write_text(file, &to_json(&ended.results))
+        {
+            let message = error.to_string();
+            report.warning(&message);
+            ended.unwritten.push(message);
+        }
+        ended.reported(report, settings, telling.start);
+        // So that who waits for 100 finds every file (D207).
+        telling.finish(ended.error.is_none() && ended.unwritten.is_empty());
+        ended
+    }
+
+    /// The numbers of the report.
+    fn fill(&self, report: &mut RunReport, ran: Option<&RunOutcome<()>>) {
+        let plan = self.plan;
+        let sources = plan.catalog().sources();
+        report.io = plan.sources().counts();
+        for (source, pages, _) in plan.missing_pages() {
+            report.missing_pages(sources[source].location(), &pages);
+        }
+        for source in sources {
+            if let Some(dataset) = source.ept() {
+                report.skipped_units(&dataset.skipped());
+            }
+        }
+        let Some(ran) = ran else { return };
+        report.peak_memory = ran.outcome.peak_memory;
+        report.estimated = Volume {
+            points_decoded: Some(ran.expected.decoded),
+            points_kept: Some(ran.expected.kept.round() as u64),
+            bytes: Some(ran.expected.bytes),
+            chunk_memory: Some(ran.expected.memory),
+        };
+        // The system reads local files, and nobody counts their bytes.
+        let is_remote = sources.iter().all(|source| source.location().is_remote());
+        let total = &report.io.total;
+        let first = plan.reader();
+        report.measured = Volume {
+            points_decoded: Some(ran.decoded.points),
+            points_kept: first.and_then(|k| Some(self.counted.get(k)?.points_out)),
+            bytes: is_remote.then_some(total.points.bytes),
+            chunk_memory: None,
+        };
+        let stages = self
+            .counted
+            .iter()
+            .enumerate()
+            .map(|(k, counted)| StageReport {
+                stage: name(plan.pipeline(), k),
+                time: counted.time,
+                points_in: if Some(k) == first {
+                    ran.decoded.points
+                } else {
+                    counted.points_in
+                },
+                points_out: counted.points_out,
+            });
+        report.stages = stages.collect();
+        for (&source, strays) in &ran.strays {
+            let location = sources[source].location();
+            report.outside_bounds(source, location, strays.outside, strays.lost);
+        }
+    }
+}

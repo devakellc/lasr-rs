@@ -172,7 +172,7 @@ directory alone. It needs no run of the corpus and takes a few seconds.
 `index` compiles `index_cases.cpp` against lasR's nanoflann, `GridPartition` and
 `Shape` in the same way, and writes what they find around points of three
 fixtures: the nearest, those within a radius, those of circles, rectangles and
-triangles (spec AL-1 to AL-5). It needs no run of the corpus and takes some
+triangles (spec SX-1 to SX-5). It needs no run of the corpus and takes some
 seconds.
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,

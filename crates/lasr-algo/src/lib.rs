@@ -19,7 +19,7 @@
 //! is.
 //!
 //! The spatial indexes of phase 3 are in [`index`]: a k-d tree, a partition of
-//! the plane and the points of each cell (AL-1 to AL-6).
+//! the plane and the points of each cell (SX-1 to SX-6).
 
 #![forbid(unsafe_code)]
 

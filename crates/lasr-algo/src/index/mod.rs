@@ -1,5 +1,5 @@
 //! Spatial indexes: which points are near a position, inside a shape or in a
-//! cell (AL-1 to AL-6).
+//! cell (SX-1 to SX-6).
 //!
 //! | Type | Answers | Used for |
 //! |---|---|---|
