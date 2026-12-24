@@ -2,8 +2,8 @@
 //! their places, cancels, chunks that read nothing, estimates that are wrong.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
@@ -400,6 +400,151 @@ fn an_index_beside_joined_pieces() {
     indexed(&data, 1, &reversed, false);
 }
 
+/// Where a chunk is, for another to wait for.
+#[derive(Default)]
+struct Reached(Mutex<BTreeSet<(usize, &'static str)>>, Condvar);
+
+impl Reached {
+    fn tell(&self, chunk: usize, step: &'static str) {
+        self.0.lock().unwrap().insert((chunk, step));
+        self.1.notify_all();
+    }
+
+    fn wait(&self, chunk: usize, step: &'static str) {
+        let steps = self.0.lock().unwrap();
+        let limit = Duration::from_secs(60);
+        let is_there = |steps: &mut BTreeSet<_>| !steps.contains(&(chunk, step));
+        let (_steps, waited) = self.1.wait_timeout_while(steps, limit, is_there).unwrap();
+        assert!(!waited.timed_out(), "chunk {chunk} never came to {step}");
+    }
+}
+
+/// A file with an index is damaged behind all that the first chunk needs. Whether
+/// that chunk decodes for the others, or reads by itself beside one that does, it is
+/// sound, and the others fail: what fails is what a chunk needs, whoever decodes it.
+#[test]
+fn what_fails_does_not_depend_on_who_decodes() {
+    let directory = directory();
+    let data = strips_file(6000);
+    let index = index(&las(data.clone()), ([1000.0, 2000.0, 0.0], 32.0));
+    // Points up to X = 993, on both sides of the damage, which begins at X = 1008,
+    // and behind it.
+    let queries = json!({"xmin": [990.0, 1000.0, 1015.0], "ymin": vec![1990.0; 3],
+        "xmax": [993.0, 1018.0, 1019.0], "ymax": vec![2020.0; 3]});
+    for has_table in [false, true] {
+        let mut laz = laz_in_chunks(&data, 10_000);
+        let start = u32::from_le_bytes(laz[96..100].try_into().unwrap()) as usize;
+        let table = i64::from_le_bytes(laz[start..start + 8].try_into().unwrap()) as usize;
+        let at = start + (table - start) * 6 / 10;
+        if has_table {
+            laz[at..table].fill(0xFF);
+        } else {
+            // It ends there: other bytes could give points before they give an error,
+            // and those would speak against the index.
+            laz = without_table(laz);
+            laz.truncate(at);
+        }
+        let path = directory.0.join(format!("{has_table}.laz"));
+        std::fs::write(&path, laz).unwrap();
+        std::fs::write(path.with_extension("lax"), &index).unwrap();
+        let files = [path.to_str().unwrap().to_owned()];
+        for streams in [true, false] {
+            let of = pipeline(&files, &json!({}), &queries, &stages(streams, false));
+            let input = Input::of(of);
+            // The first chunk is done before another begins, or begins only once the
+            // second decodes for all, and is done before that goes on. A piece in one
+            // job has nothing to wait in.
+            let orders: &[bool] = if has_table || !streams {
+                &[false]
+            } else {
+                &[false, true]
+            };
+            for (&is_late, threads) in orders.iter().flat_map(|o| [(o, 1), (o, 4)]) {
+                let reached = Reached::default();
+                let act = |step: &str, chunk: usize, _: u64| {
+                    match (step, chunk) {
+                        ("begin", 0) if is_late => reached.wait(1, "take"),
+                        ("begin", 1 | 2) if !is_late => reached.wait(0, "end"),
+                        ("begin", 2) => reached.wait(1, "take"),
+                        ("take", 1) if is_late => {
+                            reached.tell(1, "take");
+                            reached.wait(0, "end");
+                        }
+                        ("end", 0) => reached.tell(0, "end"),
+                        _ => {}
+                    }
+                    Ok(())
+                };
+                let settings = RunSettings {
+                    cursor_points: 100,
+                    ..RunSettings::default()
+                };
+                let pool = pool(threads);
+                let mut runner = Runner::new(&pool, 1 << 30);
+                runner.keep_going = true;
+                runner.most = std::num::NonZeroUsize::new(3).unwrap();
+                let run = run(&input.plan(), &runner, settings, &[], &Do { act });
+                let what = format!("table {has_table}, streams {streams}, late {is_late}");
+                assert!(
+                    run.outcome.error.is_none(),
+                    "{what}: {:?}",
+                    run.outcome.error
+                );
+                let failed: Vec<usize> = run.outcome.failed.iter().map(|(c, _)| *c).collect();
+                assert_eq!(failed, [1, 2], "{what} {:?}", run.outcome.failed);
+                assert_eq!(run.outcome.results[0], Some(600), "{what}");
+            }
+        }
+    }
+}
+
+/// The points outside the box of a file with an index are counted once, though its
+/// own chunk reads all of it and its neighbours what the index names (DM-24).
+#[test]
+fn strays_of_a_file_with_an_index_are_counted_once() {
+    let directory = directory();
+    let mut paths = Vec::new();
+    // Beside each other, and the first says that it ends 2 m before it does.
+    let at = |x: f64| (0..200).map(move |i| [x + f64::from(i) * 0.05, 1995.0 + f64::from(i % 7)]);
+    let declared = [
+        [990.0, 1995.0, 997.99, 2001.0],
+        [1000.0, 1995.0, 1009.95, 2001.0],
+    ];
+    for (kind, has_table) in [
+        (Kind::Las, true),
+        (Kind::LazWithLax, true),
+        (Kind::LazWithLax, false),
+    ] {
+        paths.clear();
+        for (x, declared) in [990.0, 1000.0].into_iter().zip(declared) {
+            let points: Vec<_> = at(x).collect();
+            let data = las_of(&points, [0.01; 2], [1000.0, 2000.0], declared);
+            let name = format!("{kind:?}{has_table}{x}");
+            let path = write_in_chunks(&directory, &name, &data, kind, CUBE, Some(50));
+            std::fs::write(path.with_extension("lax"), index(&las(data), CUBE)).unwrap();
+            if !has_table {
+                std::fs::write(&path, without_table(std::fs::read(&path).unwrap())).unwrap();
+            }
+            paths.push(path.to_str().unwrap().to_owned());
+        }
+        for streams in [true, false] {
+            let catalog = json!({"buffer": 5.0});
+            let of = pipeline(&paths, &catalog, &json!({}), &stages(streams, false));
+            let input = Input::of(of);
+            for threads in [1, 8] {
+                let run = keep(&input.plan(), &pool(threads), RunSettings::default());
+                assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+                let outside: Vec<_> = run.strays.iter().map(|(s, n)| (*s, n.outside)).collect();
+                assert_eq!(
+                    outside,
+                    [(0, 40)],
+                    "{kind:?} {has_table} {streams} {threads}"
+                );
+            }
+        }
+    }
+}
+
 /// Each step of the stages may fail or panic, and the chunk before is complete.
 #[test]
 fn stages_that_fail_and_panic() {
@@ -451,8 +596,10 @@ fn stages_that_fail_and_panic() {
         let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
         assert!(run.outcome.error.is_none());
         let failed: Vec<usize> = run.outcome.failed.iter().map(|(chunk, _)| *chunk).collect();
-        assert_eq!(failed, [1, 4, 7]);
-        assert_eq!(run.outcome.results.iter().flatten().count(), 6);
+        let chunks = run.outcome.results.len();
+        assert_eq!(failed, (1..chunks).step_by(3).collect::<Vec<_>>());
+        let sound = run.outcome.results.iter().flatten().count();
+        assert_eq!(sound, chunks - failed.len());
     }
 }
 

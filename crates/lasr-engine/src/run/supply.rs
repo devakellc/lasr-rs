@@ -26,6 +26,9 @@ pub(super) struct Item<'w> {
     pub(super) first: u64,
     pub(super) work: Work<'w>,
     pub(super) claim: Option<Arc<Claim<'w>>>,
+    /// Whether it lies behind all that the chunk needs of the unit, and is decoded
+    /// for others alone. What is wrong with it is theirs to find (EN-43).
+    pub(super) is_for_others: bool,
 }
 
 /// What there is to do for a batch.
@@ -49,8 +52,10 @@ pub(super) enum Work<'w> {
 struct Serial<'w> {
     source: usize,
     id: UnitId,
-    /// The records after which nothing is needed.
+    /// The records after which the chunk itself needs nothing.
     end: u64,
+    /// The first record of the next batch.
+    next: u64,
     claim: Option<Arc<Claim<'w>>>,
     from: From,
 }
@@ -119,10 +124,20 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             }
             if let Some(serial) = self.serial.take() {
                 let (source, id) = (serial.source, serial.id);
+                let is_for_others = serial.next >= serial.end;
+                let others = serial.claim.as_ref().map(|claim| claim.others());
+                if is_for_others && others.is_none_or(|others| others.is_empty()) {
+                    // The index has no candidate after, for nobody who waits.
+                    continue;
+                }
                 match self.step(serial) {
                     Ok(Some(item)) => return Ok(Some(item)),
                     Ok(None) => continue,
                     Err(Error::Stopped) => return Err(Error::Stopped),
+                    // The claim is given up, and each of the others comes to it if
+                    // it reads as far: which chunks fail does not depend on who
+                    // decodes for whom.
+                    Err(_) if is_for_others => continue,
                     Err(error) => return Ok(Some(Item::failed(source, id, error))),
                 }
             }
@@ -172,6 +187,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 first,
                 work,
                 claim,
+                is_for_others: false,
             })
         };
         let place = self.runner.place();
@@ -329,11 +345,13 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
     fn step(&mut self, mut serial: Serial<'w>) -> Result<Option<Item<'w>>, Error> {
         let source = self.sources.get(serial.source).and_then(Option::as_ref);
         let source = source.ok_or(Error::Misused("a unit of no source of its chunk"))?;
+        let is_for_others = serial.next >= serial.end;
         let (first, work) = match &mut serial.from {
             From::Cursor(cursor) => loop {
                 match self.runner.compute(|| cursor.decode())?? {
                     Decoded::Batch(batch) => {
                         let first = batch.records.first().map_or(0, |r| r.start);
+                        serial.next = batch.records.last().map_or(first, |r| r.end);
                         break (first, Work::Points(batch.records, batch.points));
                     }
                     Decoded::NeedsBytes => {
@@ -357,6 +375,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 }
                 let records = left.start..left.end.min(left.start.saturating_add(*size));
                 left.start = records.end;
+                serial.next = records.end;
                 let Reader::Plain(plain) = source.open.reader() else {
                     return Err(Error::Misused("records of another kind of source"));
                 };
@@ -378,10 +397,6 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 )
             }
         };
-        if serial.claim.is_none() && first >= serial.end {
-            // The index has no candidate after.
-            return Ok(None);
-        }
         if let Some(claim) = &serial.claim {
             claim.gives();
         }
@@ -391,6 +406,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             first,
             work,
             claim: serial.claim.clone(),
+            is_for_others,
         };
         self.serial = Some(serial);
         Ok(Some(item))
@@ -405,6 +421,7 @@ impl Item<'_> {
             first: 0,
             work: Work::Failed(error),
             claim: None,
+            is_for_others: false,
         }
     }
 }
@@ -437,7 +454,9 @@ fn serial<'w>(
     Ok(Serial {
         source: source.ordinal,
         id,
+        // An index without a candidate in the file gives the chunk no unit of it.
         end: last.unwrap_or(u64::MAX),
+        next: piece.records().start,
         claim,
         from,
     })
