@@ -226,12 +226,14 @@ fn runs_at_random_give_the_points_of_the_whole_files() {
     check(1, 1);
 }
 
-/// More of them, some minutes with optimizations; from a seed on when
-/// `LASR_RS_SEED` gives it.
+/// More of them. It needs no fixture: the name puts it among the long tests that the
+/// nightly job runs, where 40 seeds take a minute or two. With `LASR_RS_SEED` it takes
+/// 300 from that on, for which optimizations are wanted.
 #[test]
 #[ignore = "takes minutes"]
-fn many_runs_at_random_give_the_points_of_the_whole_files() {
+fn large_fixtures_many_runs_at_random_give_the_points_of_the_whole_files() {
     let first = std::env::var("LASR_RS_SEED").ok();
+    let count = if first.is_some() { 300 } else { 40 };
     let first = first.map_or(2, |text| text.parse().unwrap());
     let next = AtomicU64::new(first);
     std::thread::scope(|scope| {
@@ -239,7 +241,7 @@ fn many_runs_at_random_give_the_points_of_the_whole_files() {
             scope.spawn(|| {
                 loop {
                     let seed = next.fetch_add(1, Relaxed);
-                    if seed >= first + 300 {
+                    if seed >= first + count {
                         break;
                     }
                     check(seed, 4);

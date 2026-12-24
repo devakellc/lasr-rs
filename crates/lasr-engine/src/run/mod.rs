@@ -244,7 +244,10 @@ impl RunSettings {
     }
 
     /// What a run of this plan needs beside its chunks, to be taken off the budget
-    /// with the caches and the outputs ([`runner::chunk_memory`]).
+    /// with the caches and the outputs ([`runner::chunk_memory`]). It is an estimate
+    /// and no bound (EN-23): the points that wait for the chunks of one window. While
+    /// the last chunks of a window run beside the first of the next, those of the
+    /// second come to it, and the lists of units of both.
     pub fn reserved_bytes(&self, plan: &ReadPlan<'_>) -> u64 {
         if window::shares(plan) {
             self.shared_bytes

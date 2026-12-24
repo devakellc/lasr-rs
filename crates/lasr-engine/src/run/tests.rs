@@ -118,13 +118,14 @@ fn the_first_chunks_have_the_room() {
         first.put(place, part(0, 1000));
     }
     assert!(!first.has_room(4) && first.has_room(1));
-    // Nothing more comes to one that lost a part.
+    // Nothing more comes to one that lost a part, also when there is room again.
+    shared.leave(0, 1);
     first.put(3, part(1, 1));
     first.is_done();
     first.is_all();
     drop(first);
     shared.leave(0, 0);
-    assert_eq!(ready(&shared, 1), [0]);
+    assert!(ready(&shared, 1).is_empty());
     assert_eq!(ready(&shared, 2), [0]);
     let again = claim(&shared, 3);
     assert!(again.others().is_empty());
@@ -132,6 +133,33 @@ fn the_first_chunks_have_the_room() {
     for place in [1, 2, 3] {
         shared.leave(0, place);
     }
+    assert!(shared.is_empty());
+}
+
+/// A chunk whose own points do not fit, or that was refused, has none that wait: it
+/// would get them twice from the next that decodes for it.
+#[test]
+fn a_chunk_gets_no_part_twice() {
+    let shared = shared(1000 * 13 + 1024, &[0, 1, 2, 3], false, false);
+    let first = claim(&shared, 0);
+    first.gives();
+    first.put(2, part(0, 900));
+    first.put(2, part(1, 900));
+    first.refuse(1);
+    first.refuse(3);
+    first.put(3, part(2, 1));
+    first.is_done();
+    first.is_all();
+    drop(first);
+    shared.leave(0, 0);
+    let second = claim(&shared, 1);
+    assert_eq!(second.others(), [2, 3]);
+    decode(second, 1, 1);
+    for place in [2, 3] {
+        assert_eq!(ready(&shared, place), [0]);
+        shared.leave(0, place);
+    }
+    shared.leave(0, 1);
     assert!(shared.is_empty());
 }
 
@@ -155,31 +183,44 @@ fn a_chunk_that_is_refused_or_reads_other_attributes_decodes_itself() {
     assert!(shared.is_empty());
 }
 
-/// No chunk waits for a later one that may itself wait (for the network, or for its
-/// turn in an output).
+/// No chunk waits for a later one that may itself wait: for the network until the
+/// bytes are here, or, with a piece of many jobs, for its turn in an output.
 #[test]
 fn no_chunk_waits_for_a_later_one_that_may_wait() {
-    for (is_remote, is_serial) in [(true, false), (false, true), (true, true)] {
-        let shared = shared(ROOM, &[1, 2, 3], is_remote, is_serial);
-        if is_remote {
-            // The bytes come to the first.
-            assert!(waits(&shared, 2));
-            shared.leave(0, 1);
-            shared.add(0, [1, 2, 3].into(), false, is_serial);
-        }
+    for case in 0..8 {
+        let [is_remote, is_serial, has_bytes] = [1, 2, 4].map(|bit| case & bit != 0);
+        let shared = shared(ROOM, &[0, 1, 2, 3], is_remote, is_serial);
+        // The bytes are asked for in the place of the first. When it ends, before it
+        // asked, nobody waits for it any more.
+        assert!(!is_remote || waits(&shared, 2));
+        shared.leave(0, 0);
         let later = claim(&shared, 2);
-        assert!(waits(&shared, 3));
-        if is_serial {
+        if has_bytes {
             later.has_bytes();
         }
-        // The first reads by itself.
-        if is_serial {
-            assert!(matches!(ask(&shared, 1), Ok(Turn::Alone)));
+        assert!(waits(&shared, 3));
+        let first = ask(&shared, 1);
+        if is_serial || (is_remote && !has_bytes) {
+            assert!(matches!(first, Ok(Turn::Alone)), "{case}");
         } else {
-            later.has_bytes();
-            assert!(waits(&shared, 1));
+            assert!(first.is_err(), "{case}");
         }
         decode(later, 2, 1);
         assert_eq!(ready(&shared, 3), [0, 1]);
     }
+}
+
+/// An error of the plan ends a run that keeps going, and one of a chunk does not
+/// (EN-44).
+#[test]
+fn an_error_of_the_plan_is_of_the_run() {
+    use crate::reads::ReadError;
+
+    let of_run = super::error_of(ReadError::DepthLimit("a file".into()));
+    assert!(matches!(of_run, Error::Run(_)), "{of_run:?}");
+    let of_chunk = super::error_of(ReadError::TooManyPoints {
+        chunk: "a chunk".into(),
+        points: 1e12,
+    });
+    assert!(matches!(of_chunk, Error::Stage(_)), "{of_chunk:?}");
 }

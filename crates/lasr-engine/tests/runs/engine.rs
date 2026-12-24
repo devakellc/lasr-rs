@@ -1,13 +1,15 @@
 //! A pipeline with what a run of it needs, and stages that keep what they get.
 
 use std::num::NonZeroUsize;
+use std::time::{Duration, Instant};
 
 use lasr_core::{PointCloud, Values};
 use lasr_engine::pipeline::{self, Pipeline};
 use lasr_engine::plan::Split;
+use lasr_engine::platform::Signal;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::run::{RunOutcome, RunSettings, RunningChunk, Stages, run};
-use lasr_engine::runner::{Error, Pool, Runner};
+use lasr_engine::runner::{Commit, Error, Ordered, OrderedSink, Pool, Runner};
 use lasr_io::{ByteSources, Catalog};
 use serde_json::{Value, json};
 
@@ -130,6 +132,27 @@ pub fn keep(
     run(plan, &Runner::new(pool, 1 << 34), settings, &[], &Keep)
 }
 
+/// Far more than any of these runs takes, on any machine.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs a plan, and interrupts it when it does not end.
+pub fn within<S: Stages>(
+    plan: &ReadPlan<'_>,
+    pool: &Pool,
+    settings: RunSettings,
+    sinks: &[&dyn Ordered],
+    stages: &S,
+) -> RunOutcome<S::Output> {
+    let start = Instant::now();
+    let is_late = || (start.elapsed() > LIMIT).then_some(Signal::Interrupt);
+    let mut runner = Runner::new(pool, 1 << 30);
+    runner.keep_going = true;
+    runner.interrupted = &is_late;
+    let run = run(plan, &runner, settings, sinks, stages);
+    assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+    run
+}
+
 /// A point: the bits of each attribute, then its flags.
 pub type Row = Vec<u64>;
 
@@ -164,4 +187,49 @@ pub fn rows(cloud: &PointCloud) -> Vec<Row> {
         row.push(u64::from(*flags));
     }
     rows
+}
+
+/// Gives the points of each batch to an output, as bytes, and keeps none.
+pub struct Push<'s, 'o>(pub &'s OrderedSink<'o, Vec<u8>>);
+
+impl Stages for Push<'_, '_> {
+    type State = ();
+    type Part = Vec<u8>;
+    type Output = ();
+
+    fn begin(&self, _: &RunningChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, _: &RunningChunk<'_>, _: u64, points: PointCloud) -> Result<Vec<u8>, Error> {
+        let rows = rows(&points);
+        Ok(rows
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect())
+    }
+
+    fn take(&self, chunk: &RunningChunk<'_>, (): &mut (), part: Vec<u8>) -> Result<(), Error> {
+        chunk.runner().push(self.0, part)
+    }
+
+    fn end(&self, _: &RunningChunk<'_>, (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// What an ordered output got.
+#[derive(Default)]
+pub struct Written(pub Vec<u8>);
+
+impl Commit<Vec<u8>> for Written {
+    fn piece(&mut self, _: usize, piece: Vec<u8>) -> Result<(), Error> {
+        self.0.extend(piece);
+        Ok(())
+    }
+
+    fn end_chunk(&mut self, _: usize, _: bool) -> Result<(), Error> {
+        Ok(())
+    }
 }
