@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
+use crate::engine::Outlook;
 use crate::pipeline::{Operation, Query};
 use crate::plan::{Chunk, Core};
 use crate::prepare::Planned;
@@ -44,8 +45,8 @@ struct Totals {
 /// writes it for programs, [`write_text`](Self::write_text) for people.
 pub struct Listing<'p, 'c> {
     planned: &'p Planned<'c>,
-    /// The memory for chunks.
-    memory: u64,
+    /// What the stages say of the run.
+    outlook: &'p Outlook,
     /// By the places of the chunks; `None` for one that is not read, or failed.
     estimates: Vec<Option<ChunkEstimate>>,
     failed: BTreeMap<usize, FailedChunk>,
@@ -66,10 +67,9 @@ impl<'p, 'c> Listing<'p, 'c> {
     /// The first error of a chunk that would end the run: any, unless the run
     /// keeps going and the error is of the chunk alone (EN-44), which is then
     /// among the [`failed`](Self::failed).
-    pub fn new(planned: &'p Planned<'c>) -> Result<Self, ReadError> {
+    pub fn new(planned: &'p Planned<'c>, outlook: &'p Outlook) -> Result<Self, ReadError> {
         let reads = &planned.reads;
         let settings = &planned.prepared.settings;
-        let memory = settings.chunk_memory(reads);
         let mut estimates = Vec::with_capacity(reads.chunks().len());
         let mut failed = BTreeMap::new();
         let mut totals = Totals::default();
@@ -92,7 +92,8 @@ impl<'p, 'c> Listing<'p, 'c> {
                         if settings.keep_going {
                             estimate = estimate.gathering();
                         }
-                        totals.add(&estimate, place, memory);
+                        estimate.memory = estimate.memory.saturating_add(outlook.beside);
+                        totals.add(&estimate, place, outlook.chunk_memory);
                         estimates.push(Some(estimate));
                     }
                     Err(error) if !settings.keep_going || error.concerns_run() => {
@@ -113,7 +114,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let counts = planned.prepared.sources.counts().total;
         Ok(Self {
             planned,
-            memory,
+            outlook,
             estimates,
             failed,
             totals,
@@ -144,9 +145,12 @@ impl<'p, 'c> Listing<'p, 'c> {
             "{count} of {} chunks need more memory than the {} that there are for chunks, up to \
              {}: each would run alone and may exceed the budget{}",
             self.estimates.len(),
-            size(self.memory),
+            size(self.outlook.chunk_memory),
             size(largest),
-            if cut {
+            if self.outlook.beside >= self.outlook.chunk_memory {
+                // Also the smallest, but the stages take it for each thread.
+                "; fewer threads need less"
+            } else if cut {
                 "; the `chunk` option makes smaller chunks"
             } else {
                 ""
@@ -221,7 +225,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         });
         member(out, "estimate", &estimate)?;
         member(out, "kept_whole_by", &json!(self.kept_by()))?;
-        let memory = json!({ "budget": settings.memory, "chunks": self.memory });
+        let memory = json!({ "budget": settings.memory, "chunks": self.outlook.chunk_memory });
         member(out, "memory", &memory)?;
         member(out, "mode", &json!(mode(reads.mode()).0))?;
         let (requests, bytes) = self.requested;
@@ -285,7 +289,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let chunks = reads.chunks();
         writeln!(out, "mode         {}", mode(reads.mode()).1)?;
         writeln!(out, "threads      {}", settings.threads)?;
-        let (budget, left) = (size(settings.memory), size(self.memory));
+        let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
         writeln!(out, "buffer       {}", chunks.buffer().width())?;
         writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;
@@ -565,7 +569,8 @@ mod tests {
         let prepared = prepared.unwrap();
         let catalog = prepared.catalog().unwrap();
         let planned = prepared.plan(&catalog).unwrap();
-        let mut listing = Listing::new(&planned).unwrap();
+        let outlook = Outlook::new(&planned.reads, 1 << 30, 1).unwrap();
+        let mut listing = Listing::new(&planned, &outlook).unwrap();
         let failed = FailedChunk {
             index: 0,
             name: "west".into(),

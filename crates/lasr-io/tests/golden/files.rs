@@ -172,10 +172,18 @@ fn compare_points(
     if !case.skips_points(file) {
         assert_eq!(points["count"].as_u64(), Some(cloud.len() as u64));
         if !ours.is_compressed() {
-            let raw = raw_points(data, ours);
+            let mut raw = raw_points(data, ours);
+            let mut key = "records_sha256";
+            if case.skips_order(file) {
+                let length = raw.len() / cloud.len().max(1);
+                let mut records: Vec<&[u8]> = raw.chunks_exact(length.max(1)).collect();
+                records.sort_unstable();
+                raw = records.concat();
+                key = "records_sha256_sorted";
+            }
             let digest = golden::sha256::hex(&golden::sha256::sha256(&raw));
-            if points["records_sha256"].as_str() != Some(&digest) {
-                problems.push(what("records_sha256"));
+            if points[key].as_str() != Some(&digest) {
+                problems.push(what(key));
             }
         }
     }
@@ -191,7 +199,11 @@ fn compare_points(
                 continue;
             }
         };
-        problems.extend(digest.differences(expected, &what(name)));
+        let mut differences = digest.differences(expected, &what(name));
+        if case.skips_order(file) {
+            differences.retain(|d| !d.ends_with(": sha256 differs"));
+        }
+        problems.extend(differences);
     }
     if !case.skips_extra_bytes(file) {
         let records = extra_bytes(&cloud);
