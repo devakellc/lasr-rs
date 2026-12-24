@@ -301,6 +301,23 @@ impl Connectable for Triangulation {
     }
 }
 
+/// How far from z 0 the points of a cloud were read, before a matrix moved them, at most.
+fn highest(cloud: &PointCloud, moved: &Matrix) -> f64 {
+    let Some(back) = moved.inverse() else {
+        return 0.0;
+    };
+    let scaling = cloud.schema().coordinates();
+    let all = [cloud.x(), cloud.y(), cloud.z()];
+    let ends: [[f64; 2]; 3] = std::array::from_fn(|axis| {
+        let ends = [all[axis].par_iter().min(), all[axis].par_iter().max()];
+        ends.map(|end| scaling[axis].coordinate(end.copied().unwrap_or(0)))
+    });
+    // The corners of the box of the points.
+    let corners = (0..8).map(|k| [ends[0][k & 1], ends[1][(k >> 1) & 1], ends[2][k >> 2]]);
+    let heights = corners.map(|corner| back.point(corner)[2].abs());
+    heights.fold(0.0, f64::max)
+}
+
 /// What the run is told: one that was asked to stop has no defect of its own.
 fn of_run(error: delaunay::Error) -> Error {
     match error {
@@ -318,9 +335,9 @@ pub(super) struct Triangulate<'p> {
     chunks: &'p plan::Chunks,
     /// Whether each file is a run of its own.
     is_independent: bool,
-    /// The matrix from what was read to the points here, and of how many it is made.
+    /// The matrix from what was read to the points here, and those that it is made of.
     moved: Option<Matrix>,
-    matrices: usize,
+    matrices: Vec<Matrix>,
 }
 
 impl<'p> Triangulate<'p> {
@@ -335,16 +352,19 @@ impl<'p> Triangulate<'p> {
             chunks: setup.plan().chunks(),
             is_independent: pipeline.catalog().independent_files,
             moved: setup.moved(),
-            matrices: before.filter(|&at| pipeline.moves_by(at).is_some()).count(),
+            matrices: before
+                .filter_map(|at| pipeline.moves_by(at).copied())
+                .collect(),
         }
     }
 
-    /// What a chunk knows, for coordinates with steps of at most `step`.
-    fn known(&self, chunk: &StageChunk<'_>, step: f64) -> Known {
+    /// What a chunk knows, for coordinates with steps of at most `step`, and points read
+    /// at most `highest` from z 0.
+    fn known(&self, chunk: &StageChunk<'_>, step: f64, highest: f64) -> Known {
         let of = (self.chunks, chunk.plan());
         match self.is_independent {
             true => Known::everything(),
-            false => Known::new(of.0, of.1, self.moved, self.matrices, step),
+            false => Known::new(of.0, of.1, (self.moved, &self.matrices), step, highest),
         }
     }
 }
@@ -371,7 +391,9 @@ impl Execute for Triangulate<'_> {
         let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
         let [x, y, _] = cloud.schema().coordinates();
-        let known = self.known(chunk, x.scale().abs().max(y.scale().abs()));
+        let step = x.scale().abs().max(y.scale().abs());
+        let highest = self.moved.map_or(0.0, |moved| highest(cloud, &moved));
+        let known = self.known(chunk, step, highest);
         let runner = chunk.runner();
         let made = Triangulation::new(
             cloud,
@@ -398,7 +420,7 @@ impl Execute for Triangulate<'_> {
         if !self.is_taken {
             return Ok(());
         }
-        let empty = || Triangulation::empty(self.known(chunk, 0.0));
+        let empty = || Triangulation::empty(self.known(chunk, 0.0, 0.0));
         chunk.give(state.unwrap_or_else(empty))
     }
 

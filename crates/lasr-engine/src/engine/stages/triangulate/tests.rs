@@ -131,7 +131,7 @@ fn what_is_sure_is_what_all_points_say() {
                 }
             };
             let read: Vec<_> = all.iter().copied().filter(is_in).collect();
-            let known = Known::new(&chunks, &chunk, both, turns, STEP);
+            let known = Known::new(&chunks, &chunk, (both, &matrices), STEP, 0.0);
             let made = made(&moved(&read), "Intensity", max_edge, known);
             let mut lookup = made.lookup();
             let frame = chunk.frame();
@@ -341,4 +341,19 @@ fn a_value_that_is_no_number_is_none() {
     };
     assert_eq!(lookup.find(0.5, 0.5), of(None));
     assert_eq!(lookup.find(1.5, 1.5), of(Some(1.0)));
+}
+
+/// The heights as they were read, by the way back.
+#[test]
+fn the_highest_point_that_was_read() {
+    let cloud = cloud(&[([0, 0, -700], 0), ([300, 0, 300], 0)]);
+    let rows = [
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 100.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let numbers: Vec<f64> = rows.into_iter().flatten().collect();
+    let lifted = Matrix::new(numbers.try_into().unwrap()).unwrap();
+    assert!((highest(&cloud, &lifted) - 107.0).abs() < 1e-9);
 }

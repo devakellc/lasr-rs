@@ -5099,13 +5099,19 @@ the filters of cells, whose needs are in their own requirements.
   region of the chunk and the box of the catalog have those that were read.
   Behind a matrix that keeps distances in x and y a shape is taken back first,
   by the inverse of all matrices before the stage: a circle stays one of its
-  radius, a half plane stays one. The radius, and what a half plane covers, is
-  taken larger by √2 steps of the coordinates for each matrix, by which points
-  are rounded. Behind any other matrix, which D251 lets pass for a run of one
-  chunk alone, no shape stays what it is: a place is then sure when the whole
-  box of the catalog is covered, and else not. One warning for the run counts
-  the cells and the points, each in the chunk that writes or owns it, that are
-  not sure, and names the option `buffer` (D250, D252).
+  radius, a half plane stays one, taken back as a line. The radius, and what a
+  half plane covers, is taken larger by √2 steps of the coordinates for each
+  matrix, by which points are rounded. A matrix that passes as one that keeps
+  distances does so within 10⁻⁶, each by itself: a circle of 5 km behind a turn
+  of 30 degrees written with six decimals is 1.75 mm larger when it is taken
+  back. The radius therefore grows by 2·10⁻⁶ of itself for each matrix as well,
+  and every shape by what the tilt of all matrices together makes of the largest
+  |z| that the chunk read, of 10⁵ at the least, as the points that it did not
+  read may be higher. Behind any other matrix, which D251 lets pass for a run of
+  one chunk alone, no shape stays what it is: a place is then sure when the
+  whole box of the catalog is covered, and else not. One warning for the run
+  counts the cells and the points, each in the chunk that writes or owns it,
+  that are not sure, and names the option `buffer` (D250, D252).
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no
@@ -8279,5 +8285,6 @@ P3b-4, first part, `triangulate` (2026-12-24):
 
 - ST-11 says what is sure with `independent_files` and in a hole of `max_edge`,
   which keys the JSON must have, that nothing is made that no stage takes, and
-  how it ends early.
+  how it ends early. After the second look at P3a-2 it has the margins for
+  matrices that keep distances only within 10⁻⁶.
 - New: OQ-338, equal points when an attribute other than Z is interpolated.
