@@ -188,6 +188,7 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
     let mut writer = GeoJsonWriter::create(&plan, Cursor::new(Vec::new())).expect("an empty file");
     let mut expected: Vec<Feature> = Vec::new();
     let mut made = 0;
+    let mut is_partial = false;
     while !bytes.0.is_empty() && made < MOST {
         let how = bytes.next();
         let n = usize::from(how % 8);
@@ -225,6 +226,25 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
 
         let mark = writer.mark();
         let numbered = piece.iter().any(|feature| feature.id.is_some());
+        // Each its own number, or none.
+        let each = (first.is_some() && how & 96 == 32).then(|| {
+            let mut one = || (bytes.next() & 3 > 0).then(|| bytes.word() >> 1);
+            (0..n).map(|_| one()).collect::<Vec<_>>()
+        });
+        if let Some(each) = each {
+            if let Err(error) = writer.write_as(&encoded, &each) {
+                assert!(numbered, "{error}");
+                continue;
+            }
+            for (mut feature, id) in piece.into_iter().zip(each) {
+                feature.id = id;
+                if id.is_some() {
+                    expected.push(feature);
+                }
+            }
+            is_partial = true;
+            continue;
+        }
         let result = match first {
             Some(first) => writer.write_numbered(&encoded, first),
             None => writer.write(&encoded),
@@ -263,7 +283,8 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
         ])
     });
     let sides = sides.and_then(|[a, b, c, d]| BoundingBox::new(a, b, c, d).ok());
-    assert_eq!(written.bounds, sides);
+    // Features that are left out lie in the box too.
+    assert!(is_partial || written.bounds == sides);
     Some(written.features)
 }
 

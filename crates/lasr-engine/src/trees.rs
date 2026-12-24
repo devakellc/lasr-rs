@@ -39,6 +39,18 @@ impl TreeKey {
         Self([ordered(x), ordered(y)])
     }
 
+    /// The bytes of a key, for a file where it waits.
+    pub(crate) const BYTES: usize = 16;
+
+    pub(crate) fn to_bytes(self) -> [u8; Self::BYTES] {
+        (u128::from(self.0[0]) << 64 | u128::from(self.0[1])).to_le_bytes()
+    }
+
+    pub(crate) fn from_bytes(bytes: [u8; Self::BYTES]) -> Self {
+        let both = u128::from_le_bytes(bytes);
+        Self([(both >> 64) as u64, both as u64])
+    }
+
     /// Of a top among cells: its cell in the raster of the run. The order is that of the
     /// rows from the north, then of the columns from the west.
     pub fn of_cell(cell: Cell) -> Self {
@@ -197,7 +209,7 @@ impl Features {
         Self::with(Owners::of(plan))
     }
 
-    fn with(owners: Owners) -> Self {
+    pub(crate) fn with(owners: Owners) -> Self {
         Self {
             known: (owners == Owners::Queries).then(HashMap::new),
             of_chunk: Vec::new(),
@@ -234,6 +246,12 @@ impl Features {
             number,
             is_repeat: false,
         }
+    }
+
+    /// So many features come whose numbers follow each other, as [`number`](Self::number)
+    /// would give them: for a run in which none [can repeat](Self::can_repeat).
+    pub(crate) fn follow(&mut self, features: u64) {
+        self.next += features;
     }
 
     /// The chunk whose turn it is has no more. One that is not `complete` failed, and its

@@ -9524,4 +9524,5 @@ P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
 - EN-46 has the vector file of a chunk without a point or a feature, and EN-37
   when a file of a chunk is written whose features carry numbers of the run.
   EN-44 says what ends the run when that fails.
+  A tree of several queries is written as D408 says.
 - Decided: D390, D391, D393.
