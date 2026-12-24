@@ -164,6 +164,11 @@ impl Object {
         }
     }
 
+    /// Its length as another open of it learned it, unless it knows one.
+    pub(crate) fn expect_length(&self, length: u64) {
+        let _ = self.length.set(length);
+    }
+
     /// Whether an answer came after a redirect.
     pub(crate) fn was_redirected(&self) -> bool {
         self.redirected.load(Ordering::Relaxed)

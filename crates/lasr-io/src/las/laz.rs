@@ -30,7 +30,7 @@
 //! chunk decoded whole must end where the table says it ends, which LASzip
 //! checks when it reaches the next chunk.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 use std::ops::Range;
 
 use ::laz::DecompressionSelection;
@@ -50,7 +50,7 @@ pub(crate) const LASZIP_RECORD: u16 = 22204;
 /// records of a unit grow by this much at a time, as the bytes of the unit
 /// yield them, never by the count a field gives nor by that count times the
 /// length of a record, which a field gives too (EN-42).
-const BLOCK: usize = 1 << 20;
+pub(super) const BLOCK: usize = 1 << 20;
 
 /// The most points a unit may count per byte of its compressed points (D43).
 /// LASzip's models encode fewer than about 2,000 identical points a byte,
@@ -222,6 +222,24 @@ impl Records {
         }
     }
 
+    /// Forgets the records and keeps their memory, for a read that asks for
+    /// `most` bytes.
+    pub(super) fn clear(&mut self, most: usize) {
+        self.kept.clear();
+        self.most = most;
+    }
+
+    /// Room for `bytes` of records: of those asked for, at the end of the ones
+    /// kept, or of others, each block over the last.
+    pub(super) fn room(&mut self, bytes: usize, skipped: bool) -> &mut [u8] {
+        if skipped {
+            self.skipped.resize(bytes, 0);
+            &mut self.skipped[..]
+        } else {
+            self.grow(bytes)
+        }
+    }
+
     /// `bytes` more bytes at the end of the records kept. The buffer at most
     /// doubles, so that it follows what was decoded, and does not grow
     /// beyond what the read asks for.
@@ -367,19 +385,47 @@ impl Laz {
         self.record_size
     }
 
-    /// A decompressor of the items of the file over `bytes`, the start of a
-    /// chunk.
-    fn decompressor<'a>(
+    /// Whether the points of a chunk are in layers, which are read whole with
+    /// its first point.
+    pub(super) fn is_layered(&self) -> bool {
+        self.layered
+    }
+
+    /// The bytes at the start of a layered chunk that tell its length: its
+    /// first point, its count and the lengths of its layers
+    /// ([`layered_length`](Self::layered_length)).
+    pub(super) fn layered_head(&self) -> usize {
+        let layers: usize = (self.items.iter())
+            .map(|item| match item.item_type() {
+                LazItemType::Point14 => 9,
+                LazItemType::RGBNIR14 => 2,
+                LazItemType::Byte14(n) => usize::from(n),
+                _ => 1,
+            })
+            .sum();
+        self.record_size + 4 + 4 * layers
+    }
+
+    /// The length of a layered chunk that starts with `head`, of
+    /// [`layered_head`](Self::layered_head) bytes. It is a claim.
+    pub(super) fn layered_length(&self, head: &[u8]) -> u64 {
+        let (sizes, _) = head[self.record_size + 4..].as_chunks::<4>();
+        let layers = sizes.iter().map(|&b| u64::from(u32::from_le_bytes(b)));
+        head.len() as u64 + layers.sum::<u64>()
+    }
+
+    /// A decompressor of the items of the file over `input`, which gives the
+    /// bytes of a chunk from its start.
+    pub(super) fn decompressor<'a, R: Read + Seek + Send + 'a>(
         &self,
-        bytes: &'a [u8],
-    ) -> Result<Box<dyn RecordDecompressor<Cursor<&'a [u8]>> + Send + Sync + 'a>, String> {
-        let cursor = Cursor::new(bytes);
-        let mut d: Box<dyn RecordDecompressor<Cursor<&'a [u8]>> + Send + Sync + 'a> =
-            if self.layered {
-                Box::new(LayeredPointRecordDecompressor::new(cursor))
-            } else {
-                Box::new(SequentialPointRecordDecompressor::new(cursor))
-            };
+        input: R,
+        selection: DecompressionSelection,
+    ) -> Result<Decompressor<'a, R>, String> {
+        let mut d: Decompressor<'a, R> = if self.layered {
+            Box::new(LayeredPointRecordDecompressor::new(input))
+        } else {
+            Box::new(SequentialPointRecordDecompressor::new(input))
+        };
         // The items were checked against those of the record decompressor
         // when the record was read.
         d.set_fields_from(&self.items).map_err(|e| e.to_string())?;
@@ -390,7 +436,53 @@ impl Laz {
                 self.record_size
             ));
         }
+        d.set_selection(selection);
         Ok(d)
+    }
+
+    /// The count that a layered chunk stores after its first point, `bytes`
+    /// being the start of the chunk (laz reads it and drops it,
+    /// `LayeredPointRecordDecompressor`), checked against what is `held`.
+    pub(super) fn stored_count(&self, bytes: &[u8], held: Held) -> Result<u64, Fault> {
+        let size = self.record_size;
+        let Some(count) = bytes.get(size..size + 4) else {
+            return Err(Fault::at(
+                bytes.len(),
+                format!(
+                    "the chunk ends within its first point and its count: it is {} bytes long",
+                    bytes.len()
+                ),
+            ));
+        };
+        let stored = u64::from(u32::from_le_bytes([count[0], count[1], count[2], count[3]]));
+        let mismatch = match held {
+            Held::Exactly(n) => (stored != n).then(|| format!("the chunk table gives {n}")),
+            Held::AtMost(n) => (stored > n).then(|| format!("the chunk size is {n}")),
+        };
+        match mismatch {
+            Some(what) => Err(Fault::at(
+                size,
+                format!("the chunk stores the count {stored}, and {what}"),
+            )),
+            None => Ok(stored),
+        }
+    }
+
+    /// That a chunk of `length` bytes holds its first point. A decompressor of
+    /// laz allocates models for each byte of its items, about 2.4 KB per extra
+    /// byte of a record, and for a layered record as much again for each other
+    /// scanner channel it meets: it is made only for a chunk that holds one
+    /// record at least, so that what it allocates follows the bytes of the
+    /// file.
+    pub(super) fn check_first(&self, length: usize) -> Result<(), Fault> {
+        let size = self.record_size;
+        if length >= size {
+            return Ok(());
+        }
+        Err(Fault::at(
+            length,
+            format!("the chunk is {length} bytes long, less than its first point of {size} bytes"),
+        ))
     }
 
     /// Decodes the first `take` points of one chunk that starts at
@@ -411,57 +503,20 @@ impl Laz {
         out: &mut Records,
     ) -> Result<Option<usize>, Fault> {
         let size = self.record_size;
-        // Every chunk starts with its first point raw. A decompressor of laz
-        // allocates models for each byte of its items, about 2.4 KB per
-        // extra byte of a record, and for a layered record as much again for
-        // each other scanner channel it meets: it is made only for a chunk
-        // that holds one record at least, so that what it allocates follows
-        // the bytes of the file.
-        if bytes.len() < size && take > 0 {
-            return Err(Fault::at(
-                bytes.len(),
-                format!(
-                    "the chunk is {} bytes long, less than its first point of {size} bytes",
-                    bytes.len()
-                ),
-            ));
+        if take > 0 {
+            self.check_first(bytes.len())?;
         }
         if self.layered {
-            // The first point raw, then the count of the chunk (laz reads it
-            // and drops it, `LayeredPointRecordDecompressor`).
-            let Some(count) = bytes.get(size..size + 4) else {
-                return Err(Fault::at(
-                    bytes.len(),
-                    format!(
-                        "the chunk ends within its first point and its count: it is {} bytes \
-                         long",
-                        bytes.len()
-                    ),
-                ));
-            };
-            let stored = u64::from(u32::from_le_bytes([count[0], count[1], count[2], count[3]]));
-            let mismatch = match held {
-                Held::Exactly(n) => (stored != n).then(|| format!("the chunk table gives {n}")),
-                Held::AtMost(n) => (stored > n).then(|| format!("the chunk size is {n}")),
-            };
-            if let Some(what) = mismatch {
-                return Err(Fault::at(
-                    size,
-                    format!("the chunk stores the count {stored}, and {what}"),
-                ));
-            }
+            let stored = self.stored_count(bytes, held)?;
             if take > stored {
-                return Err(Fault::at(
-                    size,
-                    format!("the chunk stores {stored} points, and {take} are counted in it"),
-                ));
+                return Err(too_few(size, stored, take));
             }
         }
         if take == 0 {
             return Ok(None);
         }
-        let mut d = self.decompressor(bytes).map_err(|e| Fault::at(0, e))?;
-        d.set_selection(selection);
+        let mut d =
+            (self.decompressor(Cursor::new(bytes), selection)).map_err(|e| Fault::at(0, e))?;
         let mut done = 0;
         let mut consumed = None;
         let mut ranges = wanted.iter();
@@ -477,19 +532,11 @@ impl Laz {
                 None => (true, take),
             };
             let n = (until - done).min((BLOCK / size).max(1) as u64) as usize;
-            let block = if skipped {
-                out.skipped.resize(n * size, 0);
-                &mut out.skipped[..]
-            } else {
-                out.grow(n * size)
-            };
+            let block = out.room(n * size, skipped);
             for record in block.chunks_exact_mut(size) {
                 if let Err(e) = d.decompress_next(record) {
                     let position = d.get().position() as usize;
-                    return Err(Fault::at(
-                        position.min(bytes.len()),
-                        format!("cannot decode point {} of the chunk: {e}", done + 1),
-                    ));
+                    return Err(undecodable(position.min(bytes.len()), done + 1, &e));
                 }
                 done += 1;
             }
@@ -504,12 +551,13 @@ impl Laz {
         Ok(consumed)
     }
 
-    /// Decodes the points `wanted` of a unit from `bytes`, its bytes: ranges
-    /// numbered from 0 in the unit, sorted and disjoint, whose records are
-    /// appended to those of `out`. The points before and between them are
-    /// decoded and not kept: what a read holds follows the points asked for,
-    /// not where they are in the unit. Each point is decoded once, and none
-    /// after the last asked for. After an error `out` holds a part of them.
+    /// Decodes the points `wanted` of a unit of one chunk from `bytes`, its
+    /// bytes: ranges numbered from 0 in the unit, sorted and disjoint, whose
+    /// records are appended to those of `out`. The points before and between
+    /// them are decoded and not kept: what a read holds follows the points
+    /// asked for, not where they are in the unit. Each point is decoded once,
+    /// and none after the last asked for. After an error `out` holds a part of
+    /// them. A sequential unit is decoded by a [`Stream`](super::stream::Stream).
     pub(crate) fn decode_unit(
         &self,
         unit: &Unit,
@@ -518,78 +566,43 @@ impl Laz {
         selection: DecompressionSelection,
         out: &mut Records,
     ) -> Result<(), Fault> {
-        match unit.coding {
-            Coding::Chunk(held) => {
-                let consumed = self.decode_chunk(
-                    bytes,
-                    held,
-                    wanted.last().map_or(0, |r| r.end),
-                    wanted,
-                    selection,
-                    out,
-                )?;
-                if let Some(c) = consumed
-                    && c != bytes.len()
-                {
-                    return Err(Fault::at(
-                        c.min(bytes.len()),
-                        format!(
-                            "the chunk is corrupt: its points end at byte {c} of its {} bytes",
-                            bytes.len()
-                        ),
-                    ));
-                }
-                Ok(())
-            }
-            Coding::Sequential(chunk) => {
-                // Chunks of `chunk` points one after the other, each starting
-                // where the one before it ended, as LASzip reads a file whose
-                // chunk table it cannot use.
-                let total = unit.records.end - unit.records.start;
-                let take = wanted.last().map_or(0, |r| r.end);
-                let mut at = 0usize;
-                let mut first = 0u64;
-                while first < take {
-                    let count = (total - first).min(chunk);
-                    let held = if first + count < total {
-                        Held::Exactly(count)
-                    } else {
-                        Held::AtMost(chunk)
-                    };
-                    let n = count.min(take - first);
-                    // The ranges that meet this chunk, cut to it.
-                    let from = wanted.partition_point(|r| r.end <= first);
-                    let to = wanted.partition_point(|r| r.start < first + n);
-                    let own: Vec<Range<u64>> = wanted[from..to]
-                        .iter()
-                        .map(|r| r.start.max(first) - first..r.end.min(first + n) - first)
-                        .collect();
-                    let consumed = self
-                        .decode_chunk(&bytes[at..], held, n, &own, selection, out)
-                        .map_err(|f| Fault::at(at + f.at, f.reason))?;
-                    first += n;
-                    // A layered chunk skips the layers that are not
-                    // selected, which may lie beyond the bytes.
-                    if let Some(c) = consumed
-                        && at.checked_add(c).is_none_or(|end| end > bytes.len())
-                    {
-                        return Err(Fault::at(
-                            bytes.len(),
-                            "a chunk runs past the end of the point data".into(),
-                        ));
-                    }
-                    if first < take {
-                        // Decoded whole, so its end is known.
-                        let Some(consumed) = consumed else {
-                            return Err(Fault::at(at, "the end of a chunk is not known".into()));
-                        };
-                        at += consumed;
-                    }
-                }
-                Ok(())
-            }
+        let Coding::Chunk(held) = unit.coding else {
+            return Err(Fault::at(0, "the unit is not one chunk".into()));
+        };
+        let take = wanted.last().map_or(0, |r| r.end);
+        match self.decode_chunk(bytes, held, take, wanted, selection, out)? {
+            Some(end) if end != bytes.len() => Err(misplaced_end(end, bytes.len())),
+            _ => Ok(()),
         }
     }
+}
+
+/// A decompressor of the records of a chunk, over what gives its bytes.
+pub(super) type Decompressor<'a, R> = Box<dyn RecordDecompressor<R> + Send + 'a>;
+
+/// The fault of a layered chunk of which more points are counted than it
+/// stores; `at` is where its count is.
+pub(super) fn too_few(at: usize, stored: u64, counted: u64) -> Fault {
+    Fault::at(
+        at,
+        format!("the chunk stores {stored} points, and {counted} are counted in it"),
+    )
+}
+
+/// The fault of the point `number` of a chunk, from 1.
+pub(super) fn undecodable(at: usize, number: u64, error: &std::io::Error) -> Fault {
+    Fault::at(
+        at,
+        format!("cannot decode point {number} of the chunk: {error}"),
+    )
+}
+
+/// The fault of a chunk of `length` bytes whose points end at another byte.
+pub(super) fn misplaced_end(end: usize, length: usize) -> Fault {
+    Fault::at(
+        end.min(length),
+        format!("the chunk is corrupt: its points end at byte {end} of its {length} bytes"),
+    )
 }
 
 /// A fault found while decoding a unit: the byte of the unit where it was
@@ -601,14 +614,14 @@ pub(crate) struct Fault {
 }
 
 impl Fault {
-    fn at(at: usize, reason: String) -> Self {
+    pub(super) fn at(at: usize, reason: String) -> Self {
         Self { at, reason }
     }
 }
 
 /// How many points a chunk holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Held {
+pub(super) enum Held {
     /// Exactly this many: a chunk of variable size, a COPC node, or a chunk
     /// of fixed size that is not the last.
     Exactly(u64),
@@ -619,7 +632,7 @@ enum Held {
 
 /// How the points of a unit are coded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Coding {
+pub(super) enum Coding {
     /// One chunk.
     Chunk(Held),
     /// Chunks of this many points one after the other (`u64::MAX` for a
@@ -676,6 +689,11 @@ impl Unit {
                 self.len()
             )
         })
+    }
+
+    /// How its points are coded.
+    pub(super) fn coding(&self) -> Coding {
+        self.coding
     }
 
     /// The number of records it gives.
@@ -790,16 +808,8 @@ pub(crate) fn count_table(
     Ok((sums, entries))
 }
 
-/// Gives each entry of a chunk table to `each`, in order.
-fn walk_table(
-    bytes: &[u8],
-    variable: bool,
-    min_bytes: u64,
-    region: u64,
-    each: &mut dyn FnMut(Entry),
-) -> Result<(), TableFault> {
-    use ::laz::decoders::ArithmeticDecoder;
-    use ::laz::decompressors::IntegerDecompressorBuilder;
+/// The number of chunks that a table counts, checked as [`decode_table`] says.
+pub(crate) fn counted_chunks(bytes: &[u8], min_bytes: u64, region: u64) -> Result<u32, TableFault> {
     let Some(head) = bytes.get(..8) else {
         return Err(TableFault::Short);
     };
@@ -822,6 +832,26 @@ fn walk_table(
             "it counts {n} chunks, more than the {MAX_CHUNKS} that are read"
         )));
     }
+    Ok(n)
+}
+
+/// The bytes that the list of the units of `chunks` chunks takes while it is
+/// made: an entry of the table for each, in a list that grows, and a unit.
+pub(crate) fn listed_bytes(chunks: u32) -> u64 {
+    u64::from(chunks) * (2 * size_of::<Entry>() + size_of::<Unit>()) as u64
+}
+
+/// Gives each entry of a chunk table to `each`, in order.
+fn walk_table(
+    bytes: &[u8],
+    variable: bool,
+    min_bytes: u64,
+    region: u64,
+    each: &mut dyn FnMut(Entry),
+) -> Result<(), TableFault> {
+    use ::laz::decoders::ArithmeticDecoder;
+    use ::laz::decompressors::IntegerDecompressorBuilder;
+    let n = counted_chunks(bytes, min_bytes, region)?;
     if n == 0 {
         return Ok(());
     }
@@ -929,7 +959,8 @@ impl Table {
                 ),
             });
         }
-        let mut units = Vec::new();
+        // As many as the table has, which was decoded, or fewer.
+        let mut units = Vec::with_capacity(self.entries.len());
         let mut first = 0u64;
         let mut at = self.start;
         for (i, e) in self.entries.iter().enumerate() {
@@ -1091,6 +1122,8 @@ mod tests {
             panic!()
         };
         assert!(reason.contains("10000001 chunks, more than the 10000000"));
+        // IO-33 says so: 800 MB at the limit.
+        assert_eq!(listed_bytes(MAX_CHUNKS), 80 * u64::from(MAX_CHUNKS));
     }
 
     #[test]

@@ -543,6 +543,18 @@ pub(crate) fn read_metadata_until(
     }
 }
 
+/// Tells `source` the length of its object, learned by another open of it,
+/// unless it knows one: an answer that gives another is then an error (IO-1).
+/// Only a source of the scheduler has something to learn.
+pub(crate) fn expect_length(source: &Arc<dyn ByteSource>, length: u64) {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        object.expect_length(length);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (source, length);
+}
+
 /// Whether an answer to `source` came after a redirect.
 pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     #[cfg(feature = "remote")]

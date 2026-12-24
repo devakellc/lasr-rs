@@ -27,12 +27,13 @@ use super::records::{
     EVLR_HEADER, MAX_EVLRS, MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact,
     vlrs_end,
 };
+use super::stream::Stream;
 use super::unpack;
 use crate::answer::{self, Asked};
 use crate::error::Error;
 use crate::location::Location;
 use crate::memory::MemorySource;
-use crate::source::ByteSource;
+use crate::source::{ByteSource, expect_length};
 use crate::warning::{Collector, Warning, WarningKind, describe};
 
 /// The bytes read when a file is opened (IO-33): its header and its
@@ -127,15 +128,6 @@ impl Selected {
     }
 }
 
-/// Records decoded for a selection. A layered LAZ file leaves stale values
-/// in the fields of the layers a selection skips (IO-30), so decoded records
-/// are only ever unpacked into the columns of the selection they were
-/// decoded for, which this type carries.
-struct Decoded<'s> {
-    records: Vec<u8>,
-    selected: &'s Selected,
-}
-
 /// The read units of a LAZ file, once listed, and what was tolerated in
 /// listing them.
 #[derive(Debug, Default)]
@@ -191,6 +183,17 @@ struct Extended {
 #[derive(Debug)]
 pub struct LasFile {
     source: Arc<dyn ByteSource>,
+    parsed: Arc<Parsed>,
+    extended: OnceLock<Arc<Extended>>,
+    /// The read units of a LAZ file, once listed.
+    units: OnceLock<Arc<Listed>>,
+    /// The most bytes of a unit that are held at once.
+    max_unit_bytes: u64,
+}
+
+/// What opening a file made of its first bytes, which nothing changes.
+#[derive(Debug)]
+struct Parsed {
     header: LasHeader,
     vlrs: Vec<Record>,
     schema: Arc<Schema>,
@@ -201,15 +204,64 @@ pub struct LasFile {
     record_length: u16,
     point_count: u64,
     warnings: Vec<Warning>,
-    extended: OnceLock<Extended>,
     /// The LASzip record of a LAZ file.
     laz: Option<Laz>,
     /// The offset of the chunk table of a LAZ file, when the first read
     /// brought the 8 bytes at the start of its point data that give it.
     table_offset: Option<i64>,
-    /// The read units of a LAZ file, once listed.
-    units: OnceLock<Listed>,
+    /// The length of the file, when the source gave it.
+    length: Option<u64>,
+    location: Location,
 }
+
+/// The header of a file that was opened, without the file: what was read of
+/// it so far, to read its points later without reading that again
+/// ([`LasFile::from_header`], D74). Clones share it.
+#[derive(Clone, Debug)]
+pub struct FileHeader {
+    parsed: Arc<Parsed>,
+    extended: Option<Arc<Extended>>,
+    units: Option<Arc<Listed>>,
+}
+
+impl FileHeader {
+    /// About how many bytes it holds, beside the schema
+    /// ([`LasFile::shared_schema`]): its records, where its attributes are,
+    /// its units when they were listed, and the warnings. It grows with what
+    /// the file says.
+    pub fn held_bytes(&self) -> usize {
+        fn list<T>(items: &[T]) -> usize {
+            std::mem::size_of_val(items)
+        }
+        let records = |records: &[Record]| {
+            let held = records
+                .iter()
+                .map(|r| r.payload.bytes().map_or(0, <[u8]>::len));
+            list(records) + held.sum::<usize>()
+        };
+        let warnings = |warnings: &[Warning]| {
+            // The text of a warning, which holds what the file says.
+            let held = warnings.iter().map(|w| 2 * w.to_string().len());
+            list(warnings) + held.sum::<usize>()
+        };
+        let parsed = &self.parsed;
+        let mut held = std::mem::size_of::<Parsed>()
+            + records(&parsed.vlrs)
+            + list(&parsed.decodes)
+            + warnings(&parsed.warnings);
+        if let Some(extended) = &self.extended {
+            held += records(&extended.records) + warnings(&extended.warnings);
+        }
+        if let Some(listed) = &self.units {
+            held += list(&listed.units) + warnings(&listed.warnings);
+        }
+        held
+    }
+}
+
+/// The most bytes that are held of a read unit when nobody says otherwise: a
+/// chunk table gives a chunk no more.
+pub const MAX_UNIT_BYTES: u64 = 4 << 30;
 
 impl LasFile {
     /// Opens a file: reads its header and variable-length records, in one
@@ -357,7 +409,7 @@ impl LasFile {
             let memory = MemorySource::new(location.clone(), std::mem::take(&mut bytes));
             // A failure is reported when they are asked for.
             if let Ok(listed) = list_extended(&memory, &header, &vlrs, &location) {
-                let _ = extended.set(listed);
+                let _ = extended.set(Arc::new(listed));
             }
         }
         // Everything of the first bytes was taken.
@@ -369,7 +421,8 @@ impl LasFile {
         let from_extended =
             own.all().next().is_none() && header.extra_bytes() > 0 && header.number_of_evlrs() > 0;
         if from_extended && extended.get().is_none() {
-            let _ = extended.set(list_extended(source.as_ref(), &header, &vlrs, &location)?);
+            let listed = list_extended(source.as_ref(), &header, &vlrs, &location)?;
+            let _ = extended.set(Arc::new(listed));
         }
         let described = match extended.get() {
             Some(e) if from_extended => Described::of(vlrs.iter().chain(&e.records)),
@@ -386,10 +439,11 @@ impl LasFile {
         let table = match &laz {
             Some(laz) if disagree => Some(read_table(
                 source.as_ref(),
+                length,
                 &header,
                 laz,
                 table_offset,
-                true,
+                None,
             )?),
             _ => None,
         };
@@ -428,29 +482,107 @@ impl LasFile {
         }
         let warnings = warnings.finish(&location);
         let units = OnceLock::new();
+        let length = source.length();
         if let (Some(laz), Some(state)) = (&laz, &table)
             && !matches!(state, TableState::Counted(_))
         {
             // It makes no request, so that an error is not the end of a run. A
             // failure is reported when they are asked for.
-            if let Ok(listed) = list(state, laz, &header, point_count, source.as_ref()) {
-                let _ = units.set(listed);
+            if let Ok(listed) = list(state, laz, &header, point_count, &location, length) {
+                let _ = units.set(Arc::new(listed));
             }
         }
         Ok(Self {
             source,
-            header,
-            vlrs,
-            schema: Arc::new(schema),
-            decodes,
-            record_length,
-            point_count,
-            warnings,
+            parsed: Arc::new(Parsed {
+                header,
+                vlrs,
+                schema: Arc::new(schema),
+                decodes,
+                record_length,
+                point_count,
+                warnings,
+                laz,
+                table_offset,
+                length,
+                location,
+            }),
             extended,
-            laz,
-            table_offset,
             units,
+            max_unit_bytes: MAX_UNIT_BYTES,
         })
+    }
+
+    /// The file whose header was read before, on a source that gives the same
+    /// file: nothing is read. It is the file that [`open`](Self::open) gives,
+    /// its warnings among the rest, so that a caller that reported those of the
+    /// header has them already.
+    ///
+    /// # Errors
+    ///
+    /// A source of another location; one that knows its length, when it is not
+    /// that of the file whose header was read: the file changed since. One
+    /// opened by [`ByteSources`](crate::ByteSources) that does not know it yet
+    /// is told, and its first read fails when the length is another (IO-1).
+    pub fn from_header(source: Arc<dyn ByteSource>, header: &FileHeader) -> Result<Self, Error> {
+        let parsed = Arc::clone(&header.parsed);
+        if let Some(length) = parsed.length {
+            expect_length(&source, length);
+        }
+        let (now, then) = (source.length(), parsed.length);
+        let file = Self {
+            source,
+            parsed,
+            extended: (header.extended.clone()).map_or_else(OnceLock::new, OnceLock::from),
+            units: header
+                .units
+                .clone()
+                .map_or_else(OnceLock::new, OnceLock::from),
+            max_unit_bytes: MAX_UNIT_BYTES,
+        };
+        if *file.location() != file.parsed.location {
+            let reason = format!(
+                "the header given for it is that of {}",
+                file.parsed.location
+            );
+            return Err(file.invalid(None, reason));
+        }
+        if let (Some(now), Some(then)) = (now, then)
+            && now != then
+        {
+            return Err(file.invalid(
+                None,
+                format!(
+                    "the file changed since its header was read: it was {then} bytes long and is \
+                     now {now}"
+                ),
+            ));
+        }
+        Ok(file)
+    }
+
+    /// Its header, to be kept when the file is closed.
+    pub fn file_header(&self) -> FileHeader {
+        FileHeader {
+            parsed: Arc::clone(&self.parsed),
+            extended: self.extended.get().cloned(),
+            units: self.units.get().cloned(),
+        }
+    }
+
+    /// The same file, of which at most `bytes` are held at once of the
+    /// compressed bytes of a unit, and of the list of its units (EN-42): what a
+    /// chunk table or a server claims is asked for up to there. The default is
+    /// [`MAX_UNIT_BYTES`]; a run gives what its budget of memory leaves
+    /// (EN-22).
+    ///
+    /// A chunk of point formats 0 to 5 that is longer is still read, in pieces.
+    /// One of formats 6 to 10 must be held whole and is an error, and so is a
+    /// table that counts too many chunks. Units listed before stay as they are.
+    #[must_use]
+    pub fn with_max_unit_bytes(mut self, bytes: u64) -> Self {
+        self.max_unit_bytes = bytes;
+        self
     }
 
     /// Where the file is.
@@ -465,7 +597,7 @@ impl LasFile {
 
     /// The header.
     pub fn header(&self) -> &LasHeader {
-        &self.header
+        &self.parsed.header
     }
 
     /// The schema of the points: `X`, `Y` and `Z` with the scales and
@@ -473,12 +605,17 @@ impl LasFile {
     /// order (DM-2, read as DM-4 says), the extra-bytes attributes (DM-3),
     /// and the flags of the format.
     pub fn schema(&self) -> &Schema {
-        &self.schema
+        &self.parsed.schema
+    }
+
+    /// [`schema`](Self::schema), shared with the file.
+    pub fn shared_schema(&self) -> &Arc<Schema> {
+        &self.parsed.schema
     }
 
     /// The number of point records, as IO-24 chooses it.
     pub fn point_count(&self) -> u64 {
-        self.point_count
+        self.parsed.point_count
     }
 
     /// The length of a point record as the points are read: the header's,
@@ -486,17 +623,17 @@ impl LasFile {
     /// the size of the point data is the count times that length, the only
     /// evidence that the records have it (IO-24, D36).
     pub fn record_length(&self) -> u16 {
-        self.record_length
+        self.parsed.record_length
     }
 
     /// Whether the points are compressed (LAZ).
     pub fn is_compressed(&self) -> bool {
-        self.header.is_compressed()
+        self.parsed.header.is_compressed()
     }
 
     /// The variable-length records, in file order.
     pub fn records(&self) -> &[Record] {
-        &self.vlrs
+        &self.parsed.vlrs
     }
 
     /// The extended records, in file order, listed on the first call: their
@@ -524,11 +661,11 @@ impl LasFile {
         }
         let listed = list_extended(
             self.source.as_ref(),
-            &self.header,
-            &self.vlrs,
+            &self.parsed.header,
+            &self.parsed.vlrs,
             self.location(),
         )?;
-        Ok(self.extended.get_or_init(|| listed))
+        Ok(self.extended.get_or_init(|| Arc::new(listed)))
     }
 
     /// The CRS of the file (DM-35): its first WKT record that holds
@@ -542,8 +679,8 @@ impl LasFile {
     ///
     /// Those of [`extended_records`](Self::extended_records).
     pub fn crs(&self) -> Result<Option<Crs>, Error> {
-        let ordinary = Crs::from_las_records(&self.vlrs);
-        if self.header.number_of_evlrs() == 0
+        let ordinary = Crs::from_las_records(&self.parsed.vlrs);
+        if self.parsed.header.number_of_evlrs() == 0
             || ordinary
                 .as_ref()
                 .is_some_and(|crs| matches!(crs.source(), CrsSource::Wkt(_)))
@@ -561,7 +698,9 @@ impl LasFile {
             return Ok(None);
         }
         // Without a copy of the records, of which there can be 77,000.
-        Ok(Crs::from_las_records(self.vlrs.iter().chain(extended)))
+        Ok(Crs::from_las_records(
+            self.parsed.vlrs.iter().chain(extended),
+        ))
     }
 
     /// The header fields a writer needs to write the points back (DM-8):
@@ -576,17 +715,17 @@ impl LasFile {
     /// Those of [`extended_records`](Self::extended_records).
     pub fn cloud_header(&self) -> Result<Header, Error> {
         let extended = self.extended_records()?;
-        let records: Vec<Record> = self.vlrs.iter().chain(extended).cloned().collect();
+        let records: Vec<Record> = self.parsed.vlrs.iter().chain(extended).cloned().collect();
         Ok(Header {
-            gps_time_type: self.header.gps_time_type(),
-            has_gps_times: self.header.point_format().has_gps_time(),
+            gps_time_type: self.parsed.header.gps_time_type(),
+            has_gps_times: self.parsed.header.point_format().has_gps_time(),
             // Bit 3 came with LAS 1.2; before, the field is reserved.
-            synthetic_returns: self.header.version().1 >= 2
-                && self.header.global_encoding() & 0b1000 != 0,
-            creation_day: self.header.creation_day(),
-            creation_year: self.header.creation_year(),
-            guid: self.header.guid(),
-            file_source_id: self.header.file_source_id(),
+            synthetic_returns: self.parsed.header.version().1 >= 2
+                && self.parsed.header.global_encoding() & 0b1000 != 0,
+            creation_day: self.parsed.header.creation_day(),
+            creation_year: self.parsed.header.creation_year(),
+            guid: self.parsed.header.guid(),
+            file_source_id: self.parsed.header.file_source_id(),
             records: records.into(),
         })
     }
@@ -603,7 +742,7 @@ impl LasFile {
     /// else once [`units`](Self::units) or [`read`](Self::read) listed them.
     /// A caller that wants every warning asks for those first.
     pub fn warnings(&self) -> Vec<Warning> {
-        let mut warnings = self.warnings.clone();
+        let mut warnings = self.parsed.warnings.clone();
         if let Some(listed) = self.extended.get() {
             warnings.extend(listed.warnings.iter().cloned());
         }
@@ -620,7 +759,7 @@ impl LasFile {
     /// The coordinates keep the scale and offset of the file, their stored
     /// integers unchanged (DM-15).
     pub fn select(&self, selection: &Selection) -> Selected {
-        self.select_scaled(selection, self.schema.coordinates())
+        self.select_scaled(selection, self.parsed.schema.coordinates())
     }
 
     /// As [`select`](Self::select), with the coordinates read into the
@@ -630,7 +769,7 @@ impl LasFile {
     /// rounded to the nearest, halves away from zero, and the selection
     /// carries the warning of the file ([`Selected::warning`]).
     pub fn select_scaled(&self, selection: &Selection, coordinates: [Scaling; 3]) -> Selected {
-        let all = self.schema.attributes();
+        let all = self.parsed.schema.attributes();
         let [x, y, z] = coordinates;
         let mut schema = Schema::new(x, y, z);
         let mut indexes = vec![0, 1, 2];
@@ -642,19 +781,19 @@ impl LasFile {
             }
         }
         let mut mask = 0;
-        for flag in self.schema.flags() {
+        for flag in self.parsed.schema.flags() {
             if selection.contains(flag.name()) {
                 let _ = schema.add_flag(flag);
                 mask |= flag.mask();
             }
         }
         // The layers that hold what is selected, and no other (IO-30).
-        let format = self.header.point_format();
+        let format = self.parsed.header.point_format();
         let layers = indexes
             .iter()
-            .map(|&i| laz::layers(format, self.decodes[i]))
+            .map(|&i| laz::layers(format, self.parsed.decodes[i]))
             .fold(laz::flag_layers(format, mask), |a, b| a | b);
-        let own = self.schema.coordinates();
+        let own = self.parsed.schema.coordinates();
         let conversions = [0, 1, 2].map(|axis| Conversion::new(own[axis], coordinates[axis]));
         let warning = conversions.iter().any(|c| !c.is_exact()).then(|| Warning {
             location: self.location().clone(),
@@ -664,7 +803,7 @@ impl LasFile {
             },
         });
         Selected {
-            file: Arc::clone(&self.schema),
+            file: Arc::clone(&self.parsed.schema),
             schema,
             indexes,
             mask,
@@ -694,7 +833,7 @@ impl LasFile {
     /// compressed points of a unit, which no such bytes hold (D43); the errors of the source. A failed call is
     /// tried again by the next one.
     pub fn units(&self) -> Result<Option<&[Unit]>, Error> {
-        match &self.laz {
+        match &self.parsed.laz {
             None => Ok(None),
             Some(laz) => Ok(Some(&self.listed(laz)?.units)),
         }
@@ -705,21 +844,24 @@ impl LasFile {
             return Ok(listed);
         }
         // Of a file that counts no point too: its chunks may hold some.
+        let length = self.source.length().or(self.parsed.length);
         let state = read_table(
             self.source.as_ref(),
-            &self.header,
+            length,
+            &self.parsed.header,
             laz,
-            self.table_offset,
-            false,
+            self.parsed.table_offset,
+            Some(self.max_unit_bytes),
         )?;
         let listed = list(
             &state,
             laz,
-            &self.header,
-            self.point_count,
-            self.source.as_ref(),
+            &self.parsed.header,
+            self.parsed.point_count,
+            self.location(),
+            length,
         )?;
-        Ok(self.units.get_or_init(|| listed))
+        Ok(self.units.get_or_init(|| Arc::new(listed)))
     }
 
     /// The points of the records `range` (from 0, at most
@@ -728,10 +870,12 @@ impl LasFile {
     /// uncompressed file the bytes of the records, for a LAZ file those of
     /// the units that hold them, each decoded from its start to the last
     /// record asked for, the records before the range not kept; then one pass
-    /// per column (DM-11). A file read as one sequential unit
-    /// ([`Unit::is_sequential`]) is fetched and decoded from its first point
-    /// by every read: what a read holds of its records follows the range,
-    /// what it costs does not (IO-29, D44). The cloud has no
+    /// per column (DM-11). Units that together are longer than may be held
+    /// ([`with_max_unit_bytes`](Self::with_max_unit_bytes)) take several reads.
+    /// A file read as one sequential unit ([`Unit::is_sequential`]) is fetched,
+    /// a few mebibytes at a time, and decoded from its first point to the last
+    /// asked for by every read: a [`UnitCursor`](super::UnitCursor) reads it in
+    /// batches in one pass (IO-29, D44). The cloud has no
     /// CRS and default header fields; [`crs`](Self::crs) and
     /// [`cloud_header`](Self::cloud_header) give them.
     ///
@@ -743,110 +887,138 @@ impl LasFile {
     /// those of [`units`](Self::units); the errors of the source.
     pub fn read(&self, range: Range<u64>, selected: &Selected) -> Result<PointCloud, Error> {
         let location = self.location();
-        if range.start > range.end || range.end > self.point_count {
+        if range.start > range.end || range.end > self.parsed.point_count {
             return Err(Error::PointRange {
                 location: location.to_string(),
                 range,
-                count: self.point_count,
+                count: self.parsed.point_count,
             });
         }
         self.check(selected)?;
-        let decoded = match &self.laz {
-            None => {
-                let len = u64::from(self.record_length);
-                let at = |record: u64| {
-                    record
-                        .checked_mul(len)
-                        .and_then(|b| b.checked_add(u64::from(self.header.offset_to_point_data())))
-                        .ok_or_else(|| {
-                            self.invalid(
-                                None,
-                                format!("point record {record} lies beyond any byte of a file"),
-                            )
-                        })
-                };
-                let records = if range.is_empty() {
-                    Vec::new()
-                } else {
-                    read_exact(
-                        self.source.as_ref(),
-                        at(range.start)?..at(range.end)?,
-                        &|o, r| self.invalid(o, r),
-                        "the point records",
-                    )?
-                };
-                Decoded { records, selected }
-            }
-            Some(laz) if range.is_empty() => {
-                if self.point_count == 0 {
-                    // The whole file: its warnings, as a read of any other.
-                    self.listed(laz)?;
-                }
-                Decoded {
-                    records: Vec::new(),
-                    selected,
-                }
-            }
-            Some(laz) => {
-                let units = &self.listed(laz)?.units;
-                let first = units.partition_point(|u| u.records().end <= range.start);
-                let last = units.partition_point(|u| u.records().start < range.end);
-                let span = &units[first..last.max(first)];
-                let (Some(a), Some(b)) = (span.first(), span.last()) else {
-                    return Err(self.invalid(
-                        None,
-                        format!("no unit holds the records {}..{}", range.start, range.end),
-                    ));
-                };
-                let base = a.bytes().start;
-                let bytes = read_exact(
+        let Some(laz) = &self.parsed.laz else {
+            let len = u64::from(self.parsed.record_length);
+            let start = u64::from(self.parsed.header.offset_to_point_data());
+            let at = |record: u64| {
+                record
+                    .checked_mul(len)
+                    .and_then(|b| b.checked_add(start))
+                    .ok_or_else(|| {
+                        self.invalid(
+                            None,
+                            format!("point record {record} lies beyond any byte of a file"),
+                        )
+                    })
+            };
+            let records = if range.is_empty() {
+                Vec::new()
+            } else {
+                read_exact(
                     self.source.as_ref(),
-                    base..b.bytes().end,
+                    at(range.start)?..at(range.end)?,
                     &|o, r| self.invalid(o, r),
-                    "the compressed points",
-                )?;
-                // Not allocated: the count may lie.
-                let asked = usize::try_from(range.end - range.start)
-                    .ok()
-                    .and_then(|n| n.checked_mul(laz.record_size()));
-                let mut records = laz::Records::new(asked.unwrap_or(usize::MAX));
-                for unit in span {
-                    // Of the first unit the records from the start of the
-                    // range, of the last those to its end.
-                    let own = unit.records();
-                    let wanted =
-                        range.start.max(own.start) - own.start..range.end.min(own.end) - own.start;
-                    // Within the bytes read, which run from the first unit
-                    // to the last, one after the other.
-                    let at = unit.bytes();
-                    let from = usize::try_from(at.start - base).unwrap_or(usize::MAX);
-                    let to = usize::try_from(at.end - base).unwrap_or(usize::MAX);
-                    let Some(bytes) = bytes.get(from..to) else {
-                        return Err(self.invalid(
-                            Some(at.start),
-                            "the units do not follow one another".into(),
-                        ));
-                    };
-                    laz.decode_unit(unit, bytes, &[wanted], selected.layers, &mut records)
-                        .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
-                }
-                let records = records.kept;
-                if asked != Some(records.len()) {
-                    return Err(self.invalid(
-                        Some(base),
-                        format!(
-                            "the units of the records {}..{} decoded to {} bytes of records of {}",
-                            range.start,
-                            range.end,
-                            records.len(),
-                            laz.record_size()
-                        ),
-                    ));
-                }
-                Decoded { records, selected }
-            }
+                    "the point records",
+                )?
+            };
+            return self.columns(&records, selected);
         };
-        self.columns(decoded)
+        if range.is_empty() {
+            if self.parsed.point_count == 0 {
+                // The whole file: its warnings, as a read of any other.
+                self.listed(laz)?;
+            }
+            return self.columns(&[], selected);
+        }
+        let units = &self.listed(laz)?.units;
+        let first = units.partition_point(|u| u.records().end <= range.start);
+        let last = units.partition_point(|u| u.records().start < range.end);
+        let mut left = &units[first..last.max(first)];
+        // Not allocated: the count may lie.
+        let asked = usize::try_from(range.end - range.start)
+            .ok()
+            .and_then(|n| n.checked_mul(laz.record_size()));
+        let mut records = laz::Records::new(asked.unwrap_or(usize::MAX));
+        // The records of a unit that are in the range, counted from its first.
+        let wanted = |unit: &Unit| {
+            let own = unit.records();
+            range.start.max(own.start) - own.start..range.end.min(own.end) - own.start
+        };
+        while let Some(unit) = left.first() {
+            let together = self.held_together(left);
+            let (span, others) = left.split_at(together.max(1));
+            left = others;
+            if together == 0 {
+                self.stream(unit, selected)?
+                    .run_waiting(&[wanted(unit)], &mut records)?;
+                continue;
+            }
+            let base = unit.bytes().start;
+            let end = span.last().map_or(base, |u| u.bytes().end);
+            let bytes = read_exact(
+                self.source.as_ref(),
+                base..end,
+                &|o, r| self.invalid(o, r),
+                "the compressed points",
+            )?;
+            for unit in span {
+                // Within the bytes read, which run from the first unit to the
+                // last, one after the other.
+                let at = unit.bytes();
+                let from = usize::try_from(at.start - base).unwrap_or(usize::MAX);
+                let to = usize::try_from(at.end - base).unwrap_or(usize::MAX);
+                let Some(bytes) = bytes.get(from..to) else {
+                    return Err(
+                        self.invalid(Some(at.start), "the units do not follow one another".into())
+                    );
+                };
+                laz.decode_unit(unit, bytes, &[wanted(unit)], selected.layers, &mut records)
+                    .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+            }
+        }
+        let records = records.kept;
+        if asked != Some(records.len()) {
+            return Err(self.invalid(
+                None,
+                format!(
+                    "the units of the records {}..{} decoded to {} bytes of records of {}",
+                    range.start,
+                    range.end,
+                    records.len(),
+                    laz.record_size()
+                ),
+            ));
+        }
+        self.columns(&records, selected)
+    }
+
+    /// How many of `units`, from the first on, are fetched with one read: as
+    /// many as may be held at once. None when the first is streamed: one that
+    /// is read chunk after chunk, or is longer than may be held.
+    fn held_together(&self, units: &[Unit]) -> usize {
+        if units.first().is_none_or(Unit::is_sequential) {
+            return 0;
+        }
+        let start = units[0].bytes().start;
+        units
+            .iter()
+            .take_while(|u| u.bytes().end.saturating_sub(start) <= self.max_unit_bytes)
+            .count()
+    }
+
+    /// The points of `unit` in one pass over its bytes, fetched as they are
+    /// needed.
+    pub(super) fn stream(&self, unit: &Unit, selected: &Selected) -> Result<Stream, Error> {
+        let laz = self.compressed()?;
+        if let Some(reason) = unit.too_dense() {
+            return Err(self.invalid(Some(unit.bytes().start), reason));
+        }
+        let source = Arc::clone(&self.source);
+        let most = self.max_unit_bytes;
+        Ok(Stream::new(source, laz, unit, selected.layers, most))
+    }
+
+    fn compressed(&self) -> Result<&Laz, Error> {
+        let laz = self.parsed.laz.as_ref();
+        laz.ok_or_else(|| self.invalid(None, "it has no compressed unit".into()))
     }
 
     /// The points of a read unit from `bytes`, the bytes of the unit that
@@ -879,9 +1051,9 @@ impl LasFile {
                 ),
             ));
         }
-        let records = match &self.laz {
+        let records = match &self.parsed.laz {
             None => {
-                let len = u64::from(self.record_length);
+                let len = u64::from(self.parsed.record_length);
                 if unit.len().checked_mul(len) != Some(expected) {
                     return Err(self.invalid(
                         Some(at.start),
@@ -891,7 +1063,7 @@ impl LasFile {
                         ),
                     ));
                 }
-                bytes.to_vec()
+                return self.columns(bytes, selected);
             }
             Some(laz) => {
                 if let Some(reason) = unit.too_dense() {
@@ -903,12 +1075,20 @@ impl LasFile {
                 let mut records = laz::Records::new(asked);
                 let whole = 0..unit.len();
                 let whole = std::slice::from_ref(&whole);
-                laz.decode_unit(unit, bytes, whole, selected.layers, &mut records)
-                    .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+                if unit.is_sequential() {
+                    // Its bytes are held already, whatever their number.
+                    let source = Arc::clone(&self.source);
+                    Stream::new(source, laz, unit, selected.layers, u64::MAX)
+                        .of_bytes(bytes.to_vec())
+                        .run_waiting(whole, &mut records)?;
+                } else {
+                    laz.decode_unit(unit, bytes, whole, selected.layers, &mut records)
+                        .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+                }
                 records.kept
             }
         };
-        self.columns(Decoded { records, selected })
+        self.columns(&records, selected)
     }
 
     /// The points of the records `ranges` of one unit of a LAZ file, sorted,
@@ -921,16 +1101,7 @@ impl LasFile {
         selected: &Selected,
     ) -> Result<PointCloud, Error> {
         self.check(selected)?;
-        let Some(laz) = &self.laz else {
-            return Err(self.invalid(None, "it has no compressed unit".into()));
-        };
-        let at = unit.bytes();
-        let bytes = read_exact(
-            self.source.as_ref(),
-            at.clone(),
-            &|o, r| self.invalid(o, r),
-            "the compressed points",
-        )?;
+        let laz = self.compressed()?;
         let first = unit.records().start;
         let wanted: Vec<Range<u64>> = ranges
             .iter()
@@ -942,12 +1113,21 @@ impl LasFile {
             .unwrap_or(usize::MAX)
             .saturating_mul(laz.record_size());
         let mut records = laz::Records::new(asked);
-        laz.decode_unit(unit, &bytes, &wanted, selected.layers, &mut records)
-            .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
-        self.columns(Decoded {
-            records: records.kept,
-            selected,
-        })
+        if self.held_together(std::slice::from_ref(unit)) == 0 {
+            self.stream(unit, selected)?
+                .run_waiting(&wanted, &mut records)?;
+        } else {
+            let at = unit.bytes();
+            let bytes = read_exact(
+                self.source.as_ref(),
+                at.clone(),
+                &|o, r| self.invalid(o, r),
+                "the compressed points",
+            )?;
+            laz.decode_unit(unit, &bytes, &wanted, selected.layers, &mut records)
+                .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+        }
+        self.columns(&records.kept, selected)
     }
 
     /// An error of this file.
@@ -962,12 +1142,12 @@ impl LasFile {
     /// What tells this file from another: its schema, the one it made when it
     /// was opened.
     pub(super) fn token(&self) -> &Arc<Schema> {
-        &self.schema
+        &self.parsed.schema
     }
 
     /// That `selected` was prepared for this file.
     pub(crate) fn check(&self, selected: &Selected) -> Result<(), Error> {
-        if Arc::ptr_eq(&selected.file, &self.schema) {
+        if Arc::ptr_eq(&selected.file, &self.parsed.schema) {
             Ok(())
         } else {
             Err(self.invalid(None, "the selection was prepared for another file".into()))
@@ -976,10 +1156,11 @@ impl LasFile {
 
     /// The columns of decoded records, one pass per column of the selection
     /// they were decoded for (DM-11), the coordinates converted (DM-14).
-    fn columns(&self, decoded: Decoded<'_>) -> Result<PointCloud, Error> {
-        let Decoded { records, selected } = decoded;
-        let bytes = &records[..];
-        let len = usize::from(self.record_length);
+    ///
+    /// A layered LAZ file leaves stale values in the fields of the layers a
+    /// selection skips (IO-30): `bytes` must have been decoded for `selected`.
+    pub(super) fn columns(&self, bytes: &[u8], selected: &Selected) -> Result<PointCloud, Error> {
+        let len = usize::from(self.parsed.record_length);
         if !bytes.len().is_multiple_of(len) {
             return Err(self.invalid(
                 None,
@@ -990,13 +1171,15 @@ impl LasFile {
             ));
         }
         let n = bytes.len() / len;
-        let all = self.schema.attributes();
+        let all = self.parsed.schema.attributes();
         let mut columns: Vec<Column> = selected
             .indexes
             .iter()
             .map(|&i| {
                 let storage = all[i].storage();
-                unpack::column(bytes, len, self.decodes[i], || Column::zeros(storage, n))
+                unpack::column(bytes, len, self.parsed.decodes[i], || {
+                    Column::zeros(storage, n)
+                })
             })
             .collect();
         for (axis, conversion) in selected.conversions.iter().enumerate() {
@@ -1019,7 +1202,7 @@ impl LasFile {
             unpack::flags(
                 bytes,
                 len,
-                self.header.point_format().read_as().is_extended(),
+                self.parsed.header.point_format().read_as().is_extended(),
                 selected.mask,
             )
         };
@@ -1143,15 +1326,19 @@ const TABLE_READ: u64 = 64 << 10;
 /// (`LASreadPoint::read_chunk_table`): its offset in the first 8 bytes of
 /// the point data, or −1 for the last 8 bytes of the file. A table that
 /// cannot be used is not an error here: a file of fixed-size chunks is then
-/// read one chunk after the other. With `decide` it is read only to choose
-/// between two point counts (IO-24): a long table is then counted and not
-/// kept, and one that takes more than [`laz::DECISION_BYTES`] decides nothing.
+/// read one chunk after the other. `length` is that of the file, if known.
+///
+/// A table whose units take more than `most_listed` bytes once listed is an
+/// error (EN-42). Without that number it is read only to choose between two
+/// point counts (IO-24): a long table is then counted and not kept, and one
+/// that takes more than [`laz::DECISION_BYTES`] decides nothing.
 fn read_table(
     source: &dyn ByteSource,
+    length: Option<u64>,
     header: &LasHeader,
     laz: &Laz,
     hint: Option<i64>,
-    decide: bool,
+    most_listed: Option<u64>,
 ) -> Result<TableState, Error> {
     if laz.chunking() == Chunking::None {
         return Ok(TableState::NoChunks);
@@ -1159,7 +1346,6 @@ fn read_table(
     let unusable = |reason: String| Ok(TableState::Unusable(reason));
     let data = u64::from(header.offset_to_point_data());
     let chunks = data + 8;
-    let length = source.length();
     let as_i64 = |b: &[u8]| -> Option<i64> { Some(i64::from_le_bytes(b.try_into().ok()?)) };
     let offset = match hint {
         Some(offset) => offset,
@@ -1209,6 +1395,18 @@ fn read_table(
     loop {
         let bytes = source.read(start..start.saturating_add(window))?;
         let (min_bytes, region) = (laz.record_size() as u64, start - chunks);
+        if let Some(most) = most_listed
+            && let Ok(counted) = laz::counted_chunks(&bytes, min_bytes, region)
+            && laz::listed_bytes(counted) > most
+        {
+            return Err(Error::ChunksTooMany {
+                location: source.location().to_string(),
+                chunks: counted,
+                needed: laz::listed_bytes(counted),
+                most,
+            });
+        }
+        let decide = most_listed.is_none();
         let decoded = if decide {
             laz::count_table(&bytes, variable, min_bytes, region)
                 .map(|(sums, entries)| entries.ok_or(sums))
@@ -1256,9 +1454,9 @@ fn list(
     laz: &Laz,
     header: &LasHeader,
     count: u64,
-    source: &dyn ByteSource,
+    location: &Location,
+    length: Option<u64>,
 ) -> Result<Listed, Error> {
-    let location = source.location();
     let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {
         location: location.to_string(),
         offset,
@@ -1303,8 +1501,8 @@ fn list(
                 .las14()
                 .filter(|f| f.number_of_evlrs() > 0)
                 .map(|f| f.start_of_first_evlr())
-                .filter(|&e| e > start && source.length().is_none_or(|l| e <= l));
-            let end = evlrs.or(source.length());
+                .filter(|&e| e > start && length.is_none_or(|l| e <= l));
+            let end = evlrs.or(length);
             if count == 0 {
                 // Nothing to read, whatever the table: a warning when the
                 // point data hold a first point at least, as an interrupted

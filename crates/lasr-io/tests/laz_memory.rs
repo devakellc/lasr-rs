@@ -7,10 +7,11 @@
 
 #![cfg(all(target_os = "linux", not(miri)))]
 
+use std::io::Cursor;
 use std::sync::Arc;
 
-use lasr_io::las::{LasFile, Selection};
-use lasr_io::{Location, MemorySource};
+use lasr_io::las::{LasFile, Selection, UnitCursor};
+use lasr_io::{LocalFile, Location, MemorySource};
 
 /// The most memory the process had resident, in MiB.
 fn peak() -> u64 {
@@ -25,6 +26,12 @@ fn peak() -> u64 {
 /// compressed points are `points`: one chunk with its chunk table, or no
 /// table.
 fn file(format: u8, extra: u16, chunk: u32, count: u32, points: &[u8], table: bool) -> LasFile {
+    let data = bytes(format, extra, chunk, count, points, table);
+    let location = Location::Local("made.laz".into());
+    LasFile::open(Arc::new(MemorySource::new(location, data))).unwrap()
+}
+
+fn bytes(format: u8, extra: u16, chunk: u32, count: u32, points: &[u8], table: bool) -> Vec<u8> {
     let (source, header, size) = match format {
         0 => ("las1.2_pdrf0.las", 227, 20),
         _ => ("las1.4_pdrf6.las", 375, 30),
@@ -70,8 +77,7 @@ fn file(format: u8, extra: u16, chunk: u32, count: u32, points: &[u8], table: bo
         });
         entries.write_to(&mut data, &vlr).unwrap();
     }
-    let location = Location::Local("made.laz".into());
-    LasFile::open(Arc::new(MemorySource::new(location, data))).unwrap()
+    data
 }
 
 #[test]
@@ -119,4 +125,55 @@ fn a_read_holds_what_it_asks_for_not_what_the_header_claims() {
     let grown = peak() - before;
     assert_eq!(cloud.x(), [0; 10]);
     assert!(grown < 60, "{grown} MiB");
+    batches_of_a_file_without_table();
+}
+
+/// D44, EN-27: a file without chunk table, on disk, read in batches of 16,384
+/// points, holds a batch and a mebibyte or two of its bytes, not the file.
+fn batches_of_a_file_without_table() {
+    const COUNT: u32 = 2_000_000;
+    let mut state = 1u32;
+    let items = laz::LazItemRecordBuilder::default_for_point_format_id(0, 0).unwrap();
+    let vlr = laz::LazVlrBuilder::new(items)
+        .with_fixed_chunk_size(50_000)
+        .build();
+    let mut compressor = laz::LasZipCompressor::new(Cursor::new(Vec::new()), vlr).unwrap();
+    for _ in 0..COUNT {
+        let mut record = [0; 20];
+        for four in record.as_chunks_mut::<4>().0 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *four = state.rotate_left(13).to_le_bytes();
+        }
+        // One return of one.
+        record[14] = 0x09;
+        compressor.compress_one(&record).unwrap();
+    }
+    compressor.done().unwrap();
+    let points = compressor.into_inner().into_inner();
+    // After the offset of the table; what follows the points is not read.
+    let data = bytes(0, 0, 50_000, COUNT, &points[8..], false);
+    drop(points);
+    let size = data.len() >> 20;
+    assert!(size > 32, "{size} MiB");
+    let path = std::env::temp_dir().join(format!("lasr-laz-{}.laz", std::process::id()));
+    std::fs::write(&path, &data).unwrap();
+    drop(data);
+    let file = LasFile::open(Arc::new(LocalFile::open(&path).unwrap())).unwrap();
+    let file = Arc::new(file);
+    let selected = Arc::new(file.select(&Selection::all()));
+    let unit = file.units().unwrap().unwrap()[0].clone();
+    assert!(unit.is_sequential());
+    // The peak starts again from what is resident now.
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let before = peak();
+    let mut cursor = UnitCursor::new(Arc::clone(&file), &unit, selected, 16_384).unwrap();
+    let mut read = 0;
+    while let Some(batch) = cursor.next_batch().unwrap() {
+        read += batch.points.len();
+    }
+    let grown = peak() - before;
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(read, COUNT as usize);
+    println!("batches of a file of {size} MiB: {grown} MiB");
+    assert!(grown < 8, "{grown} MiB");
 }

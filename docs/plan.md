@@ -513,13 +513,7 @@ What P1-9 leaves:
   was slow until P1-5c: `docs/benchmarks.md` has the cases, and `cargo test
   --release -p lasr-io --test catalog_remote -- --ignored --nocapture` runs them
   again.
-- P2a-4, the second step of D74: it hands the parsed header of a source to
-  the reader of its points, so that a remote file is not opened twice. It is
-  there and not in P2a-3 because it opens the files, owns what a run keeps
-  and its budget (EN-22), and measures the requests; P2a-3 reads the catalog
-  alone. `LasFile` must then be made from a header kept and a source, without
-  a read; what the catalog keeps today (`SourceHeader`) lacks the records and
-  the layout of the points.
+- P2a-4, the second step of D74: done by P2a-4d, `Catalog::open`.
 - `LasFile::open` still reads with `ByteSource::read`,
   counted as point data; the catalog reads through a source that turns those
   into reads of metadata (`AsMetadata` of `catalog/header.rs`), which goes
@@ -584,15 +578,8 @@ What P1-3 leaves to the packages that build on it:
   the range it asks for. The planner bounds the ranges; the refusal of a
   count above 4,096 points a byte (D43) is not a bound on memory.
 - P2a-4, files without a usable chunk table (D44). Such a file is one unit,
-  which `Unit::is_sequential` tells. What the reader offers today is
-  correct, and holds only the records of the range, but each
-  `LasFile::read` of a range fetches the bytes of the whole unit again and
-  decodes it from its first point: reading it in batches is quadratic, and
-  over HTTP a download for each batch. P2a-4 reads it through a sequential
-  cursor instead, one pass with the memory of one batch, its batches formed
-  in order from the count alone (EN-40): it keeps the decompressor and its
-  place in the bytes between batches, where `Laz::decode_unit` makes a new
-  one for each read.
+  which `Unit::is_sequential` tells, and each `LasFile::read` of a range starts
+  at its first point. P2a-4d built the cursor that reads it in one pass.
 - P1-7 and P2a-3. Chunks of very few points are slow to decode, `laz`
   building its models for each: 100,000 chunks of one point took 13.7 s
   in the review, 2.9 s in `laszip`, and 0.07 s as two chunks. It matters
@@ -943,11 +930,8 @@ What P1-10 leaves to the packages that build on it:
   wrong during a read ends the run (D191): `Error::concerns_run` becomes true for
   `Error::IndexMismatch`, and its text says what to do. lasR ignores the `.lax`
   file of a COPC file, whose hierarchy it uses.
-- P2a-4, the sequential cursor of D44. A file without a usable chunk table is
-  one read for a query, which holds its compressed points and all its
-  candidates (IO-48): the cursor should take the ranges of
-  `CandidateRead::records` and give them in batches, checked with
-  `LasFile::check_candidates` as they come.
+- P2a-4, the sequential cursor of D44 for a query through an index: done by
+  P2a-4d, `UnitCursor::of_candidates`.
 - Every reader that selects units. `las::Region` serves the LAX index and the
   COPC reader with a test for each: a cell has its west and south edges only
   and is tested half-open, as LASlib selects (IO-48, V85); a node is closed
@@ -1071,7 +1055,7 @@ seven parts need only what phase 1 left.
 | P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public | |
 | P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink | |
 | P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42) | |
-| P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74) | |
+| P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74). Done 2026-12-24 | |
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49) | |
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage) | |
 | P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | P2a-3a, P2a-6a |
@@ -1083,6 +1067,26 @@ seven parts need only what phase 1 left.
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
 `write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
+
+What P2a-4d leaves:
+
+- P2a-4c, or whoever merges second. `LasFile::with_max_unit_bytes` is a plain
+  number until the setting `max_unit_bytes` of P2a-4c is there: `LasFile::open`
+  and `LasFile::from_header` then take it from their source in place of
+  `MAX_UNIT_BYTES`. Both parts have an error `UnitTooLarge` with the same fields.
+- P2a-3b and P2a-4f, files without a usable chunk table. A unit for which
+  `Unit::is_sequential` is true goes through `UnitCursor`: `fetch` on a thread
+  that may wait, `decode` on the pool. One cursor decodes on one thread at a
+  time; only the stages after it run in parallel. Its ranges are batches of one
+  range each, which the gate of IO-14 always lets start: what the cursors of a
+  run may hold, 16 MiB each or the longest chunk of formats 6 to 10, goes into
+  the estimates (EN-23).
+- P2a-4f opens the files of a catalog with `Catalog::open`. A COPC file is made
+  from it with `CopcFile::new`. The warnings that a file has then are among
+  those of the catalog; only later ones are new.
+- IO-49 is P2a-3b's: a cursor gives the records of each batch, from which the
+  box of a chunk of such a file can be taken, but a later read of the file still
+  decodes from its first point, since only a table says where a chunk starts.
 
 What P2a-1 leaves to the packages that build on it:
 

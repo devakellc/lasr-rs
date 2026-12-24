@@ -182,6 +182,11 @@ impl Counting {
     pub(super) fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
     }
+
+    /// The ranges read since the last call.
+    pub(super) fn clear(&self) -> Vec<Range<u64>> {
+        std::mem::take(&mut self.ranges.lock().unwrap())
+    }
 }
 
 impl ByteSource for Counting {

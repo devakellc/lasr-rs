@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 use lasr_core::attribute::Scaling;
 use lasr_core::cloud::PointCloud;
 use lasr_core::grid::BoundingBox;
-use lasr_io::las::{LasFile, LaxIndex, MAX_READ, Region, Selected, Selection};
+use lasr_io::las::{
+    CandidateRead, Candidates, LasFile, LaxIndex, MAX_READ, Region, Selected, Selection, UnitBatch,
+    UnitCursor,
+};
 use lasr_io::{ByteSource, Error, LocalFile, Location, MemorySource, WarningKind};
 
 use super::index::{Index, las};
@@ -629,7 +632,8 @@ fn each_chunk_is_read_once() {
             data[at..at + 8].copy_from_slice(&u64::from(start).to_le_bytes());
         }
         let (file, source) = counting(data);
-        let selected = file.select(&Selection::all());
+        let file = Arc::new(file);
+        let selected = Arc::new(file.select(&Selection::all()));
         let whole = file.read(0..file.point_count(), &selected).unwrap();
         let index = fine_index(&file, &whole);
         let units = file.units().unwrap().unwrap().to_vec();
@@ -676,6 +680,25 @@ fn each_chunk_is_read_once() {
             for read in file.candidate_reads(&candidates, &selected).unwrap() {
                 several += usize::from(read.records().len() > 1);
                 most = most.max(read.records().len());
+                // In batches that cut the ranges: the same points, checked, and
+                // the bytes of the unit once.
+                let cloud = file.read_candidates(&read, &candidates, &selected).unwrap();
+                let size = 1 + random.next() % 40;
+                source.reads.lock().unwrap().clear();
+                let batches = in_batches(&file, &read, &candidates, &selected, size).unwrap();
+                assert_eq!(*source.reads.lock().unwrap(), [read.unit().bytes()]);
+                let all = batches
+                    .iter()
+                    .flat_map(|b| b.records.iter().cloned().flatten());
+                assert!(all.eq(read.records().iter().cloned().flatten()));
+                let points = batches
+                    .iter()
+                    .flat_map(|b| filtered(&b.points, 0, &|_, _| true));
+                let points: Vec<_> = points.map(|(_, point)| point).collect();
+                assert!((0..cloud.len()).all(|i| points[i] == point(&cloud, i)));
+                let (last, others) = batches.split_last().unwrap();
+                assert!(others.iter().all(|b| b.points.len() as u64 == size));
+                assert!(last.points.len() as u64 <= size);
             }
             // Every unit of a file, against its first two queries.
             for unit in units.iter().filter(|_| query < 2) {
@@ -757,13 +780,32 @@ fn a_long_interval_is_cut() {
     ));
 }
 
+/// The batches of a cursor over a read.
+fn in_batches(
+    file: &Arc<LasFile>,
+    read: &CandidateRead,
+    candidates: &Candidates,
+    selected: &Arc<Selected>,
+    size: u64,
+) -> Result<Vec<UnitBatch>, Error> {
+    let mut cursor = UnitCursor::of_candidates(
+        Arc::clone(file),
+        read,
+        Arc::new(candidates.clone()),
+        Arc::clone(selected),
+        size,
+    )?;
+    std::iter::from_fn(|| cursor.next_batch().transpose()).collect()
+}
+
 /// The index of a LAZ file whose points were put in another order: found by
 /// the check of a read, and of a unit that was decoded whole.
 #[test]
 fn an_index_that_does_not_fit_a_laz_file() {
     let path = "tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf6.laz";
     let (file, _) = counting(bytes(path));
-    let selected = file.select(&Selection::all());
+    let file = Arc::new(file);
+    let selected = Arc::new(file.select(&Selection::all()));
     let whole = file.read(0..100, &selected).unwrap();
     let [sx, sy, _] = whole.schema().coordinates();
     let mut places: Vec<(f64, f64)> = (0..100)
@@ -784,6 +826,12 @@ fn an_index_that_does_not_fit_a_laz_file() {
         reads
             .iter()
             .any(|r| { mismatch(file.read_candidates(r, &candidates, &selected).map(drop)) })
+    );
+    // And in batches of one point.
+    assert!(
+        reads
+            .iter()
+            .any(|r| { mismatch(in_batches(&file, r, &candidates, &selected, 1).map(drop)) })
     );
     assert!(file.units().unwrap().unwrap().iter().any(|unit| {
         let bytes = file.source().read(unit.bytes()).unwrap();

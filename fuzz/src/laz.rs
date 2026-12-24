@@ -29,11 +29,12 @@
 
 use std::fmt::Write as _;
 use std::ops::Range;
+use std::sync::Arc;
 
 use lasr_core::attribute::Scaling;
 use lasr_core::cloud::PointCloud;
 use lasr_io::Error;
-use lasr_io::las::{LasFile, Selected, Selection, Unit};
+use lasr_io::las::{LasFile, Selected, Selection, Unit, UnitCursor};
 
 use super::budget::{Budget, Meter};
 use super::las::{Discard, NAME, OPEN, check_error, compare, opening, select, sources};
@@ -85,7 +86,7 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
     for (known, source) in sources(data) {
         match opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) if file.is_compressed() => {
-                let whole = read_units(&file, known, data, meter);
+                let whole = read_units(&Arc::new(file), known, data, meter);
                 read |= known && whole;
             }
             Ok(_) => {}
@@ -97,7 +98,7 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
 
 /// Lists the units of a file and reads points of some. Returns whether all
 /// succeeded.
-fn read_units(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
+fn read_units(file: &Arc<LasFile>, known: bool, data: &[u8], meter: Meter) -> bool {
     let units = UNITS.run(meter, "listing the units", data.len(), || file.units());
     let units = match units {
         Ok(units) => units.expect("the units of a LAZ file"),
@@ -193,7 +194,7 @@ fn ask(
 /// the decoder again, which is most of its time, so an input takes one of
 /// those ways, chosen by its bytes, and the inputs of a run all of them.
 /// Returns whether every read that asks for what the file has succeeded.
-fn read_unit(file: &LasFile, unit: &Unit, all: &Selected, data: &[u8], meter: Meter) -> bool {
+fn read_unit(file: &Arc<LasFile>, unit: &Unit, all: &Selected, data: &[u8], meter: Meter) -> bool {
     let start = unit.records().start;
     let n = unit.len().min(BATCH);
     // Deep in the unit: the records before are decoded and not kept.
@@ -211,7 +212,7 @@ fn read_unit(file: &LasFile, unit: &Unit, all: &Selected, data: &[u8], meter: Me
         return false;
     };
     let sum = data.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
-    match sum % 6 {
+    match sum % 7 {
         // A range within them, and selections. A chunk decoded to its end is
         // checked there: a read that stops before may succeed where the
         // whole does not, never the other way.
@@ -252,7 +253,36 @@ fn read_unit(file: &LasFile, unit: &Unit, all: &Selected, data: &[u8], meter: Me
                 Err(e) => panic!("the same points in other coordinates: {e}"),
             }
         }
-        way => decode(file, unit, way == 4, all, &head, data, meter),
+        // In batches, in one pass (D44): the same points.
+        4 => {
+            let selected = Arc::new(select(file, None, data.len(), meter));
+            let size = n / 3 + 1;
+            let mut cursor = UnitCursor::new(Arc::clone(file), unit, selected, size)
+                .expect("a cursor over a unit of the file");
+            let mut read = 0;
+            while read < n as usize {
+                let batch =
+                    reading(file, size).run(meter, "a batch", data.len(), || cursor.next_batch());
+                match batch {
+                    Ok(Some(batch)) => {
+                        let end = read + batch.points.len();
+                        assert!(end > read, "a batch without points");
+                        // The last may go on beyond what was read before.
+                        if end <= head.len() {
+                            compare(&head, &batch.points, read..end);
+                        }
+                        read = end;
+                    }
+                    Ok(None) => panic!("{read} points in batches, of {}", unit.len()),
+                    Err(e) => {
+                        assert!(read as u64 + size > n, "part of what was read: {e}");
+                        check_error(&e, data.len(), meter);
+                        break;
+                    }
+                }
+            }
+        }
+        way => decode(file, unit, way == 5, all, &head, data, meter),
     }
     deepest
 }
