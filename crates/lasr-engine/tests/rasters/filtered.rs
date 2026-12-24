@@ -69,9 +69,16 @@ fn by_place(image: &Image, band: usize) -> BTreeMap<[i64; 2], u32> {
 }
 
 fn made(file: &str, catalog: &Value, stages: &dyn Fn(&Dir) -> Value) -> Made {
+    made_of(file, catalog, &json!({"algoname": "reader"}), stages)
+}
+
+/// With another reader than the one of all points.
+fn made_of(file: &str, catalog: &Value, reader: &Value, stages: &dyn Fn(&Dir) -> Value) -> Made {
     in_two_ways(&|dir| {
         let text = text(&[file.to_owned()], catalog, &stages(dir));
-        String::from_utf8(text).unwrap()
+        let mut document: Value = serde_json::from_slice(&text).unwrap();
+        document["pipeline"][1] = reader.clone();
+        document.to_string()
     })
 }
 
@@ -142,7 +149,7 @@ fn chunks_give_what_the_kernel_makes_of_the_whole() {
 }
 
 /// The files of chunks hold the cells of the raster of the run, and so do the rasters of
-/// queries, whose windows reach beyond it.
+/// queries.
 #[test]
 fn files_and_queries_hold_the_cells_of_the_whole() {
     let file = heights();
@@ -150,6 +157,12 @@ fn files_and_queries_hold_the_cells_of_the_whole() {
     let chm = whole.image("one.tif");
     let (names, bounds) = (["mean", "min", "filled", "last"], chm.origin);
     let place = |x: f64, y: f64| [bounds[0] + x, bounds[1] - y];
+    let first = [bounds[0] / 3.0, bounds[1] / 3.0].map(|v| v.round() as i64);
+    let [ncols, nrows] = chm.size.map(|n| n as i64);
+    let is_within = |&[col, row]: &[i64; 2], margin: i64| {
+        (margin..ncols - margin).contains(&(col - first[0]))
+            && (margin..nrows - margin).contains(&(first[1] - row))
+    };
     let ([x0, y1], [x1, y0]) = (place(20.5, 31.0), place(101.0, 90.0));
     let ([x2, y3], [x3, y2]) = (place(96.0, 60.0), place(190.0, 170.3));
     let ([x, y], radius) = (place(140.0, 130.0), 47.0);
@@ -158,20 +171,17 @@ fn files_and_queries_hold_the_cells_of_the_whole() {
     let circle = json!({"algoname": "reader", "xcenter": [x], "ycenter": [y],
         "radius": [radius]});
     for (catalog, reader, star) in [
-        (json!({"chunk": 100}), None, "_*"),
-        (json!({}), Some(&boxes), ""),
-        (json!({}), Some(&boxes), "_*"),
-        (json!({}), Some(&circle), ""),
+        (json!({"chunk": 100}), &json!({"algoname": "reader"}), "_*"),
+        (json!({}), &boxes, ""),
+        (json!({}), &boxes, "_*"),
+        (json!({}), &circle, ""),
     ] {
-        let found = made(&file, &catalog, &|dir| {
+        let found = made_of(&file, &catalog, reader, &|dir| {
             let mut stages = stages(dir);
             for stage in stages.as_array_mut().unwrap() {
                 if let Some(output) = stage["output"].as_str() {
                     stage["output"] = output.replace(".tif", &format!("{star}.tif")).into();
                 }
-            }
-            if let Some(reader) = reader {
-                stages.as_array_mut().unwrap().insert(0, reader.clone());
             }
             stages
         });
@@ -179,22 +189,25 @@ fn files_and_queries_hold_the_cells_of_the_whole() {
             let of_whole = by_place(&whole.image(&format!("{name}.tif")), 0);
             let files = found.files.keys().filter(|file| file.starts_with(name));
             let mut count = 0;
+            // The window of a query goes on beyond the raster of the run (DM-30), where a
+            // `focal` has values that a run of the whole does not have: `pit_fill` takes
+            // them for the cells that are no farther from the edge than it reaches.
+            let margin = match name {
+                "last" => i64::from(parameters()[1].reach()),
+                _ => 0,
+            };
             for file in files.clone() {
                 let cells = by_place(&found.image(file), 0);
                 for (place, value) in &cells {
                     let expected = of_whole.get(place);
-                    // A window of `focal` beyond the box of the file gives cells there,
-                    // which the raster of the run does not have.
-                    let is_beyond =
-                        place[0] >= (bounds[0] / 3.0).round() as i64 + chm.size[0] as i64;
-                    assert!(
-                        is_beyond || expected == Some(value),
-                        "{catalog} {file} {place:?}"
-                    );
+                    if !is_within(place, margin) {
+                        continue;
+                    }
+                    count += 1;
+                    assert_eq!(expected, Some(value), "{catalog} {file} {place:?}");
                 }
-                count += cells.len();
             }
-            assert!(count > 50, "{name}: {count}");
+            assert!(count > 200, "{name}: {count}");
             assert_eq!(files.count() > 1, star == "_*", "{name}");
         }
     }
@@ -207,7 +220,7 @@ fn a_chunk_without_points_is_filtered_too() {
     let file = heights();
     let stages = |dir: &Dir| {
         json!([
-            {"algoname": "delete_points", "filter": ["Z > 808"]},
+            {"algoname": "filter", "filter": ["Z > 808"]},
             {"algoname": "rasterize", "uid": "r", "res": 3, "method": "count",
                 "output": dir.text("chm.tif")},
             {"algoname": "focal", "connect": "r", "size": 36, "fun": "max",

@@ -56,7 +56,8 @@ pub(super) fn least(algoname: &str) -> Value {
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
-        "transform_with" => json!({"connect": "m"}),
+        "transform_with" | "pit_fill" => json!({"connect": "m"}),
+        "focal" => json!({"connect": "m", "size": 3}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -72,6 +73,11 @@ pub(super) fn with(stage: Value) -> Value {
             let mut matrix = least("load_matrix");
             matrix["uid"] = "m".into();
             document(json!([{"algoname": "reader"}, matrix, stage]))
+        }
+        "focal" | "pit_fill" => {
+            let mut raster = least("rasterize");
+            raster["uid"] = "m".into();
+            document(json!([{"algoname": "reader"}, raster, stage]))
         }
         _ => document(json!([{"algoname": "reader"}, stage])),
     }
@@ -132,8 +138,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 21, "the stages of phase 2 and three of phase 3");
-    assert_eq!(refused.len(), 28, "{refused:?}");
+    assert_eq!(supported, 23, "the stages of phase 2 and five of phase 3");
+    assert_eq!(refused.len(), 26, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -144,12 +150,10 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "classify_with_ivf",
         "classify_with_sor",
         "filter_grid",
-        "focal",
         "hulls",
         "load_raster",
         "local_maximum",
         "neighborhood_metrics",
-        "pit_fill",
         "sampling_pixel",
         "sampling_poisson",
         "sampling_voxel",
@@ -265,7 +269,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
-            keys.extend((stage == "transform_with").then_some("connect"));
+            keys.extend(least(stage)["connect"].is_string().then_some("connect"));
             for key in keys {
                 let mut one = least(stage);
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
@@ -289,7 +293,10 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 one["foo"] = json!({});
                 let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
-                let expected = expected.replace("2, 'transform", "3, 'transform");
+                let expected = match least(stage)["connect"].is_string() {
+                    true => expected.replace("stage 2", "stage 3"),
+                    false => expected,
+                };
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }

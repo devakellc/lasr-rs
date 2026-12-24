@@ -198,6 +198,11 @@ fn a_complete_cell_is_that_of_one_chunk() {
         let one = windows(&json!({"buffer": 8}), &around, &raster);
         let one = one.into_values().next().unwrap();
         assert!(one.values.values().all(|(_, is_complete)| *is_complete));
+        // Without a query a raster ends with the box of the run, and a filter of its
+        // cells takes none beyond.
+        let of_box = windows(&json!({"chunk": 1e6}), &whole, &raster);
+        let of_box = of_box.into_values().next().unwrap();
+        assert!(of_box.values.values().all(|(_, is_complete)| *is_complete));
         for (catalog, reader) in [
             (json!({"chunk": 0}), &whole),
             (json!({"chunk": 7}), &whole),
@@ -214,6 +219,7 @@ fn a_complete_cell_is_that_of_one_chunk() {
                         continue;
                     }
                     let empty = (vec![None; values.len()], true);
+                    let one = if *reader == whole { &of_box } else { &one };
                     let expected = one.values.get(place).unwrap_or(&empty);
                     assert_eq!(values, &expected.0, "{catalog} {reader} {name} {place:?}");
                     compared += usize::from(values[0].is_some());

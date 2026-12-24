@@ -338,9 +338,14 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
             | Operation::LoadMatrix { .. }
+            | Operation::Focal { .. }
+            | Operation::PitFill { .. }
             | Operation::TransformWith { .. }
     );
-    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+    if matches!(
+        stage.operation(),
+        Operation::TransformWith { .. } | Operation::Focal { .. } | Operation::PitFill { .. }
+    ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else {
         assert_eq!(stage.connect(), None);

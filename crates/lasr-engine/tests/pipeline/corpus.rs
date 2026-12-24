@@ -2,6 +2,8 @@
 
 use std::num::NonZeroUsize;
 
+use lasr_algo::focal::Function;
+use lasr_algo::pit_fill::Parameters;
 use lasr_engine::pipeline::{
     CatalogOptions, Document, Operation, Operator, Options, Pipeline, Query, Stage, StopCondition,
     stages,
@@ -188,6 +190,17 @@ fn construct(json: &Value) -> Stage {
                 ["res", "freeze_distance", "height_buffer"].map(|k| number(take(k)));
             stages::spikefree(res, distance, height, &filter, output)
         }
+        "focal" => {
+            let fun = Function::from_name(string(take("fun"))).unwrap();
+            stages::focal(string(take("connect")), number(take("size")), fun, output)
+        }
+        "pit_fill" => {
+            let cells = |value: &Value| value.as_u64().unwrap().try_into().unwrap();
+            let [lap, med, dil] = ["lap_size", "med_size", "dil_radius"].map(|k| cells(take(k)));
+            let [thr_lap, thr_spk] = ["thr_lap", "thr_spk"].map(|k| number(take(k)) as f32);
+            let parameters = Parameters::new(lap, thr_lap, thr_spk, med, dil).unwrap();
+            stages::pit_fill(string(take("connect")), parameters, output)
+        }
         "write_las" => {
             let [version, pdrf] =
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
@@ -254,9 +267,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and two of
+    // Every stage of phase 2 but the names that lasR's builders never write, and five of
     // phase 3.
-    assert_eq!(seen.len(), 18, "{seen:?}");
+    assert_eq!(seen.len(), 20, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
