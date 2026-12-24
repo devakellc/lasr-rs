@@ -3308,6 +3308,59 @@ what would be fetched without a shared cache.
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
 
+## P3c-1a: the kernels on voxels and cells
+
+The first 10,000,000 points of the benchmark tile `502378`, whole in memory, on
+2026-12-24, on the development machine (36 logical CPUs) while other builds
+loaded it with 29 to 160 runnable threads: the times are rough, the best of
+three for lasr-rs and one run for lasR, and only large differences mean
+something. Those of lasR are of the stage in its profile, one thread; at eight
+its `filter_grid` and `sampling_poisson` took as long. Those of lasr-rs are of
+the kernel, without marking or moving points. "First" is the order of the cloud,
+a `shuffle_size` of 0. The points kept are equal in number but for
+`sampling_poisson` in a random order.
+
+| Kernel | lasr-rs, 1 thread | 8 threads | lasR | Points kept, lasr-rs | lasR |
+|---|---|---|---|---|---|
+| `sampling_voxel` 0.5 m, random | 1.56 s | 0.60 s | 3.33 s | 3,598,555 | 3,598,555 |
+| the same, first | 1.21 s | 0.30 s | 0.98 s | 3,598,555 | 3,598,555 |
+| `sampling_voxel` 2 m, random | 1.77 s | 0.27 s | 2.52 s | 332,079 | 332,079 |
+| `sampling_pixel` 0.5 m, random | 1.42 s | 0.24 s | 2.65 s | 813,970 | 813,970 |
+| `filter_grid` 0.5 m, `max` | 1.15 s | 0.18 s | 0.75 s | 813,970 | 813,970 |
+| `sampling_poisson` 0.5 m, random | 10.6 s | 2.13 s | 34.1 s | 1,759,126 | 1,759,284 |
+| the same, first | 8.4 s | 2.13 s | 15.0 s | 1,722,851 | 1,722,851 |
+| `sampling_poisson` 2 m, random | 3.2 s | 0.72 s | 7.2 s | 150,972 | 151,107 |
+| the same, first | 2.7 s | 0.80 s | 1.66 s | 167,341 | 167,341 |
+| `classify_with_ivf` 1 m | 1.25 s | 0.28 s | 2.35 s | | |
+| `sort`, the order alone; lasR's moves the points too | 0.63 s | 0.14 s | 2.23 s | | |
+
+- On one thread lasR is faster where it looks at the points in their order and
+  its registry of all voxels of the box fits in memory: `filter_grid`, 0.75
+  against 1.15 s, `sampling_voxel` at 0.5 m, 0.98 against 1.21 s, and
+  `sampling_poisson` at 2 m, 1.66 against 2.7 s.
+- The numbers of lasR's voxels collide in `sampling_poisson` alone, where they are
+  C `int`s: a box of more than 2³¹ voxels wraps, and points far from each other
+  are compared, which costs time and changes nothing. Those of `sampling_voxel`
+  have 64 bits since v0.23, `classify_with_ivf` compares the three numbers, and
+  a grid of more cells than an `int` counts is refused (V63). Here none collide.
+- The table is older than two changes of the same day. `filter_grid` now takes an
+  array of the cells of the box where it has at most four for each point and
+  thread: beside the older kernel, each run in turn with 140 to 190 runnable
+  threads, 0.69 against 1.35 s at 0.5 m and 0.78 against 1.14 s at 2 m on one
+  thread, 0.32 against 0.41 s and 0.19 against 0.40 s on eight. The rank that a
+  conversion without loss keeps (FX-18) costs time: `sampling_voxel` at 0.5 m,
+  random, 3.2 against 2.9 s on one thread and 0.76 against 0.52 s on eight. The
+  points kept in a random order are others, 1,759,461 for `sampling_poisson` at
+  0.5 m.
+- A map of voxels filled one point after the other, the obvious way, took
+  1.44 s for the first point of each voxel of 0.5 m, about as long as the kernel
+  on one thread, and 4.9 s for `sampling_poisson` at 2 m, where the kernel took
+  2.7 s in the same minute.
+
+```sh
+cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
+```
+
 ## The triangulation (P3b-1)
 
 `lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++

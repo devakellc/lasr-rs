@@ -316,6 +316,11 @@ with evidence; the step is named.
 | D267 | The memory of the store of a merged raster | 256 MiB at most for each raster, a quarter of the budget for all of a run, and at least 2 MiB each. What does not fit goes to the scratch file. Answers OQ-239 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D268 | A point on the outer edge of a raster that rounding leaves outside | It is in the last row or column, on each of the four sides, when it lies less than 1e-6 of a cell beyond the edge. No point is lost by where the origin lies. Answers OQ-240 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D269 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster | With `--keep-going` the patches of a streaming chunk are gathered and merged once, when nothing of it can fail any more, and their memory counts in its estimate (EN-13), so that a failed chunk leaves nothing. Without it a failure ends the run, and batches are merged as they come, so that a streaming chunk holds no window (EN-27). Answers OQ-241 with neither option alone: (a) with `--keep-going`, (b) without | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D270 | The cell of a point on the outer east or south line of the data in `filter_grid` and `sampling_pixel` | A cell of its own beyond the line, whatever else is read: the rule does not depend on the chunk or on the extent of the run. A tile whose south edge lies on a line keeps up to one point more for each column than in lasR, which the documentation says. Answers OQ-269 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D271 | The random order of the sampling stages | One seed for the run, mixed with the place of the stage in the pipeline, never with the chunk, so that all chunks agree on a voxel that they share, and two sampling stages in a row do not draw the same ranks: with one seed for both a lone point won 393 of 20,000 times, where another seed gave 10,065. The rank is made of the place of the point in a way that a change of scale or offset without loss (DM-14) keeps. `shuffle_size` 0 is the order of the cloud, any other number a random order of all points, reading (i). Answers OQ-270 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D272 | The buffer of `sampling_poisson` | 5 distances in a random order, 1 in the order of the cloud, with a warning for a run of several chunks in the order of the cloud, whose result depends on the chunks whatever the buffer. Answers OQ-271 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D273 | What `filter_grid` does with the points that its filter leaves out | They go, as in lasR at the reference commit; the manual says otherwise. Answers OQ-272 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D274 | The side of the cells of `sort` without a unit of length | In a geographic CRS 0.00045 degrees, 50 m along the equator; without a CRS or with an unknown unit metres are assumed, reading (i). It changes the order of the points and nothing else. Answers OQ-273 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D280 | The unit that `info` prints when the CRS gives none | `units`: the file does not say, and an area in square degrees is none in square metres. Answers OQ-224 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D281 | Which triangles points on one circle get | Those that the coordinates give, the first point by X and then Y being joined to the others: all squares of a grid are cut the same way, and a chunk agrees with its neighbour. Answers OQ-274 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D282 | Points whose scales of X and Y differ in a triangulation | The test of the circle takes the ratio of the scales rounded to 22 binary digits, exact for all decimal scales in use; a ratio of 2²² or more is an error. Answers OQ-275 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -4029,11 +4034,17 @@ pub trait Execute: Sync {
 
 - **EN-29.** A stage with a `filter` applies its operation to the points that
   match and leaves the others untouched. Three stages use the filter
+  differently: the reader and `filter_grid` drop the points that do not match
+  (FX-19); the stage `filter` (`delete_points`) deletes the points that match,
+  and with no condition it deletes every point. Points are also removed by the
+  `sampling_*` stages and by `filter_grid`.
+
   differently: the reader and `filter_grid` keep only the points that match and
   drop the others, `filter_grid` as in lasR (V304); the stage `filter`
   (`delete_points`) deletes the points that match, and with no condition it
   deletes every point. Points are also removed by the `sampling_*` stages and by
   `filter_grid`.
+
 - **EN-30.** An ordered sink receives pieces keyed by the place of the chunk in
   the order of chunks, which unlike its index (DM-17, EN-12) has no gaps and is
   that of one chunk only and, in streaming mode, by the index of the batch in
@@ -4143,13 +4154,21 @@ pub trait Execute: Sync {
   JSON. Point cloud and raster files are the same bytes. Across platforms the
   outputs agree except in the last bits of metrics that call mathematical
   functions of the platform (`sd`, `skew`, `kurt`).
-- **EN-41.** Stages that draw random numbers (`sampling_*`) derive their seed
-  from a run seed, the index of the chunk, the number of the piece when the chunk
-  was split (EN-12), 0 when it was not, and the batch index, never from time or
-  thread identity. The place of a chunk in the order would do as well but for
-  this: it moves when an earlier chunk is split, and the index does not. The
-  function that makes it is a part of the result of a run (SplitMix64 over the
-  four numbers) and does not change.
+- **EN-41.** A stage that draws random numbers for a chunk derives their seed
+  from a run seed, the index of the chunk, the number of the piece when the
+  chunk was split (EN-12), 0 when it was not, and the batch index, never from
+  time or thread identity. The place of a chunk in the order would do as well
+  but for this: it moves when an earlier chunk is split, and the index does not.
+  The function that makes it is a part of the result of a run (SplitMix64 over
+  the four numbers) and does not change.
+
+  The stages `sampling_*` draw otherwise: they order points by a seed that all
+  chunks share, so that they agree on a voxel across an edge (D271, FX-18):
+  `mix(mix(run) ^ n)`, `mix` being a step of SplitMix64, `run` the seed of the
+  run and `n` the place of the stage in the pipeline, counted from 0
+  (`Order::of_stage` of `lasr-algo`). Neither the chunk nor the batch is in it.
+  Without the place, a point that one stage kept for its low rank among many
+  would have the same low rank in the next.
 
 ### 6.9 Errors, cancellation and skipped chunks
 
@@ -4528,6 +4547,97 @@ added (FX-16).
   rim can miss points (D143). lasR reads the larger of `res` and `h`: with cells
   of 1 m, a window of 3 m and an edge at 1.25, the western chunk reads to 2.25
   and misses a point at 2.5 of the cell from 1 to 2, which it writes (V161).
+
+### 7.4 Voxels and cells
+
+The stages `sampling_voxel`, `sampling_pixel`, `sampling_poisson`,
+`filter_grid`, `classify_with_ivf` and `sort` work on the points that their
+filter matches. The others do not count, and stay as they are but for
+`filter_grid`, which deletes them (EN-29). `sort` has no filter. Points that go
+are marked (DM-10).
+
+- **FX-17.** Voxels and cells lie on whole multiples of their size, from the
+  origin of the coordinates and not from the box of the points, so that a point
+  is in the same one whatever chunk reads it. A cell is that of DM-28 and DM-29:
+  a point on a line falls in the cell east or south of it, here also on the
+  outer lines of the data (V313, OQ-269). A voxel is `snap(x / r)`, `snap(y /
+  r)` and `snap(z / r)`: a point on a side falls in the voxel east, north or
+  above. `snap` is that of DM-29, its 10⁻⁶ being raised to 2⁻⁴⁹ of the quotient,
+  the error of `f64`, where that is more, beyond 5 × 10⁸ voxels from the origin.
+  Two voxels never count as one. A size that is not a finite number above 0 is
+  an error, and so is one so small that a coordinate lies more than 2⁴⁰ voxels
+  from the origin. The memory goes by the points and not by the box: up to 40
+  bytes for each point and 60 for each voxel that holds one (`sampling_poisson`
+  took 97 bytes for each point with a voxel to itself), two bits for each point
+  of the cloud, and 48 more for each point where they lie so far apart that 128
+  bits do not number the voxels between them.
+- **FX-18.** `sampling_voxel` keeps one point of each voxel, and
+  `sampling_pixel` with the method `random` one of each cell: the first in an
+  order. With a `shuffle_size` of 0 it is the order of the cloud, and the points
+  kept are lasR's. With any other it is a random order (D271): each point has a
+  rank, made by SplitMix64 over the seed of the stage (EN-41) and its X, Y and
+  Z, and the least rank is the first, equal ones in the order of the cloud. As
+  many points stay as in lasR, but not the same ones. lasR shuffles pieces of
+  `shuffle_size` points, which saves time there and not here. The buffer need is
+  the size.
+
+  For the rank each coordinate is rounded to a whole number of decimal steps of
+  a hundredth of the first digit of the scale (0.0001 for scales of 0.01 and
+  0.025), and counts as the shortest decimal of that. Two chunks thus give a
+  point the same rank though they convert it to other scales or offsets, where
+  the `f64` differ in their last bits: with offsets of 0 and 0.03 only 28,140 of
+  200,000 points had the same `f64`. This holds when the conversion moves no
+  point, the scales have three significant digits at most, the offsets are whole
+  numbers of those steps, and offsets and coordinates are below 10¹² scales, as
+  10,000,000 is with a scale of 0.00001. With other scales or offsets it still
+  holds between chunks that have the same, and as a rule between those that
+  differ in the offset alone; beyond 2⁵³ steps the bits of the `f64` count.
+
+  Then chunks that share a voxel keep the same point of it, and which points
+  stay does not depend on how the run is cut. It can depend on it where a conversion
+  loses something (DM-14, which warns of it): a rounded point has another rank,
+  and may be in another voxel. So it can where two points at one place come from
+  files that two chunks read in another order. In lasR it does in general
+  (V315).
+- **FX-19.** `filter_grid` keeps the point with the highest or the lowest Z of
+  each cell, and `sampling_pixel` with `max` or `min` that with the highest or
+  lowest value of `use_attribute`; of equal ones the first in the cloud, as in
+  lasR. A value that is not a number is kept only where a cell has no number.
+  `filter_grid` also deletes the points that its filter leaves out, as in lasR
+  (OQ-272): of the 73,403 points of `Topography.las` 2,578 remain with a filter
+  for ground, all of class 2. `sampling_pixel` keeps them. The buffer need is
+  the size. The result does not depend on how the run is cut, but where equal
+  points come from two files that two chunks read in another order.
+- **FX-20.** `sampling_poisson` looks at the points in the order of FX-18 and
+  keeps each that is not nearer than `distance` to one kept before, in space:
+  `(x − x')² + (y − y')² + (z − z')² < distance²` in `f64`, so that two at
+  exactly the distance both stay. No two points kept are then nearer to each
+  other, and none that went could stay beside them. In the order of the cloud
+  the points kept are lasR's. In a random order their number is that of lasR
+  within some tenths of a percent: any order gives a set that is full in this
+  sense, but a scan in the order of the cloud gives a denser one (4,669 points
+  of `Topography.las` at 5 m, where a random order gives about 3,740, and 3,732
+  in lasR). The kernel gives the result of one point after the other with any
+  number of threads. Whether a point stays depends on others at any distance,
+  and across the edge between two chunks points can be too near. The buffer need
+  is `distance` in the order of the cloud, as in lasR, and 5 times that in a
+  random one; a run of several chunks in the order of the cloud gets a warning
+  (D272). Two points at exactly the distance can also be a last bit nearer in a
+  chunk of another offset, and one of them go there.
+- **FX-21.** `classify_with_ivf` gives `class` to the points of a voxel when the
+  26 voxels around it hold fewer than `n` points together. Those of the voxel
+  itself do not count, as in lasR's code; its manual speaks of the points in 27
+  voxels. The buffer need is `2 × max(res_x, res_y)`: the voxels around a point
+  reach up to that (lasR asks for half of it, V315).
+- **FX-22.** `sort` puts the points in the order of cells of 50 m, converted to
+  the unit of the CRS (V316, OQ-273), row by row from the north and in each from
+  the west, those of a cell in the order of the cloud, as in lasR. It needs no
+  buffer. It is no way to make files small: with LASzip 10 million points of a
+  benchmark tile in the order of the file, which is one of tiles already, take
+  52.3 MB, sorted 52.7, by cells of 10 54.5, by time 57.5 and shuffled 139.3;
+  and `bcts_1` 2.23, 2.29, 2.44, 2.07 and 6.64 MB. It is worth its time for
+  points in no order. A COPC file written by lasR has the same size whatever the
+  order (67.3 to 67.4 MB).
 
 ## 8. Stage catalogue
 
@@ -5624,6 +5734,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V310 | `pit_fill` tells no data in its result by the value: what is below the lowest height of the chunk. A mean of equal heights can be a last bit below them, so that flat ground gets holes: 2 cells of 480 at 10.1 m with spikes at the default parameters, 13 with a `dil_radius` of 1, and 123 with thresholds of 0. A height made in part of the −99,999 of a cell without data stays when it is above the lowest: 3 cells of 1,600 in a raster at 2,000 m with one cell of 0 (lasR's code run in the reference image, `tests/golden/raster_filters`). And the lowest height is another in another chunk. A median that takes such a height gives another one: other heights, not only other cells without data, were seen where the relief is 2,500 m | A result is no data when a cell that it was made from has none (ST-22, OQ-265) | No holes in the ground, no heights made of no data, and the same cells however a run is cut |
 | V311 | The buffer of `pit_fill` is the largest of `lap_size`, `med_size` and `dil_radius`, in cells, while a cavity is filled from up to 20 cells away: on the `bcts` tiles by file at 1 m with the default parameters 228 cells differ from the raster filtered whole; with a buffer of 60 m none does. A run of one chunk changes too, with a `dil_radius` of 2 or more, since cells without data around the raster count as many as the buffer has, and cells are treated apart at its end: of `MixedConifer.las`, `max` at 1 m, 500 cells differ between lasR's own buffer and one of 60 m at a `dil_radius` of 2 and 1,025 at 4 (5,124 and 5,384 of 8,072 cells lost with its own, 4,761 and 4,534 with 60 m), and none at 0 and 1 (all run in the reference image) | The sum of what the steps reach, 23 cells for the defaults (ST-22, EN-15) | A run in chunks gives the raster of one chunk, and the result does not depend on the buffer: it is that of lasR with a large one |
 | V312 | `chm_prep` reads memory that is not its own, or was never written. An even `lap_size` or `med_size` of 4 or more: the cells beyond the end of the row, and beyond the raster, for the last cells whose window is taken to fit. A `med_size` of 0: the 4 bytes before an allocation of none. One below 0: the median of memory that was not initialised. Nothing checks the sizes. Each was run with these sizes in the reference image, the first two under the address sanitizer of GCC | A window that leaves the raster is left out; both sizes are 1 or more, `dil_radius` 0 or more (ST-22, OQ-267) | Defect |
+| V313 | A voxel is counted from the box of the points, with a plain `floor`: with sides of 0.1 m, of 400 points in steps of 0.05 m, two in each voxel, the pairs from 0.4 m on were put together otherwise (kept 8, 11, 13, 14, 16), which depends on the box. For the cells of `filter_grid` and `sampling_pixel`, a point on the outer east or south line of the box of the points falls in the cell before it: two points at x = −1.5 and −1.0 with cells of 1 m are in one cell, and in two when a third lies at −0.2 (all run in the reference image) | Whole multiples of the size, a point on a side or line always on the same side of it (FX-17) | A point is in the same voxel whatever else is read |
+| V315 | Chunks do not agree near their edges. `sampling_voxel` at 5 m on `Topography.las` leaves 190 voxels with several points and 202 with none in chunks of 47 m, and one point in each of the 7,864 in one chunk; `classify_with_ivf` at 2 m finds 2,340 points isolated instead of 2,297, since its buffer is one voxel | One point in each voxel with one seed for the run (FX-18, OQ-270); a buffer of two voxels, and 2,297 points (FX-21) | A chunked run equals an unchunked one |
+| V316 | The cells of `sort` have 50 times the metres of a unit as their side: 15.24 feet, not 164, for a CRS in feet; 50 degrees for a geographic one (run in the reference image) | 50 m in the unit of the CRS, 164.04 feet (FX-22; OQ-273 for a geographic one) | The factor goes the wrong way |
 | V318 | The random amounts of V296 bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
@@ -5838,6 +5951,11 @@ they stay cheap:
 | OQ-266 | The cells exactly on the circle of a `focal` window. lasR squares and rounds to `f32`, which leaves out the four cells at 0.7 m of a `size` of 1.4 at 0.1 m, and takes those at 0.3 m of one of 0.6 (computed from its code, and `tests/golden/raster_filters`). Options: (a) as lasR, as built, so that every window but those of V295 is lasR's; (b) a tolerance of 10⁻⁶ of a cell, as DM-29 has, so that they always count: of 1,464 pairs of a common resolution and a `size` of an even number of its cells, the windows of 248 grow. Recommendation: (a). Answered on 2026-12-24 (D263): (a) | Answered; built |
 | OQ-267 | Sizes for `pit_fill` that lasR takes and that make no sense, or make it read beyond its memory (V312). Options: (a) even ones are taken, with a window that goes a cell farther to the south and east, as in lasR, and left out where it leaves the raster; 0 and less are errors, as built; (b) even ones are errors too: the result is shifted by half a cell, but a pipeline that runs in lasR stops. Recommendation: (a). Answered on 2026-12-24 (D264): (a) | Answered; built |
 | OQ-268 | Values of a raster that no metric of heights gives. NaN is no data in both filters; lasR's `focal` counts it, with a result that depends on its place for `median`, `min` and `max`. Options for infinities: (a) `focal` keeps them, as lasR, and a result that is not a number is no data; `pit_fill`, whose means they spoil, takes them for no data, as built (in lasR one of −∞ leaves −99,999 in the result, read in the code); (b) no data in both. Recommendation: (a). Answered on 2026-12-24 (D265): (a) | Answered; built |
+| OQ-269 | The cell of a point on the outer east or south line of the data in `filter_grid` and `sampling_pixel`. (a) As built: a cell of its own, beyond the line, whatever else is read. (b) As lasR and DM-29 have it for a raster: the last cell before the line, the line being that of the grid of the run, never that of a chunk; the stage then needs that grid, and a rule for the points beyond it (DM-24). With (a) a tile whose south edge is on a line keeps up to one point more for each column than lasR, and than the merged raster of the same size has cells there. Recommendation: (a). Answered on 2026-12-24 (D270): (a) | Answered; built |
+| OQ-270 | The random order of the sampling stages. The seeds: (a) one for the run, the order being made from the coordinates of the points, so that all chunks agree on a voxel they share (FX-18), and EN-41 says so for these stages; (b) as EN-41 says now, one for each chunk: a voxel across an edge then keeps no, one or several points (V315). What `shuffle_size` means: (i) as built: 0 is the order of the cloud and any other number a random order of all points; (ii) random within pieces of that many points, as in lasR, which keeps points from the start of the file more often and makes the order depend on the chunk. Its default when the key is absent is 10,000 in lasR, whose R functions write 0 for `sampling_poisson` and the largest number for the others. The coordinates are those of the source where the engine has them, since those converted (DM-14) can differ between chunks. Recommendation: (a) and (i). Answered on 2026-12-24 (D271): (a) | Answered; to be built |
+| OQ-271 | The buffer of `sampling_poisson`. Measured on `Topography.las` in chunks of 47 m at 5 m, points that differ from those of one chunk, of 3,738 kept: in a random order with one seed 889 without a buffer, 126 with one of 1 distance, 4 with 2, none with 3, 5 and 8; at 2 m, of 21,587: 1,027, 57, 3 and none. With a seed for each chunk 6,830, and some 200 points too near to another, whatever the buffer. In the order of the cloud it settles slowly or not at all: with 8 distances 4,864 points still differ at 5 m, where 4,669 are kept, and 198 are too near to another; at 2 m 248 differ, of 23,780. Options: (a) 1 distance, as in lasR; (b) 5 distances in a random order, with (a) of OQ-270, and 1 in the order of the cloud; (c) refuse the order of the cloud for a run in several chunks. Recommendation: (b), and a warning for a run in several chunks in the order of the cloud, which R's `sampling_poisson` asks for. Answered on 2026-12-24 (D272): (b) | Answered; the warning with the stage |
+| OQ-272 | What `filter_grid` does with the points that its filter leaves out: (a) they stay, as in the sampling stages, and as lasR's manual says of every filter; (b) they go, as in lasR at the reference commit. Settled on 2026-12-24 with the review of the plan of the terrain stages: (b), in FX-19 and EN-29 | Answered |
+| OQ-273 | The side of the cells of `sort`. Settled on 2026-12-24 with the review of the plan of the terrain stages: 50 m converted to the unit of the CRS, 164.04 feet (FX-22, V316). Left open: a geographic CRS, whose unit is an angle: (a) 50 m along the equator, 0.00045 degrees; (b) 50 degrees, as lasR, which sorts nothing; and a cloud without a CRS or with an unknown unit: (i) metres are assumed; (ii) an error. It changes the order of the points and nothing else. Recommendation: (a) and (i). Answered on 2026-12-24 (D274): (a) | Answered; built |
 | OQ-274 | Which triangles points on one circle get (AL-1). On a square of a grid it is the choice between the two diagonals, and with other heights it gives another surface. Options: (a) by the coordinates, the first point by X and then Y being joined to the others, as built: all squares of a grid are cut the same way, and a chunk agrees with its neighbour; (b) by the heights, for example the diagonal between the two whose heights differ least: a ridge along the other direction is kept, but the rule must be shown to fit together on circles of five points and more, and the triangulation is no longer that of the places alone; (c) at random, as lasR. Recommendation: (a). Answered on 2026-12-24 (D281): (a) | Answered; built |
 | OQ-275 | Points whose scales of X and Y differ (AL-1). Options: (a) the test of the circle takes the ratio of the scales rounded to 22 binary digits, which is exact for all decimal scales in use, and refuses a ratio of 2²² or more, as built; (b) an error for every pair of scales that differ; (c) the circles of the stored numbers, which are ellipses on the ground. Recommendation: (a). Answered on 2026-12-24 (D282): (a) | Answered; built |
 | OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a). Answered on 2026-12-24 (D283): (a) | Answered; the warning with the stages |
@@ -7790,6 +7908,17 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 - The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
   (V18).
 - New: OQ-211 to OQ-213.
+
+P3c-1a, the kernels on voxels and cells (2026-12-24):
+
+- Section 7.4 is new: FX-17 to FX-22 say what `sampling_voxel`,
+  `sampling_pixel`, `sampling_poisson`, `filter_grid`, `classify_with_ivf` and
+  `sort` do to one cloud, what decides between equal points, and which buffer
+  each needs.
+- EN-29 names `filter_grid` among the stages that use their filter differently.
+- EN-41 gives the seed of the sampling stages, which is not that of a chunk
+  (D271).
+- New: V313, V315 and V316, and OQ-269 to OQ-273, answered by D270 to D274.
 
 P2b-1, rasters before `rasterize` is a stage (2026-12-24):
 

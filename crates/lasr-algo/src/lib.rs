@@ -20,7 +20,8 @@
 //!
 //! What a stage makes of one band of a raster ([`cells`]) are the function of a
 //! window ([`focal`], ST-21) and the filling of cavities ([`mod@pit_fill`],
-//! ST-22).
+//! ST-22). The kernels on voxels and cells of points are [`sampling`],
+//! [`isolated`] and [`sorting`] (FX-17 to FX-22).
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +32,7 @@ pub mod delaunay;
 mod error;
 pub mod filter;
 pub mod focal;
+pub mod isolated;
 pub mod mask;
 pub mod metric;
 mod number;
@@ -38,6 +40,9 @@ pub mod operand;
 pub mod pit_fill;
 pub mod plane;
 pub mod removal;
+pub mod sampling;
+pub mod sorting;
+mod voxels;
 
 pub use attributes::{AttributeError, Change, Descriptors};
 pub use counts::{Bins, Counts, core_points};
@@ -46,6 +51,7 @@ pub use filter::{Condition, Head, ReaderFilter, StageFilter};
 pub use mask::Mask;
 pub use metric::{Function, Metric, MetricSet, Sample};
 pub use operand::{Operand, Unread, UnreadOnce};
+pub use voxels::{CellError, Coordinates};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
