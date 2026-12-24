@@ -62,7 +62,7 @@ fn the_classes_are_those_of_lasr_where_no_point_lies_on_a_side() {
     let mut seen = [0; 8];
     for set in sets {
         let [x, y, z] = &set.columns;
-        let classes = classify([x, y, z], set.scaling, None, &set.parameters).unwrap();
+        let classes = classify([x, y, z], set.scaling, None, &set.parameters, &|| false).unwrap();
         let mut got = vec![1; x.len()];
         for (points, class) in [(classes.ground, 2), (classes.outliers, 7)] {
             for p in points {

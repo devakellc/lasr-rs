@@ -359,7 +359,9 @@ impl Case {
         Ranges {
             cells,
             runs: listed.as_ref().map_or(1, |l| l["runs"].as_u64().unwrap()),
-            two_values: listed.as_ref().is_some_and(|l| l["two_values"].as_bool().unwrap()),
+            two_values: listed
+                .as_ref()
+                .is_some_and(|l| l["two_values"].as_bool().unwrap()),
             bands: bands.collect(),
         }
     }

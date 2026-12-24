@@ -18,7 +18,7 @@ type Columns = [Vec<i32>; 3];
 
 fn of(columns: &Columns, scaling: [Scaling; 3], mask: Option<&Mask>, p: &Parameters) -> Classes {
     let [x, y, z] = columns;
-    classify([x, y, z], scaling, mask, p).unwrap()
+    classify([x, y, z], scaling, mask, p, &|| false).unwrap()
 }
 
 /// Rough ground of 40 m with steps of 1 mm, with many points far below and above.
@@ -61,12 +61,13 @@ fn outliers_are_those_of_one_loop_over_the_vertices() {
         plane: Plane::new(scaling[0], scaling[1]).unwrap(),
         bounds: [end(f64::min), end(f64::max)],
     };
-    let candidates = cloud.candidates(None, STEEP.spacing).unwrap();
-    let seeds = cloud.seeds(&candidates, STEEP.res).unwrap();
+    let on = &Stop::new(&|| false);
+    let candidates = cloud.candidates(None, STEEP.spacing, on).unwrap();
+    let seeds = cloud.seeds(&candidates, STEEP.res, on).unwrap();
     let mut ground = Ground::new(cloud, candidates, &STEEP);
-    ground.start(&seeds, &STEEP);
-    ground.densify(&STEEP);
-    let around = ground.around(&STEEP);
+    ground.start(&seeds, &STEEP, on).unwrap();
+    ground.densify(&STEEP, on).unwrap();
+    let around = ground.around(&STEEP, on).unwrap();
     let mut want = vec![false; ground.vertices.len()];
     let mut asked = 0;
     for _ in 0..2 {
@@ -78,7 +79,7 @@ fn outliers_are_those_of_one_loop_over_the_vertices() {
             }
         }
     }
-    assert_eq!(ground.outliers(&STEEP), want);
+    assert_eq!(ground.outliers(&STEEP, on).unwrap(), want);
     // Those found in the same pass made a difference.
     let found = want.iter().filter(|&&o| o).count();
     assert!(found > 50 && asked > 3, "{found} {asked}");
@@ -109,6 +110,44 @@ fn neither_threads_nor_the_order_of_the_points_change_the_classes() {
     };
     assert_eq!(back(got.ground), want.ground);
     assert_eq!(back(got.outliers), want.outliers);
+}
+
+#[test]
+fn a_caller_can_stop_it_at_every_ask() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let columns = rough(1500);
+    let [x, y, z] = &columns;
+    let until = |last: usize| {
+        let asks = AtomicUsize::new(0);
+        let stop = || asks.fetch_add(1, SeqCst) >= last;
+        let found = classify([x, y, z], scales(0.001), None, &STEEP, &stop);
+        (found, asks.into_inner())
+    };
+    let (all, asks) = until(usize::MAX);
+    assert!(all.is_ok() && asks > 12, "{asks}");
+    for last in 0..asks {
+        let (found, asked) = until(last);
+        assert_eq!(found, Err(Error::Stopped), "{last} of {asks}");
+        // Threads that ask at the same time, and none after that.
+        assert!(asked <= last + 1 + rayon::current_num_threads());
+    }
+    // Of the sort the asks come with the number of elements.
+    let mut many: Vec<u32> = (0..100_000).map(|k| mix(k) as u32).collect();
+    let before = many.clone();
+    like_cpp::sort(&mut many, |a, b| a < b, &|| true);
+    assert_eq!(many, before);
+}
+
+#[test]
+fn the_memory_follows_the_cells_where_points_are_dense() {
+    let bounds = |side: f64| BoundingBox::new(10.5, 10.5, 10.5 + side, 10.5 + side).unwrap();
+    let of = |points, side| memory(points, &bounds(side), &Parameters::default());
+    // 41 columns, from 10 on, and as many rows; far apart each point is a candidate.
+    let few = of(42 * 42, 1e6);
+    assert_eq!(of(42 * 42, 10.0), few);
+    assert_eq!(of(4000, 10.0), few);
+    assert_eq!(of(1_000_000, 10.0), 24_000_000 + 8 * 42 * 42);
+    assert!(of(u64::MAX, 1e6) == u64::MAX);
 }
 
 #[test]
@@ -272,7 +311,7 @@ fn hostile_points_are_classified() {
 fn parameters_out_of_range_are_errors() {
     let columns = rough(20);
     let [x, y, z] = &columns;
-    let go = |p: Parameters| classify([x, y, z], scales(0.001), None, &p);
+    let go = |p: Parameters| classify([x, y, z], scales(0.001), None, &p, &|| false);
     let p = Parameters::default();
     for (name, wrong) in [
         ("distance", Parameters { distance: 0.0, ..p }),
@@ -320,6 +359,6 @@ fn parameters_out_of_range_are_errors() {
     );
     assert!(go(Parameters { angle: 0.0, ..p }).is_ok());
     let apart = [1.0, 1e-9, 1.0].map(|s| Scaling::new(s, 0.0).unwrap());
-    let error = classify([x, y, z], apart, None, &p).unwrap_err();
+    let error = classify([x, y, z], apart, None, &p, &|| false).unwrap_err();
     assert!(matches!(error, Error::ScalesApart(_)));
 }

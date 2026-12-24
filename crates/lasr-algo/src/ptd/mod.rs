@@ -2,9 +2,8 @@
 //! `classify_with_ptd` (P. Axelsson, 2000).
 //!
 //! Ported from lasR's `src/vendor/ptd/PTD.cpp` at commit c16f7aa9, Copyright (c)
-//! 2026 Jean-Romain Roussel, MIT, on the triangulation of
-//! [`incremental`] and the index of
-//! [`crate::index`].
+//! 2026 Jean-Romain Roussel, MIT, on the triangulation of [`incremental`] and
+//! the index of [`crate::index`].
 //!
 //! 1. Of the points in each square cell of side `spacing` the lowest is a
 //!    candidate, the others are never ground.
@@ -46,8 +45,9 @@ mod like_cpp;
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use lasr_core::Scaling;
+use lasr_core::{BoundingBox, Scaling};
 use rayon::prelude::*;
 
 use crate::delaunay::incremental::{self, Incremental, Insertion, OUTER};
@@ -127,6 +127,8 @@ pub enum Error {
         /// How many.
         points: usize,
     },
+    /// The caller asked to stop.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -141,6 +143,7 @@ impl fmt::Display for Error {
                 "{points} points are too many for a triangulation, which takes {}",
                 incremental::MAX_POINTS
             ),
+            Self::Stopped => f.write_str("the search for the ground was stopped"),
         }
     }
 }
@@ -164,10 +167,16 @@ pub struct Classes {
 /// A point whose X or Y is stored as the least or the greatest `i32` is never
 /// ground.
 ///
+/// Many points take minutes, so `stop` is asked every few milliseconds, by any of the
+/// threads and by several at a time, whether to give up (EN-45); not while the points
+/// are sorted by their cells and while an index is built, which takes about a tenth of a
+/// second for each million points on one thread. Once it has said so it is hardly asked
+/// again.
+///
 /// # Errors
 ///
-/// When a parameter is out of its range, when X and Y have scales that
-/// [`Plane::new`] refuses, and when there are more points than
+/// [`Error::Stopped`] when `stop` said so; when a parameter is out of its range, when X
+/// and Y have scales that [`Plane::new`] refuses, and when there are more points than
 /// [`incremental::MAX_POINTS`].
 ///
 /// # Panics
@@ -178,6 +187,7 @@ pub fn classify(
     scaling: [Scaling; 3],
     mask: Option<&Mask>,
     parameters: &Parameters,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<Classes, Error> {
     let [x, y, z] = columns;
     let same = x.len() == y.len() && x.len() == z.len();
@@ -186,7 +196,8 @@ pub fn classify(
         mask.is_none_or(|m| m.len() == x.len()),
         "the mask of another cloud"
     );
-    check(parameters)?;
+    parameters.check()?;
+    let stop = &Stop::new(stop);
     let plane = Plane::new(scaling[0], scaling[1]).map_err(Error::ScalesApart)?;
     let points = mask.map_or(x.len(), Mask::count);
     if points as u64 > u64::from(incremental::MAX_POINTS) || u32::try_from(x.len()).is_err() {
@@ -204,18 +215,18 @@ pub fn classify(
             [bounds_x[1], bounds_y[1]].map(f64::from),
         ],
     };
-    let candidates = cloud.candidates(mask, parameters.spacing)?;
+    let candidates = cloud.candidates(mask, parameters.spacing, stop)?;
     if candidates.is_empty() {
         return Ok(Classes::default());
     }
-    let seeds = cloud.seeds(&candidates, parameters.res)?;
+    let seeds = cloud.seeds(&candidates, parameters.res, stop)?;
     let mut ground = Ground::new(cloud, candidates, parameters);
-    ground.start(&seeds, parameters);
-    ground.densify(parameters);
+    ground.start(&seeds, parameters, stop)?;
+    ground.densify(parameters, stop)?;
     let outliers = if parameters.max_iter == 0 {
         vec![false; ground.vertices.len()]
     } else {
-        ground.outliers(parameters)
+        ground.outliers(parameters, stop)?
     };
     let mut classes = Classes::default();
     for (vertex, outlier) in ground.vertices.iter().zip(outliers) {
@@ -233,17 +244,95 @@ pub fn classify(
     Ok(classes)
 }
 
-/// The most bytes that [`classify`] holds at once for so many points, its result
-/// included, beside those of the virtual points, of which there are at most
-/// 4,000.
-pub fn memory(points: u64) -> u64 {
+/// The most bytes that [`classify`] holds at once for so many points within `bounds`,
+/// its result included, beside those of the virtual points, of which there are at most
+/// 4,000. A cell of `spacing` has one candidate, so that many points close together
+/// take 32 bytes each and no more.
+pub fn memory(points: u64, bounds: &BoundingBox, parameters: &Parameters) -> u64 {
+    let ends = [
+        [bounds.xmin(), bounds.ymin()],
+        [bounds.xmax(), bounds.ymax()],
+    ];
+    let candidates = match Cells::new(ends, parameters.spacing, "spacing") {
+        // Saturates.
+        Ok(cells) => points.min((cells.count[0] * cells.count[1]) as u64),
+        Err(_) => points,
+    };
     // Choosing the candidates, or all that comes after. Each candidate, its
     // vertex and its name stay; beside them there are the lists of the seeds, or
     // later the neighbours, their index and the result, which take less.
-    let choosing = points * size_of::<Entry>() as u64;
+    let choosing = points
+        .saturating_mul(size_of::<Entry>() as u64)
+        .saturating_add(candidates.saturating_mul(size_of::<Candidate>() as u64));
     let stay = size_of::<Candidate>() + size_of::<bool>() + size_of::<Vertex>() + 4;
     let seeds = size_of::<(Site, Vertex)>() + size_of::<[f64; 3]>() + 5 * 4 + 16;
-    choosing.max(points * (stay + seeds) as u64 + Incremental::memory(points))
+    // More than a triangulation takes are refused before it is made.
+    let candidates = candidates.min(incremental::MAX_POINTS.into());
+    choosing.max(candidates * (stay + seeds) as u64 + Incremental::memory(candidates))
+}
+
+/// Whether the caller asked to stop.
+struct Stop<'a> {
+    ask: &'a (dyn Fn() -> bool + Sync),
+    /// Whether it said so.
+    stopped: AtomicBool,
+}
+
+impl<'a> Stop<'a> {
+    /// The steps of a loop after which it asks: a millisecond or two.
+    const STEPS: usize = 1 << 11;
+
+    fn new(ask: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        Self {
+            ask,
+            stopped: AtomicBool::new(false),
+        }
+    }
+
+    /// Asks. What is computed from then on is thrown away.
+    fn asks(&self) -> bool {
+        if !self.stopped.load(Ordering::Relaxed) && (self.ask)() {
+            self.stopped.store(true, Ordering::Relaxed);
+        }
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.asks() {
+            Err(Error::Stopped)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Asks in one of [`STEPS`](Self::STEPS) steps of a loop.
+    fn check_at(&self, step: usize) -> Result<(), Error> {
+        if step.is_multiple_of(Self::STEPS) {
+            self.check()
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The same for a loop of several threads: whether to skip what is left.
+    fn skips(&self, step: usize) -> bool {
+        if step.is_multiple_of(Self::STEPS) {
+            self.asks()
+        } else {
+            self.stopped.load(Ordering::Relaxed)
+        }
+    }
+}
+
+impl Parameters {
+    /// Whether a result can be computed with these.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Parameter`] for the first that is out of its range.
+    pub fn check(&self) -> Result<(), Error> {
+        check(self)
+    }
 }
 
 fn check(p: &Parameters) -> Result<(), Error> {
@@ -374,7 +463,12 @@ impl Cloud<'_> {
     }
 
     /// The lowest point of each cell, the lowest of all first.
-    fn candidates(&self, mask: Option<&Mask>, spacing: f64) -> Result<Vec<Candidate>, Error> {
+    fn candidates(
+        &self,
+        mask: Option<&Mask>,
+        spacing: f64,
+        stop: &Stop<'_>,
+    ) -> Result<Vec<Candidate>, Error> {
         let cells = Cells::new(self.corners(), spacing, "spacing")?;
         let down = self.scaling[2].scale() < 0.0;
         let entry = |p: usize| -> Entry {
@@ -395,19 +489,27 @@ impl Cloud<'_> {
                 entries
             }
         };
+        stop.check()?;
         entries.par_sort_unstable();
+        stop.check()?;
         entries.dedup_by_key(|&mut (cell, _, _)| cell);
         let mut candidates: Vec<Candidate> = entries
             .iter()
             .map(|&(_, height, point)| Candidate { height, point })
             .collect();
         drop(entries);
-        sort(&mut candidates, |a, b| a.height < b.height);
+        sort(&mut candidates, |a, b| a.height < b.height, &|| stop.asks());
+        stop.check()?;
         Ok(candidates)
     }
 
     /// The places in `candidates` of the seeds, in the order of X and then Y.
-    fn seeds(&self, candidates: &[Candidate], res: f64) -> Result<Vec<u32>, Error> {
+    fn seeds(
+        &self,
+        candidates: &[Candidate],
+        res: f64,
+        stop: &Stop<'_>,
+    ) -> Result<Vec<u32>, Error> {
         let half = res * 0.5;
         let moved = self.moved();
         let middle = self.middle();
@@ -416,6 +518,7 @@ impl Cloud<'_> {
             let cells = Cells::new(moved.map(|c| c.map(|v| v + by)), res, "res")?;
             let mut taken = HashSet::new();
             for (i, candidate) in (0..).zip(candidates) {
+                stop.check_at(i as usize)?;
                 let [x, y, _] = self.at(candidate.point, middle);
                 // The first in a cell is the lowest.
                 if cells.cell([x, y]).is_some_and(|cell| taken.insert(cell)) {
@@ -475,7 +578,12 @@ impl<'a> Ground<'a> {
     }
 
     /// Triangulates the ring and the seeds.
-    fn start(&mut self, seeds: &[u32], parameters: &Parameters) {
+    fn start(
+        &mut self,
+        seeds: &[u32],
+        parameters: &Parameters,
+        stop: &Stop<'_>,
+    ) -> Result<(), Error> {
         let places: Vec<[f64; 3]> = seeds
             .iter()
             .map(|&i| {
@@ -503,18 +611,19 @@ impl<'a> Ground<'a> {
             real.push((self.site(i as usize), Vertex { at, point }));
             self.done[i as usize] = true;
         }
-        self.insert_all(&virtuals);
-        self.insert_all(&real);
+        self.insert_all(&virtuals, stop)?;
+        self.insert_all(&real, stop)
     }
 
     /// Inserts vertices, which get their numbers by their order. But they go in
     /// mixed: sorted ones take long (see the head of `incremental`), and the
     /// triangles of a set do not depend on the order.
-    fn insert_all(&mut self, vertices: &[(Site, Vertex)]) {
+    fn insert_all(&mut self, vertices: &[(Site, Vertex)], stop: &Stop<'_>) -> Result<(), Error> {
         let mut mixed: Vec<u32> = (0..vertices.len() as u32).collect();
         mixed.sort_unstable_by_key(|&k| (mix(k), k));
         let mut inserted = vec![NONE; vertices.len()];
-        for k in mixed {
+        for (step, k) in mixed.into_iter().enumerate() {
+            stop.check_at(step)?;
             if let Insertion::New(v) = self.triangles.insert(vertices[k as usize].0) {
                 inserted[k as usize] = v - OUTER;
             }
@@ -527,6 +636,7 @@ impl<'a> Ground<'a> {
                 self.vertices.push(vertex);
             }
         }
+        Ok(())
     }
 
     /// The index of some sites.
@@ -554,13 +664,14 @@ impl<'a> Ground<'a> {
         Some(self.cloud.plane.site(x?, y?))
     }
 
-    fn densify(&mut self, parameters: &Parameters) {
+    fn densify(&mut self, parameters: &Parameters, stop: &Stop<'_>) -> Result<(), Error> {
         // What neither the last pass nor this one so far changed gives the same
         // answer again.
         let mut since = 0;
         for _ in 0..parameters.max_iter {
             let start = self.triangles.vertices();
             for i in 0..self.candidates.len() {
+                stop.check_at(i)?;
                 if !self.done[i] && self.triangles.changed(self.site(i), since) {
                     self.look_at(i, parameters);
                 }
@@ -571,6 +682,7 @@ impl<'a> Ground<'a> {
                 break;
             }
         }
+        Ok(())
     }
 
     /// Takes a candidate into the triangulation when it is ground.
@@ -609,8 +721,8 @@ impl<'a> Ground<'a> {
     }
 
     /// Which vertices are outliers.
-    fn outliers(&self, parameters: &Parameters) -> Vec<bool> {
-        let around = self.around(parameters);
+    fn outliers(&self, parameters: &Parameters, stop: &Stop<'_>) -> Result<Vec<bool>, Error> {
+        let around = self.around(parameters, stop)?;
         let mut outliers = vec![false; self.vertices.len()];
         for _ in 0..2 {
             // One that was found is asked by none that comes after it. So that
@@ -619,9 +731,10 @@ impl<'a> Ground<'a> {
             let before = outliers.clone();
             let found: Vec<bool> = (0..self.vertices.len())
                 .into_par_iter()
-                .map(|v| before[v] || self.is_outlier(v, &around[v], &before))
+                .map(|v| before[v] || !stop.skips(v) && self.is_outlier(v, &around[v], &before))
                 .collect();
             for (v, found) in found.into_iter().enumerate() {
+                stop.check_at(v)?;
                 let asked = around[v].iter().filter(|&&n| n != NONE);
                 let again = !before[v]
                     && asked
@@ -634,12 +747,17 @@ impl<'a> Ground<'a> {
                 };
             }
         }
-        outliers
+        stop.check()?;
+        Ok(outliers)
     }
 
     /// The vertices around each one, the nearest first, but for those that are
     /// nearer than √3 times `spacing`; the rest is [`NONE`].
-    fn around(&self, parameters: &Parameters) -> Vec<[u32; AROUND]> {
+    fn around(
+        &self,
+        parameters: &Parameters,
+        stop: &Stop<'_>,
+    ) -> Result<Vec<[u32; AROUND]>, Error> {
         let mut columns = [vec![0; self.vertices.len()], vec![0; self.vertices.len()]];
         for (v, &name) in (OUTER..).zip(&self.names) {
             let site = self.triangles.site(v);
@@ -649,12 +767,15 @@ impl<'a> Ground<'a> {
         }
         let tree = self.tree([&columns[0], &columns[1]]);
         let near = 3.0 * parameters.spacing * parameters.spacing;
-        (0..self.vertices.len())
+        let around = (0..self.vertices.len())
             .into_par_iter()
             .map_init(Vec::new, |found, v| {
+                let mut around = [NONE; AROUND];
+                if stop.skips(v) {
+                    return around;
+                }
                 let at = tree.at_stored([columns[0][v], columns[1][v]]);
                 tree.k_nearest(&at, AROUND + 1, found);
-                let mut around = [NONE; AROUND];
                 // The first is the vertex itself: no two are at one site.
                 let far = found[1..].iter().filter(|n| n.distance * n.distance > near);
                 for (to, n) in around.iter_mut().zip(far) {
@@ -662,7 +783,9 @@ impl<'a> Ground<'a> {
                 }
                 around
             })
-            .collect()
+            .collect();
+        stop.check()?;
+        Ok(around)
     }
 
     /// Whether a vertex is far from the plane through three of the vertices around
