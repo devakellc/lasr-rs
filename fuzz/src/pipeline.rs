@@ -53,10 +53,6 @@ pub const REFUSED: &[&str] = &[
 /// planned for phase 3; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[
     (
-        "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
-        &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
-    ),
-    (
         "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
         &[
             "chm_tin_first",
@@ -322,6 +318,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
             | Operation::Sort { .. }
+            | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
     );
@@ -511,6 +508,10 @@ fn check(stage: &Stage, element: &Value) {
         }
         Operation::Sort { spatial } => {
             assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));
+        }
+        Operation::LoadRaster { file, band } => {
+            assert_eq!(*file, Location::parse(text("file")).expect("a location"));
+            assert_eq!(f64::from(*band), number("band", 1.0));
         }
         Operation::ClassifyWithCsf { parameters, class } => {
             let expected = [

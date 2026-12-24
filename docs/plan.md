@@ -1338,6 +1338,18 @@ them, and P3a-3 follows P2b-2. When the contract of stages is merged, P3a-2,
 P3c-1b, P3c-2 and P3c-4 can go side by side; the DTM waits for P3a-2 and is the
 longest way: P3b-1, P3a-2, P3b-4, P3b-5.
 
+What P3a-4 leaves to P3b-5, P3b-6 and P3a-3:
+
+- P3b-5 and P3b-6. The raster of a file is a product of the chunk,
+  `lasr_engine::raster_file::RasterWindow`. A stage reads it as a
+  `lasr_core::RasterView`, as it reads that of `rasterize`, and counts no memory
+  for it. D321 is in `RasterView::value`. A stage that makes a raster out of one
+  whose cells are beside the grid is refused by the plan, from the kind of its
+  product (D258).
+- P3b-5. The tests of `lasr-engine` have a stand-in for `transform_with` a raster,
+  without `bilinear`, which gives lasR's values in `load_raster_dtm`: the stage
+  replaces it.
+
 The corpus cases named above were made by P3-1. The tests of the engine list the
 cases that they expect, and name for each of these the package that it waits for.
 
