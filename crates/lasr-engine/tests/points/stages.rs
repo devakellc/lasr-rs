@@ -272,14 +272,14 @@ fn sorted(mut rows: Vec<Row>) -> Vec<Row> {
 
 #[test]
 fn pipelines_at_random_leave_the_points_of_the_whole_files() {
-    check(1..25);
+    check(1..10);
 }
 
 /// More of them, about a minute without optimizations.
 #[test]
 #[ignore = "takes a minute"]
 fn many_pipelines_at_random_leave_the_points_of_the_whole_files() {
-    check(25..1000);
+    check(10..1000);
 }
 
 fn check(seeds: std::ops::Range<u64>) {

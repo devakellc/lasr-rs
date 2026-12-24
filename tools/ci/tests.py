@@ -3,6 +3,7 @@
 
     tools/ci/tests.py <part>/<parts> [--no-default-features]
     tools/ci/tests.py list <parts>
+    tools/ci/tests.py check
 
 The parts together run what `cargo test --workspace` runs, each test program
 once, and the tests in the examples, which that only builds. The test programs
@@ -10,12 +11,20 @@ come from `cargo metadata`, so that a new one is in a part without a change
 here. Each goes to the part with the least to do so far, by the seconds in
 SECONDS, the longest first; a wrong number there costs time and loses no test.
 Every program of a part runs, also after one that failed.
+
+`check` compares the jobs of the workflow with the parts: one that no job runs
+would lose its tests without a word.
 """
 
 import json
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+WORKFLOW = Path(__file__).parents[2] / ".github/workflows/ci.yml"
+SYSTEMS = ("Linux x86-64", "macOS arm64", "Windows x86-64")
+FLAGS = ("", " --no-default-features")
 
 # How long the longest take on Windows, by the logs of CI (2026-12-24). The
 # rest counts as REST. A name that is no test program any more is an error.
@@ -88,8 +97,27 @@ def commands(entries, flags):
     return [["cargo", "test", "--workspace", "--no-fail-fast", *flags, *run] for run in runs]
 
 
+def check():
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    row = r"- { name: ([^,]+), os: [\w-]+, part: (\d+)/(\d+)(?:, flags: '([^']*)')? }\n"
+    rows = re.findall(row, workflow)
+    if len(rows) != workflow.count(" part: "):
+        sys.exit(f"{WORKFLOW.name}: this script cannot read every job of the tests")
+    jobs = {(system, flags): [] for system in SYSTEMS for flags in FLAGS}
+    for system, part, parts, flags in rows:
+        if (system, flags) not in jobs:
+            sys.exit(f"{WORKFLOW.name}: unknown: {system}{flags}")
+        jobs[system, flags].append((int(part), int(parts)))
+    for (system, flags), found in jobs.items():
+        parts = found[0][1] if found else 1
+        if sorted(found) != [(part, parts) for part in range(1, parts + 1)]:
+            sys.exit(f"{WORKFLOW.name}: not every part once: {system}{flags}, {found}")
+
+
 def main():
     what, *rest = sys.argv[1:] or [""]
+    if what == "check" and not rest:
+        return check()
     if what == "list" and len(rest) == 1 and rest[0].isdigit() and int(rest[0]) > 0:
         for seconds, entries in parts_of(names(), int(rest[0])):
             print(f"{seconds:4} s", *entries)

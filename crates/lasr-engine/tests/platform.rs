@@ -6,7 +6,7 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use lasr_engine::platform::{available_memory, process_memory};
+use lasr_engine::platform::{available_memory, process_memory, total_memory};
 
 const MIB: u64 = 1 << 20;
 
@@ -64,4 +64,6 @@ fn available_memory_is_in_bytes() {
     let _alone = MEMORY.lock().unwrap();
     let available = available_memory().unwrap();
     assert!((64 * MIB..16 << 40).contains(&available), "{available}");
+    let total = total_memory().unwrap();
+    assert!((available..16 << 40).contains(&total), "{total}");
 }
