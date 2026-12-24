@@ -26,7 +26,11 @@ use crate::printable;
 /// other name what was there before the run. No later run removes a `.part`
 /// file, since another run may be writing it.
 #[derive(Debug)]
-pub struct OutputFiles(Arc<Shared>);
+pub struct OutputFiles(
+    Arc<Shared>,
+    /// Whether its end is that of the run.
+    bool,
+);
 
 #[derive(Debug)]
 struct Shared {
@@ -104,11 +108,18 @@ impl OutputFiles {
         if let Some(dir) = &scratch {
             OutputName::check_dir("--temp-dir", dir, System::HERE)?;
         }
-        Ok(Self(Arc::new(Shared {
+        let shared = Shared {
             keep,
             scratch,
             state: Mutex::default(),
-        })))
+        };
+        Ok(Self(Arc::new(shared), true))
+    }
+
+    /// The same files, for an ordered output that creates some as it comes to them: when
+    /// this is dropped the run goes on.
+    pub(crate) fn shared(&self) -> Self {
+        Self(Arc::clone(&self.0), false)
     }
 
     /// Creates an output under a temporary name beside its final one, with the
@@ -334,7 +345,9 @@ impl OutputFiles {
 
 impl Drop for OutputFiles {
     fn drop(&mut self) {
-        self.end();
+        if self.1 {
+            self.end();
+        }
     }
 }
 

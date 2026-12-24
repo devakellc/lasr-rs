@@ -406,6 +406,9 @@ with evidence; the step is named.
 | D384 | `svd` with fewer than three neighbours | All λ are 0, and what follows from them is as in D368: no plane can be told from two points (FX-35, V445) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D387 | Which stage takes the crowns of `region_growing` | `transform_with` with `=`, in a run of one chunk: there the numbers are final once the tops are known. With several chunks it is an error at plan time that names the way that works, one run that writes the crowns and a second that takes them by `load_raster`. Another operator, and another stage that takes the raster, is an error (ST-32, V399, OQ-361) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D388 | The chunk of a triangle | That of its first corner, by X and then Y, among the corners that belong to a chunk, so that under a query a triangle with one corner in it has an owner whichever side it lies on (ST-33, ST-34) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. A file whose features carry no such numbers fails its chunk alone | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3779,7 +3782,7 @@ needs no native code (section 12, V5).
   forms GDAL writes: `urn:ogc:def:crs:EPSG::<code>`; for a compound CRS
   `urn:ogc:def:crs,crs:EPSG::<h>,crs:EPSG::<v>`; for EPSG 4326
   `urn:ogc:def:crs:OGC:1.3:CRS84`. Without a code the member is left out,
-  with a warning.
+  with a warning (D390).
 
   The file is one `FeatureCollection` with the `name` `layer`, as lasR's, and a
   feature on each line, with its `id` when it has a number. A coordinate and a
@@ -4503,7 +4506,8 @@ pub trait Execute: Sync {
   committed when its chunk completes; a merged file, and a VRT with its files
   (IO-58), at the end of the run. A per-chunk vector file whose features carry
   numbers of the run is written and committed once the chunks before have ended,
-  which give the first of them.
+  which give the first of them (D391): its features go through an ordered sink
+  (EN-30), so that what waits is bounded as in a merged file.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
@@ -4608,7 +4612,8 @@ pub trait Execute: Sync {
   files that it had committed before it failed (OQ-212), in chunk order; the
   other chunks run, and the exit status is 1. A panic in the work of a chunk is
   such a failure (D213); one of an output, or of a stage outside of its chunks
-  (6.5), ends the run. The result keeps the shape of EN-9: the elements of the
+  (6.5), ends the run. So does a per-chunk vector file with numbers of the run
+  that cannot be written when its turn comes (D393). The result keeps the shape of EN-9: the elements of the
   stages hold what the other chunks produced, a failed chunk listing no file and
   giving the metric values of a chunk without core points (ST-3, D25). No
   element is added for failed chunks, because the result is the array of stage
@@ -6832,7 +6837,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V430 | GDAL, through which lasR writes its vectors, takes the coordinates of a GeoJSON file for longitude and latitude of WGS 84, without a word, when the file has no member `crs`, a `null` in it, or a code that GDAL does not know, be it the vertical one of a compound CRS alone; and it writes no member for a CRS without a code. So lasR's file of points in metres without a code is one in degrees for whoever reads it. RFC 7946 knows WGS 84 alone, has removed the member of the format of 2008, and leaves other CRS to those who agree on them (section 4) (`tests/golden/geojson/gdal.json`, GDAL 3.8.4) | The forms of GDAL, with a warning for a file without the member that names what will be read; a vertical code that is known to be none is left out, and one of GeoTIFF 1.0 is written as that of EPSG (IO-62) | As GDAL, but not in silence |
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
-| V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for 3,813,010.76, which is the same `f64`, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
+| V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -9481,3 +9486,5 @@ P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
 
 - EN-46 has the vector file of a chunk without a point or a feature, and EN-37
   when a file of a chunk is written whose features carry numbers of the run.
+  EN-44 says what ends the run when that fails.
+- Decided: D390, D391, D393.

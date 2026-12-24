@@ -22,7 +22,10 @@ use running::Running;
 use serde_json::Value;
 
 /// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 3] = [
+const NOT_YET: [&str; 5] = [
+    // Of `region_growing` and what takes its raster: P4c-2 takes these two out.
+    ".tif is no format of vector outputs",
+    "'region_growing', which makes nothing that it could take",
     "does not run this stage yet",
     "is planned for phase 3",
     "is planned for phase 4",
