@@ -4,7 +4,9 @@
 //! as libstdc++ of GCC 13 has it, which built the reference image: the two
 //! distributions and the order in which `std::sort` leaves equal elements.
 //! The algorithms are the ranges of D. Lemire (2019) and the introspective sort
-//! of D. Musser (1997), in the steps of libstdc++.
+//! of D. Musser (1997), in the steps of libstdc++, whose `std::sort` comes from the
+//! STL of Hewlett-Packard (1994) and Silicon Graphics (1996, 1997): `THIRD_PARTY.md`
+//! has their notices.
 
 /// The Mersenne twister MT19937 (M. Matsumoto and T. Nishimura, 1998).
 pub(super) struct Mt19937 {

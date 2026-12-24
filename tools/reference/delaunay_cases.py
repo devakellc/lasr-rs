@@ -120,6 +120,11 @@ def ground_sets(lasr: Path):
     yield "coarse", "0.001 3 80 20 6 50", terrain(900, 60000, 1, 500)
     yield "seeds", "0.001 1 30 10 0.25 0", terrain(300, 40000, 1, 100)
     yield "once", "0.001 1 30 10 0.25 1", terrain(500, 40000, 1, 100)
+    # No plane through three points is near three quarters of those around, so that
+    # the first of several that are near as many counts.
+    yield "rough", "0.001 50 89 10 0.25 50", [
+        (next(numbers) % 40000, next(numbers) % 40000, next(numbers) % 4000)
+        for _ in range(1500)]
     yield "one", "0.01 1 30 10 0.25 50", [(1234, 5678, 9)]
     yield "line", "0.01 1 30 5 0.25 50", [(137 * i, 30, i % 7) for i in range(60)]
 

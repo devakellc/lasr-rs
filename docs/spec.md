@@ -5174,7 +5174,10 @@ the filters of cells, whose needs are in their own requirements.
   the edges of chunks, and here and there within: in chunks of 100 m with the
   buffer of 30 m 183 of the 73,403 points of `Topography.las` are ground or
   outliers in one only, and which of the two they are differs on 1,022
-  (`docs/benchmarks.md`). A run that is stopped (EN-45) ends the triangulation
+  (`docs/benchmarks.md`). The points of a chunk come in the order of FX-16, for
+  any number of threads. Of points of one cell at one height, of which the first
+  counts (AL-9), two sources can so give another where a chunk by file reads its
+  own source first. A run that is stopped (EN-45) ends the triangulation
   within some milliseconds, or the time of a sort. The estimate of a chunk
   (EN-13) has the memory of AL-9.
 - **ST-20.** `sort` with `spatial` false changes nothing, as in lasR. The cells
@@ -5265,16 +5268,25 @@ The stages are parts of phase 3.
   Points at one height come in the order in which libstdc++'s `std::sort` leaves
   the candidates of all cells (D286). The result does not depend on the number
   of threads, nor on the order of the points but for those in one cell of
-  `spacing` at one height, of which the first counts. A side of the ring has at
+  `spacing` at one height, of which the first counts. Such a point can matter far
+  beyond its cell: `Topography.las` has 7 of them at a `spacing` of 1, and with
+  its points in another order 2,659 classes differ. A side of the ring has at
   most 1,000 virtual points. Without a ring (`buffer_size` 0) points beyond the
   seeds are not ground, and a `spacing` of 0 is an error, as in lasR. A point
   whose X or Y is the least or the greatest `i32` is not ground. Where no point
-  lies on a side of a triangle the classes are lasR's (V344, D320). A caller
-  can stop it. The memory is known beforehand (EN-13): 301 bytes at most for each
-  candidate, of which there is one in a cell of `spacing`, or 24 bytes for each
-  point and 8 for each candidate where that is more. The 45,243,335 points of a
-  benchmark tile of 1 km² so take 4.8 GB at 0.25 m, not the 13.6 GB of as many
-  candidates.
+  lies on a side of a triangle the classes are lasR's (V344, D320). On points
+  that lie at regular places many do, and more ground points differ than the 1 in
+  1,000 of D320, though the ground is as good. A caller can stop it. The memory
+  is known beforehand (EN-13): at most 301 bytes for each candidate, of which
+  there is one in a cell of `spacing`, and for 4,000 virtual points, or 24 bytes
+  for each point and 8 for each candidate where that is more. The 45,243,335
+  points of a benchmark tile of 1 km² so take 4.8 GB at 0.25 m, not the 13.6 GB
+  of as many candidates.
+
+  For users of the stage: which ground points are taken for outliers is partly
+  chance, in lasR as here, and moves the surface through the ground points by
+  some centimetres on average and by up to some metres at single places, in no
+  direction (`docs/benchmarks.md`).
 
 ## 9. Command line
 
@@ -5971,7 +5983,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V343 | `classify_with_ptd` fails with "Invalid grid dimensions." when the points, or their middle moved by half of `res`, lie on one line along an axis at a whole number of units: 60 points along X at Y = 0 and `res` 5, or at Y = 0.5 (lasR's code compiled alone) | They are classified | Defect |
-| V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las` | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
+| V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las`. Where the points lie at regular places the vertices differ too, 0.8 to 2.1 in 1,000 at steps of 10 cm and 58 to 93 on a grid of 1 m, and are as near to the true ground as lasR's (`docs/benchmarks.md`) | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
 | V345 | With a `res` of more than twice the width of the points and their ring `classify_with_ptd` divides by 0, and the ring loses its points or gets places that are no numbers (`make_buffer`, read) | A ring of at least the four corners | Defect |
 | V346 | The ring of virtual points of `classify_with_ptd` is 30 units of the coordinates away, 9 m for a CRS in feet and most of a continent for a geographic one (`buffer_size` of `LASRptd`, read) | 30 m in the unit of the CRS (D253, D309); `buffer_size`, which lasR's builders never write, stays in the unit of the coordinates | The number was chosen for metres |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
@@ -8324,6 +8336,8 @@ P3c-3c, the stage `classify_with_ptd` (2026-12-24):
 
 - ST-19 says in what unit the ring is, what a chunk changes and what is checked
   at plan time. AL-9 counts its memory by the candidates and can be stopped.
+- After the review of the kernel AL-9 says what points at one height and at
+  regular places do to the classes, and counts the ring in the memory.
 - New: V346; OQ-307, the 0.75 of outliers in feet; OQ-308, geographic
   coordinates.
 - Appendix B has the shapes of `rotation` and `buffer_size`.

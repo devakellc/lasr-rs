@@ -3321,14 +3321,48 @@ CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
 | The square of P3-0, 1,601,917 | 3.4 to 3.6 | 9.9 to 11.5 |
 
 - The memory that the second took was 67 MB. With cells of 1 cm nearly all
-  points were candidates, and took 315 MB beside the 482 MB that are told
-  beforehand for as many.
+  points were candidates, and took 315 MB beside the 483 MB that are told
+  beforehand for as many. By an allocator that counts, 1,000,000 points that are
+  all vertices take 230 MB of the 302 that are told
+  (`crates/lasr-algo/tests/ptd_memory.rs`).
 
 ```sh
 cargo build --release -p lasr-algo --example ptd
 RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
 target/release/examples/ptd Topography.bin 2 30 10 0.25 chunks 100 30
 ```
+
+How far the classes are from lasR's (D320, V344), by the review of the kernel on
+2026-12-24. The vertices, ground and outliers together, that are so in one only,
+in 1,000 points:
+
+| Points | lasr-rs and lasR | lasR built with GCC 15 and 13 |
+|---|---|---|
+| The three clouds and two dense squares, 3 to 5 sets of parameters each | at most 0.36 | |
+| Coordinates in steps of 10 cm | 0.8 to 2.1 | |
+| In steps of 25 cm | 3.8 to 8.9 | |
+| A grid of 1 m | 58 to 93 | |
+| Straight scan lines | 69 to 159 | 0 to 13 |
+
+- The more regular the points, the more of them lie on a side of a triangle, where
+  lasR's choice follows the order of its lists. Against the true ground, which is
+  known for the points made by a formula, both are equally good.
+- With places 20 times finer, and V322 and V335 corrected in lasR, every point of
+  the three clouds has the same class, with up to 6,009 outliers.
+
+What the other choice of outliers does to the surface through the ground points,
+against lasR's:
+
+| Cloud and parameters | rms | 99th percentile | Most |
+|---|---|---|---|
+| `Topography.las`, the usual | 8 cm | 44 cm | 136 cm |
+| `Megaplot.las`, the usual | 7 to 18 cm | | 400 cm |
+| `distance` 3, `angle` 60, `res` 5 | up to 134 cm | | |
+| Dense squares | | | 0.45 cm |
+
+- Neither surface is higher than the other on average. The two builds of lasR differ
+  as much between them on `Megaplot.las` and `MixedConifer.las`, but not on
+  `Topography.las`.
 
 ### In chunks (P3c-3c)
 
