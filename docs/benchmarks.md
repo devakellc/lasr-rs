@@ -4343,7 +4343,8 @@ What `hulls` with `connect` and `triangulate` with `output` take beside the
 triangulation, counted by the allocator on 2026-12-24: 2,000 to 300,000 points,
 random, on a shaken lattice and in a strip of two rows, with `max_edge` from 0.8
 times the spacing up, just above it where most holes are, below 0 and 0.
-Coordinates had two decimals. A temporary test made them, which is not kept.
+Coordinates had two decimals. A small form is a test of `lasr-engine`,
+`outlines_take_what_is_counted`, which fails when less is counted than taken.
 
 | What | Measured at most | Counted |
 |---|---|---|
@@ -4357,4 +4358,4 @@ Coordinates had two decimals. A temporary test made them, which is not kept.
 The sides of an outline are up to 0.97 a point, most where `max_edge` is just
 above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
-characters.
+characters. A chunk that was planned at 304 MB so took 686 MB at its peak.

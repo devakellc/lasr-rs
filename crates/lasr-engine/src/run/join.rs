@@ -15,15 +15,17 @@ pub(super) fn join(schema: &Schema, mut parts: Vec<PointCloud>) -> Result<PointC
     }
     let mut flags = Vec::with_capacity(parts.len());
     let mut columns = Vec::with_capacity(parts.len());
-    let mut places = Vec::new();
+    let (mut places, mut owners) = (Vec::new(), Vec::new());
     for part in parts {
         let parts = part.into_parts();
         flags.push(parts.flags);
         places.extend(parts.places);
+        owners.extend(parts.owners);
         columns.push(parts.columns.into_iter());
     }
     // All of a chunk have them or none.
     let places = (places.len() == flags.len()).then(|| SourcePlaces::joined(&places));
+    let owners = (owners.len() == flags.len()).then(|| owners.concat());
     let flags = concatenated(&flags.iter().map(Vec::as_slice).collect::<Vec<_>>());
     let mut joined = Vec::with_capacity(schema.attributes().len());
     for _ in schema.attributes() {
@@ -33,6 +35,7 @@ pub(super) fn join(schema: &Schema, mut parts: Vec<PointCloud>) -> Result<PointC
     }
     let mut cloud = PointCloud::from_columns(schema.clone(), joined, flags)?;
     cloud.set_source_places(places);
+    cloud.set_owners(owners);
     Ok(cloud)
 }
 

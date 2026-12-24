@@ -222,6 +222,7 @@ dependencies = [
  "laz",
  "libc",
  "miniz_oxide",
+ "peak_alloc",
  "rayon",
  "serde_json",
  "windows-sys",

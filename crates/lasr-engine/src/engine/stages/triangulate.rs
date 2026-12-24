@@ -5,7 +5,6 @@
 //! has values there. In a run by file no chunk has the cells of the gap: they stay
 //! without data (D354).
 
-use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -14,15 +13,15 @@ use lasr_algo::plane::{Plane, Site};
 use lasr_algo::{Mask, Matrix};
 use lasr_core::attribute::canonical;
 use lasr_core::vector::GeometryType;
-use lasr_core::{AttributeId, PointCloud, RasterView, Scaling};
+use lasr_core::{AttributeId, PointCloud, RasterView, Scaling, Whose};
 use rayon::prelude::*;
 
-use super::mesh::{self, Own};
+use super::mesh::{self, Own, Unsure};
 use super::{Refused, hulls};
 use crate::engine::{Connectable, Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
 use crate::pipeline::{ProductKind, Stage};
-use crate::plan::{self, Boxes, Known};
+use crate::plan::{self, Known};
 use crate::result::StageResult;
 use crate::runner::{Error, Ordered};
 use crate::vectors::{ChunkVectors, VectorOutput, VectorsOfChunk};
@@ -49,6 +48,8 @@ enum Shape {
         plane: Plane,
         sites: Vec<Site>,
         values: Vec<f64>,
+        /// Those that the chunk owns, by their places in `values`.
+        owned: Mask,
     },
     Triangles(Box<Triangles>),
 }
@@ -64,15 +65,6 @@ struct Triangles {
     owned: Mask,
     /// Those that no chunk owns.
     unowned: Mask,
-}
-
-/// What tells whose a vertex is where the point itself does not.
-trait Owners {
-    /// Whether the chunk has a place where it has a point, and another chunk may too.
-    fn is_first(&self, at: [f64; 3]) -> bool;
-
-    /// Whether another chunk owns a point of the buffer.
-    fn others_own(&self, at: [f64; 3]) -> bool;
 }
 
 /// What a [`Triangulation`] says of a place.
@@ -118,31 +110,29 @@ impl Triangulation {
         attribute: &str,
         max_edge: f64,
         known: Known,
-        owners: &dyn Owners,
         stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<(Self, Vec<u32>), delaunay::Error> {
         let columns = [cloud.x(), cloud.y(), cloud.z()];
         let scaling = cloud.schema().coordinates();
         let values = Values::new(cloud, attribute);
         let ties = |a: u32, b: u32| values.ties(a, b);
+        // Which of the vertices at these places of the cloud, some beside others, are whose.
+        let of = |places: &[u32], shared: &[[u32; 2]], which: Whose| {
+            Mask::from_fn(places.len(), |vertex| {
+                let point = places[vertex];
+                let from = shared.partition_point(|&[counts, _]| counts < point);
+                let beside = shared[from..].iter().take_while(|pair| pair[0] == point);
+                let beside = beside.map(|pair| whose(cloud, pair[1]));
+                beside.fold(whose(cloud, point), Whose::max) == which
+            })
+        };
         let (shape, places) = match Delaunay::with_ties(columns, scaling, mask, &ties, stop)? {
             Some(mut delaunay) => {
                 let shared = shared(cloud, delaunay.left_out());
                 let places = delaunay.renumber();
                 let locator = Locator::new(delaunay, stop)?;
-                let owned = Mask::from_fn(places.len(), |vertex| {
-                    let point = places[vertex];
-                    match shared.binary_search(&point) {
-                        Ok(_) => owners.is_first(position(cloud, point)),
-                        Err(_) => !cloud.is_buffered(point as usize),
-                    }
-                });
-                let unowned = Mask::from_fn(places.len(), |vertex| {
-                    let point = places[vertex];
-                    !owned.contains(vertex)
-                        && shared.binary_search(&point).is_err()
-                        && !owners.others_own(position(cloud, point))
-                });
+                let owned = of(&places, &shared, Whose::Own);
+                let unowned = of(&places, &shared, Whose::Nobody);
                 let shape = Shape::Triangles(Box::new(Triangles {
                     covered: locator
                         .delaunay()
@@ -166,6 +156,9 @@ impl Triangulation {
                         plane,
                         sites: places.iter().map(site).collect(),
                         values: values.all(&places),
+                        // Of a place with several points that of one: nothing is made
+                        // of these, and they are only counted.
+                        owned: of(&places, &[], Whose::Own),
                     }
                 };
                 (shape, places)
@@ -221,6 +214,7 @@ impl Triangulation {
                 plane,
                 sites,
                 values,
+                ..
             } => (Some(plane), sites, values),
             Shape::Triangles(all) => {
                 let delaunay = all.locator.delaunay();
@@ -262,14 +256,53 @@ impl Triangulation {
             circle.is_some_and(|c| !self.known.covers_disc(c.x, c.y, c.radius))
         };
         let unsure = match self.known.is_everything() {
-            true => 0,
-            false => are_own.par_iter().enumerate().filter(is_unsure).count() as u64,
+            true => Unsure::default(),
+            false => Unsure {
+                triangles: are_own.par_iter().enumerate().filter(is_unsure).count() as u64,
+                corners: self.open_corners(),
+            },
         };
         Own::new(
             of.map(|all| (all.locator.delaunay(), &all.values[..])),
             are_own,
             unsure,
         )
+    }
+
+    /// How many vertices the chunk owns that lie on its hull and beyond which there can be
+    /// points that it did not read: triangles of these can be missing.
+    fn open_corners(&self) -> u64 {
+        let is_open = |at: [f64; 2]| !self.has_none(at[0], at[1]);
+        let count = match &self.shape {
+            Shape::NoPoint => 0,
+            Shape::NoTriangle {
+                plane,
+                sites,
+                owned,
+                ..
+            } => {
+                let vertices = owned.iter();
+                let open = vertices.filter(|&v| is_open(plane.coordinates(sites[v])));
+                open.count()
+            }
+            Shape::Triangles(all) => {
+                let delaunay = all.locator.delaunay();
+                let count = delaunay.hull().len();
+                let is_open = |&(place, vertex): &(usize, u32)| {
+                    // The sides to the next one and from the one before.
+                    let sides = [place, (place + count - 1) % count];
+                    all.owned.contains(vertex as usize)
+                        && !sides.iter().all(|&side| all.covered.has(side))
+                        && is_open(
+                            delaunay
+                                .plane()
+                                .coordinates(delaunay.kept()[vertex as usize]),
+                        )
+                };
+                delaunay.hull().enumerate().filter(is_open).count()
+            }
+        };
+        count as u64
     }
 
     /// What the chunk knows of the plane, for the shapes of whoever takes it: the circle
@@ -438,8 +471,15 @@ impl Connectable for Triangulation {
         size_of::<Self>()
             + match &self.shape {
                 Shape::NoPoint => 0,
-                Shape::NoTriangle { sites, values, .. } => {
-                    sites.capacity() * size_of::<Site>() + values.capacity() * size_of::<f64>()
+                Shape::NoTriangle {
+                    sites,
+                    values,
+                    owned,
+                    ..
+                } => {
+                    sites.capacity() * size_of::<Site>()
+                        + values.capacity() * size_of::<f64>()
+                        + owned.len().div_ceil(8)
                 }
                 Shape::Triangles(all) => {
                     size_of::<Triangles>()
@@ -452,83 +492,31 @@ impl Connectable for Triangulation {
     }
 }
 
-/// The coordinates of a point.
-fn position(cloud: &PointCloud, point: u32) -> [f64; 3] {
-    let scaling = cloud.schema().coordinates();
-    let stored = [cloud.x(), cloud.y(), cloud.z()].map(|column| column[point as usize]);
-    std::array::from_fn(|axis| scaling[axis].coordinate(stored[axis]))
+/// Which chunk owns a point of a cloud. One of the buffer that does not say it is of none:
+/// there is no other chunk then.
+fn whose(cloud: &PointCloud, point: u32) -> Whose {
+    let point = point as usize;
+    let of_flag = || match cloud.is_buffered(point) {
+        true => Whose::Nobody,
+        false => Whose::Own,
+    };
+    cloud.owners().map_or_else(of_flag, |owners| owners[point])
 }
 
-/// The points that count at places with others, where some are of the chunk and some of
-/// its buffer, in the order of their numbers. `left_out` has each point that does not count
-/// with the one that does.
-fn shared(cloud: &PointCloud, left_out: &[[u32; 2]]) -> Vec<u32> {
-    let is_buffered = |point: u32| cloud.is_buffered(point as usize);
-    let differ = left_out
-        .iter()
-        .filter(|[out, counts]| is_buffered(*out) != is_buffered(*counts));
-    let mut shared: Vec<u32> = differ.map(|&[_, counts]| counts).collect();
+/// The points that count at places with others whose owner is another, each with one of
+/// those, in the order of their numbers. `left_out` has each point that does not count with
+/// the one that does.
+fn shared(cloud: &PointCloud, left_out: &[[u32; 2]]) -> Vec<[u32; 2]> {
+    let differ = |&&[out, counts]: &&[u32; 2]| whose(cloud, out) != whose(cloud, counts);
+    let mut shared = Vec::with_capacity(left_out.iter().filter(differ).count());
+    shared.extend(
+        left_out
+            .iter()
+            .filter(differ)
+            .map(|&[out, counts]| [counts, out]),
+    );
     shared.sort_unstable();
-    shared.dedup();
     shared
-}
-
-/// Which chunk has a place where several chunks have points, so that a triangle whose
-/// first corner is there is of one of them (ST-33): files can have the same point, each
-/// of its own. It is the first whose core region holds the place, which all of them find
-/// from the place alone.
-struct Cores(Boxes);
-
-impl Cores {
-    fn new(chunks: &plan::Chunks, by: f64) -> Self {
-        let core = |chunk: plan::Chunk| match chunk.core().bounds() {
-            Some(b) => [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by],
-            // It touches nothing.
-            None => [
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ],
-        };
-        Self(Boxes::new(chunks.iter().map(core)))
-    }
-
-    /// Whether the chunk at `own` has a place; also one that lies in no core region, as
-    /// points outside the box of their file do.
-    fn has(&self, own: usize, [x, y]: [f64; 2]) -> bool {
-        let first = self.0.first([x, y, x, y]);
-        first.is_none_or(|first| first as usize == own)
-    }
-}
-
-/// The owners of the vertices of a chunk of the plan.
-struct OfPlan<'c> {
-    chunks: &'c plan::Chunks,
-    chunk: &'c plan::Chunk,
-    /// The way back to the coordinates that were read.
-    back: Option<Matrix>,
-    /// By how much a place can be off.
-    by: f64,
-    cores: OnceCell<Cores>,
-}
-
-impl OfPlan<'_> {
-    fn read(&self, at: [f64; 3]) -> [f64; 2] {
-        let [x, y, _] = self.back.map_or(at, |back| back.point(at));
-        [x, y]
-    }
-}
-
-impl Owners for OfPlan<'_> {
-    fn is_first(&self, at: [f64; 3]) -> bool {
-        let cores = self.cores.get_or_init(|| Cores::new(self.chunks, self.by));
-        cores.has(self.chunk.place(), self.read(at))
-    }
-
-    fn others_own(&self, at: [f64; 3]) -> bool {
-        self.chunks.others_own(self.chunk, self.read(at), self.by)
-    }
 }
 
 /// The longer step of X and Y.
@@ -624,7 +612,7 @@ impl<'p> Triangulate<'p> {
         chunk: &StageChunk<'_>,
         vectors: &VectorOutput,
         made: &Made,
-    ) -> Result<(VectorsOfChunk, u64), Error> {
+    ) -> Result<(VectorsOfChunk, Unsure), Error> {
         let runner = chunk.runner();
         let own = runner.compute(|| made.triangulation.own())?;
         let unsure = own.unsure();
@@ -653,7 +641,7 @@ impl<'p> Triangulate<'p> {
 impl Execute for Triangulate<'_> {
     type State = Option<Made>;
     type Part = Option<Made>;
-    type Output = Option<(VectorsOfChunk, u64)>;
+    type Output = Option<(VectorsOfChunk, Unsure)>;
     type Sum = hulls::Sum;
 
     fn needs(&self, threads: usize) -> Needs {
@@ -684,26 +672,20 @@ impl Execute for Triangulate<'_> {
             return Ok(None);
         }
         let cloud: &PointCloud = points;
+        if chunk.keeps_owners() && cloud.owners().is_none() {
+            return Err(Error::Misused("points that do not say whose they are"));
+        }
         let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
         let highest = self.moved.map_or(0.0, |moved| highest(cloud, &moved));
         let known = self.known(chunk, step(cloud), highest);
         let runner = chunk.runner();
-        let owners = OfPlan {
-            chunks: self.chunks,
-            chunk: chunk.plan(),
-            back: self.moved.and_then(|moved| moved.inverse()),
-            // Each matrix rounds.
-            by: 2.0 * step(cloud) * (1 + self.matrices.len()) as f64,
-            cores: OnceCell::new(),
-        };
         let made = Triangulation::new(
             cloud,
             matched.as_ref(),
             self.attribute,
             self.max_edge,
             known,
-            &owners,
             &|| runner.is_stopped(),
         );
         let (triangulation, places) = made.map_err(of_run)?;

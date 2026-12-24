@@ -42,14 +42,14 @@ pub(super) struct Own<'t> {
     /// Which triangles of all they are: a byte for each, which the plan counts.
     are_own: Vec<bool>,
     count: usize,
-    unsure: u64,
+    unsure: Unsure,
 }
 
 impl<'t> Own<'t> {
     pub(super) fn new(
         of: Option<(&'t Delaunay, &'t [f64])>,
         are_own: Vec<bool>,
-        unsure: u64,
+        unsure: Unsure,
     ) -> Self {
         Self {
             of,
@@ -65,8 +65,8 @@ impl<'t> Own<'t> {
         self.count
     }
 
-    /// How many of them points that the chunk did not read could change.
-    pub(super) fn unsure(&self) -> u64 {
+    /// What points that the chunk did not read could change.
+    pub(super) fn unsure(&self) -> Unsure {
         self.unsure
     }
 
@@ -161,22 +161,54 @@ pub(super) fn frame(chunk: &plan::Chunk) -> Option<Geometry> {
     (west < east && south < north).then_some(Geometry::Polygon(Polygon { outer, holes }))
 }
 
-/// What the run says once of the triangles of its features that are not sure, with the
-/// buffer that it had (ST-11). `max_edge` says nothing here: one that counts, and that is
-/// there, has points around it that were not read, however short its sides are.
-pub(super) fn warning(unsure: u64, width: f64) -> Option<String> {
-    let what = match unsure {
-        0 => return None,
-        1 => "1 triangle of the output is one that points that its chunk did not read could change"
-            .into(),
-        _ => format!(
-            "{unsure} triangles of the output are such that points that their chunks did not read \
-             could change them"
-        ),
-    };
-    Some(format!(
-        "{what}; a `buffer` larger than {width} makes them fewer"
-    ))
+/// What points that the chunks did not read could change in their features (ST-11). It is a
+/// least: next to a triangle that is not one of all points others may be missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Unsure {
+    /// The triangles that are not sure.
+    pub(super) triangles: u64,
+    /// The vertices at the edge of what was read of which triangles can be missing.
+    pub(super) corners: u64,
+}
+
+impl Unsure {
+    /// Adds those of another chunk.
+    pub(super) fn add(&mut self, other: Self) {
+        self.triangles += other.triangles;
+        self.corners += other.corners;
+    }
+
+    /// What the run says of it once, with the buffer that it had. `max_edge` says nothing
+    /// of the triangles here: one that counts, and that is there, has points around it that
+    /// were not read, however short its sides are.
+    pub(super) fn warning(self, width: f64) -> Option<String> {
+        let triangles = match self.triangles {
+            0 => None,
+            1 => Some(
+                "at least 1 triangle of the output is one that points that its chunk did not \
+                 read could change"
+                    .to_owned(),
+            ),
+            count => Some(format!(
+                "at least {count} triangles of the output are such that points that their chunks \
+                 did not read could change them"
+            )),
+        };
+        let corners = match self.corners {
+            0 => None,
+            1 => {
+                Some("triangles can be missing at 1 point, beyond which its chunk read none".into())
+            }
+            count => Some(format!(
+                "triangles can be missing at {count} points, beyond which their chunks read none"
+            )),
+        };
+        let all: Vec<String> = triangles.into_iter().chain(corners).collect();
+        (!all.is_empty()).then(|| {
+            let what = all.join(", and ");
+            format!("{what}; a `buffer` larger than {width} makes them fewer")
+        })
+    }
 }
 
 /// The points of a triangle, counterclockwise from the first by X and then Y.
@@ -250,10 +282,19 @@ mod tests {
     }
 
     #[test]
-    fn the_warning_counts_the_triangles() {
-        assert_eq!(warning(0, 20.0), None);
-        let one = warning(1, 20.0).unwrap();
-        assert!(one.starts_with("1 triangle ") && one.ends_with("larger than 20 makes them fewer"));
-        assert!(warning(2, 0.5).unwrap().starts_with("2 triangles "));
+    fn the_warning_counts_the_triangles_and_where_some_can_be_missing() {
+        let warning = |triangles, corners| Unsure { triangles, corners }.warning(20.0);
+        assert_eq!(warning(0, 0), None);
+        let tail = "; a `buffer` larger than 20 makes them fewer";
+        let one = warning(1, 0).unwrap();
+        assert!(one.starts_with("at least 1 triangle ") && one.ends_with(tail));
+        let both = warning(2, 3).unwrap();
+        assert!(both.starts_with("at least 2 triangles ") && both.ends_with(tail));
+        assert!(both.contains("them, and triangles can be missing at 3 points, beyond"));
+        assert!(
+            warning(0, 1)
+                .unwrap()
+                .starts_with("triangles can be missing at 1 point, ")
+        );
     }
 }

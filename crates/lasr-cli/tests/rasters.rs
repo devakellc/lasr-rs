@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::Value;
 
+mod cases;
 #[path = "../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
 
@@ -175,25 +176,16 @@ fn cases(large: bool) -> Vec<String> {
 const LITTLE: &str = "1M";
 
 /// All in a few threads: a run starts a program.
-fn all(cases: &[String]) {
+fn check(all: &[String]) {
     let manifest = json(&repository().join("tests/golden/manifest.json"));
-    let next = AtomicU32::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                while let Some(id) = cases.get(next.fetch_add(1, Ordering::Relaxed) as usize) {
-                    is_as_lasr(id, &manifest);
-                }
-            });
-        }
-    });
+    cases::each(all, 4, String::clone, |id| is_as_lasr(id, &manifest));
 }
 
 #[test]
 fn the_rasters_of_the_corpus_are_those_of_lasr() {
     let cases = cases(false);
     assert!(cases.len() >= 20, "{cases:?}");
-    all(&cases);
+    check(&cases);
 }
 
 #[test]
@@ -201,7 +193,7 @@ fn the_rasters_of_the_corpus_are_those_of_lasr() {
 fn large_fixtures_the_rasters_of_the_corpus_are_those_of_lasr() {
     let cases = cases(true);
     assert!(cases.len() >= 15, "{cases:?}");
-    all(&cases);
+    check(&cases);
 }
 
 /// A disk that is full, as far as a program without rights can play one: no file may

@@ -159,6 +159,7 @@ pub struct RunningChunk<'r> {
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
     keeps_places: bool,
+    keeps_owners: bool,
     spare: u64,
     /// What [`TileTimes`] holds.
     times: AtomicU8,
@@ -206,6 +207,12 @@ impl<'r> RunningChunk<'r> {
     /// another scale or offset than the chunk.
     pub fn keeps_places(&self) -> bool {
         self.keeps_places
+    }
+
+    /// Whether its points hold which chunk owns them ([`PointCloud::owners`]): a stage
+    /// asks for it, and there are several chunks.
+    pub fn keeps_owners(&self) -> bool {
+        self.keeps_owners
     }
 
     /// The memory, in bytes, that the chunk was let in with to decode its units and that

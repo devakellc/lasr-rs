@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::{csf, ptd};
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces};
+use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces, Whose};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
@@ -45,7 +45,9 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 
 use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe_with};
 use crate::output::Claims;
-use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
+use crate::pipeline::{
+    ConnectKey, Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition,
+};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use share::{Density, edges};
@@ -1137,6 +1139,25 @@ impl<'c> ReadPlan<'c> {
             && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
+    /// Whether the points of a chunk keep which chunk owns them
+    /// ([`PointCloud::owners`](lasr_core::PointCloud::owners)): a stage writes the
+    /// triangles that the chunk owns (ST-33, ST-34), and it is one of several.
+    pub fn keeps_owners(&self, chunk: &Chunk) -> bool {
+        let stages = self.pipeline.stages();
+        let to = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let writes = |(index, stage): (usize, &Stage)| match stage.operation() {
+            Operation::Triangulate { .. } => stage.output().is_some(),
+            Operation::Hulls => self
+                .pipeline
+                .connection(index, ConnectKey::Connect)
+                .is_some(),
+            _ => false,
+        };
+        self.chunks().len() > 1
+            && !self.pipeline.catalog().independent_files
+            && stages.iter().enumerate().take(to).any(writes)
+    }
+
     /// Whether a stage writes the points of the run to one file.
     fn writes_merged(&self, stage: usize) -> bool {
         self.descriptions[stage].product == Product::Points(Files::Merged)
@@ -1448,6 +1469,12 @@ impl<'c> ReadPlan<'c> {
         } else {
             0.0
         };
+        let owners = if self.keeps_owners(chunk) {
+            Whose::BYTES as f64
+        } else {
+            0.0
+        };
+        let beside = places + owners;
         let schema = of_chunk.schema;
         let mut per_point = width(schema.schema());
         // Points are decoded into the attributes of their source that the chunk
@@ -1485,7 +1512,7 @@ impl<'c> ReadPlan<'c> {
                 densified.max(of.map_or(0, |of| self.densified(index, chunk, reads.kept, &of)));
         }
         // Products stay, whichever stage needs most.
-        per_point += held + products + places;
+        per_point += held + products + beside;
         let points = match self.mode {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,

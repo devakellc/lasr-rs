@@ -33,4 +33,6 @@
 
 mod write;
 
+#[cfg(test)]
+pub(crate) use write::POINT_BYTES;
 pub use write::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};

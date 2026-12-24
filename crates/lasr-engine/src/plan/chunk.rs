@@ -105,7 +105,7 @@ pub struct Chunk {
     /// The query it is, or was cut from.
     query: Option<Query>,
     /// The square, or the piece.
-    cell: Cell,
+    pub(super) cell: Cell,
     /// The core region grown by the buffer (DM-23).
     kept: Option<Region>,
     reach: f64,

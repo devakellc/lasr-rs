@@ -29,7 +29,7 @@ const POSITION_BYTES: u64 = 64;
 
 /// About the bytes that the encoded features of a point take while they are written: two
 /// triangles, each of four positions.
-const POINT_BYTES: u64 = 512;
+pub(crate) const POINT_BYTES: u64 = 512;
 
 type Writer = GeoJsonWriter<BufWriter<OutputFile>>;
 
