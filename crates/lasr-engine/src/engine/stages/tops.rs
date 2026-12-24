@@ -355,6 +355,8 @@ enum Of {
         /// Whether they have the values of a triangulation, of which one chunk writes each
         /// (ST-12), and not those of points (DM-32).
         is_interpolated: bool,
+        /// How many cells beside its region a chunk may write, for a filter of cells.
+        beside: Option<u32>,
     },
     /// Those of a file, which no chunk writes.
     File,
@@ -370,26 +372,37 @@ impl<'p> Raster<'p> {
             // Nothing moves the points between the two (OQ-321).
             let moved = moved_before(setup)?;
             let cells = MergedCells::behind(plan.chunks(), moved, res, window, independent)?;
-            let cells = Box::new(cells);
+            // As the stage itself has them.
+            let (cells, beside) = match pipeline.stages()[maker].operation() {
+                Operation::Focal { .. } | Operation::PitFill { .. } => {
+                    let beside = plan.cells_beyond(maker);
+                    (cells.reaching(beside, plan.chunks())?, Some(beside))
+                }
+                _ => (cells, None),
+            };
             let of = Of::Run {
-                cells,
+                cells: Box::new(cells),
                 is_interpolated,
+                beside,
             };
             Ok((of, [res; 2]))
         };
         let (cells, size) = match pipeline.stages()[maker].operation() {
             Operation::Rasterize { res, window, .. } => of_run(*res, *window, false)?,
             Operation::RasterizeTriangulation { res } => of_run(*res, *res, true)?,
+            Operation::Spikefree { res, .. } => of_run(*res, *res, false)?,
+            Operation::Focal { .. } | Operation::PitFill { .. } => {
+                let res = plan.cell(maker).ok_or("its cells are not known")?;
+                let first = pipeline.stages()[pipeline.maker(maker)].operation();
+                let is_interpolated = matches!(first, Operation::RasterizeTriangulation { .. });
+                of_run(res, res, is_interpolated)?
+            }
             Operation::LoadRaster { .. } => {
                 let file = plan.raster(maker).ok_or("its raster was not opened")?;
                 let placement = file.grid().placement();
                 (Of::File, [placement.width, placement.height])
             }
-            // A raster made of another has the cells of that one.
-            _ => match pipeline.connection(maker, ConnectKey::Connect) {
-                Some(from) => return Self::new(setup, from),
-                None => return Err("the cells of its raster are not known".into()),
-            },
+            _ => return Err("the cells of its raster are not known".into()),
         };
         Ok(Self {
             cells,
@@ -447,10 +460,15 @@ impl<'p> Raster<'p> {
             Of::Run {
                 cells,
                 is_interpolated,
+                beside,
             } => {
-                let others = others.map(|all| all.of(chunk, self.chunks, cells));
+                let others = others.map(|all| all.of(chunk, self.chunks, cells, *beside));
                 Owner::Writer {
-                    writer: Box::new(Writer::new(cells.of(chunk).map_err(failed)?, chunk)),
+                    writer: Box::new(Writer::new(
+                        cells.of(chunk).map_err(failed)?,
+                        chunk,
+                        beside.is_some(),
+                    )),
                     others: others.transpose()?.unwrap_or_default(),
                     is_interpolated: *is_interpolated,
                     moved: self.moved,
@@ -748,6 +766,7 @@ mod tests {
                     let of = Of::Run {
                         cells: Box::new(cells.unwrap()),
                         is_interpolated: false,
+                        beside: None,
                     };
                     (of, [res; 2])
                 }

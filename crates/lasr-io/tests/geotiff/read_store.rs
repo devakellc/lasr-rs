@@ -324,3 +324,44 @@ fn the_block_not_used_for_longest_goes() {
 const fn room(tiles: u64) -> u64 {
     tiles * (512 * 512 * 4 + 256)
 }
+
+/// Several windows at once are what each is alone, in any order, over each other and
+/// without a cell, with a store or without, in files of every layout.
+#[test]
+fn windows_at_once_are_what_each_is_alone() {
+    for (name, said) in super::read::gdal() {
+        if !said["refused"].is_null() {
+            continue;
+        }
+        let plain = open(file(&name)).unwrap();
+        let kept = open(file(&name)).unwrap().with_store(1 << 20);
+        let mut random = Random(5);
+        let mut part = |all: u32| {
+            let start = random.below(all);
+            start..start + 1 + random.below(all - start)
+        };
+        let mut windows: Vec<[Range<u32>; 2]> = (0..12)
+            .map(|_| [part(plain.nrows()), part(plain.ncols())])
+            .collect();
+        windows.insert(3, [0..0, 0..1]);
+        windows.push(windows[0].clone());
+        let mut expected = Vec::new();
+        for [rows, cols] in &windows {
+            let mut own = vec![0.0; rows.len() * cols.len()];
+            plain.read(1, rows.clone(), cols.clone(), &mut own).unwrap();
+            expected.extend(own.iter().map(|v| v.to_bits()));
+        }
+        for tiff in [&plain, &kept] {
+            let mut cells = vec![1.0_f32; expected.len()];
+            tiff.read_parts(1, &windows, &mut cells).unwrap();
+            assert!(
+                cells
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .eq(expected.iter().copied()),
+                "{name}"
+            );
+        }
+        plain.read_parts(1, &[], &mut []).unwrap();
+    }
+}

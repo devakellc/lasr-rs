@@ -201,9 +201,9 @@ const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streami
 /// the tests of the engine, compares it.
 const TEXT: [&str; 1] = ["info_example"];
 
-/// The cases that wait for the engine, by what they wait for.
-/// The cases that only write point clouds: `tests/write_las` compares the files.
-const FILES_ALONE: [&str; 27] = [
+/// The cases that only write point clouds: `tests/write_las` compares the files, and
+/// `the_corpus_gives_what_lasr_gives` of `lasr-cli` those of `user_denoise`.
+const FILES_ALONE: [&str; 28] = [
     "crs_wkt_and_geotiff_pdrf6",
     "extrabytes_all_types_write",
     "extrabytes_datatype0_write",
@@ -212,6 +212,7 @@ const FILES_ALONE: [&str; 27] = [
     "formats_write_laz",
     "hw_defaults_write_las",
     "set_crs_geokeys_source",
+    "user_denoise",
     "write_las_buffer_only_chunk",
     "write_las_copc_query",
     "write_las_drop_buffer",

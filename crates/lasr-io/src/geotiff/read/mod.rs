@@ -303,7 +303,8 @@ impl GeoTiff {
     /// For chunks side by side that are read one after the other, each strip or
     /// tile is unpacked once with the rows of a chunk, its buffer included, and the
     /// columns of the whole row of chunks. When several are read at once, some may
-    /// be of the next row of chunks already: twice as much is enough then.
+    /// be of the next row of chunks already: twice as much is enough then, unless more
+    /// are read at once than a row has.
     pub fn store_for(&self, rows: u32, cols: u32) -> u64 {
         if self.codec == Codec::None || rows == 0 || cols == 0 {
             return 0;
@@ -429,18 +430,45 @@ impl GeoTiff {
         cols: Range<u32>,
         cells: &mut [f32],
     ) -> Result<(), Error> {
-        assert!(
-            rows.start <= rows.end && rows.end <= self.nrows,
-            "the rows {rows:?} of {}",
-            self.nrows
-        );
-        assert!(
-            cols.start <= cols.end && cols.end <= self.ncols,
-            "the columns {cols:?} of {}",
-            self.ncols
-        );
-        let width = cols.len();
-        assert_eq!(rows.len().checked_mul(width), Some(cells.len()));
+        self.read_parts(band, &[[rows, cols]], cells)
+    }
+
+    /// Reads several windows, rows and columns each, as [`read`](Self::read) does one:
+    /// `cells` has those of the first, then those of the second, and so on. The strips
+    /// and tiles of all are asked for together, so that a remote file with a few cells in
+    /// many places does not cost one round trip after another. Windows in the order of
+    /// the strips and tiles read their tables once.
+    ///
+    /// # Errors
+    ///
+    /// As [`read`](Self::read).
+    ///
+    /// # Panics
+    ///
+    /// When rows or columns are not in the raster, or `cells` has not a cell for
+    /// each.
+    pub fn read_parts(
+        &self,
+        band: u32,
+        windows: &[[Range<u32>; 2]],
+        cells: &mut [f32],
+    ) -> Result<(), Error> {
+        let mut count = Some(0_usize);
+        for [rows, cols] in windows {
+            assert!(
+                rows.start <= rows.end && rows.end <= self.nrows,
+                "the rows {rows:?} of {}",
+                self.nrows
+            );
+            assert!(
+                cols.start <= cols.end && cols.end <= self.ncols,
+                "the columns {cols:?} of {}",
+                self.ncols
+            );
+            let own = rows.len().checked_mul(cols.len());
+            count = count.zip(own).and_then(|(all, own)| all.checked_add(own));
+        }
+        assert_eq!(count, Some(cells.len()));
         if !(1..=self.bands).contains(&band) {
             let s = if self.bands == 1 { "" } else { "s" };
             return Err(self.file.unsupported(format!(
@@ -458,47 +486,56 @@ impl GeoTiff {
         } else {
             (u64::from(band - 1) * b.of_plane, 0)
         };
-        let across = cols.start / b.width..(cols.end - 1) / b.width + 1;
-        let down = rows.start / b.height..(rows.end - 1) / b.height + 1;
         let index = |row: u32, col: u32| first + u64::from(row) * b.across + u64::from(col);
-        let mut places = Places::new(index(down.end - 1, across.end - 1) + 1);
-        let mut to = Window {
-            left: cols.start,
-            width,
-            cells,
-        };
+        let met = windows
+            .iter()
+            .filter(|[rows, cols]| !rows.is_empty() && !cols.is_empty());
+        let last = met.clone().map(|[rows, cols]| {
+            let [row, col] = [(rows.end - 1) / b.height, (cols.end - 1) / b.width];
+            index(row, col)
+        });
+        let mut places = Places::new(last.max().unwrap_or(first) + 1);
+        let mut to = Cells(cells);
         let mut hand = self.store.hand();
         let mut wanted = Wanted::new(&hand);
         let mut room = Block::new(self.codec);
-        for down in down {
-            let top = down * b.height;
-            // The rows of the block that are in the raster, and those asked for.
-            let held = b.height.min(self.nrows - top);
-            let of_block = rows.start.saturating_sub(top)..(rows.end - top).min(held);
-            for across in across.clone() {
-                let left = across * b.width;
-                let index = index(down, across);
-                let (offset, length) = places.get(self, index)?;
-                let part = Part {
-                    index,
-                    offset,
-                    length,
-                    held: if b.tiled { b.height } else { held },
-                    rows: of_block.clone(),
-                    cols: cols.start.saturating_sub(left)..(cols.end - left).min(b.width),
-                    sample,
-                    first: (top + of_block.start - rows.start) as usize,
-                    left,
-                };
-                // No byte of it is in the file.
-                if length == 0 {
-                    for row in 0..part.rows.len() {
-                        to.row(&part, row).fill(NODATA);
+        // Where the cells of a window begin.
+        let mut start = 0;
+        for [rows, cols] in met {
+            let width = cols.len();
+            for down in rows.start / b.height..(rows.end - 1) / b.height + 1 {
+                let top = down * b.height;
+                // The rows of the block that are in the raster, and those asked for.
+                let held = b.height.min(self.nrows - top);
+                let of_block = rows.start.saturating_sub(top)..(rows.end - top).min(held);
+                for across in cols.start / b.width..(cols.end - 1) / b.width + 1 {
+                    let left = across * b.width;
+                    let of_row = cols.start.saturating_sub(left)..(cols.end - left).min(b.width);
+                    let index = index(down, across);
+                    let (offset, length) = places.get(self, index)?;
+                    let row = (top + of_block.start - rows.start) as usize;
+                    let part = Part {
+                        index,
+                        offset,
+                        length,
+                        held: if b.tiled { b.height } else { held },
+                        first: start + row * width + (left + of_row.start - cols.start) as usize,
+                        width,
+                        rows: of_block.clone(),
+                        cols: of_row,
+                        sample,
+                    };
+                    // No byte of it is in the file.
+                    if length == 0 {
+                        for row in 0..part.rows.len() {
+                            to.row(&part, row).fill(NODATA);
+                        }
+                        continue;
                     }
-                    continue;
+                    self.want(part, &mut wanted, &mut room, &mut to)?;
                 }
-                self.want(part, &mut wanted, &mut room, &mut to)?;
             }
+            start += rows.len() * width;
         }
         self.read_wanted(&mut wanted, &mut room, &mut to)?;
         let mut busy = std::mem::take(&mut wanted.busy);
@@ -523,7 +560,7 @@ impl GeoTiff {
         part: Part,
         wanted: &mut Wanted<'_>,
         room: &mut Block,
-        to: &mut Window<'_>,
+        to: &mut Cells<'_>,
     ) -> Result<(), Error> {
         let mut task = None;
         if self.store.most() > 0 {
@@ -606,7 +643,9 @@ impl GeoTiff {
                     + u64::from(part.sample) * size,
                 len: (rows.len() as u64 - 1) * line + taken(&cols),
                 part: Part {
-                    first: part.first + (rows.start - part.rows.start) as usize,
+                    first: part.first
+                        + (rows.start - part.rows.start) as usize * part.width
+                        + (cols.start - part.cols.start) as usize,
                     rows,
                     cols,
                     ..part.clone()
@@ -640,7 +679,7 @@ impl GeoTiff {
         &self,
         wanted: &mut Wanted<'_>,
         room: &mut Block,
-        to: &mut Window<'_>,
+        to: &mut Cells<'_>,
     ) -> Result<(), Error> {
         wanted.bytes = 0;
         let mut pieces = std::mem::take(&mut wanted.pieces);
@@ -666,7 +705,7 @@ impl GeoTiff {
         keep: bool,
         bytes: &[u8],
         room: &mut Block,
-        to: &mut Window<'_>,
+        to: &mut Cells<'_>,
     ) -> Result<(), Error> {
         let (_, line) = self.cell_and_line();
         if self.codec == Codec::None {
@@ -696,7 +735,7 @@ impl GeoTiff {
     }
 
     /// Takes the cells of a part from a block that is unpacked.
-    fn take_unpacked(&self, part: &Part, block: &[u8], to: &mut Window<'_>) {
+    fn take_unpacked(&self, part: &Part, block: &[u8], to: &mut Cells<'_>) {
         let (cell, line) = self.cell_and_line();
         let from = u64::from(part.rows.start) * line
             + u64::from(part.cols.start) * cell
@@ -705,7 +744,7 @@ impl GeoTiff {
     }
 
     /// Takes the cells of a part from the bytes that start with its first sample.
-    fn take_rows(&self, part: &Part, bytes: &[u8], to: &mut Window<'_>) {
+    fn take_rows(&self, part: &Part, bytes: &[u8], to: &mut Cells<'_>) {
         let (cell, line) = self.cell_and_line();
         let taken = (part.cols.len() - 1) * cell as usize + self.sample.bytes() as usize;
         // The predictor 3 puts the highest byte of a sample first.
@@ -720,19 +759,12 @@ impl GeoTiff {
 }
 
 /// The cells that a read is given.
-struct Window<'a> {
-    /// The first column, in the raster.
-    left: u32,
-    width: usize,
-    cells: &'a mut [f32],
-}
+struct Cells<'a>(&'a mut [f32]);
 
-impl Window<'_> {
+impl Cells<'_> {
     /// Those of a row of a part, counted from the first of it.
     fn row(&mut self, part: &Part, row: usize) -> &mut [f32] {
-        let start = (part.first + row) * self.width;
-        let col = (part.left + part.cols.start - self.left) as usize;
-        &mut self.cells[start + col..][..part.cols.len()]
+        &mut self.0[part.first + row * part.width..][..part.cols.len()]
     }
 }
 
@@ -748,10 +780,9 @@ struct Part {
     rows: Range<u32>,
     cols: Range<u32>,
     sample: u32,
-    /// The row of the window where the first one goes.
+    /// Where the first cell goes, and the cells of a row of its window.
     first: usize,
-    /// The first column of the block, in the raster.
-    left: u32,
+    width: usize,
 }
 
 /// What is read of the file in one go.

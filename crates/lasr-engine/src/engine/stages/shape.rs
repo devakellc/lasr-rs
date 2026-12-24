@@ -16,7 +16,7 @@ use lasr_io::las::Region;
 use rayon::prelude::*;
 
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
-use crate::pipeline::Stage;
+use crate::pipeline::Pipeline;
 use crate::plan;
 use crate::reads;
 use crate::result::StageResult;
@@ -42,7 +42,8 @@ pub(super) fn features<'p>(
     // beyond its edge.
     let is_open = matches!(near, Near::Nearest(_)) && !plan.pipeline().catalog().independent_files;
     Some(Shapes {
-        stage: setup.stage(),
+        pipeline: plan.pipeline(),
+        index: setup.index(),
         near,
         features,
         always_up,
@@ -54,7 +55,8 @@ pub(super) fn features<'p>(
 }
 
 struct Shapes<'p> {
-    stage: &'p Stage,
+    pipeline: &'p Pipeline,
+    index: usize,
     near: Near,
     features: Features,
     always_up: bool,
@@ -133,7 +135,8 @@ impl Shapes<'_> {
         [f32; N]: Default,
     {
         // Once, before an attribute changes.
-        let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
+        let stage = &self.pipeline.stages()[self.index];
+        let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
         let known = self.known(chunk.plan());
         let open = AtomicU64::new(0);
@@ -157,7 +160,12 @@ impl Shapes<'_> {
             values.map_err(failed)?.ok_or(Error::Stopped)?
         };
         // That descriptors were left unread was told by the plan (D166).
-        let change = reads::change(self.stage, cloud.schema(), Descriptors::AllRead);
+        let change = reads::change(
+            self.pipeline,
+            self.index,
+            cloud.schema(),
+            Descriptors::AllRead,
+        );
         change.map_err(failed)?.apply(cloud).map_err(failed)?;
         for (place, name) in self.features.names().enumerate() {
             let Some(AttributeId::Column(column)) = cloud.schema().find(name) else {
@@ -317,9 +325,17 @@ mod tests {
     /// Each thread has a buffer, for no more points than a chunk has.
     #[test]
     fn what_the_threads_hold() {
-        let stage = crate::pipeline::stages::geometry_features(9, 0.0, "s", false, &[]).unwrap();
+        let svd = crate::pipeline::stages::geometry_features(9, 0.0, "s", false, &[]).unwrap();
+        let reader = crate::pipeline::stages::reader_coverage(&[], None).unwrap();
+        let pipeline = Pipeline::new(
+            crate::pipeline::CatalogOptions::new(Vec::new()),
+            crate::pipeline::Options::default(),
+            vec![reader, svd],
+        );
+        let pipeline = pipeline.unwrap();
         let of = |k, points| Shapes {
-            stage: &stage,
+            pipeline: &pipeline,
+            index: 1,
             near: Near::of(k, 0.0).unwrap().unwrap(),
             features: Features::parse("s").unwrap(),
             always_up: false,

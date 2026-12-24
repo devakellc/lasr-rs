@@ -1,6 +1,7 @@
 //! `load_raster` (EN-33, ST-15), taken by a stage of the tests.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -15,15 +16,14 @@ use serde_json::{Value, json};
 use super::made::{Dir, Input, data, no_files, pool, run, tiles};
 
 /// The file whose cells lie 4 m beside multiples of 10 m.
-const BESIDE: &str = "raster/topo_10m_beside.tif";
+pub(super) const BESIDE: &str = "raster/topo_10m_beside.tif";
 
-fn load(file: &str, band: u32) -> Value {
+pub(super) fn load(file: &str, band: u32) -> Value {
     json!({"algoname": "load_raster", "file": file, "band": band, "uid": "r"})
 }
 
 fn take() -> Value {
-    json!({"algoname": "transform_with", "connect": "r", "operator": "=",
-           "store_in_attribute": "cell"})
+    json!({"algoname": "transform_with", "connect": "r"})
 }
 
 /// A point and the value of its cell.
@@ -164,7 +164,7 @@ fn each_point_has_its_cell_in_every_chunk() {
 
 /// A TIFF of tiles of 256 by 256 cells of `f32` that are all one tile of the file, in
 /// which the value of a cell is its number, but for the first, a NaN.
-fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+pub(super) fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
     let value = |at: u32| if at == 0 { f32::NAN } else { at as f32 };
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
@@ -209,7 +209,7 @@ fn deflated(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
 }
 
 /// A TIFF whose tiles all have the same bytes, packed like this.
-fn tiff(
+pub(super) fn tiff(
     tiles: u32,
     [width, height]: [f64; 2],
     [west, north]: [f64; 2],
@@ -276,8 +276,9 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     let of_window = 506_u64.pow(2) * 4;
     for chunk in plan.chunks().iter().filter(|chunk| plan.reads(chunk)) {
         let memory = plan.units(&chunk).unwrap().estimate.memory;
+        // Beside the cells their marks, 1.5 bytes for each.
         assert!(
-            memory > 500 * 500 * 4 && memory < of_window + (4 << 20),
+            memory > 500 * 500 * 4 && memory < of_window / 8 * 11 + (4 << 20),
             "{memory}"
         );
     }
@@ -299,7 +300,8 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     let more = both.map(|(twice, once)| twice - once).max().unwrap();
     // The needs of two stages that change points add up (EN-15): both windows have a cell
     // more on each side than the one had.
-    let of_two = 2 * 508_u64.pow(2) * 4 - of_window;
+    // The second stage has marks of its own.
+    let of_two = 2 * 508_u64.pow(2) * 11 / 2 - 506_u64.pow(2) * 11 / 2;
     assert!(more > 500 * 500 * 4 && more <= of_two, "{more}");
     let (found, bytes, ended) = looked_up(&input, 4, budget);
     assert!(ended.error.is_none(), "{:?}", ended.message);
@@ -348,12 +350,22 @@ fn the_tiles_of_a_packed_raster_are_kept_for_the_next_chunk() {
         let (mut found, _, ended) = looked_up(input, 4, budget);
         assert!(ended.error.is_none(), "{:?}", ended.message);
         found.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        (found, ended.report.to_json().contains("each ran alone"))
+        (found, ended.report.to_json())
     };
-    let (of_plain, of_packed) = (sorted(&plain), sorted(&packed));
-    assert!(of_plain.0.len() > 100 && of_plain.0 == of_packed.0);
+    let ((of_plain, plain), (of_packed, packed)) = (sorted(&plain), sorted(&packed));
+    let other = of_plain.iter().zip(&of_packed).find(|(a, b)| a != b);
+    assert!(
+        of_plain.len() > 100 && of_plain.len() == of_packed.len() && other.is_none(),
+        "{} points and {}: {other:?}\n{plain}\n{packed}",
+        of_plain.len(),
+        of_packed.len()
+    );
     // With what waits taken off too, no chunk has room beside the tiles.
-    assert_eq!((of_plain.1, of_packed.1), (false, true));
+    let alone = |report: &str| report.contains("each ran alone");
+    assert!(
+        !alone(&plain) && alone(&packed),
+        "{bytes} bytes of tiles\n{plain}\n{packed}"
+    );
 }
 
 /// EN-23: all files of a run keep an eighth of the budget at most.
@@ -404,7 +416,7 @@ fn a_remote_raster_takes_what_remote_points_take() {
 }
 
 /// The plan of these stages over the tiles, or why there is none, and its warnings.
-fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
+pub(super) fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
     let input = Input::new(files, &json!({}), &stages);
     let settings = ReadSettings::default();
     let plan = ReadPlan::new(
@@ -416,6 +428,15 @@ fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
     );
     let told = |plan: ReadPlan<'_>| plan.warnings().iter().map(ToString::to_string).collect();
     plan.map(told).map_err(|error| error.to_string())
+}
+
+/// The west and the north edge of the tiles.
+fn tiles_corner() -> [f64; 2] {
+    let input = Input::new(&tiles(), &json!({}), &json!([{"algoname": "nothing"}]));
+    let boxes = input.catalog.sources().iter().map(|source| source.bounds());
+    boxes.fold([f64::INFINITY, f64::NEG_INFINITY], |[x, y], b| {
+        [x.min(b.xmin()), y.max(b.ymax())]
+    })
 }
 
 /// EN-10: what is wrong with a file is found before anything is read.
@@ -454,6 +475,47 @@ fn a_file_that_cannot_be_used_is_refused() {
         planned(&tiles(), json!([stop, load(&data(BESIDE), 1)])),
         Ok(vec![])
     );
+}
+
+/// The rasters of a run have one grid (DM-26): a file on none is an error where a stage
+/// makes a raster of it, and only there (ST-15).
+#[test]
+fn a_filter_takes_only_cells_on_a_grid_of_the_run() {
+    let folder = Dir::new();
+    let of = |name: &str, sides: [f64; 2], corner: [f64; 2]| {
+        let (name, cells) = (folder.text(name), [0; 256 * 256 * 4]);
+        std::fs::write(&name, tiff(4, sides, corner, 1, &cells)).unwrap();
+        name
+    };
+    // Around the tiles, with cells of 2 m.
+    let [x, y] = tiles_corner().map(|v| 2.0 * (v / 2.0).round());
+    let on = of("on.tif", [2.0, 2.0], [x, y]);
+    let shifted = of("shifted.tif", [2.0, 2.0], [x + 0.5, y]);
+    let long = of("long.tif", [2.0, 1.0], [x, y]);
+    for (file, reason) in [
+        (&on, None),
+        (&shifted, Some("do not lie on multiples of their size")),
+        (&long, Some("are not square")),
+    ] {
+        assert_eq!(
+            planned(&tiles(), json!([load(file, 1), take()])),
+            Ok(vec![])
+        );
+        for (name, size) in [("focal", json!(6)), ("pit_fill", Value::Null)] {
+            let mut stage = json!({"algoname": name, "connect": "r"});
+            if !size.is_null() {
+                stage["size"] = size;
+            }
+            let found = planned(&tiles(), json!([load(file, 1), stage]));
+            let expected = reason.map_or(Ok(vec![]), |reason| {
+                Err(format!(
+                    "stage 4, '{name}' makes a raster out of {file}, whose cells {reason}: the \
+                     rasters of a run have one grid"
+                ))
+            });
+            assert_eq!(found, expected);
+        }
+    }
 }
 
 /// ST-15: nothing is converted, and a CRS that is known to be another is told once, that
@@ -586,7 +648,9 @@ fn a_damaged_raster_fails_the_chunk() {
 fn a_cell_beyond_the_window_has_no_value() {
     let points = [data("heights/topography.laz")];
     let taken = json!({"algoname": "transform_with", "connect": "r"});
-    let stages = json!([{"algoname": "filter"}, load(&data(BESIDE), 1), taken]);
+    // It gets the whole chunk, when all is known that its points take.
+    let whole = json!({"algoname": "nothing", "loop": true});
+    let stages = json!([whole, load(&data(BESIDE), 1), taken]);
     let input = Input::new(&points, &json!({"chunk": 60}), &stages);
     let plan = input.plan();
     let counted = Mutex::new(BTreeMap::new());
@@ -744,16 +808,20 @@ fn a_row_of_chunks_has_its_tiles_kept_or_the_plan_warns() {
     std::fs::write(&path, deflated(80, 0.0125, [990.0, 2110.0])).unwrap();
     let taken = json!({"algoname": "transform_with", "connect": "r"});
     let stages = json!([load(&path, 1), taken]);
-    let of = |chunk: u32, budget: u64| {
+    let planned = |chunk: u32, budget: u64, threads: usize| {
         let input = Input::new(&tiles(), &json!({"chunk": chunk}), &stages);
         let mut http = HttpSettings::default();
         http.scheduler = http.scheduler.with_budget(budget);
         let sources = ByteSources::new(http, Environment::default());
-        let settings = ReadSettings::default();
+        let settings = ReadSettings {
+            threads: NonZeroUsize::new(threads),
+            ..ReadSettings::default()
+        };
         let plan = ReadPlan::new(&input.pipeline, &input.catalog, &sources, settings, &[]).unwrap();
         let told: Vec<_> = plan.warnings().iter().map(ToString::to_string).collect();
         (plan.raster(1).unwrap().store_memory(), told)
     };
+    let of = |chunk, budget| planned(chunk, budget, 0);
     let mib = 1 << 20;
     let (large, told) = of(50, 64 << 30);
     assert_eq!(told, Vec::<String>::new());
@@ -772,9 +840,22 @@ fn a_row_of_chunks_has_its_tiles_kept_or_the_plan_warns() {
         told.ends_with(&format!("`--memory {}M` has room", enough / mib)),
         "{told}"
     );
-    // By file, two chunks share the tiles at their common edge alone.
+    // Two chunks at once for each thread: 8 are both rows of chunks.
+    let (more, told) = planned(50, 64 << 30, 4);
+    assert!(
+        more > large + large / 4 && told.is_empty(),
+        "{more} {told:?}"
+    );
+    assert_eq!(planned(50, enough, 4).1.len(), 1);
+    // By file, two chunks share the tiles at their common edge alone: hardly any is
+    // unpacked again, whatever is kept.
     let (kept, told) = of(0, 1 << 30);
     assert!(kept > 0 && told.is_empty(), "{kept} {told:?}");
-    let (_, told) = of(0, 16 * mib);
+    assert_eq!(of(0, 16 * mib).1, Vec::<String>::new());
+    // Of tiles of 128 m both files need most.
+    std::fs::write(&path, deflated(2, 0.5, [990.0, 2110.0])).unwrap();
+    let (kept, told) = of(0, 16 * mib);
+    assert!(kept > 0 && told.is_empty(), "{kept} {told:?}");
+    let (_, told) = of(0, 4 * mib);
     assert_eq!(told.len(), 1, "{told:?}");
 }

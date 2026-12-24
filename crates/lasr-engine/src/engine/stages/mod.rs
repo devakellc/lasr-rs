@@ -7,6 +7,7 @@ mod cloth;
 mod crowns;
 mod delete;
 mod densify;
+mod filtered;
 mod hulls;
 mod info;
 mod interpolate;
@@ -16,8 +17,10 @@ mod mesh;
 mod noise;
 mod rasterize;
 mod shape;
+mod spikefree;
 mod summarise;
 mod tops;
+mod transform;
 mod triangulate;
 mod write_las;
 
@@ -82,7 +85,6 @@ pub(super) struct Making<'c> {
     pub(super) warnings: Vec<String>,
     /// Whether the stages are made to look at the run alone: then one that is not
     /// built is a warning.
-    #[allow(dead_code, reason = "every stage of this version is built")]
     looks: bool,
 }
 
@@ -117,12 +119,16 @@ pub(super) fn made<'p, 'c: 'p>(
             attribute,
         } => {
             let warnings = &mut making.warnings;
+            warnings.extend(triangulate::by_chunk(setup));
             some(triangulate::Triangulate::new(
                 setup, *max_edge, attribute, warnings,
             )?)
         }
         Operation::Rasterize { .. }
         | Operation::RasterizeTriangulation { .. }
+        | Operation::Spikefree { .. }
+        | Operation::Focal { .. }
+        | Operation::PitFill { .. }
         | Operation::RegionGrowing { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
@@ -138,6 +144,12 @@ pub(super) fn made<'p, 'c: 'p>(
                 == Some(ProductKind::Matrix) =>
         {
             some(matrix::transform())
+        }
+        Operation::TransformWith { .. }
+            if setup.connection(ConnectKey::Connect).map(|from| from.kind)
+                == Some(ProductKind::Raster) =>
+        {
+            transform::Transform::with_raster(setup).and_then(some)
         }
         Operation::WriteLas { .. } => {
             let Making {

@@ -615,7 +615,7 @@ impl VectorOutput {
                 open,
             } => {
                 let trees = trees.ok_or(Error::Misused("a vector output is prepared twice"))?;
-                let turns = InTurn::new(files.shared(), trees);
+                let turns = InTurn::new(files.in_turn(), trees);
                 let sink = ordered(Box::new(turns.clone()), WAITING_MEMORY, files, first)?;
                 *open = Some(Box::new((turns, sink)));
             }

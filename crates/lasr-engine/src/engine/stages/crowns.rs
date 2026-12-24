@@ -12,13 +12,11 @@ use lasr_algo::cells::Cells;
 use lasr_algo::crowns::{self, Parameters, Seed, grow};
 use lasr_core::{Cell, Grid, NODATA, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
 
-use crate::describe::cell;
 use crate::engine::{Setup, StageChunk};
 use crate::output::{OutputError, OutputFiles, OutputPath, ScratchFile};
 use crate::pipeline::{ConnectKey, Operation};
 use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
-use crate::raster_file::RasterFile;
 use crate::runner::Error;
 use crate::trees::{Finals, MOST_TREES, TooManyTrees, Tree, Trees};
 
@@ -90,8 +88,7 @@ impl Crowns {
             ));
         }
         // Those of a file are on a grid of the run, as the plan has checked.
-        let of_file = |stage| setup.plan().raster(stage).map(RasterFile::cell);
-        let res = cell(pipeline, setup.index(), &of_file);
+        let res = setup.plan().cell(setup.index());
         let res = res.ok_or(Error::Misused("a raster without cells"))?;
         Ok(Some(Self {
             parameters,

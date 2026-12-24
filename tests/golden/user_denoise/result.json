@@ -1,0 +1,8 @@
+[
+  {
+    "write_las": [
+      "@OUT@/west_clean.laz",
+      "@OUT@/east_clean.laz"
+    ]
+  }
+]

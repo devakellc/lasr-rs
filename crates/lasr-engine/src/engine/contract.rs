@@ -37,7 +37,7 @@ use crate::trees::{Numbers, Trees};
 ///
 /// The same calls serve a loaded run and a streaming one:
 ///
-/// | Call | Where | Loaded | Streaming |
+/// | Call | Where | Loaded, not leading | Streaming, or leading |
 /// |---|---|---|---|
 /// | [`begin`](Self::begin) | thread of the chunk | once | once |
 /// | [`points`](Self::points) | pool | once, with all points | for each batch, several at once |
@@ -55,11 +55,20 @@ use crate::trees::{Numbers, Trees};
 /// [product](#products) is there for every call of the later ones. In a streaming run
 /// all stages begin, then get the batches, then end one after the other.
 ///
+/// The stages of a loaded run up to the first that
+/// [cannot lead](Description::can_lead) get their calls as in a streaming run, with the
+/// batches as these are decoded, so that what they remove never comes into the chunk
+/// (EN-26). They have ended, and their products are there, before the first of the
+/// others begins with what they left. So a stage that streams has to give the same
+/// whether its points come at once or in batches, and says so in its description when
+/// it does not: that it needs their order, or what it makes. A
+/// [warning](StageChunk::warn) from `points` would come for each batch.
+///
 /// # What is not called
 ///
 /// - `points` is never given a cloud without points, those of the buffer counted.
-///   When a stage leaves none, those after it do not get the batch, and in a loaded
-///   chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
+///   When a stage leaves none, those after it do not get the batch, and those that get
+///   the whole chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
 ///   without points: `summarise` counts its area there, a raster writes its empty
 ///   file, and `write_las` nothing.
 /// - A chunk that `stop_if` stops does not exist for the stages from there on: none of
@@ -956,4 +965,38 @@ impl fmt::Debug for StageRun<'_> {
 /// What a list of a mutex holds, whatever happened to its thread.
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Needs;
+
+    /// EN-24: for a chunk of any size two stages take no more than their needs together
+    /// say, and for none where both grow, or neither does, any less.
+    #[test]
+    fn the_needs_of_two_stages() {
+        let [run, chunk] = [7, 11];
+        let one = Needs {
+            run,
+            chunk,
+            point: 2,
+            at_most: 100,
+        };
+        let other = Needs {
+            run,
+            chunk,
+            point: 30,
+            at_most: 60,
+        };
+        let both = one.and(other);
+        assert_eq!(both.run, 2 * run);
+        for points in 0..100 {
+            let apart = one.beside().of(points) + other.beside().of(points);
+            let sum = both.beside().of(points);
+            assert!(sum >= apart, "{points}: {sum} {apart}");
+            if !(2..50).contains(&points) {
+                assert_eq!(sum, apart, "{points}");
+            }
+        }
+    }
 }

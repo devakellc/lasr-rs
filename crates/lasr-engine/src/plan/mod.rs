@@ -38,6 +38,7 @@ use boxes::{Edges, edges, grown, touch};
 use owner::Cell;
 use squares::{Lattice, Square};
 
+pub(crate) use buffer::is_raised;
 pub use buffer::{Buffer, Need, add_up};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
@@ -267,6 +268,16 @@ impl Chunks {
     /// meets a source.
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The boxes of the sources that are `noprocess`, in a run by file.
+    pub fn not_asked(&self) -> impl Iterator<Item = BoundingBox> + '_ {
+        let flags = match &self.cut {
+            Cut::File { noprocess } => noprocess.as_deref(),
+            _ => None,
+        };
+        let sources = flags.unwrap_or_default().iter().zip(&self.sources);
+        sources.filter(|(is, _)| **is).map(|(_, s)| s.bounds)
     }
 
     /// Whether there is no chunk.
