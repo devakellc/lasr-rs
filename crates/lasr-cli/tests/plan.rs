@@ -598,7 +598,7 @@ fn a_run_takes_the_memory_that_its_plan_says() {
 }
 
 /// EN-24: what `write_las` holds of a chunk goes by the points that the chunk decodes,
-/// so that a small budget runs small chunks side by side on many threads.
+/// so that a small budget runs small chunks side by side.
 #[test]
 fn what_a_stage_takes_goes_by_the_points_of_a_chunk() {
     let scratch = Scratch::new();
@@ -615,8 +615,7 @@ fn what_a_stage_takes_goes_by_the_points_of_a_chunk() {
         let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
         document["pipeline"][0]["chunk"] = serde_json::json!(100);
         let file = scratch.write("p.json", document.to_string());
-        let options = ["--threads=32", "--memory=256M", "--json"];
-        let (status, plan, error) = run(&[&["plan", &file], &options[..]].concat());
+        let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
         assert_eq!((status, error.as_str()), (Some(0), ""));
         serde_json::from_str::<serde_json::Value>(&plan).unwrap()
     });

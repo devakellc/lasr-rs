@@ -177,7 +177,8 @@ fn the_first_units_of_a_chunk_alone_agree_with_the_box() {
     let (least, per_point) = estimate(&rectangles(&far, &[[499.0, 499.0, 501.0, 501.0]]).plan());
     let files = [large, far];
     // A quarter from pieces that it decodes, and the last five of those that it looks at.
-    for (south, north, look_below, expected) in [(0.0, 4.95, 0.0, n / 4), (19.45, 19.95, 100.0, 5000)]
+    for (south, north, look_below, expected) in
+        [(0.0, 4.95, 0.0, n / 4), (19.45, 19.95, 100.0, 5000)]
     {
         let reader = json!({"xmin": [0.0, 499.0], "ymin": [south, 499.0],
             "xmax": [99.9, 501.0], "ymax": [north, 501.0]});
