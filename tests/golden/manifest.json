@@ -1107,6 +1107,39 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "crowns_pit_fill": {
+      "description": "Tops and crowns on a pit-filled raster of the highest points, as the tutorial of lasR has them on one of a triangulation, which lasR does not repeat (V296).",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "4 of 288 tops have an equal height before them",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "their crowns, and the numbers after them",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "filled.tif.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "crowns_points": {
       "description": "region_growing() from tops of the points.",
       "handwritten": false,
@@ -1182,39 +1215,6 @@
         "result.json",
         "crowns.tif.json",
         "crowns.tif.f32",
-        "tops.geojson.json"
-      ],
-      "reference_only": [],
-      "other_outputs": []
-    },
-    "crowns_tutorial": {
-      "description": "The trees of the tutorial of lasR: tops and crowns on a pit-filled raster of a triangulation of the first returns.",
-      "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V386"
-          ],
-          "touches": "heights cut to 1/1000, by which one of 277 tops is the cell beside it",
-          "fields": [
-            "tops.geojson#features",
-            "tops.geojson#ids"
-          ]
-        },
-        {
-          "ids": [
-            "V386"
-          ],
-          "touches": "the crown of that one, and thresholds from the cut heights",
-          "fields": [
-            "crowns.tif"
-          ]
-        }
-      ],
-      "files": [
-        "result.json",
-        "crowns.tif.json",
-        "filled.tif.json",
         "tops.geojson.json"
       ],
       "reference_only": [],
