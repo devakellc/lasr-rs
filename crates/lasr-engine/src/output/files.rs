@@ -1,14 +1,14 @@
 //! Files written under a temporary name and renamed when they are complete
 //! (EN-36, EN-37, EN-39).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::name::System;
 use super::{OutputError, OutputName, OutputPath, shown};
@@ -30,7 +30,7 @@ use crate::runner::Error;
 ///
 /// First the contents of all files go to the disk, then the run is asked whether it
 /// stops, then the files get their names (EN-45). The engine sees to it for every output
-/// ([`sync`](Self::sync)), so that a stage only commits.
+/// (`sync`), so that a stage only commits.
 #[derive(Debug)]
 pub struct OutputFiles {
     run: Arc<Shared>,
@@ -47,6 +47,8 @@ struct Shared {
     scratch: Option<PathBuf>,
     /// Every output of the run is on the disk: none is created or written any more.
     is_complete: AtomicBool,
+    /// The nanoseconds that the engine waited for the disk ([`OutputFiles::sync`]).
+    waited: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -64,6 +66,8 @@ struct State {
     named: HashSet<PathBuf>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
+    /// Those in which files or directories got names that may not be on the disk yet.
+    renamed: BTreeSet<PathBuf>,
 }
 
 /// A file under its temporary name.
@@ -160,6 +164,7 @@ impl OutputFiles {
             keep,
             scratch,
             is_complete: AtomicBool::new(false),
+            waited: AtomicU64::new(0),
             state: Mutex::default(),
         };
         Self {
@@ -199,7 +204,9 @@ impl OutputFiles {
         drop(state);
         for (open, output) in parts {
             check()?;
+            let start = Instant::now();
             let sent = open.sync(&self.run, &output);
+            self.waited(start);
             sent.map_err(|error| named(Error::Run(Box::new(error)), &output))?;
         }
         check()
@@ -278,6 +285,43 @@ impl OutputFiles {
             _ => output.target().to_owned(),
         };
         self.nameless(output, &beside)
+    }
+
+    fn waited(&self, since: Instant) {
+        let nanoseconds = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.run.waited.fetch_add(nanoseconds, Ordering::Relaxed);
+    }
+
+    /// How long the engine waited for the disk, for each file and directory added up.
+    pub(crate) fn time_of_syncs(&self) -> Duration {
+        Duration::from_nanos(self.run.waited.load(Ordering::Relaxed))
+    }
+
+    /// Sends the directories in which files got their names since the last call to the
+    /// disk, and that of `also`, which another wrote: after a power cut a name could be
+    /// missing else (D404). Gives those that could not be; Windows has no way to do it.
+    pub(crate) fn sync_names(&self, also: Option<&OutputPath>) -> Vec<OutputError> {
+        let mut all = std::mem::take(&mut self.run.lock().renamed);
+        all.extend(
+            also.filter(|file| !file.in_place())
+                .map(|file| dir_of(file.target())),
+        );
+        if cfg!(not(unix)) {
+            return Vec::new();
+        }
+        let start = Instant::now();
+        let failed = all.into_iter().filter_map(|dir| {
+            let sent = File::open(&dir).and_then(|open| (self.run.sync)(&open, &dir));
+            let error = sent.err()?;
+            Some(OutputError::File {
+                doing: "make sure that the new names are on the disk in",
+                name: shown(&dir),
+                error,
+            })
+        });
+        let failed = failed.collect();
+        self.waited(start);
+        failed
     }
 
     /// Makes sure that files can be created in the directory of an output, and
@@ -434,8 +478,11 @@ impl OutputFiles {
         // not be removed are for the next call.
         let mut stay = Vec::new();
         while let Some(dir) = state.made.pop() {
-            if fs::remove_dir(&dir).is_err() && !state.open.is_empty() {
-                stay.push(dir);
+            if fs::remove_dir(&dir).is_err() {
+                state.renamed.insert(dir_of(&dir));
+                if !state.open.is_empty() {
+                    stay.push(dir);
+                }
             }
         }
         stay.reverse();
@@ -554,6 +601,7 @@ impl OutputFile {
             state.open.remove(&self.id);
             state.settled(self.output.target());
             state.named.insert(self.output.target().to_owned());
+            state.renamed.insert(dir_of(self.output.target()));
         });
         renamed.map_err(|error| match error {
             Some(error) => failed("give its name to", error),
@@ -909,6 +957,14 @@ fn make_dir(dir: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
     Err(error)
 }
 
+/// The directory that a file is in.
+fn dir_of(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(dir) if dir != Path::new("") => dir.to_owned(),
+        _ => PathBuf::from("."),
+    }
+}
+
 /// Whether something has this name, be it a link that leads nowhere.
 fn is_there(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
@@ -1071,6 +1127,16 @@ mod tests {
     use super::*;
 
     /// A temporary name that another run has is not taken.
+    /// D404: a file system that cannot send a directory to the disk is no error.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_directory_without_a_disk_is_no_error() {
+        let dir = File::open("/proc/self").unwrap();
+        assert!(dir.sync_all().is_err());
+        assert!(synced(&dir).is_ok());
+    }
+
     #[test]
     fn a_file_of_another_run_is_not_opened() {
         let dir = std::env::temp_dir().join(format!("lasr-part-{}", std::process::id()));

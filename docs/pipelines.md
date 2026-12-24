@@ -1168,8 +1168,10 @@ Progress, warnings, errors and the text of `info` go to standard error.
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
 | `memory`, `threads`, `seconds` | The budget and the peak in bytes, the threads, the time |
+| `seconds_syncing` | The time that the run waited for the disk to have its files, which is in that of no stage |
 | `io` | Requests, bytes, retries and waits, in total and for each server |
 | `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
+| `new_files` | The files of the run that had got their names when it failed; those of a chunk are with the chunk in `failed_chunks` |
 | `outside_bounds` | Points outside the box that the header of their file declares |
 | `warnings` | Every warning |
 

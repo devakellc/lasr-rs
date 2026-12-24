@@ -9,9 +9,10 @@ use lasr_core::{PointCloud, RasterView};
 use super::contract::{OfRun, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
-use crate::output::OutputFiles;
+use crate::output::{OutputFiles, OutputPath};
 use crate::pipeline::StageName;
 use crate::platform::Signal;
+use crate::printable;
 use crate::raster_file::{RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
@@ -97,6 +98,81 @@ pub(super) fn named(error: Error, stage: impl FnOnce() -> StageName) -> Error {
         Error::Run(error) => Error::Run(of(error)),
         // A defect ends the run, and is easier to find with the name.
         Error::Misused(_) => Error::Run(of(Box::new(error))),
+        error => error,
+    }
+}
+
+/// The names of files that one message says.
+const NAMED: usize = 5;
+
+/// An error after which some of the files that get their names together have them.
+#[derive(Debug)]
+struct PartlyNamed {
+    error: Box<dyn std::error::Error + Send + Sync>,
+    /// The first of those that have their names, and how many have them.
+    first: Vec<String>,
+    new: usize,
+    all: usize,
+}
+
+impl std::fmt::Display for PartlyNamed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            error,
+            first,
+            new,
+            all,
+        } = self;
+        write!(
+            f,
+            "{error}; {new} of {all} files are new, {}",
+            first.join(", ")
+        )?;
+        match new - first.len() {
+            0 => {}
+            more => write!(f, " and {more} more")?,
+        }
+        f.write_str(", and the others did not get their names")
+    }
+}
+
+impl std::error::Error for PartlyNamed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
+}
+
+/// Says in an error which of these files, that get their names together, have them.
+pub(super) fn partly_named<'o>(
+    error: Error,
+    files: &OutputFiles,
+    outputs: impl Iterator<Item = &'o OutputPath>,
+) -> Error {
+    let (mut first, mut new, mut all) = (Vec::new(), 0, 0);
+    for output in outputs {
+        let is_named = files.is_named(output);
+        all += usize::from(is_named || files.is_unnamed(output));
+        if is_named {
+            new += 1;
+            if first.len() < NAMED {
+                first.push(format!("'{}'", printable(output.name())));
+            }
+        }
+    }
+    if new == 0 {
+        return error;
+    }
+    let of = |error| -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(PartlyNamed {
+            error,
+            first,
+            new,
+            all,
+        })
+    };
+    match error {
+        Error::Stage(error) => Error::Stage(of(error)),
+        Error::Run(error) => Error::Run(of(error)),
         error => error,
     }
 }
@@ -451,6 +527,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
             ..
         } = running;
         let (place, outputs, until) = (chunk.plan().place(), self.plan.outputs(), states.len());
+        let of_stages = || (0..until).filter_map(|stage| outputs.of_chunk(stage, place));
         // Every stage ends, and all files of the chunk are on the disk, before the first
         // gets its name (EN-37).
         for is_commit in [false, true] {
@@ -475,16 +552,19 @@ impl<'e> Stages for Work<'e, '_, '_> {
             for (stage, state) in states.iter_mut().enumerate() {
                 let Some(state) = state else { continue };
                 let of = self.of(chunk, stage, &files, Some(&products), &warnings, read);
-                self.timed(stage, &mut counted[stage], || match is_commit {
+                let done = self.timed(stage, &mut counted[stage], || match is_commit {
                     true => state.commit(&of),
                     false => state.end(&of),
+                });
+                done.map_err(|error| match is_commit {
+                    true => partly_named(error, self.files, of_stages()),
+                    false => error,
                 })?;
             }
         }
         // Before the chunks that wait for the memory.
         drop(products);
         // Else the result would list a file that is not there.
-        let of_stages = || (0..until).filter_map(|stage| outputs.of_chunk(stage, place));
         if of_stages().any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",

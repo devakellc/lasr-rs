@@ -386,6 +386,7 @@ with evidence; the step is named.
 | D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows: the largest set that two chunks after each other share stands for it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D354 | The cells of the merged raster of a triangulation in the gaps between files | No data, as in lasR, and not counted in the warning of ST-11, whose advice of a larger `buffer` would not help (OQ-339, ST-12). A run in one chunk can fill such a gap, a run by file does not | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, and none that differs | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4595,10 +4596,14 @@ pub trait Execute: Sync {
   goes to standard output, a pipe or a device: the result, or a result or a
   report whose file is one. Nobody may ever read it (OQ-230): the signal ends
   the program at once with its status, and what is not written by then is not,
-  whether it came before the first byte or after it. A run that a signal ended
-  writes no report to a pipe or a device. A log, a progress or a timings file
-  that is a pipe waits for its reader before the run starts, when a signal ends
-  the program too; one whose reader stops reading holds the run until the second
+  whether it came before the first byte or after it. When a name cannot be
+  given, the error says how many files are new and the first of them, and the
+  report lists them all, those of a chunk with the chunk. At the end the
+  directories in which files got names go to the disk too, where the system can
+  do that; an error there is a warning (D404). A run that a signal ended writes
+  no report to a pipe or a device. A log, a progress or a timings file that is a
+  pipe waits for its reader before the run starts, when a signal ends the
+  program too; one whose reader stops reading holds the run until the second
   Ctrl-C. It is closed when the run has ended, before a result or a report goes
   to a pipe, so that one script can read one after the other.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
@@ -4645,17 +4650,20 @@ pub trait Execute: Sync {
   that cannot be created fails the run before reading; one that can no longer be
   written gives one warning, and the run goes on (V230).
 - **EN-49.** A run report in JSON is available on request. It holds, per stage,
-  time and points in and out; the I/O counters of IO-13; the peak memory; the
-  plan estimates beside the measured values; skipped units (IO-17), failed
-  chunks (EN-44), points outside declared bounds (DM-24), the warnings and the
-  partial outputs that were kept (EN-39). Each list names 1,000 entries at most,
-  of skipped units 1,000 pages and 1,000 tiles, the first in the order of the
-  chunks or of the catalog, and counts the others. Of warnings and of failed
-  chunks no more than these are printed either. The points of a stage are those
-  of the chunks that did not fail. A value that is not known is `null`: the
-  bytes read when a source is local (OQ-213), and what a chunk took in truth.
-  The report is the same for any number of threads, but for times, memory and
-  what depends on time by its nature, such as the counters of IO-13.
+  time and points in and out; the time that the engine waited for the disk to
+  have the outputs, which is in that of no stage, that of chunks side by side
+  added up; the I/O counters of IO-13; the peak memory; the plan estimates
+  beside the measured values; skipped units (IO-17), failed chunks (EN-44),
+  points outside declared bounds (DM-24), the warnings, the partial outputs that
+  were kept (EN-39) and the files that a failed run had given their names
+  (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
+  and 1,000 tiles, the first in the order of the chunks or of the catalog, and
+  counts the others. Of warnings and of failed chunks no more than these are
+  printed either. The points of a stage are those of the chunks that did not
+  fail. A value that is not known is `null`: the bytes read when a source is
+  local (OQ-213), and what a chunk took in truth. The report is the same for any
+  number of threads, but for times, memory and what depends on time by its
+  nature, such as the counters of IO-13.
 
 ## 7. Filters, metrics and spatial indexes
 

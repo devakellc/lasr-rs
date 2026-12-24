@@ -609,7 +609,11 @@ fn at_the_disk(
     let has_signal = Arc::new(AtomicU64::new(0));
     let files = OutputFiles::syncing({
         let (sent, has_signal) = (Arc::clone(&sent), Arc::clone(&has_signal));
-        move |_, _| {
+        move |_, path| {
+            // The names follow, with their directories.
+            if path.is_dir() {
+                return Ok(());
+            }
             if sent.fetch_add(1, Ordering::SeqCst) != at as u64 {
                 return Ok(());
             }
@@ -684,6 +688,136 @@ fn no_output_has_its_name_before_all_are_on_the_disk() {
     }
 }
 
+/// Runs stages whose outputs are in a directory, `@`, on a disk that does this with each
+/// file and directory; gives how the run ended, its warnings and its report.
+fn on_a_disk(
+    (catalog, stages): (&Value, &Value),
+    dir: &Dir,
+    keep_going: bool,
+    disk: impl Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync + 'static,
+) -> (Ended, Vec<String>, Value) {
+    let place = dir.0.to_str().unwrap().replace('\\', "/");
+    let text = stages.to_string().replace("@/", &format!("{place}/"));
+    let input = Input::new(
+        &tiles()[..2],
+        catalog,
+        &serde_json::from_str(&text).unwrap(),
+    );
+    let plan = input.plan();
+    let files = OutputFiles::syncing(move |_, path| disk(path));
+    let told = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Warning(warning) = message {
+            told.lock().unwrap().push(warning.to_owned());
+        }
+    };
+    let engine = Engine::new(&plan).unwrap();
+    let ended = run(engine, &pool(2), &files, |settings| {
+        settings.tell = &tell;
+        settings.keep_going = keep_going;
+    });
+    let report = serde_json::from_str(&ended.report.to_json()).unwrap();
+    (ended, told.into_inner().unwrap(), report)
+}
+
+/// D404: once a run is over, each directory in which it gave names goes to the disk, that
+/// of a directory that it made too, and one that the disk refuses is a warning. The time
+/// of all that is in the report, beside that of the stages.
+#[test]
+#[cfg(unix)]
+fn the_directories_of_new_names_go_to_the_disk() {
+    let stages = json!([
+        {"algoname": "write_las", "output": "@/made/a_*.las"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"}
+    ]);
+    let wait = std::time::Duration::from_millis(20);
+    for refuses in [false, true] {
+        let dir = Dir::new();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let disk = {
+            let sent = Arc::clone(&sent);
+            move |path: &std::path::Path| {
+                std::thread::sleep(wait);
+                sent.lock().unwrap().push((path.to_owned(), path.is_dir()));
+                match refuses && path.ends_with("made") {
+                    true => Err(std::io::Error::other("the disk is gone")),
+                    false => Ok(()),
+                }
+            }
+        };
+        let (ended, told, report) = on_a_disk((&json!({}), &stages), &dir, false, disk);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        let sent = sent.lock().unwrap();
+        // The two files of the chunks and the raster, then each directory once.
+        let dirs: Vec<_> = sent.iter().map(|(_, is_dir)| *is_dir).collect();
+        assert_eq!(dirs, [false, false, false, true, true], "{sent:?}");
+        assert_eq!(sent[3].0, dir.0);
+        assert_eq!(sent[4].0, dir.0.join("made"));
+        let seconds = report["seconds_syncing"].as_f64().unwrap();
+        assert!(seconds >= 5.0 * wait.as_secs_f64(), "{seconds}");
+        assert_eq!(told.len(), usize::from(refuses), "{told:?}");
+        assert_eq!(report["warnings"]["listed"], json!(told));
+        if refuses {
+            assert!(told[0].contains("/made': the disk is gone"), "{told:?}");
+        }
+    }
+}
+
+/// A name that cannot be given when others were: the error says how many files are new and
+/// which, and the report has them all, also those of a chunk.
+#[test]
+fn files_that_are_new_when_a_later_name_cannot_be_given_are_told() {
+    let of_run = json!([
+        {"algoname": "write_las", "output": "@/a.las"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"},
+        {"algoname": "write_las", "output": "@/d.las"}
+    ]);
+    let of_chunk = json!([
+        {"algoname": "write_las", "output": "@/a_*.las"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b_*.tif"},
+        {"algoname": "write_las", "output": "@/d_*.las"}
+    ]);
+    let one = json!({"chunk": 1_000_000});
+    for (stages, is_chunk) in [(of_run, false), (of_chunk, true)] {
+        for keep_going in [false, true] {
+            let dir = Dir::new();
+            let names = ["a", "b"].map(|name| match is_chunk {
+                true => format!("{name}_west_0"),
+                false => name.to_owned(),
+            });
+            // No file can take the name of a directory that holds something.
+            let taken = dir.0.join(format!("{}.tif", names[1])).join("in");
+            let disk = move |_: &std::path::Path| std::fs::create_dir_all(&taken);
+            let (ended, _, report) = on_a_disk((&one, &stages), &dir, keep_going, disk);
+            let message = ended.message.unwrap();
+            let new = format!("{}.las", names[0]);
+            assert!(
+                message.contains("'rasterize': cannot give its name to"),
+                "{message}"
+            );
+            assert!(message.contains("; 1 of 3 files are new, '"), "{message}");
+            let rest = format!("{new}', and the others did not get their names");
+            assert!(message.ends_with(&rest), "{message}");
+            assert_eq!(report["error"], message);
+            let listed = |files: &Value| {
+                let files = files.as_array().unwrap();
+                files.len() == 1 && files[0].as_str().unwrap().ends_with(&new)
+            };
+            let chunks = report["failed_chunks"]["listed"].as_array().unwrap();
+            if is_chunk {
+                assert_eq!(chunks.len(), 1, "{report}");
+                assert_eq!(chunks[0]["name"], "west_0");
+                assert!(listed(&chunks[0]["files"]), "{report}");
+            } else {
+                assert!(
+                    chunks.is_empty() && listed(&report["new_files"]["listed"]),
+                    "{report}"
+                );
+            }
+        }
+    }
+}
+
 /// The same bytes for any number of threads (EN-40), but for what is measured.
 #[test]
 fn results_and_reports_do_not_depend_on_the_threads() {
@@ -707,7 +841,7 @@ fn results_and_reports_do_not_depend_on_the_threads() {
                 assert_eq!(ended.failed.len(), usize::from(wrong.is_some()));
                 let mut report = report(&dir);
                 // Measured, or of this run.
-                for pointer in ["/seconds", "/threads", "/memory/peak"] {
+                for pointer in ["/seconds", "/seconds_syncing", "/threads", "/memory/peak"] {
                     *report.pointer_mut(pointer).unwrap() = Value::Null;
                 }
                 for stage in report["stages"].as_array_mut().unwrap() {

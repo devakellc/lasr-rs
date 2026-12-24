@@ -2,7 +2,7 @@
 
 use lasr_core::Crs;
 
-use super::chunk::{Counted, OfChunk, Slot, named};
+use super::chunk::{Counted, OfChunk, Slot, named, partly_named};
 use super::contract::{Message, StageRun, name};
 use super::dynamic::InRun;
 use crate::output::OutputFiles;
@@ -118,7 +118,11 @@ impl<'e, 'c> Joined<'e, 'c> {
             let run = self.of(stage);
             if let Some(sum) = self.sums[stage].take() {
                 let result = sum.result(&run);
-                results.extend(result.map_err(|error| named(error, || name(pipeline, stage)))?);
+                results.extend(result.map_err(|error| {
+                    let error = named(error, || name(pipeline, stage));
+                    let files = (0..self.sums.len()).flat_map(|k| outputs.at_the_end(k));
+                    partly_named(error, self.run.files, files.map(|(_, file)| file))
+                })?);
             }
         }
         Ok(results)
