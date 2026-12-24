@@ -345,11 +345,14 @@ fn the_output_of_a_stage_is_in_the_order_of_the_chunks() {
 
 /// EN-24, EN-26: a stage of a loaded chunk may use what the chunk was let in with for its
 /// units, which is a part of the estimate: with one unit at a time that of one, 2.5 MiB
-/// for the decoder and what the unit takes. A chunk that streams still decodes.
+/// for the decoder and what the unit takes. A chunk that streams still decodes, and so
+/// does one whose first stages get its batches.
 #[test]
 fn a_loaded_chunk_has_memory_to_spare() {
-    for loaded in [true, false] {
-        let input = Input::new(&tiles(), &json!({}), &stages(loaded));
+    let needs_chunk = |is_so: bool| json!({"algoname": "nothing", "stream": !is_so, "loop": is_so});
+    for (before, after) in [(true, false), (false, true), (false, false)] {
+        let stages = json!([needs_chunk(before), {"algoname": "filter"}, needs_chunk(after)]);
+        let input = Input::new(&tiles(), &json!({}), &stages);
         let plan = input.plan();
         let of = |place: usize| {
             let chunk = plan.chunks().get(place).unwrap();
@@ -359,7 +362,7 @@ fn a_loaded_chunk_has_memory_to_spare() {
             if let Some(chunk) = chunk.filter(|_| call == "points") {
                 let estimate = of(chunk.plan().place());
                 let least = estimate.decoding + (5 << 19);
-                match loaded {
+                match before {
                     true => assert!((least..2 * least).contains(&chunk.spare())),
                     false => assert_eq!(chunk.spare(), 0),
                 }
@@ -372,6 +375,10 @@ fn a_loaded_chunk_has_memory_to_spare() {
             &no_files(),
             |_| {},
         );
-        assert!(ended.error.is_none(), "{loaded}: {:?}", ended.message);
+        assert!(
+            ended.error.is_none(),
+            "{before} {after}: {:?}",
+            ended.message
+        );
     }
 }

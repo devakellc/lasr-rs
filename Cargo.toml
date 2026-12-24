@@ -45,3 +45,14 @@ opt-level = 3
 # As the LAZ codec: a tile of a raster takes a second to compress unoptimised.
 [profile.dev.package.miniz_oxide]
 opt-level = 3
+
+# The other codecs of rasters, and JSON: the tests of hostile files read thousands of
+# each, and took two to three times as long.
+[profile.dev.package.weezl]
+opt-level = 3
+
+[profile.dev.package.ruzstd]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3

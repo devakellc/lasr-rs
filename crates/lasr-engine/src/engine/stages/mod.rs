@@ -6,15 +6,22 @@ mod cells;
 mod cloth;
 mod delete;
 mod densify;
+mod filtered;
 mod info;
+mod interpolate;
 mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
+mod spikefree;
 mod summarise;
+mod transform;
+mod triangulate;
 mod write_las;
 
 use std::fmt;
+
+pub use triangulate::{Found, Lookup, Triangulation};
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
@@ -73,7 +80,6 @@ pub(super) struct Making<'c> {
     pub(super) warnings: Vec<String>,
     /// Whether the stages are made to look at the run alone: then one that is not
     /// built is a warning.
-    #[allow(dead_code, reason = "every stage of this version is built")]
     looks: bool,
 }
 
@@ -103,7 +109,18 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
-        Operation::Rasterize { .. } => {
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            making.warnings.extend(triangulate::by_chunk(setup));
+            some(triangulate::Triangulate::new(setup, *max_edge, attribute))
+        }
+        Operation::Rasterize { .. }
+        | Operation::RasterizeTriangulation { .. }
+        | Operation::Spikefree { .. }
+        | Operation::Focal { .. }
+        | Operation::PitFill { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
@@ -117,6 +134,11 @@ pub(super) fn made<'p, 'c: 'p>(
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
         {
             some(matrix::transform())
+        }
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Raster) =>
+        {
+            transform::Transform::with_raster(setup).and_then(some)
         }
         Operation::WriteLas { .. } => {
             let Making {

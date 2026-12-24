@@ -378,14 +378,16 @@ fn check(seeds: std::ops::Range<u64>, threads: &[usize]) {
         let run_seed = seed % 3;
         let text = json!([names, stages]);
 
-        for (k, stage) in stages.iter().enumerate() {
-            let [before, after] = [k, k + 1].map(|k| modelled(whole, &stages[..k], run_seed));
-            if core(&[before]) != core(&[after]) {
+        // What each stage leaves, and first the points that there are.
+        let left = (0..=stages.len()).map(|k| core(&[modelled(whole, &stages[..k], run_seed)]));
+        let mut left: Vec<_> = left.collect();
+        for (stage, pair) in stages.iter().zip(left.windows(2)) {
+            if pair[0] != pair[1] {
                 let name = stage["algoname"].as_str().unwrap();
                 *had_effect.entry(name.to_owned()).or_default() += 1;
             }
         }
-        let expected = core(&[modelled(whole, &stages, run_seed)]);
+        let expected = left.pop().unwrap();
         let how = How {
             seed: run_seed,
             ..HOW

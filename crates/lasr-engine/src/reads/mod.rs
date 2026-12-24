@@ -34,6 +34,7 @@ mod window;
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -45,10 +46,13 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe_with};
+use crate::describe::{
+    self, Description, Files, KeepsChunks, Loads, Memory, Product, describe_with,
+};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use crate::runner::at_once;
 use share::{Density, edges};
@@ -210,6 +214,9 @@ pub struct ReadPlan<'c> {
     sources: &'c ByteSources,
     settings: ReadSettings,
     descriptions: Vec<Description>,
+    /// Of each stage, how far from the edge of what a chunk reads its points can be
+    /// wrong (D344).
+    judged: Vec<f64>,
     /// The metres in one unit of the coordinates where each stage is.
     units: Vec<f64>,
     /// The metres in one unit of the heights where each stage is.
@@ -219,6 +226,8 @@ pub struct ReadPlan<'c> {
     chunks: Chunks,
     /// Why no chunk of the run was split.
     whole: Option<Whole>,
+    /// The cells beyond the region of a chunk that each stage writes (D356).
+    beyond: Vec<u32>,
     /// The files of the `load_raster`, by the places of the stages.
     rasters: Vec<Option<RasterFile>>,
     /// The source that decides the schema of every chunk, in a run that writes a
@@ -268,14 +277,15 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
 
 /// The buffer that each stage needs, with that of the stages that it reads from, and of
 /// the earlier ones that change points by what is around them: these leave the others
-/// right only where they had all that they need (EN-15, ST-10).
+/// right only where they had all that they need (EN-15, ST-10). And how far from the edge
+/// of what a chunk reads the points can be wrong for that that each stage gets (D344).
 /// `latitude` is that farthest from the equator, should the coordinates be angles.
 fn needs(
     pipeline: &Pipeline,
     crs: Option<&Crs>,
     latitude: f64,
     descriptions: &[Description],
-) -> Vec<Need> {
+) -> (Vec<Need>, Vec<f64>) {
     let by_area = queries(pipeline).is_empty();
     let all = crs_of_stages(pipeline, crs).into_iter().zip(descriptions);
     let mut own = Vec::with_capacity(descriptions.len());
@@ -305,7 +315,56 @@ fn needs(
         }));
     }
     let changes = |stage: usize| descriptions[stage].product == Product::None;
-    add_up(&own, |stage| pipeline.connection(stage), changes)
+    let (needs, before) = add_up(&own, |stage| pipeline.connection(stage), changes);
+    (needs, before.iter().map(Need::reach).collect())
+}
+
+/// How many cells around the region of each chunk a filter of cells writes into the raster
+/// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
+/// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
+/// none. They do not go by the buffer, and are the same when a chunk is split.
+fn cells_beyond(
+    pipeline: &Pipeline,
+    catalog: &Catalog,
+    descriptions: &[Description],
+    cells: &[Option<f64>],
+) -> Result<Vec<u32>, ReadError> {
+    let mut chunks = None;
+    let mut all = Vec::with_capacity(descriptions.len());
+    for (index, (stage, description)) in pipeline.stages().iter().zip(descriptions).enumerate() {
+        let is_filter = matches!(
+            stage.operation(),
+            Operation::Focal { .. } | Operation::PitFill { .. }
+        );
+        let is_merged = description.product == Product::Raster(Files::Merged);
+        // Behind a matrix a run has one chunk (D251).
+        let is_moved = pipeline.moved_before(index).is_some();
+        let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, cells[index]) else {
+            all.push(0);
+            continue;
+        };
+        let options = pipeline.catalog();
+        let chunks = match &mut chunks {
+            Some(chunks) => &*chunks,
+            none => &*none.insert(Chunks::new(
+                catalog.sources().iter().map(Source::of).collect(),
+                &Cutting {
+                    chunk: options.chunk,
+                    queries: &[],
+                    noprocess: options.noprocess.as_deref(),
+                    buffer: Buffer::NONE,
+                },
+            )?),
+        };
+        let (window, reach) = describe::beyond(pipeline, index, res);
+        let gap =
+            MergedCells::new(chunks, res, window, false).and_then(|cells| cells.gap(chunks, reach));
+        all.push(gap.map_err(|error| ReadError::Stage {
+            stage: checks::name(pipeline, index),
+            error,
+        })?);
+    }
+    Ok(all)
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -486,11 +545,23 @@ impl<'c> ReadPlan<'c> {
         let units: Vec<f64> = (crs.iter())
             .map(|crs| metres_of_unit(crs.as_ref(), latitude))
             .collect();
-        let buffer = if options.independent_files {
-            Buffer::NONE
+        let mut beyond = vec![0; descriptions.len()];
+        let (buffer, judged) = if options.independent_files {
+            (Buffer::NONE, Vec::new())
         } else {
-            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
-            Buffer::new(options.buffer, needs)?
+            let (mut needs, judged) = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            if queries.is_empty() {
+                let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
+                let cells: Vec<Option<f64>> = (0..descriptions.len())
+                    .map(|stage| describe::cell(pipeline, stage, cell_of))
+                    .collect();
+                beyond = cells_beyond(pipeline, catalog, &descriptions, &cells)?;
+                // A chunk needs as much around these cells as around its own.
+                for ((need, beyond), cell) in needs.iter_mut().zip(&beyond).zip(cells) {
+                    need.distance += f64::from(*beyond) * cell.unwrap_or_default();
+                }
+            }
+            (Buffer::new(options.buffer, needs)?, judged)
         };
         let cutting = Cutting {
             chunk: options.chunk,
@@ -508,6 +579,7 @@ impl<'c> ReadPlan<'c> {
             late: Mutex::default(),
             warnings: Vec::new(),
             whole: None,
+            beyond,
             rasters,
             of_run: None,
             pipeline,
@@ -520,6 +592,7 @@ impl<'c> ReadPlan<'c> {
                 .map(|crs| metres_of_height(crs.as_ref()))
                 .collect(),
             descriptions,
+            judged,
             mode,
             chunks,
         };
@@ -715,8 +788,12 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
+            | Operation::Spikefree { .. }
+            | Operation::Focal { .. }
+            | Operation::PitFill { .. }
             | Operation::ClassifyWithCsf { .. }
             // Its cells are 50 m in the unit of the CRS.
             | Operation::Sort { spatial: true } => true,
@@ -731,6 +808,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
             | Operation::RemoveRgb
+            | Operation::Triangulate { .. }
             | Operation::SamplingVoxel { .. }
             | Operation::SamplingPixel { .. }
             | Operation::SamplingPoisson { .. }
@@ -1021,6 +1099,33 @@ impl<'c> ReadPlan<'c> {
         &self.chunks
     }
 
+    /// The stages that get the points of a chunk in batches, while these are decoded, by
+    /// their places: every one after the reader in a streaming run, and in a loaded run
+    /// those up to the last that can delete points (EN-26), of those before the first that
+    /// [cannot lead](Description::can_lead) or adds an attribute. The others of a loaded
+    /// run get what these leave of the chunk, at once.
+    ///
+    /// Only what is deleted makes a chunk smaller. An attribute that is added to the
+    /// batches makes them larger, and what they took stays with the allocator beside the
+    /// chunk that is made of them (D376).
+    pub fn in_batches(&self) -> Range<usize> {
+        let first = self.reader().map_or(self.descriptions.len(), |r| r + 1);
+        let after = &self.descriptions[first..];
+        let count = match self.mode {
+            Mode::NoPoints => 0,
+            Mode::Streaming => after.len(),
+            Mode::Loaded => {
+                let stages = self.pipeline.stages()[first..].iter().zip(after);
+                let leading =
+                    stages.take_while(|(_, d)| d.can_lead() && d.attributes.adds.is_empty());
+                let deletes = |stage: &Stage| matches!(stage.operation(), Operation::DeletePoints);
+                let last = leading.enumerate().filter(|(_, (stage, _))| deletes(stage));
+                last.last().map_or(0, |(at, _)| at + 1)
+            }
+        };
+        first..first + count
+    }
+
     /// The attributes to decode.
     pub fn decoded(&self) -> &Decoded {
         &self.decoded
@@ -1041,6 +1146,13 @@ impl<'c> ReadPlan<'c> {
     /// What the stages say of themselves, in order.
     pub fn descriptions(&self) -> &[Description] {
         &self.descriptions
+    }
+
+    /// How far from the edge of what a chunk reads the points that a stage gets can be
+    /// wrong, by the earlier stages that judged them by their neighbours (D344). It is in
+    /// the coordinates that were read.
+    pub(crate) fn judged(&self, stage: usize) -> f64 {
+        self.judged.get(stage).copied().unwrap_or(0.0)
     }
 
     /// The files to write, every one claimed.
@@ -1119,13 +1231,13 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep the X and Y that their sources give
     /// ([`PointCloud::source_places`](lasr_core::PointCloud::source_places)): a
-    /// stage puts them in cells (DM-29), and a source has another scale or offset
-    /// than the chunk, whose schema this is.
+    /// stage puts them in cells (DM-29) or in the scale of the run (D308), and a source
+    /// has another scale or offset than the chunk, whose schema this is.
     pub fn keeps_places(&self, chunk: &Chunk, of_chunk: &SchemaOfChunk) -> bool {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        before.any(|stage| matches!(stage.operation(), Operation::Rasterize { .. }))
+        before.any(|stage| stage.operation().makes_raster())
             && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
@@ -1324,6 +1436,19 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The cells around the region of a chunk that the stage at a place writes into the
+    /// raster of the run, for those that lie in the region of no chunk (DM-30, D356).
+    pub(crate) fn cells_beyond(&self, stage: usize) -> u32 {
+        self.beyond[stage]
+    }
+
+    /// The size of the cells of the raster that a stage makes, `None` when it makes none.
+    pub(crate) fn cell(&self, stage: usize) -> Option<f64> {
+        describe::cell(self.pipeline, stage, |stage| {
+            Some(self.raster(stage)?.cell())
+        })
+    }
+
     /// The metres in one unit of the coordinates where a stage is: 1 without a CRS
     /// that says it (D253, D309).
     pub fn metres_of_unit(&self, stage: usize) -> f64 {
@@ -1456,27 +1581,50 @@ impl<'c> ReadPlan<'c> {
             0.0
         };
         let schema = of_chunk.schema;
-        let mut per_point = width(schema.schema());
+        let schemas = checks::schemas(self.pipeline, schema.schema());
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stages = schemas.iter().zip(&self.descriptions).take(stopped);
+        let with_stage =
+            |(schema, d): (&Schema, &Description)| width(schema) + d.memory.for_schema(schema);
         // Points are decoded into the attributes of their source that the chunk
         // reads, which are no wider than those of the chunk but where a number
         // is converted.
-        let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
-        let schemas = checks::schemas(self.pipeline, schema.schema());
+        let mut in_unit = width(schema.schema());
+        let mut per_point = in_unit;
+        let leading = self.in_batches();
+        let leading = leading.start..leading.end.min(stopped);
+        if self.mode == Mode::Loaded && !leading.is_empty() {
+            // The stages that lead hold a unit beside what they left of the others: the
+            // points come together, a column at a time, as they leave them. How many
+            // they delete is not known before.
+            let of_units = stages.clone().take(leading.end).skip(leading.start);
+            in_unit = of_units.map(with_stage).fold(in_unit, f64::max) + places;
+            let left = schemas.get(leading.end).unwrap_or(schema.schema());
+            let joining = Memory {
+                compacts: true,
+                ..Memory::default()
+            };
+            let of_chunk = stages.skip(leading.end).map(with_stage);
+            per_point = of_chunk.fold(width(left) + joining.for_schema(left), f64::max);
+        } else {
+            per_point = stages.map(with_stage).fold(per_point, f64::max);
+        }
         let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
         let mut products = 0.0;
         let mut densified = 0;
-        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
-        let all = schemas.iter().zip(&self.descriptions).enumerate();
-        for (index, (schema, d)) in all.take(stopped) {
-            per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
+        for (index, d) in self.descriptions.iter().enumerate().take(stopped) {
             // The area of a region without end is none too.
-            let of_area = |bytes: f64| match bytes > 0.0 {
-                true => bytes * self.area_at(index, chunk),
-                false => 0.0,
+            let of_area = |bytes: f64| {
+                if bytes > 0.0 {
+                    bytes * self.area_at(index, chunk)
+                } else {
+                    0.0
+                }
             };
             cells += of_area(d.memory.per_area);
-            if d.memory.product_per_area > 0.0 {
-                cells += d.memory.product_per_area * self.product_area(index, chunk);
+            let of_window = d.memory.product_per_area + d.memory.taken_per_area;
+            if of_window > 0.0 {
+                cells += of_window * self.product_area(index, chunk);
             }
             // A patch has the cells of the chunk or those of its points alone.
             let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);
@@ -1496,6 +1644,7 @@ impl<'c> ReadPlan<'c> {
         }
         // Products stay, whichever stage needs most.
         per_point += held + products + places;
+        let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * in_unit;
         let points = match self.mode {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,
@@ -1599,7 +1748,8 @@ mod tests {
             (Some(2229), 60.0, feet),
         ] {
             let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
-            let needs = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            let (needs, judged) = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            assert!(judged.iter().all(|&distance| distance == 0.0));
             assert!(
                 (needs[1].distance - first - 1.0).abs() < 1e-9,
                 "{epsg:?} {needs:?}"
@@ -1607,6 +1757,14 @@ mod tests {
             assert_eq!(needs[3].distance, 21.0);
             assert_eq!(needs[2].distance, 0.0);
         }
+        // When the first of them changes points, those that come later are wrong as far
+        // from the edge as it needs (D344).
+        descriptions[1].product = crate::describe::Product::None;
+        let (needs, judged) = super::needs(&pipeline, None, 0.0, &descriptions);
+        assert_eq!(judged[..2], [0.0; 2]);
+        // With the tolerance of a cell, if it has one.
+        assert_eq!(judged[2..], [needs[1].reach(); 2]);
+        assert_eq!([needs[1].distance, needs[3].distance], [21.0, 42.0]);
     }
 
     /// D342: of heights that a vertical CRS has, those of the coordinates beside it, or
@@ -1842,7 +2000,7 @@ mod tests {
         };
         let of = |matrices: &[(f64, f64)], need| {
             let (pipeline, descriptions) = behind(&["a.las".into()], matrices, need);
-            *needs(&pipeline, None, 0.0, &descriptions).last().unwrap()
+            *needs(&pipeline, None, 0.0, &descriptions).0.last().unwrap()
         };
         let both = BufferNeed {
             metres: 2.0,

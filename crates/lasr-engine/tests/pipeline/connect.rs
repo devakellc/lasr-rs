@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Loads, describe, describe_with};
+use lasr_engine::describe::{Loads, Names, describe, describe_with};
 use lasr_engine::pipeline::{Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -31,6 +31,39 @@ fn after_reader(stages: &[Value]) -> Value {
 fn piped(stages: &[Value]) -> Pipeline {
     let document = after_reader(stages);
     read(&document).unwrap_or_else(|e| panic!("{e}")).pipeline
+}
+
+/// The raster of a file is where it was behind a matrix too, and what a filter makes of it
+/// is over the points as they were before (ST-15).
+#[test]
+fn a_matrix_comes_between_a_filter_of_a_file_and_who_takes_it() {
+    let file = json!({"algoname": "load_raster", "file": "a.tif", "uid": "f"});
+    let filter =
+        |of: &str, uid: &str| json!({"algoname": "focal", "size": 3, "connect": of, "uid": uid});
+    let mut moves = transform("m");
+    moves["uid"] = "moves".into();
+    // The document is read whatever the file is.
+    piped(&[file.clone(), matrix("m"), moves.clone(), transform("f")]);
+    piped(&[
+        file.clone(),
+        matrix("m"),
+        moves.clone(),
+        filter("f", "a"),
+        transform("a"),
+    ]);
+    let refused = refusal(&after_reader(&[
+        file,
+        filter("f", "a"),
+        matrix("m"),
+        moves,
+        transform("a"),
+    ]));
+    assert!(
+        refused.starts_with(
+            "stage 6, 'transform_with': `connect` names stage 3, 'focal', whose raster"
+        ),
+        "{refused}"
+    );
 }
 
 /// EN-1: both stages are named, but for one that is not there.
@@ -108,9 +141,9 @@ fn a_pipeline_of_the_library_is_checked_too() {
     assert!(connected.is_taken(1) && !connected.is_taken(2));
     let refused = with(transform("n").unwrap()).unwrap_err().to_string();
     assert!(refused.contains("no stage has this `uid`"), "{refused}");
-    // `rasterize` takes a triangulation, which this version does not make.
-    let wrong = stages::rasterize(1.0, 1.0, &["max"], &[], "", None).unwrap();
-    let refused = with(wrong.with_connect("m")).unwrap_err().to_string();
+    // `rasterize` takes a triangulation.
+    let wrong = stages::rasterize_triangulation(1.0, "m", "").unwrap();
+    let refused = with(wrong).unwrap_err().to_string();
     assert!(
         refused.contains("which makes a matrix, and it takes a triangulation"),
         "{refused}"
@@ -118,6 +151,56 @@ fn a_pipeline_of_the_library_is_checked_too() {
     let info = stages::info().unwrap().with_connect("m");
     let refused = with(info).unwrap_err().to_string();
     assert!(refused.contains("it takes no `connect`"), "{refused}");
+}
+
+/// The raster of a stage that takes one has its bands, whichever stages are between; one
+/// of several is none for `pit_fill` (ST-10).
+#[test]
+fn a_filter_of_cells_has_the_bands_of_what_it_takes() {
+    let two = json!({"algoname": "rasterize", "res": 2, "method": ["max", "count"], "uid": "two"});
+    let focal = |from: &str, uid: &str| json!({"algoname": "focal", "connect": from, "uid": uid, "size": 9});
+    let fill = |from: &str| json!({"algoname": "pit_fill", "connect": from});
+    let surface = json!({"algoname": "spikefree", "uid": "s"});
+    let all = [
+        two.clone(),
+        focal("two", "f"),
+        focal("f", "g"),
+        surface,
+        focal("s", "h"),
+        fill("h"),
+        raster("one"),
+        fill("one"),
+    ];
+    let pipeline = piped(&all);
+    let of = |index| pipeline.bands(index);
+    for index in 1..=3 {
+        assert_eq!(of(index), ["max", "count"], "{index}");
+    }
+    for index in 4..=6 {
+        assert_eq!(of(index), [""], "{index}");
+    }
+    assert_eq!((of(8), of(0).len()), (vec!["max".to_owned()], 0));
+    let found = describe(&pipeline);
+    // Two cells of 2 m to each side; 23 for the defaults of the other, of 1 m.
+    let need = |index: usize| found[index].buffer.unwrap();
+    assert_eq!((need(2).by_area, need(2).cell), (4.0, 2.0));
+    assert_eq!((need(6).by_query, need(6).cell), (23.0, 1.0));
+    for index in [2, 3, 5, 6, 8] {
+        assert_eq!(found[index].loads, Some(Loads::Connection));
+        assert!(!found[index].reads_points && found[index].attributes.reads.is_empty());
+        assert!(found[index].memory.per_area > 0.0);
+    }
+    let taken = found[2].memory.product_per_area;
+    assert_eq!((taken, found[3].memory.product_per_area), (2.0, 0.0));
+
+    let message = refusal(&after_reader(&[two, focal("two", "f"), fill("f")]));
+    let expected = "stage 4, 'pit_fill': `connect` names stage 3, 'focal', whose raster has 2 \
+                    bands, and it fills the pits of a raster of one";
+    assert!(message.ends_with(expected), "{message}");
+    // A chain as long as a document allows asks for no more than its length.
+    let mut long = vec![raster("0")];
+    long.extend((1..3000).map(|at| focal(&format!("{}", at - 1), &format!("{at}"))));
+    assert_eq!(describe(&piped(&long)).len(), 3001);
 }
 
 /// A product of a chunk needs the chunk loaded, and the raster the points of the cells
@@ -135,10 +218,39 @@ fn what_a_connection_asks_of_the_plan() {
     assert_eq!(of_raster[2].attributes.writes, ["Z".to_owned()].into());
     // Of a raster file the plan knows the cells, and their longer side counts.
     let file = json!({"algoname": "load_raster", "file": "a.tif", "uid": "f"});
-    let of_file = describe_with(&piped(&[file, transform("f")]), |_| Some(7.0));
+    let of_file = describe_with(&piped(&[file, transform("f")]), |_| Some([4.0, 7.0]));
     assert_eq!(of_file[1].loads, Some(Loads::Connection));
     assert!(of_file[1].buffer.is_none());
     assert_eq!(of_file[2].buffer.unwrap().by_area, 7.0);
+    // 1.5 bytes for each cell, of 4 by 7 m and of 2 by 2, and 16 for each point, of
+    // which those without a value go but with `=`.
+    assert_eq!(of_file[2].memory.taken_per_area, 1.5 / 28.0);
+    let memory = &of_raster[2].memory;
+    assert_eq!((memory.taken_per_area, memory.per_point), (1.5 / 4.0, 16.0));
+    for (operator, compacts) in [("-", true), ("+", true), ("=", false)] {
+        let mut stage = transform("a");
+        stage["operator"] = operator.into();
+        stage["store_in_attribute"] = "v".into();
+        let description = &describe(&piped(&[raster("a"), stage]))[2];
+        assert_eq!(description.memory.compacts, compacts, "{operator}");
+        let reads = ["X", "Y", "Z", "v"].map(str::to_owned);
+        assert_eq!(description.attributes.reads, Names::These(reads.into()));
+    }
+    // The cells reach beyond the core region, on top of what the triangles need.
+    let triangulate = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+        "uid": "t"});
+    let of_triangles = |output: &str| {
+        let stage = json!({"algoname": "rasterize", "connect": "t", "res": 3, "output": output});
+        describe(&piped(&[triangulate.clone(), stage]))
+    };
+    let run = of_triangles("a.tif");
+    assert!(run[1..].iter().all(|d| d.loads == Some(Loads::Connection)));
+    assert_eq!(run[1].buffer.unwrap().metres, 20.0);
+    let need = run[2].buffer.unwrap();
+    assert_eq!((need.by_area, need.cell, need.metres), (3.0, 3.0, 0.0));
+    assert!(run[2].memory.per_area > 0.0);
+    let per_chunk = of_triangles("a_*.tif");
+    assert!(per_chunk[2].memory.per_area > run[2].memory.per_area);
     let of_matrix = describe(&piped(&[matrix("a"), transform("a")]));
     assert!(of_matrix.iter().all(|d| d.streams() && d.buffer.is_none()));
     assert_eq!(of_matrix[2].attributes.writes.len(), 3);

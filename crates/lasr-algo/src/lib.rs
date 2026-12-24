@@ -40,6 +40,7 @@ pub mod focal;
 pub mod index;
 pub mod ipf;
 pub mod isolated;
+pub mod lookup;
 pub mod mask;
 pub mod matrix;
 pub mod metric;

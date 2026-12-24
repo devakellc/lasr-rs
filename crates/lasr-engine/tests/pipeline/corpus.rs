@@ -2,6 +2,8 @@
 
 use std::num::NonZeroUsize;
 
+use lasr_algo::focal::Function;
+use lasr_algo::pit_fill::Parameters;
 use lasr_engine::pipeline::{
     CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
     Pipeline, PixelMethod, Query, Stage, StopCondition, stages,
@@ -160,6 +162,11 @@ fn construct(json: &Value) -> Stage {
             let [r, s, l] = ["read", "stream", "loop"].map(|k| boolean(take(k)));
             stages::nothing(r, s, l)
         }
+        "rasterize" if json.get("connect").is_some() => {
+            assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+            let (res, connect) = (number(take("res")), string(take("connect")));
+            stages::rasterize_triangulation(res, connect, output)
+        }
         "rasterize" => {
             let [res, window] = ["res", "window"].map(|k| number(take(k)));
             let default = take("default_value").as_f64().map(|v| v as f32);
@@ -171,6 +178,10 @@ fn construct(json: &Value) -> Stage {
                 output,
                 default,
             )
+        }
+        "triangulate" => {
+            let max_edge = number(take("max_edge"));
+            stages::triangulate(max_edge, &filter, string(take("use_attribute")))
         }
         "load_raster" => {
             let band = take("band").as_u64().unwrap().try_into().unwrap();
@@ -190,6 +201,22 @@ fn construct(json: &Value) -> Stage {
             let store = Some(string(take("store_in_attribute"))).filter(|name| !name.is_empty());
             let bilinear = boolean(take("bilinear"));
             stages::transform_with(string(take("connect")), operator, store, bilinear)
+        }
+        "spikefree" => {
+            let [res, distance, height] =
+                ["res", "freeze_distance", "height_buffer"].map(|k| number(take(k)));
+            stages::spikefree(res, distance, height, &filter, output)
+        }
+        "focal" => {
+            let fun = Function::from_name(string(take("fun"))).unwrap();
+            stages::focal(string(take("connect")), number(take("size")), fun, output)
+        }
+        "pit_fill" => {
+            let cells = |value: &Value| value.as_u64().unwrap().try_into().unwrap();
+            let [lap, med, dil] = ["lap_size", "med_size", "dil_radius"].map(|k| cells(take(k)));
+            let [thr_lap, thr_spk] = ["thr_lap", "thr_spk"].map(|k| number(take(k)) as f32);
+            let parameters = Parameters::new(lap, thr_lap, thr_spk, med, dil).unwrap();
+            stages::pit_fill(string(take("connect")), parameters, output)
         }
         "classify_with_ptd" => {
             let densification = Densification {
@@ -327,9 +354,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and thirteen of
+    // Every stage of phase 2 but the names that lasR's builders never write, and seventeen of
     // phase 3.
-    assert_eq!(seen.len(), 28, "{seen:?}");
+    assert_eq!(seen.len(), 32, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
@@ -650,6 +677,23 @@ fn constructors_check_their_arguments() {
             "`window`",
         ),
         (stages::rasterize(1.0, 1.0, &[], &[], "", None), "`method`"),
+        (stages::spikefree(0.0, 1.0, 0.5, &[], ""), "`res`"),
+        (
+            stages::spikefree(1.0, -1.0, 0.5, &[], ""),
+            "`freeze_distance` must be a number of 0 or more",
+        ),
+        (
+            stages::spikefree(1.0, nan, 0.5, &[], ""),
+            "`freeze_distance`",
+        ),
+        (
+            stages::spikefree(1.0, 1.0, 0.0, &[], ""),
+            "`height_buffer` must be a number above 0",
+        ),
+        (
+            stages::spikefree(1.0, 1.0, 1e-60, &[], ""),
+            "`height_buffer` is 0 as a 32-bit number",
+        ),
         (stages::sampling_voxel(0.0, &[], 1), "`res`"),
         (
             stages::sampling_pixel(nan, &[], PixelMethod::Max, "Z", 1),

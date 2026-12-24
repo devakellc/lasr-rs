@@ -437,9 +437,9 @@ impl Cloud<'_> {
             let met = lines.iter().flat_map(|&(line, from, to)| &line[from..to]);
             work.points.clear();
             work.points.extend(met.filter(reaches).map(|p| p.point));
-            let is_core = |&point: &u32| !self.points.is_buffered(point as usize);
-            let has_core = || !self.cells.of_core() || work.points.iter().any(is_core);
-            if !work.points.is_empty() && has_core() {
+            let is_buffered = |&point: &u32| self.points.is_buffered(point as usize);
+            let is_none = self.cells.of_core() && work.points.iter().all(is_buffered);
+            if !work.points.is_empty() && !is_none {
                 // In their order (EN-21).
                 work.points.sort_unstable();
                 cells.push(cell);
