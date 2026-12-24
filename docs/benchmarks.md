@@ -1223,7 +1223,7 @@ written beside it:
 
 ```sh
 . ~/.cargo/env
-export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
+export LASR_RS_DATA=$PWD/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
 cargo build --release -p lasr-io --example readers
 D=/dev/shm/lasr-rs-bench
