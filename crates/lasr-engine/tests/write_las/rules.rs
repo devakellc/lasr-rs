@@ -575,12 +575,27 @@ fn a_source_too_far_that_is_cut() {
     document["pipeline"][0]["chunk"] = json!(30);
     let error = run(&document, How::default()).unwrap_err();
     assert!(error.contains("coarser scale first"), "{error}");
+
+    // Only the square around the points of the first comes to the stage, in which
+    // the other has none.
+    let far = placed(0.01, [0.0, 0.0, 500.0]);
+    let cloud = open(&far);
+    let cloud = cloud.read(0..50, &cloud.select(&Selection::all())).unwrap();
+    let points: Vec<_> = cloud.x().iter().zip(cloud.y()).collect();
+    let near = |a: i32, b: i32| (a - b * 100).abs() < 210;
+    let (x, y) = (12..90)
+        .flat_map(|x| (12..90).map(move |y| (x, y)))
+        .find(|&(x, y)| !points.iter().any(|(a, b)| near(**a, x) && near(**b, y)))
+        .unwrap();
+    std::fs::write(&files[0], placed(1e-7, [f64::from(x), f64::from(y), 0.0])).unwrap();
+    std::fs::write(&files[1], far).unwrap();
+    document["pipeline"][0]["chunk"] = json!(2);
     let stop = json!({"algoname": "stop_if", "condition": "outside_bbox",
-        "xmin": 0, "ymin": 0, "xmax": 200, "ymax": 200});
-    let stages = document["pipeline"].as_array_mut().unwrap();
-    stages.insert(1, stop);
+        "xmin": x, "ymin": y, "xmax": f64::from(x) + 0.001, "ymax": f64::from(y) + 0.001});
+    document["pipeline"].as_array_mut().unwrap().insert(1, stop);
     let done = run(&document, How::default()).unwrap();
     assert_eq!(done.error, None);
+    assert_eq!(done.points.iter().flatten().map(|p| p[0]).sum::<u64>(), 50);
 }
 
 /// The error of a run that is not refused.
