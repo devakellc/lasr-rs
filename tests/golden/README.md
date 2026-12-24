@@ -28,6 +28,7 @@ tests/golden/
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
+  index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory

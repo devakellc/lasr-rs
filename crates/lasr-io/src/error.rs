@@ -625,6 +625,32 @@ impl Error {
         }
     }
 
+    /// The error again, when it says that an object of a server is not there or is
+    /// damaged: whoever asks for the object later has it without a request.
+    pub(crate) fn of_object(&self) -> Option<Self> {
+        if self.concerns_run() || self.is_transient() {
+            return None;
+        }
+        match self {
+            Self::Request {
+                url,
+                range,
+                failure,
+                cause,
+            } => Some(Self::Request {
+                url: url.clone(),
+                range: range.clone(),
+                failure: *failure,
+                cause: cause.clone(),
+            }),
+            Self::InvalidEpt { location, reason } => Some(Self::InvalidEpt {
+                location: location.clone(),
+                reason: reason.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     /// Whether the same call may succeed later: a request that IO-9 retries,
     /// or a credential endpoint that did not answer.
     pub fn is_transient(&self) -> bool {

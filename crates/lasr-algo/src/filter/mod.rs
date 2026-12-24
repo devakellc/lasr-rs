@@ -10,6 +10,7 @@ mod condition;
 mod flags;
 
 use std::num::NonZeroU64;
+use std::ops::Range;
 
 use lasr_core::{PointCloud, Schema};
 
@@ -228,6 +229,42 @@ impl ReaderFilter {
     /// the reading order of FX-16.
     pub fn needs_reading_order(&self) -> bool {
         self.head.is_some()
+    }
+
+    /// The points that the tests of a record number keep, those of
+    /// `-keep_every_nth`, of points that are the records `records` of one read unit
+    /// or file, sorted ranges counted from 0; `None` when there is no such test.
+    /// With [`evaluate_picked`](Self::evaluate_picked) it does what
+    /// [`evaluate`](Self::evaluate) does in one, for an engine that drops points
+    /// between the two: those outside a chunk, whose numbers count all the same
+    /// (FX-8, D122).
+    pub fn by_number(&self, records: &[Range<u64>]) -> Option<Mask> {
+        if !self.needs_record_numbers() {
+            return None;
+        }
+        let count = |r: &Range<u64>| r.end.saturating_sub(r.start) as usize;
+        let mut numbers = records.iter().cloned().flatten();
+        // Which asks for the points in their order.
+        Some(Mask::from_fn(records.iter().map(count).sum(), |_| {
+            let number = numbers.next().unwrap_or_default();
+            let mut tests = self.flags.tests.iter();
+            tests.all(|test| test.keeps_number(number))
+        }))
+    }
+
+    /// The points of a batch that meet every condition and flag but those of
+    /// [`by_number`](Self::by_number): any points, not consecutive ones.
+    pub fn evaluate_picked(&self, batch: &PointCloud) -> Mask {
+        let mut mask = Mask::all(batch.len());
+        for test in &self.flags.tests {
+            if !matches!(test, flags::FlagTest::KeepEveryNth(_)) {
+                test.apply(batch, 0, &mut mask);
+            }
+        }
+        for condition in &self.conditions {
+            condition.apply(batch, &mut mask);
+        }
+        mask
     }
 
     /// The points of a batch that meet every condition and flag; `head n` is
@@ -502,5 +539,29 @@ mod tests {
         assert_eq!(unread, ["foo", "ReturnNumber"]);
         // Return number 0: a first return, as in LASlib.
         assert!(filter.evaluate(&cloud, 0).iter().eq([2, 3, 4]));
+    }
+
+    /// By number first and then the rest, on what is left, is the same as at once,
+    /// for the points of several ranges of records too (FX-8).
+    #[test]
+    fn the_number_of_a_record_can_be_tested_apart() {
+        let filter = ReaderFilter::parse(&["Z > 2", "-keep_every_nth 3", "-keep_class 1"]);
+        let filter = filter.unwrap();
+        let cloud = cloud(40);
+        for first in [0, 1, 100] {
+            let numbers = filter.by_number(&[first..first + 15, first + 15..first + 40]);
+            let mut mask = numbers.unwrap();
+            mask.and(&filter.evaluate_picked(&cloud));
+            assert_eq!(mask, filter.evaluate(&cloud, first));
+        }
+        let apart = filter.by_number(&[3..5, 7..7, 10..13]).unwrap();
+        // The records 3, 4, 10, 11 and 12, the third of three among them being 11.
+        assert!(apart.iter().eq([3]), "{apart:?}");
+        assert_eq!(
+            ReaderFilter::default().by_number(std::slice::from_ref(&(0..4))),
+            None
+        );
+        let others = ReaderFilter::parse(&["-keep_class 1", "head 3"]).unwrap();
+        assert_eq!(others.by_number(std::slice::from_ref(&(0..4))), None);
     }
 }

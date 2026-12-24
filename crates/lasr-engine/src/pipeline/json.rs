@@ -11,6 +11,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use lasr_algo::quote;
+use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
@@ -436,6 +437,18 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 version: small("version")?,
                 pdrf: small("pdrf")?,
                 keep_buffer: object.boolean("keep_buffer")?.unwrap_or(false),
+                gps_time_type: match object.text("gps_time_type")?.as_deref() {
+                    None => None,
+                    Some("week") => Some(GpsTimeType::Week),
+                    Some("adjusted") => Some(GpsTimeType::AdjustedStandard),
+                    Some(other) => {
+                        let reason = format!(
+                            "`gps_time_type` must be `week` or `adjusted`, and is '{}'",
+                            quote(other)
+                        );
+                        return Err(reason.into());
+                    }
+                },
             }
         }
         "build_catalog" => {

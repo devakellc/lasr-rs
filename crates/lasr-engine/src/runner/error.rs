@@ -6,7 +6,7 @@ use std::fmt;
 use std::io;
 use std::panic;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 use std::thread::{self, ThreadId};
 
 use lasr_io::literal_message;
@@ -20,6 +20,9 @@ use crate::platform::Signal;
 pub enum Error {
     /// A source could not be read, or an output not be written.
     Io(lasr_io::Error),
+    /// A source could not be opened, for its own damage: each chunk that reads it
+    /// has the same error.
+    Unopened(Arc<lasr_io::Error>),
     /// What a stage says of its chunk.
     Stage(Box<dyn std::error::Error + Send + Sync>),
     /// An error of a caller that is not of one chunk, and ends the run also when
@@ -53,6 +56,7 @@ impl Error {
     pub fn concerns_run(&self) -> bool {
         match self {
             Self::Io(error) => error.concerns_run(),
+            Self::Unopened(error) => error.concerns_run(),
             Self::Stage(_) | Self::Panicked { .. } => false,
             Self::Run(_)
             | Self::Spill(_)
@@ -85,6 +89,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => error.fmt(f),
+            Self::Unopened(error) => error.fmt(f),
             Self::Stage(error) | Self::Run(error) => error.fmt(f),
             Self::Panicked { place, message } => write!(
                 f,
@@ -115,6 +120,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => error.source(),
+            Self::Unopened(error) => error.source(),
             Self::Stage(error) | Self::Run(error) => error.source(),
             Self::Spill(error) | Self::Threads(error) => Some(error),
             _ => None,
@@ -173,11 +179,11 @@ pub(super) fn panics_so_far() -> u64 {
 }
 
 /// While it lives, the places of panics are noted.
-pub(super) struct Places(());
+pub(crate) struct Places(());
 
 /// Notes the place of each panic while a run goes on, and goes on to the hook
 /// that is there: the one of the program prints it (EN-43).
-pub(super) fn note_places() -> Places {
+pub(crate) fn note_places() -> Places {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let next = panic::take_hook();

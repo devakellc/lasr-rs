@@ -58,12 +58,12 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; delaunay: delaunay_cases.py; info: info.py and the tests of
-# lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; plan: the tests of
-# lasr-cli; written: written.py).
+# copc: copc.py; delaunay: delaunay_cases.py; index: index_cases.py; info:
+# info.py and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz:
+# laz.py; plan: the tests of lasr-cli; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "delaunay", "grid", "info", "inputs", "lax", "laz", "plan",
-               "written")
+OTHER_STEPS = ("copc", "delaunay", "grid", "index", "info", "inputs", "lax", "laz",
+               "plan", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
