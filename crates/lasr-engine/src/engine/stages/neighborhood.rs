@@ -163,9 +163,11 @@ impl Execute for Neighborhood<'_> {
     fn needs(&self, threads: usize) -> Needs {
         let mut needs = self.vectors.needs(threads, 1);
         if let Near::Nearest(k) | Near::NearestWithin(k, _) = self.near {
-            let found = self.points.min(k.get() as u64).saturating_mul(OF_NEIGHBOUR);
-            let found = found.saturating_mul(threads as u64);
-            needs.chunk = needs.chunk.saturating_add(found);
+            // No thread holds more neighbours than there are points.
+            let each = OF_NEIGHBOUR.saturating_mul(threads as u64);
+            let most = self.points.min(k.get() as u64).saturating_mul(each);
+            needs.point = needs.point.saturating_add(each);
+            needs.at_most = needs.at_most.saturating_add(most);
         }
         needs
     }
@@ -235,10 +237,6 @@ impl Execute for Neighborhood<'_> {
 
     fn commit(&self, _: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
         self.vectors.commit(&mut output.0)
-    }
-
-    fn held(&self, output: &Self::Output) -> usize {
-        self.vectors.held(&output.0)
     }
 
     fn join(
