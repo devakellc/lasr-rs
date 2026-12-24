@@ -409,6 +409,7 @@ with evidence; the step is named.
 | D410 | The overviews of a raster with a side of one cell | Each is made from the one before it, as those of every other raster. Where a side stays at 1 from level to level (2,049 × 1, 2,049 × 3, 4,097 × 7), GDAL 3.8.4 goes back to the full raster, and cells differ from its own (IO-60, V422). Such rasters are lines | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D433 | The memory of a chunk when no stage needs points | Its cells are counted in the plan and in the run in this mode too, with the warning of EN-25 for a chunk that is over its share, which names a `chunk` that is small enough. Such chunks are not split by the engine: its split goes by the points and octrees of the sources (EN-12), and one by cells would need rules of its own | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4097,6 +4098,7 @@ Before reading any point the planner decides what to read and how.
   everywhere. Nothing is split:
   - in streaming mode, where memory does not depend on the chunk, but for the
     cells of a raster that a run with `--keep-going` gathers (D269);
+  - when no stage needs points, whatever the cells of a chunk take (D433);
   - when a stage writes one file per chunk, returns one value per chunk
     (`summarise` with metrics), or uses `stop_if`, whose `chunk_id_below`
     tests the index of the chunk and whose `outside_bbox` tests its box,
@@ -4136,6 +4138,9 @@ Before reading any point the planner decides what to read and how.
   holds: 16 MiB, or a chunk of formats 6 to 10 when that is longer.
   The units of a chunk are listed when they are asked for, for some chunks that
   follow each other at a time, and not kept for all (EN-42, OQ-176).
+  A chunk that reads no point has no units, and its memory is that of its cells:
+  the window that it reads of each raster file, and what its stages make of it
+  (D433).
 - **EN-14.** Planning of a remote EPT source is incremental: the hierarchy is
   loaded for the region of the chunks about to run, pruned by that region grown
   by the buffer (IO-39). A run over a whole dataset, and any automatic split,
@@ -4194,12 +4199,13 @@ Before reading any point the planner decides what to read and how.
     split (EN-12); the `bounds` of its core region, null when it is empty, and
     its `circle`, null for a rectangle; the indices of the `sources` of its core
     points and of the `buffer_sources` that give buffer points alone; `whole`,
-    why it was not split: `mode` (the memory does not depend on its size),
+    why it was not split: `mode` (the run streams, or reads no points),
     `stage`, `grid` (its size was given), `circle`, `sources` (it owns points of
     several), `no_octree` or `fits`, and null for a piece; `stopped_at`, the
     number of the `stop_if` stage that stops it (EN-46); `estimate`, with
     `points_decoded`, `points_kept`, `bytes` read and `memory`, null when it
-    reads no point; and `error`, null unless it failed (EN-44);
+    reads no point and has no cells (EN-13); and `error`, null unless it failed
+    (EN-44);
   - `kept_whole_by`: the stage for which no chunk was split, and why;
   - `estimate`: the sums over the chunks, in which a unit counts for each chunk
     that needs it; `bytes_once`, with each byte once; `largest_memory`,
@@ -4340,10 +4346,12 @@ Before reading any point the planner decides what to read and how.
   chunks; the memory that it lists for each is without the decoder. The first of
   them is told before it starts, with its estimate and the memory that there is,
   since the system may end the run for it; the warning suggests the `chunk`
-  option when it applies. When there were more, a second warning at the
-  end of the run gives their number and the largest estimate. When the error of
-  a chunk ended the run, the chunks after that one do not count; when a signal
-  did, those count that the run had come to, which depends on time.
+  option when it applies, and where no point is read a value for it: the largest
+  of 1, 2 or 5 with zeros with which a chunk is small enough (D433). When there
+  were more, a second warning at the end of the run gives their number and the
+  largest estimate. When the error of a chunk ended the run, the chunks after
+  that one do not count; when a signal did, those count that the run had come
+  to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
   The sources come in the reading order of FX-16, but in the order of the

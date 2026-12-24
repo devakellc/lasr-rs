@@ -1624,7 +1624,8 @@ The value of an option follows it, or is joined to it: `--threads=4`.
 
 **Memory.** As many chunks run at once as the budget has room for, by their
 estimates. One that is larger than the budget runs alone, with a warning; a
-smaller `chunk` helps then. A pipeline whose stages all work batch by batch
+smaller `chunk` helps then, also where a pipeline reads rasters alone, whose cells
+count. A pipeline whose stages all work batch by batch
 needs little memory whatever the size of the chunks: `lasr plan` calls its mode
 `streaming`.
 

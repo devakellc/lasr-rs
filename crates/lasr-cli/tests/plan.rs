@@ -764,6 +764,114 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
     }
 }
 
+/// D433: the cells of a chunk count where no stage needs its points. A chunk with more than
+/// its share is told by the plan and by the run, with a `chunk` that helps, and with that
+/// no chunk is.
+#[test]
+fn cells_count_where_no_point_is_read() {
+    cells_without_points(1250, "10M", None);
+}
+
+/// The same with a raster that shows in the memory of the program: what a chunk takes is
+/// about what the plan says, and with the `chunk` of the warning the run stays within its
+/// budget and what the program takes besides.
+#[test]
+#[ignore = "takes long unoptimised"]
+fn large_fixtures_cells_without_points_take_what_the_plan_says() {
+    cells_without_points(2500, "60M", Some(75));
+}
+
+/// `side` is that of the raster in cells, and `most` the MiB that a run in the chunks of
+/// the warning takes.
+fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
+    const MIB: u64 = 1 << 20;
+    let res = 100.0 / f64::from(side);
+    let window = u64::from(side) * u64::from(side) * 4;
+    let scratch = Scratch::new();
+    let at = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "\\\\");
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let made = format!(
+        r#", {{"algoname": "rasterize", "res": {res}, "window": {res}, "method": ["max"],
+            "output": "{}"}}"#,
+        at("made.tif")
+    );
+    let file = scratch.write("made.json", pipeline(WEST, &made));
+    let (status, _, error) = run(&["run", &file, "--no-progress", "--memory", "1G"]);
+    assert_eq!(status, Some(0), "{error}");
+    let load = format!(
+        r#", {{"algoname": "load_raster", "uid": "r", "file": "{}"}}"#,
+        at("made.tif")
+    );
+    let focal = format!(
+        r#"{load}, {{"algoname": "focal", "connect": "r", "size": {}, "fun": "mean",
+            "output": "{}"}}"#,
+        3.0 * res,
+        at("focal.tif")
+    );
+    let cog = format!(
+        r#"{load}, {{"algoname": "write_cog", "connect": "r", "output": "{}"}}"#,
+        at("cog.tif")
+    );
+    let budget = ["--memory", budget, "--threads", "1"];
+    for stages in [&focal, &cog] {
+        let with = |chunk: Option<f64>| {
+            let mut document = json(&pipeline(WEST, stages));
+            if let Some(chunk) = chunk {
+                document["pipeline"][0]["chunk"] = chunk.into();
+            }
+            let file = scratch.write("p.json", document.to_string());
+            let (status, plan, told) = run(&[&["plan", &file, "--json"], &budget[..]].concat());
+            assert_eq!(status, Some(0), "{told}");
+            let report = at("report.json");
+            let options = ["--no-progress", "--report", &report];
+            let (status, _, error) = run(&[&["run", &file], &options[..], &budget].concat());
+            assert_eq!(status, Some(0), "{error}");
+            let report = json(&fs::read_to_string(&report).unwrap());
+            (json(&plan), told, report, error)
+        };
+        let (plan, told, report, error) = with(None);
+        let largest = plan["estimate"]["largest_memory"].as_u64().unwrap();
+        assert_eq!(plan["mode"], "no_points");
+        assert_eq!(plan["estimate"]["chunks_over_memory"], 1);
+        assert_eq!(plan["chunks"][0]["estimate"]["memory"], largest);
+        assert_eq!(plan["chunks"][0]["estimate"]["points_decoded"], 0);
+        assert_eq!(report["plan"]["estimated"]["chunk_memory"], largest);
+        // The window of the file and as many cells again for a COG, and at most what
+        // `pit_fill` works in for a filter.
+        assert!((2 * window..8 * window).contains(&largest), "{largest}");
+        // What is written for people says it too.
+        let file = at("p.json");
+        let (status, shown, _) = run(&[&["plan", &file], &budget[..]].concat());
+        assert_eq!(status, Some(0));
+        assert!(!shown.contains("does not depend"), "{shown}");
+        assert!(shown.contains("whatever their cells take"), "{shown}");
+        let peak = |report: &serde_json::Value| {
+            report["memory"]["peak"].as_u64().filter(|_| most.is_some())
+        };
+        if let Some(peak) = peak(&report) {
+            assert!(
+                largest / 3 < peak && peak < largest + 50 * MIB,
+                "{peak} {largest}"
+            );
+        }
+        let advice = "; the `chunk` option makes smaller chunks, such as ";
+        let chunk = [&told, &error].map(|text| {
+            let (before, after) = text.split_once(advice).unwrap();
+            assert!(before.contains("may exceed the budget"), "{text}");
+            after.lines().next().unwrap().parse::<f64>().unwrap()
+        });
+        assert_eq!(chunk[0], chunk[1]);
+        let (plan, told, report, error) = with(Some(chunk[0]));
+        // The end of the run may need more than so small a budget has, and say so.
+        assert!(!told.contains("for chunks") && !error.contains("for chunks"));
+        assert!(plan["chunks"].as_array().unwrap().len() > 1);
+        assert_eq!(plan["estimate"]["chunks_over_memory"], 0);
+        if let Some((peak, most)) = peak(&report).zip(most) {
+            assert!(peak < most * MIB, "{peak}");
+        }
+    }
+}
+
 /// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
 /// with the same words, and names the stage once.
 #[test]

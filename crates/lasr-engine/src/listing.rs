@@ -49,7 +49,8 @@ pub struct Listing<'p, 'c> {
     planned: &'p Planned<'c>,
     /// What the stages say of the run.
     outlook: &'p Outlook,
-    /// By the places of the chunks; `None` for one that is not read, or failed.
+    /// By the places of the chunks; `None` for one that reads no point and has no cells, or
+    /// that failed.
     estimates: Vec<Option<ChunkEstimate>>,
     failed: BTreeMap<usize, FailedChunk>,
     totals: Totals,
@@ -82,13 +83,16 @@ impl<'p, 'c> Listing<'p, 'c> {
                 totals.bytes_once = totals.bytes_once.saturating_add(new);
             }
             for (place, listed) in window.places.clone().zip(window.chunks) {
-                let chunk = reads.chunks().get(place);
-                let chunk = chunk.filter(|chunk| reads.reads(chunk));
-                let Some(chunk) = chunk else {
+                let Some(chunk) = reads.chunks().get(place) else {
                     estimates.push(None);
                     continue;
                 };
-                reads.done(&chunk);
+                if reads.reads(&chunk) {
+                    reads.done(&chunk);
+                } else if !matches!(&listed, Ok((_, estimate)) if estimate.memory > 0) {
+                    estimates.push(None);
+                    continue;
+                }
                 match listed {
                     Ok((units, mut estimate)) => {
                         if settings.keep_going {
@@ -149,6 +153,9 @@ impl<'p, 'c> Listing<'p, 'c> {
         let pipeline = &self.planned.prepared.pipeline;
         // Of queries, and of files that are to stay alone, it makes none.
         let cut = !pipeline.catalog().independent_files && !self.has_queries();
+        let beside = self.outlook.beside.of(0);
+        let within = self.outlook.chunk_memory.saturating_sub(beside);
+        let within = self.planned.reads.chunk_within(within);
         Some(format!(
             "{count} of {} chunks need more memory than the {} that there are for chunks, up to \
              {}: each would run alone and may exceed the budget{}",
@@ -157,11 +164,12 @@ impl<'p, 'c> Listing<'p, 'c> {
             size(largest),
             if self.outlook.beside.most() >= self.outlook.chunk_memory {
                 // What the stages take at most goes by the threads.
-                "; fewer threads need less"
+                "; fewer threads need less".to_owned()
             } else if cut {
-                "; the `chunk` option makes smaller chunks"
+                let such = within.map_or(String::new(), such_as);
+                format!("; the `chunk` option makes smaller chunks{such}")
             } else {
-                ""
+                String::new()
             }
         ))
     }
@@ -341,7 +349,12 @@ impl<'p, 'c> Listing<'p, 'c> {
         }
         let kept_by = self.kept_by();
         for (why, count) in &whole {
-            let why = kept_by.as_deref().unwrap_or(why);
+            let why = kept_by.as_deref().unwrap_or(match reads.mode() {
+                Mode::NoPoints if self.totals.largest.is_some() => {
+                    "chunks without points are not split, whatever their cells take"
+                }
+                _ => why,
+            });
             writeln!(out, "  whole      {count}: {}", printable(why))?;
         }
         if !self.failed.is_empty() {
@@ -419,8 +432,14 @@ impl<'p, 'c> Listing<'p, 'c> {
         if let Some(failed) = self.failed.get(&chunk.place()) {
             writeln!(out, "  error      {}", printable(&failed.error))
         } else if let Some(estimate) = &self.estimates[chunk.place()] {
-            let kept = points(estimate.reads.kept);
             let memory = size(estimate.memory);
+            if !self.planned.reads.reads(chunk) {
+                return writeln!(
+                    out,
+                    "  points     none is read; {memory} of memory for cells"
+                );
+            }
+            let kept = points(estimate.reads.kept);
             writeln!(out, "  points     about {kept}, in {memory} of memory")
         } else {
             writeln!(out, "  points     none is read")
@@ -511,6 +530,11 @@ fn bounds(chunk: &Chunk) -> Option<[f64; 4]> {
 fn points(estimate: f64) -> u64 {
     // Saturates, and none is negative.
     estimate.round() as u64
+}
+
+/// The end of a warning that names the option `chunk`, with a value that helps.
+pub(crate) fn such_as(chunk: f64) -> String {
+    format!(", such as {chunk}")
 }
 
 /// The name of a mode in the JSON, and what it means.

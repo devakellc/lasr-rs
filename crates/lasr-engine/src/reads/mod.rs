@@ -100,8 +100,8 @@ pub struct ReadSettings {
 /// Why a chunk is whole (EN-12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Whole {
-    /// Its memory does not depend on its size: the run streams, or reads no
-    /// points.
+    /// The run streams, and its memory does not depend on the size of a chunk, or it
+    /// reads no points.
     Mode,
     /// A stage needs the chunk as it is.
     Stage(StageName, KeepsChunks),
@@ -1573,6 +1573,82 @@ impl<'c> ReadPlan<'c> {
             .saturating_add(self.window_bytes(stage, chunk))
     }
 
+    /// So many bytes for each unit of the area of a chunk at a stage.
+    fn of_area(&self, stage: usize, chunk: &Chunk, bytes: f64) -> f64 {
+        // The area of a region without end is none too.
+        if bytes > 0.0 {
+            bytes * self.area_at(stage, chunk)
+        } else {
+            0.0
+        }
+    }
+
+    /// The bytes of the cells that a stage has for a chunk, those for later stages among
+    /// them.
+    fn cells_of(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let memory = &self.descriptions[stage].memory;
+        let of_window = memory.product_per_area + memory.taken_per_area;
+        let mut cells = self.of_area(stage, chunk, memory.per_area);
+        if of_window > 0.0 {
+            cells += of_window * self.product_area(stage, chunk);
+        }
+        cells
+    }
+
+    /// The bytes of each window of a raster file that a chunk has before it is stopped,
+    /// and of one while it is read.
+    fn windows(&self, chunk: &Chunk, stopped: usize) -> f64 {
+        let stages = 0..self.rasters.len().min(stopped);
+        let (mut windows, mut reading) = (0, 0);
+        for stage in stages.filter(|stage| self.is_read(*stage)) {
+            if let Some(file) = &self.rasters[stage] {
+                windows += self.window_bytes(stage, chunk);
+                reading = file.reading_bytes().max(reading);
+            }
+        }
+        windows as f64 + reading as f64
+    }
+
+    /// What a chunk takes that reads no point: its cells (D433).
+    pub(crate) fn without_points(&self, chunk: &Chunk) -> ChunkEstimate {
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stages = 0..self.descriptions.len().min(stopped);
+        let cells: f64 = stages.map(|stage| self.cells_of(stage, chunk)).sum();
+        ChunkEstimate {
+            memory: whole_number(cells + self.windows(chunk, stopped)),
+            ..ChunkEstimate::default()
+        }
+    }
+
+    /// A value for the option `chunk` with which a chunk of a run that reads no point takes
+    /// no more than `memory`: 1, 2 or 5 with zeros. `None` where points count, where the
+    /// option makes no chunks or where none is small enough.
+    pub(crate) fn chunk_within(&self, memory: u64) -> Option<f64> {
+        let options = self.pipeline.catalog();
+        let stages = self.descriptions.len();
+        let is_moved = self.pipeline.moved_before(stages).is_some();
+        let is_whole = is_moved || options.independent_files || !queries(self.pipeline).is_empty();
+        if self.mode != Mode::NoPoints || is_whole {
+            return None;
+        }
+        let bytes = |chunk: &Chunk| self.without_points(chunk).memory;
+        let largest = self.chunks.iter().max_by_key(|chunk| bytes(chunk))?;
+        let core = largest.core().bounds()?;
+        let [x, y] = [core.xmin() + core.xmax(), core.ymin() + core.ymax()].map(|v| v / 2.0);
+        let longest = (core.xmax() - core.xmin()).max(core.ymax() - core.ymin());
+        let power = longest.log10().ceil();
+        let sizes = (0..=9).flat_map(|less| {
+            let unit = 10f64.powf(power - f64::from(less));
+            [5.0, 2.0, 1.0].map(|size| size * unit)
+        });
+        let fits = |size: &f64| {
+            let half = size / 2.0;
+            let square = BoundingBox::new(x - half, y - half, x + half, y + half);
+            square.is_ok_and(|square| bytes(&largest.with_core(square)) <= memory)
+        };
+        sizes.filter(|size| *size < longest).find(fits)
+    }
+
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
         let of_chunk = self.chunk_schema(chunk)?;
@@ -1614,21 +1690,10 @@ impl<'c> ReadPlan<'c> {
         let mut products = 0.0;
         let mut densified = 0;
         for (index, d) in self.descriptions.iter().enumerate().take(stopped) {
-            // The area of a region without end is none too.
-            let of_area = |bytes: f64| {
-                if bytes > 0.0 {
-                    bytes * self.area_at(index, chunk)
-                } else {
-                    0.0
-                }
-            };
-            cells += of_area(d.memory.per_area);
-            let of_window = d.memory.product_per_area + d.memory.taken_per_area;
-            if of_window > 0.0 {
-                cells += of_window * self.product_area(index, chunk);
-            }
+            cells += self.cells_of(index, chunk);
             // A patch has the cells of the chunk or those of its points alone.
-            let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);
+            let all = self.of_area(index, chunk, d.memory.patch_per_area);
+            let of_point = d.memory.patch_per_point;
             let of_points = of_point * reads.kept;
             if self.mode == Mode::Streaming {
                 // Twice when it goes from one form to the other.
@@ -1651,20 +1716,10 @@ impl<'c> ReadPlan<'c> {
             Mode::Streaming => reads.largest_points as f64,
             Mode::Loaded => reads.kept,
         };
-        // Each window of a raster file, and one while it is read.
-        let stages = 0..self.rasters.len().min(stopped);
-        let (mut windows, mut reading) = (0, 0);
-        for stage in stages.filter(|stage| self.is_read(*stage)) {
-            if let Some(file) = &self.rasters[stage] {
-                windows += self.window_bytes(stage, chunk);
-                reading = file.reading_bytes().max(reading);
-            }
-        }
         let batch = points * per_point + decoding;
         // Each goes with its stage: two are never there together.
         let laid = self.cloth_memory(chunk).max(densified);
-        let read = windows as f64 + reading as f64;
-        let memory = batch + cells + read + laid as f64;
+        let memory = batch + cells + self.windows(chunk, stopped) + laid as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),

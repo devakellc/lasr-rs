@@ -112,6 +112,16 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    /// The same with another rectangle for its core region, to ask what a chunk of that
+    /// size would take. It is in no run.
+    pub(crate) fn with_core(&self, core: BoundingBox) -> Self {
+        Self {
+            core: Core::Rectangle(core),
+            frame: core,
+            ..self.clone()
+        }
+    }
+
     /// Its place in the order of the chunks, from 0, which no other has: what
     /// orders the outputs (EN-30, EN-38).
     pub fn place(&self) -> usize {
