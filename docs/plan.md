@@ -264,101 +264,11 @@ What P1-5 part 1 leaves to the packages that build on it:
 
 What P1-4 leaves to the packages that build on it:
 
-- P2a-7, `write_las`. `LasPlan::new` makes every refusal that needs no point
-  (DM-38 included) and holds the warnings; the engine calls it at plan time
-  with the schema of chunk 0, whether a source has format 6 or more, whether
-  the points come from one source (D16), and the source that the header was
-  read from, which holds the payloads of extended records that were not read
-  (`Payload::Unread`): they are read when the file is finished, never on a
-  thread of the computation pool (EN-19). `LasPlan::encode` runs on any
-  thread, and `LasWriter` takes the runs in order (EN-30). `encode` writes
-  every point it is given: leaving out buffer points (IO-53) and points that
-  a filter drops is the engine's business, and so is converting the points of
-  later chunks to the schema of the file (IO-27): a cloud of another schema
-  is an error. Each piece is its own chunks, so small pieces compress badly:
-  the engine gathers them.
-- P2a-7, GPS times (D137). `LasContent::timed_sources` takes every source
-  whose points the file receives and whose point format has GPS times, with
-  its encoding: `CatalogSource::gps_encoding` gives it once the source was
-  opened, which the sources of a VPC are not when the catalog is built, so the
-  planner opens them for a merged file. `LasPlan::new` refuses two encodings;
-  each cloud carries the header of its source (`LasFile::cloud_header`), and
-  `LasPlan::encode` refuses one that says another encoding than the plan, or
-  none beside times that are not 0. The cases `write_las_gps_week_first` and
-  `write_las_gps_adjusted_first` are run then. An EPT dataset is one source
-  whose tiles are files: the reader warns of a tile whose GPS time type
-  differs from that of the probe tile (`GpsTimeTypeDiffers`, P1-8), and
-  writing with `gpstime` from a dataset where that warning came is refused as
-  two sources are, at the latest when the tile is read, since only its header
-  says it.
-- P2a-7, GPS times that a stage sets. A stage that sets `gpstime` gives
-  times also to the points of a source without any; beside a source that has
-  times, `encode` then refuses those points once reading has started. This is
-  decided at plan time instead: a time that a stage sets is taken to be of
-  the encoding of the file, so the engine gives the clouds of such sources a
-  header with that encoding (`Header::has_gps_times`); and when a stage sets
-  the time of every point, without a condition, no time of a source is left:
-  no source is named to the plan, the clouds and its header say that there
-  are none, and sources of both encodings are not refused. The bit is then
-  that of the first source, so that it depends on the order of the files,
-  unless the option of `write_las` (D140) says otherwise. From that stage on,
-  not before it, the clouds carry the changed header: a `write_las` before the
-  stage fails in the middle of the run otherwise. A source that is given an
-  encoding this way is named in `timed_sources` too: otherwise a file of that
-  source alone, with a name that holds `*`, is refused in the middle of the
-  run (run by the reviewer of P1-4b).
-- P2a-7, the option of D140. Proposed: the key `gps_time_type` of `write_las`,
-  with the values `"week"` and `"adjusted"`, absent by default; any other value
-  is an error at plan time. lasR has no such key. It states the encoding of the
-  times of every source of the stage, whatever their headers say, and of the
-  file: nothing is refused for two encodings, bit 0 of the written header is
-  the one stated, and no time is converted. It holds for one file per source
-  too, where it corrects the bit. The engine passes every timed source to the
-  plan with that encoding and gives the clouds a header with it, so that the
-  writer needs no change; sources without GPS times stay without. A pipeline
-  that states it for a file without `gpstime` gets a warning that it has no
-  effect. The error of D137 then names the option beside the other ways out.
-  Tests: both orders of `gps/week.las` and `gps/adjusted.las` with each value,
-  the bit and the unchanged times.
-- P2a-7, the warning of D141. PDAL 2.9 was run in the reference image on LAS
-  1.4 files of formats 3, 6, 7 and 8, each with one extra-bytes attribute, a
-  double or an unsigned byte, named as each alias of appendix A, each
-  canonical name and some others. It compares names without regard to case
-  with those of its own dimensions, and the values of the attribute replace
-  the dimension's:
-
-  | Dimension of PDAL | Names in appendix A that it takes |
-  |---|---|
-  | `X`, `Y`, `Z` | `X`, `x`, `Y`, `y`, `Z`, `z` |
-  | `Intensity` | `Intensity`, `intensity` |
-  | `ReturnNumber` | `ReturnNumber` |
-  | `NumberOfReturns` | `NumberOfReturns`, `numberofreturns` |
-  | `Classification` | `Classification`, `classification`, `class` |
-  | `GpsTime` | `gpstime`, `GPStime` |
-  | `Synthetic`, `KeyPoint`, `Withheld`, `Overlap` | `Synthetic`, `synthetic`, `Keypoint`, `keypoint`, `Withheld`, `Overlap`, `overlap` |
-  | `UserData` | `UserData`, `userdata`, `user_data` |
-  | `PointSourceId` | `PointSourceID`, `pointsourceid` |
-  | `EdgeOfFlightLine`, `ScanDirectionFlag` | `EdgeOfFlightline`, `edgeofflightline`, `ScanDirectionFlag`, `scandirectionflag` |
-  | `ScanAngleRank` | `ScanAngle`, `ScanAngleRank`, `scananglerank` |
-  | `Red`, `Green`, `Blue` | `Red`, `red`, `Green`, `green`, `Blue`, `blue` |
-
-  It takes none of the others: all aliases of one letter but `x`, `y` and `z`,
-  `R`, `G`, `B`, `NIR`, `nir`, `return`, `return_number`, `NumberReturns`,
-  `gps_time`, `gps`, the names in `_flag`, `point_source`, `point_source_id`,
-  `psid`, `ud`, `angle` and `scan_angle`. `time` becomes its `OffsetTime`,
-  which no LAS file has, so nothing is replaced; nor is it by `red`, `green`
-  and `blue` in a format without colours. Names that are no alias are taken
-  too: `withheld`, `CLASS`, `INTENSITY`, `GPSTIME`, `PointSourceId` and other
-  cases of the names above, `ScanChannel` in formats 6 to 8 and `Infrared` in
-  format 8 (both in any case, of which `infrared` was run). `add_attribute`
-  refuses the aliases only, so a stage can make such a name.
-  The proposed rule: warn when the name written, in lower case, is that of a
-  dimension that the format of the file has, `class`, `user_data` and
-  `scanangle` included. A descriptor of type 0 (opaque bytes) is not taken, and
-  in a LAS 1.2 file PDAL reads no attribute at all (V93), so neither warns; a
-  LAZ file is as a LAS file. The name to look at is the one written
-  (`Attribute::name_in_file()`), the names of D34, whose descriptors are
-  copied, included.
+- P2a-7b, the GPS times of an EPT dataset (D137). It is one source whose tiles
+  are files: the reader warns of a tile whose GPS time type differs from that of
+  the probe tile (`GpsTimeTypeDiffers`, P1-8), and writing with `gpstime` from a
+  dataset where that warning came is refused as two sources are, at the latest
+  when the tile is read, since only its header says it.
 - P2a-3, GPS times (D137). A chunk by grid or by query, or one with a buffer,
   can hold points of sources of both encodings in one cloud, whose header is
   that of one source (DM-9), so that the check of the writer does not see it.
@@ -378,23 +288,6 @@ What P1-4 leaves to the packages that build on it:
   to the plan, is written mixed, and nothing after the planner can see it: its
   tests show that such a chunk is refused, by grid, by query and with
   `keep_buffer`.
-- P2a-7, D61. When no version is asked for and the format is 0 to 5, the plan
-  picks LAS 1.4 if the file may receive more than 4,294,967,295 points: the
-  sum of the counts of the catalog of the sources it may receive points of,
-  an upper bound, filters not counted, is enough. `LasContent` gets that
-  number; until then only the error of `LasWriter::write` stops such a file.
-- P2a-7, lost points. Each cloud has its place in the file (`Piece`: the index
-  of its chunk, and of its batch in it), given to `LasPlan::encode`, and
-  `LasWriter::finish` takes the number of points the file was to receive.
-  The engine sums that number where the clouds are made, not where they are
-  written: a chunk that never reached the writer is noticed by it alone.
-- P2a-7, an attribute that comes back. When a source gives a name twice and a
-  stage removes the first attribute of it, the second, carried as opaque bytes
-  with its descriptor, is read under that name in the written file (IO-23).
-  The plan warns of it: an opaque attribute whose descriptor is of type 1 to
-  10, has a name that no typed attribute of the schema has, and is carried
-  under another name. The writer cannot tell this from a source that is
-  copied: the engine knows what was removed.
 - P2a-4, memory. A thread that compresses a run of a LAZ file holds little
   more than its records (1.4 MB for format 1) in an ordinary file, but up to
   145 MiB with the 4,096 extra bytes of D48 in format 6 and four scanner
@@ -441,10 +334,6 @@ What P1-9 leaves:
   `max_tile_bytes`, is held for the run and counts in the budget (EN-22).
 - P2a-5. The warnings of a dataset are those of its catalog, also as its tiles
   are read: a report takes them from one of the two.
-- P2a-7. Of several GeoTIFF key directories of which one is an extended record,
-  a written copy keeps the first alone and gives no warning, while IO-26 says
-  that the key records are copied as they are: the writer has to copy them all
-  or say what it leaves out. Repeated ordinary records are copied (IO-23).
 - The limits of records of IO-33 (D134) are three constants of
   `las/records.rs` and two of `las/laz.rs`. What a header takes within them is
   checked since P1-9d, and `MAX_DESCRIPTORS` of `las/extra_bytes.rs` limits
@@ -458,22 +347,9 @@ What P1-9 leaves:
   have, of a file that gave `ExtraBytesNotRead`, fails with an error that says
   why it may not be there, in place of the warning and the 0 of DM-6. The
   check is built (P2a-6a), and has to be called before reading.
-- P2a-7, merged files (D166, D174). `LasContent::single_source` must be false
-  for every file that receives points of several files, those of an EPT dataset
-  included (D16): the writer then drops the names of the first source that were
-  not read, with a warning. Nothing else can tell that the sources differ
-  there: their schemas are equal, and `check_schema` of `ept/tile.rs` compares
-  schemas. When another source than the first has such descriptors, its own
-  warning, `ExtraBytesNotRead`, says that a merged file keeps the bytes alone.
 - P2a-4, extra bytes of several sources (DM-9, D179, D184, D185): done
   (P2a-4a), with the comparison of what descriptors say of the opaque bytes of
   EPT tiles (IO-40). What it leaves is after the parts of section 6.
-- P2a-7, values that a stage changed. A copy that keeps the extra-bytes records
-  of its source (D166), or an opaque descriptor (D26), keeps the minimum, the
-  maximum and the no-data value of the source, which IO-23 clears for every
-  typed attribute that is written anew. The writer is told of no change of
-  values: the engine has to say which attributes a stage wrote (`Change` of
-  `lasr_algo::attributes`), and the writer to clear these fields for them.
 - Reads that nobody waits for: done (P1-5g). After the error of a catalog the
   queued headers of later files are no longer asked for (IO-11, IO-45), so that
   what reads after the error waits for the requests in flight at most. A reader
@@ -999,10 +875,10 @@ tests, so the pin stays at `c16f7aa9`.
 | P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus, the cases of P1-4 run as pipelines included, with the refusals of DM-38 before reading and the merged files of IO-27. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads Corpus cases: the `write_las_*` cases; `write_las_merged_laz`, `write_las_merged_buffer` and `write_las_merged_chunks` check the order of the records by their digest in file order |
 | P2a-8 | `lasr run` and `lasr plan` | CL-1, CL-2, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
 
-The packages P2a-3 to P2a-6 and P2a-8 are built in parts, so that those that
-need nothing of each other go side by side. Each part has its own review; a row
-above is done when all its parts are, and its "Done when" holds for them
-together. The first seven parts need only what phase 1 left.
+The packages P2a-3 to P2a-8 are built in parts, so that those that need nothing
+of each other go side by side. Each part has its own review; a row above is done
+when all its parts are, and its "Done when" holds for them together. The first
+seven parts need only what phase 1 left.
 
 | Part | Work | Waits for |
 |---|---|---|
@@ -1019,8 +895,10 @@ together. The first seven parts need only what phase 1 left.
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
+| P2a-7a | What `write_las` writes, before it is a stage: from the description of the stages, the catalog and the names of the outputs to one plan for each kind of file, with every refusal that needs no point (DM-38, D61, D137, D140, D174); the points of chunks gathered into runs, encoded on the pool, and written into a file for each chunk or, through the ordered sink, into one for the run (IO-25 to IO-27, IO-31, IO-52, IO-53, ST-9, EN-37 to EN-39, D212, V35). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a, P2a-6a |
+| P2a-7b | `write_las` as a stage of the engine: its cases on COPC and EPT (V2), and all others of the corpus through the engine, with their results | P2a-5b, P2a-7a |
 | P2a-8a | `lasr plan`, the options of `lasr run` with their settings and every check before the first point, and the exit status and last messages of a run from plain data (CL-1, CL-2, EN-17). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a |
-| P2a-8b | `lasr run` runs the pipeline: result, report, progress and logs, and what follows an error or a signal (CL-1, CL-2, EN-9, EN-44, EN-45, EN-48, EN-49) | P2a-6b, P2a-7, P2a-8a |
+| P2a-8b | `lasr run` runs the pipeline: result, report, progress and logs, and what follows an error or a signal (CL-1, CL-2, EN-9, EN-44, EN-45, EN-48, EN-49) | P2a-6b, P2a-7b, P2a-8a |
 
 What P2a-8a leaves to P2a-8b:
 
@@ -1088,12 +966,9 @@ What P2a-6a leaves to the parts that build on it:
 - P2a-6b. `info` reads no attribute by its description, so that a run may have
   pruned them all, but it prints the schema: it takes that of the source, not
   that of the points it gets. It prints one text for the pieces of a chunk.
-- P2a-7. `Change` says which attributes a stage wrote, whether it did so for
-  every point (the kind of GPS time of a file still holds for the others), and
-  which are gone.
 
-P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
-`write_las_buffer_only_chunk`. P2a-8b waits for P2a-6b and P2a-7. The X and Y of
+P2a-7b runs the cases of P2a-5b `write_las_per_chunk_empty` and
+`write_las_buffer_only_chunk`. P2a-8b waits for P2a-6b and P2a-7b. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
 
 What P2a-4c leaves to the parts that build on it:
@@ -1158,7 +1033,7 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   of the buffer, and then calls `convert` (D136), whose errors for a buffer
   point depend on the mark. Filters are tested after it (P2a-2). A raster takes
   the X and Y of the source before it (DM-29, P2b-1).
-- P2a-3b, P2a-4f and P2a-7: a run that writes a merged file reads every chunk
+- P2a-3b, P2a-4f and P2a-7a: a run that writes a merged file reads every chunk
   in the schema of chunk 0 (D195). `ChunkSchema::new` takes the source that
   decides first, so that the plan puts the first source of chunk 0 before the
   sources of each chunk, or an equal way; IO-27 follows.
@@ -1167,6 +1042,47 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   Where such a source gives a point of the chunk after all (DM-24), the count
   of those points says so too. It cannot ask a `SourceConversion` yet what that
   dropped: add the accessor.
+
+What P2a-7a leaves to the parts that build on it. Its code is
+`crates/lasr-engine/src/write_las/`, and the run of
+`crates/lasr-engine/tests/write_las/run.rs` puts it together as an engine does:
+
+- P2a-7b, before the run. `LasOutputs::new` takes the pipeline, the catalog and
+  the `ReadPlan`, reads the headers it needs, not on the pool (EN-19), and gives
+  every refusal and `warnings`, each once for the run. For each stage that
+  `merged` has a file for there is a `MergedLas`; a clone of it is the same file,
+  and goes to the ordered sink, which gets `WAITING_MEMORY` and a spill file.
+  `memory` says what a stage takes for the run and for each chunk that runs
+  (EN-23, EN-24). It does not know the points of a chunk, only the most that one
+  of the run can have: up to one run of 50,000 for each thread, and one more, so
+  many threads and chunks at once set much aside.
+- P2a-7b, in a chunk. A `ChunkWriter` for each stage owns what it keeps of the
+  chunk, and gets with each call the chunk and where the points go
+  (`LasOutput`): the sink of the run, or `OutputFiles` for a file of the chunk,
+  for which `of_chunk` decides the `LasFile`, `None` for a chunk that cannot make
+  one. `add` gets every cloud, whole or batch by batch, on the thread of the
+  chunk, when the stages before have done theirs, with the buffer points, and
+  the encoding of the GPS times of its source: what D137 and D140 make of the
+  times is done inside. Every writer is ended, also that of a chunk that has no
+  point left: dropped, it loses what waits, which the merged file finds and a
+  file of the chunk does not. `end` gives the points and the file, which is
+  committed when every stage of the chunk has ended, after `Chunk::check`
+  (EN-37).
+- P2a-7b, after the run. When no error ended it, `MergedLas::finish` takes the
+  sum of the points of the chunks that did not fail, and `commit` gives the file
+  its name and a warning of a `.lax` index beside it (D206); by chunk there can
+  be as many of these as files, so the engine bounds them. The result lists the
+  files that were committed, in the order of the chunks. `finish` gives a merged
+  file without a point too, but not when chunks failed (`--keep-going`), which
+  the ordered sink tells it: then it gives a warning for the report and commits
+  nothing, so that the result lists no file (OQ-199).
+- P2a-7b, EPT. `ChunkWriter::add` must get the GPS time type of the tile of the
+  points, `None` for a tile without times: the writer then refuses a tile of
+  another type than the probe tile, in the middle of the run.
+- P2a-7b, sources too far for a scale (DM-14). `LasOutputs::new` refuses them for
+  the files it plans. A run without `write_las` whose chunks read several sources
+  finds them only while reading; `Fit` in `write_las/plan.rs` can move to
+  `reads/checks.rs` when that is wanted.
 
 What P2a-3a leaves to the parts that build on it. Its code is
 `crates/lasr-engine/src/plan/`; `Chunks` holds the chunks and describes one,
@@ -1216,7 +1132,7 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
   `OutputName` for each chunk with its `ChunkTags`, or once for a merged file,
   and the texts of the options with `claim_text`. Its errors are of the plan
   (exit status 2). Chunks that `stop_if` stops are not claimed.
-- P2a-4b, P2a-5b and P2a-7. One `OutputFiles` for a run, which its threads
+- P2a-4b, P2a-5b and P2a-7b. One `OutputFiles` for a run, which its threads
   share: `create`, `OutputFile::commit` and `scratch` wait for the disk, so
   coordinators call them, not the pool. `scratch` is called for the spill file
   of each ordered output before anything is read, and later for other files.
@@ -1224,8 +1140,6 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
   written, and gives what was kept and what could not be removed, to be told;
   its drop does the same. An `OutputFile` has no buffer, and its write errors do
   not name the file, which `LasWriter` does.
-- P2a-7. A `.lax` file beside an output that takes the place of an existing file
-  stays, and a warning names it (D206).
 - P2a-5b. Before the first point is read, a scratch file is made and removed in
   the directory of each output, so that a run does not find out at its end that
   nothing can be written there (EN-10 does not look).
@@ -1335,9 +1249,6 @@ closure for each chunk; its module text says what the closure may do.
   report has the warnings that `Runner::warn` is told while the run goes on, and
   those of `Outcome::warnings`, which are others. A stage gives its error as
   `Error::Stage`.
-- P2a-7. `Commit` writes the merged file, and `end_chunk` with `complete` false
-  takes a chunk back out of it (D212), which `LasWriter` cannot do yet. `Run`
-  needs the two methods of `Piece` that take its bytes out and put them back.
 
 What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
 
@@ -1435,7 +1346,7 @@ What P2a-1 leaves to the packages that build on it:
   writes them. `Summary` holds what is counted and computes the densities;
   its metrics are one array for each name (V145, D115), which must be there
   also when no chunk counts (V148).
-- P2a-6 and P2a-7. An output of `write_las` that is neither `.las` nor `.laz`
+- P2a-6. An output of `write_las` that is neither `.las` nor `.laz`
   is refused with the pipeline (IO-52, D204), and `OutputName::of_las` makes
   `a.las` of `a.copc.las`, as lasR.
 - Phase 3a. No stage of phase 2 connects to another, so the half of EN-1 on
@@ -1512,11 +1423,11 @@ it too (D120).
   for its cases go when the engine runs them (P2a-5b). `add_attribute` refuses
   every name that is an alias (`lasr_core::canonical_of_alias`, V231), so that
   no schema holds one (DM-5).
-- P2a-7, writing. The writer gives an extra-bytes attribute the name of
-  `Attribute::name_in_file()`, which differs from its name for one named as an
-  alias (DM-3, D120), and refuses a second attribute of that name that no
-  reader found so. A stage that copies an attribute must not copy that name
-  with it.
+- Every stage that makes attributes. The writer gives an extra-bytes attribute
+  the name of `Attribute::name_in_file()`, which differs from its name for one
+  named as an alias (DM-3, D120), and refuses a second attribute of that name
+  that no reader found so. A stage that copies an attribute must not copy that
+  name with it.
 - P2b-3, `rasterize`. A `Sample` keeps its memory from one cell to the next and
   takes values one by one or from a mask; `max`, `min` and `count` that stream
   (FX-13) are not built here.
