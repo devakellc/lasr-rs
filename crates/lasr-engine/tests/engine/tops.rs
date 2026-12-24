@@ -473,7 +473,7 @@ fn recorded_attributes_that_some_files_have() {
     let mut coloured = points[..227].to_vec();
     coloured[104] = 2;
     coloured[105..107].copy_from_slice(&26_u16.to_le_bytes());
-    for (i, point) in points[227..].chunks_exact(28).enumerate() {
+    for (i, point) in points[227..].as_chunks::<28>().0.iter().enumerate() {
         coloured.extend(&point[..20]);
         coloured.extend([(i % 100) as u8, 0, 5, 0, 6, 0]);
     }
