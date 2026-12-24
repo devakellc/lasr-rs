@@ -4823,9 +4823,9 @@ The stages are parts of phase 3.
   triangle that holds it. A place given by coordinates is rounded along each
   axis: to a whole step of the scale when it lies as near to one as `f64` can
   tell, and else to 1/65536 of a step. The coordinates of a point so give the
-  place of the point, and its value, as long as `f64` tells the steps apart: 2ε
+  place of the point, and its value, as long as `f64` tells the steps apart: 4ε
   times the coordinate and the offset together, ε being 2⁻⁵², is below a quarter
-  of a step, as it is for 9,000,000 m down to a scale of 4 × 10⁻⁸. A place meant
+  of a step, as it is for 9,000,000 m down to a scale of 7 × 10⁻⁸. A place meant
   to lie on a side that is not along an axis can come to lie beside it by that
   rounding, with a value that differs as little. On a side the value depends on
   the two ends alone and at a corner it is the value there, so that it is the
@@ -4837,8 +4837,7 @@ The stages are parts of phase 3.
   the triangles count whose longest side is shorter, with one below 0 those
   whose longest side is longer than its amount, and with 0 all, as in lasR.
 - **AL-5.** The memory is known beforehand (EN-13): 72 bytes for each point while
-  the triangles are made, 60 of which stay. To find places takes 2 more, and 5
-  while that is made.
+  the triangles are made, 60 of which stay, and at most 2 more to find places.
 
 ## 9. Command line
 
