@@ -1,5 +1,5 @@
 //! `local_maximum` (ST-31): the tops of trees among the points of a chunk, or among the
-//! cells of a raster, as the product that later stages take (ST-30).
+//! cells of a raster, as the product that later stages take (ST-30) and as features.
 //!
 //! The tops of the buffer are found like those of the core, so that a stage after this
 //! one sees the trees of its neighbours. Which of them the chunk owns is said by the point
@@ -15,26 +15,36 @@ use lasr_algo::tops::{self, Tops};
 use lasr_algo::{Mask, Matrix};
 use lasr_core::attribute::canonical;
 use lasr_core::flags::BUFFERED;
-use lasr_core::{Cell, NODATA, PointCloud};
+use lasr_core::vector::{Feature, Field, FieldType, FieldValue, Geometry, GeometryType, Layer};
+use lasr_core::vector::{Position, shortest};
+use lasr_core::{Attribute, AttributeId, Cell, NODATA, PointCloud, Scaling, StorageType};
 
 use super::interpolate::{Neighbours, Writer, Writes};
 use super::rasterize::moved_before;
 use super::triangulate::Values;
 use crate::describe::RECORDED;
-use crate::engine::{Execute, Setup, StageChunk, StageRun};
+use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
+use crate::output::OutputFiles;
 use crate::pipeline::{ConnectKey, Operation, Stage};
 use crate::plan::{self, Core};
 use crate::raster::{ChunkCells, MergedCells};
 use crate::reads::{self, ReadPlan};
 use crate::result::StageResult;
-use crate::runner::Error;
+use crate::runner::{Error, Ordered};
 use crate::trees::{Tree, TreeKey, Trees};
+use crate::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
 
 type Refusal = Box<dyn StdError + Send + Sync>;
 
 fn failed(error: impl StdError + Send + Sync + 'static) -> Error {
     Error::Stage(Box::new(error))
 }
+
+/// The name of the layer, that of lasR.
+const LAYER: &str = "layer";
+
+/// The trees that are made features at a time, which are larger.
+const FEATURES: usize = 1 << 12;
 
 /// Why the search ended without tops.
 fn of_tops(found: Result<Option<Mask>, tops::Error>) -> Result<Mask, Error> {
@@ -46,8 +56,60 @@ pub(super) struct LocalMaximum<'p> {
     stage: &'p Stage,
     tops: &'p Tops,
     of: Among<'p>,
+    /// The files of the features, when it has an `output`.
+    vectors: Option<VectorOutput>,
+    /// The name of its result.
+    key: Option<&'static str>,
     /// Whether anybody takes the trees.
     is_taken: bool,
+}
+
+/// An attribute of the points that a tree has.
+#[derive(Clone, Debug, PartialEq)]
+struct Recorded {
+    name: String,
+    of: Kind,
+}
+
+/// What the `f64` of a recorded value was made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    /// A whole number.
+    Integer,
+    /// An `f32`, which is written with its own digits (IO-62).
+    Single,
+    /// Another number.
+    Real,
+}
+
+impl Kind {
+    fn of(attribute: &Attribute) -> Self {
+        match (
+            attribute.storage(),
+            attribute.scaling() == Scaling::IDENTITY,
+        ) {
+            (StorageType::F32, true) => Self::Single,
+            (storage, true) if FieldType::of(storage) == Some(FieldType::Integer) => Self::Integer,
+            _ => Self::Real,
+        }
+    }
+
+    fn field(self) -> FieldType {
+        match self {
+            Self::Integer => FieldType::Integer,
+            Self::Single | Self::Real => FieldType::Real,
+        }
+    }
+
+    /// NaN is no value.
+    fn value(self, value: f64) -> FieldValue {
+        match self {
+            _ if value.is_nan() => FieldValue::Missing,
+            Self::Integer => FieldValue::Integer(value as i64),
+            Self::Single => FieldValue::Real(shortest(value as f32)),
+            Self::Real => FieldValue::Real(value),
+        }
+    }
 }
 
 /// What the tops are looked for among.
@@ -56,7 +118,7 @@ enum Among<'p> {
         /// The attribute that is the highest at a top.
         attribute: &'p str,
         /// Those that a tree has of its point, which some points of the run have.
-        recorded: Vec<String>,
+        recorded: Vec<Recorded>,
         /// That which says of a point whether it is a top.
         store_in: Option<&'p str>,
         /// Whether the points lie where their sources have them, and no matrix moved them.
@@ -67,7 +129,10 @@ enum Among<'p> {
 
 impl<'p> LocalMaximum<'p> {
     /// `None` when the operation is another one.
-    pub(super) fn new(setup: &Setup<'p, '_>) -> Result<Option<Self>, Refusal> {
+    pub(super) fn new(
+        setup: &Setup<'p, '_>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<Self>, Refusal> {
         let stage = setup.stage();
         let Operation::LocalMaximum {
             tops,
@@ -90,10 +155,25 @@ impl<'p> LocalMaximum<'p> {
                 goes_by_sources: setup.moved().is_none(),
             },
         };
+        let fields = match &of {
+            Among::Points { recorded, .. } => recorded.as_slice(),
+            Among::Cells(_) => &[],
+        };
+        let fields = fields
+            .iter()
+            .map(|r| Field::new(r.name.as_str(), r.of.field()));
+        let crs = setup.crs()?;
+        let layer = Layer::new(LAYER, GeometryType::Point, true, fields.collect(), crs)?;
+        // The number of a tree is its place among the features (ST-30).
+        let vectors = VectorOutput::new(setup.plan(), setup.index(), layer, Numbers::OfRun)?;
+        let told = vectors.iter().flat_map(VectorOutput::warnings);
+        warnings.extend(told.map(|text| format!("{}: {text}", setup.name())));
         Ok(Some(Self {
             stage,
             tops,
             of,
+            vectors,
+            key: setup.description().result_key,
             is_taken: setup.is_taken(),
         }))
     }
@@ -104,7 +184,7 @@ impl<'p> LocalMaximum<'p> {
         chunk: &StageChunk<'_>,
         cloud: &PointCloud,
         attribute: &str,
-        recorded: &[String],
+        recorded: &[Recorded],
     ) -> Result<(Trees, Mask), Error> {
         let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
@@ -132,7 +212,7 @@ impl<'p> LocalMaximum<'p> {
         }
         let columns: Vec<_> = recorded
             .iter()
-            .map(|name| cloud.schema().find(name))
+            .map(|of| cloud.schema().find(&of.name))
             .collect();
         let mut recorded = Vec::with_capacity(trees.len() * columns.len());
         for point in top.iter() {
@@ -161,16 +241,52 @@ impl<'p> LocalMaximum<'p> {
         let go_on = || !chunk.runner().is_stopped();
         of_tops((self.tops).of_points_while(columns, [x, y], matched, value, go_on))
     }
+
+    /// The feature of a tree.
+    fn feature(&self, trees: &Trees, (index, tree): (usize, &Tree)) -> Feature {
+        let [x, y, z] = tree.place;
+        let (z, values) = match &self.of {
+            Among::Points { recorded, .. } => {
+                let values = recorded.iter().zip(trees.recorded(index));
+                (z, values.map(|(of, &value)| of.of.value(value)).collect())
+            }
+            Among::Cells(_) => (shortest(z as f32), Vec::new()),
+        };
+        Feature {
+            id: None,
+            geometry: Geometry::Point(Position::with_z(x, y, z)),
+            values,
+        }
+    }
+
+    /// Writes the trees that a chunk owns, in their order.
+    fn write(
+        &self,
+        chunk: &StageChunk<'_>,
+        vectors: &VectorOutput,
+        trees: &Trees,
+    ) -> Result<VectorsOfChunk, Error> {
+        let mut state = ChunkVectors::default();
+        let mut owned = trees
+            .owned()
+            .map(|tree| self.feature(trees, tree))
+            .peekable();
+        while owned.peek().is_some() {
+            chunk.runner().check()?;
+            vectors.add(chunk, &mut state, owned.by_ref().take(FEATURES).collect())?;
+        }
+        vectors.end(chunk, state)
+    }
 }
 
 /// The attributes that `record_attributes` gives a tree: of the usual ones those that the
 /// points of a chunk have where the stage is, and the one that is the highest at a top.
-fn recorded(plan: &ReadPlan<'_>, stage: usize, attribute: &str) -> Result<Vec<String>, Refusal> {
-    let mut names: Vec<&str> = RECORDED.iter().map(|of| of.name()).collect();
+fn recorded(plan: &ReadPlan<'_>, stage: usize, attribute: &str) -> Result<Vec<Recorded>, Refusal> {
+    let mut names: Vec<&str> = RECORDED.iter().map(Attribute::name).collect();
     if attribute != canonical::Z && !names.contains(&attribute) {
         names.push(attribute);
     }
-    let mut there: BTreeSet<&str> = BTreeSet::new();
+    let mut there: Vec<Option<Kind>> = vec![None; names.len()];
     let mut looked_at = BTreeSet::new();
     for chunk in plan.chunks().iter().filter(|chunk| plan.reads(chunk)) {
         // The schema is that of the first source.
@@ -180,12 +296,28 @@ fn recorded(plan: &ReadPlan<'_>, stage: usize, attribute: &str) -> Result<Vec<St
         }
         let read = plan.chunk_schema(&chunk)?;
         let schemas = reads::schemas(plan.pipeline(), read.schema.schema());
-        if let Some(schema) = schemas.get(stage) {
-            there.extend(names.iter().filter(|name| schema.find(name).is_some()));
+        let Some(schema) = schemas.get(stage) else {
+            continue;
+        };
+        for (name, there) in names.iter().zip(&mut there) {
+            let of = match schema.find(name) {
+                Some(AttributeId::Column(column)) => Kind::of(&schema.attributes()[column]),
+                Some(AttributeId::Flag(_)) => Kind::Integer,
+                None => continue,
+            };
+            // The type that holds those of all chunks.
+            *there = Some(there.map_or(of, |before| match before == of {
+                true => of,
+                false => Kind::Real,
+            }));
         }
     }
-    names.retain(|name| there.contains(name));
-    Ok(names.into_iter().map(str::to_owned).collect())
+    let all = names.into_iter().zip(there);
+    let there = all.filter_map(|(name, of)| {
+        let name = name.to_owned();
+        Some(Recorded { name, of: of? })
+    });
+    Ok(there.collect())
 }
 
 /// The raster among whose cells the tops are.
@@ -419,8 +551,21 @@ fn beside(core: &Core, [x, y]: [f64; 2], [width, height]: [f64; 2]) -> Option<bo
 impl Execute for LocalMaximum<'_> {
     type State = Trees;
     type Part = Trees;
-    type Output = ();
-    type Sum = ();
+    type Output = VectorsOfChunk;
+    type Sum = VectorSum;
+
+    fn needs(&self, threads: usize) -> Needs {
+        let vectors = self.vectors.as_ref();
+        vectors.map_or_else(Needs::default, |vectors| vectors.needs(threads, 1))
+    }
+
+    fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
+        self.vectors.as_mut().map_or(Ok(()), |v| v.prepare(files))
+    }
+
+    fn sink(&self) -> Option<&dyn Ordered> {
+        self.vectors.as_ref()?.sink()
+    }
 
     fn begin(&self, _: &StageChunk<'_>) -> Result<Trees, Error> {
         Ok(Trees::default())
@@ -436,7 +581,7 @@ impl Execute for LocalMaximum<'_> {
         else {
             return Ok(Trees::default());
         };
-        if !self.is_taken && store_in.is_none() {
+        if !self.is_taken && store_in.is_none() && self.vectors.is_none() {
             return Ok(Trees::default());
         }
         if *goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
@@ -457,28 +602,53 @@ impl Execute for LocalMaximum<'_> {
         Ok(())
     }
 
-    fn end(&self, chunk: &StageChunk<'_>, state: Trees) -> Result<(), Error> {
-        if !self.is_taken {
-            return Ok(());
+    fn end(&self, chunk: &StageChunk<'_>, state: Trees) -> Result<VectorsOfChunk, Error> {
+        if !self.is_taken && self.vectors.is_none() {
+            return Ok(VectorsOfChunk::default());
         }
-        chunk.give(match &self.of {
+        let trees = match &self.of {
             Among::Points { .. } => state,
             Among::Cells(raster) => raster.trees(chunk, self.tops)?,
-        })
+        };
+        let written = match &self.vectors {
+            Some(vectors) => self.write(chunk, vectors, &trees)?,
+            None => VectorsOfChunk::default(),
+        };
+        if self.is_taken {
+            chunk.give(trees)?;
+        }
+        Ok(written)
+    }
+
+    fn commit(&self, _: &StageChunk<'_>, output: &mut VectorsOfChunk) -> Result<(), Error> {
+        self.vectors.as_ref().map_or(Ok(()), |v| v.commit(output))
+    }
+
+    fn held(&self, output: &VectorsOfChunk) -> usize {
+        self.vectors.as_ref().map_or(0, |v| v.held(output))
     }
 
     fn join(
         &self,
-        _: &StageRun<'_>,
-        (): &mut (),
+        run: &StageRun<'_>,
+        sum: &mut VectorSum,
         _: &plan::Chunk,
-        _: Option<()>,
+        output: Option<VectorsOfChunk>,
     ) -> Result<(), Error> {
-        Ok(())
+        let vectors = self.vectors.as_ref();
+        vectors.map_or(Ok(()), |v| v.join(run, sum, output))
     }
 
-    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
-        Ok(None)
+    fn finish(&self, run: &StageRun<'_>, sum: &mut VectorSum) -> Result<(), Error> {
+        self.vectors.as_ref().map_or(Ok(()), |v| v.finish(run, sum))
+    }
+
+    fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {
+        let (Some(vectors), Some(key)) = (&self.vectors, self.key) else {
+            return Ok(None);
+        };
+        let files = vectors.result(run, sum)?;
+        Ok(Some(StageResult::Vectors { key, files }))
     }
 }
 

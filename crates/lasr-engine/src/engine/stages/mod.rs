@@ -164,17 +164,15 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
-        // One with an output needs the files of vectors (P4b-2).
-        Operation::LocalMaximum { .. } if setup.stage().output().is_none() => {
-            let stage = tops::LocalMaximum::new(setup).map_err(|error| Refused {
+        Operation::LocalMaximum { .. } => {
+            let stage = tops::LocalMaximum::new(setup, &mut making.warnings);
+            let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
                 error,
             })?;
             stage.and_then(some)
         }
-        Operation::TransformWith { .. }
-        | Operation::LocalMaximum { .. }
-        | Operation::RegionGrowing { .. } => {
+        Operation::TransformWith { .. } | Operation::RegionGrowing { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),
