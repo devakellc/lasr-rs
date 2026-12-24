@@ -129,7 +129,10 @@ pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + S
     let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
     let warnings = Mutex::new(engine.warnings().to_vec());
     let tell = |message: Message<'_>| {
-        if let Message::Warning(text) = message {
+        // What the process holds is that of all tests that run in it (EN-28).
+        if let Message::Warning(text) = message
+            && !text.contains(" of memory, more than the budget of ")
+        {
             warnings.lock().unwrap().push(text.to_owned());
         }
     };

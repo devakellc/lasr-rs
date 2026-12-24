@@ -1575,7 +1575,9 @@ needs little memory whatever the size of the chunks: `lasr plan` calls its mode
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
-up to a third more of 1 GiB in what was measured. Where a job is stopped at a
+up to a third more of 1 GiB in what was measured, and with 16 threads three
+times a budget of 300 MiB. A run that held more says so at its end. What is kept
+grows with the threads, so fewer of them take less. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives

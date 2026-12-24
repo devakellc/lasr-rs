@@ -74,6 +74,7 @@ use std::time::Duration;
 
 pub use self::error::Error;
 pub(crate) use self::error::note_places;
+pub(crate) use self::memory::Peak;
 pub use self::memory::{UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
@@ -81,7 +82,6 @@ pub use self::spill::Spill;
 
 use crate::platform::Signal;
 
-use self::memory::Peak;
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
 use self::stop::{Place, Stop};

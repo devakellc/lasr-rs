@@ -670,6 +670,8 @@ fn every_warning_is_told_once() {
         "its header counts 60",
         "'Amplitude'",
         alone,
+        // What the process held, whatever the estimates say (EN-28).
+        "more than the budget of 1.0 MiB",
     ] {
         assert_eq!(count(text), 1, "{text}: {error}");
         let held = listed.iter().filter(|w| w.to_string().contains(text));

@@ -860,7 +860,12 @@ fn a_plan_tells_the_chunks_that_a_run_tells() {
             let (status, _, error) = run(&[command, &[&file], &options].concat());
             assert_eq!(status, Some(0), "{error}");
             // `chunks need more memory than the A that there are for chunks, up to B`,
-            // and `chunk 0 needs B of memory, and there are A for chunks`.
+            // and `chunk 0 needs B of memory, and there are A for chunks`. What the
+            // process held is of the run alone (EN-28).
+            let of_chunks = error
+                .lines()
+                .filter(|line| !line.contains("the process held"));
+            let error: String = of_chunks.collect();
             let words: Vec<&str> = error.split([' ', ':', ',']).collect();
             let is_unit = |i: &usize| words[*i].ends_with("iB");
             let sizes = (1..words.len())

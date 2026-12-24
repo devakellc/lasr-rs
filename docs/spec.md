@@ -4301,7 +4301,11 @@ Before reading any point the planner decides what to read and how.
 - **EN-28.** The engine measures the resident memory of the process during
   the run and reports the peak: the one that the system keeps, when it rose
   during the run, and otherwise, when the process held more before the run, the
-  highest of what was seen every 50 ms.
+  highest of what was seen every 50 ms. The run lasts until its stages have
+  ended, which some do with much work after the last chunk. When the peak is
+  above the budget a warning at the end gives both, whatever the estimates said:
+  they count what is allocated, and the allocator of the system can keep far
+  more (EN-22).
 
 ### 6.5 Stage contract
 

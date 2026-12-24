@@ -196,7 +196,10 @@ fn what_a_stage_needs_leaves_less_work_at_once() {
     let plan = input.plan();
     let told = Mutex::new(Vec::new());
     let tell = |message: Message<'_>| {
-        if let Message::Warning(text) = message {
+        // What the process holds is that of all tests that run in it (EN-28).
+        if let Message::Warning(text) = message
+            && !text.contains(" of memory, more than the budget of ")
+        {
             told.lock().unwrap().push(text.to_owned());
         }
     };

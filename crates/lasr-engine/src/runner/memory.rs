@@ -88,6 +88,14 @@ pub enum Warning {
         /// The memory for chunks.
         memory: u64,
     },
+    /// The process held more than the budget at some time of the run (EN-28), told at
+    /// the end, whatever the estimates said.
+    BeyondBudget {
+        /// The most that it held.
+        peak: u64,
+        /// The budget.
+        budget: u64,
+    },
 }
 
 impl fmt::Display for Warning {
@@ -142,6 +150,13 @@ impl fmt::Display for Warning {
                 Bytes(*largest),
                 Bytes(*memory)
             ),
+            Self::BeyondBudget { peak, budget } => write!(
+                f,
+                "the process held up to {} of memory, more than the budget of {}: a run with \
+                 fewer threads (`--threads`) holds less",
+                Bytes(*peak),
+                Bytes(*budget)
+            ),
         }
     }
 }
@@ -161,13 +176,13 @@ impl fmt::Display for Bytes {
 }
 
 /// The highest resident memory of the process during a run (EN-28).
-pub(super) struct Peak {
+pub(crate) struct Peak {
     before: Option<ProcessMemory>,
     seen: Option<u64>,
 }
 
 impl Peak {
-    pub(super) fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self::from(platform::process_memory())
     }
 
@@ -192,7 +207,7 @@ impl Peak {
         self.seen = self.seen.max(Some(peak));
     }
 
-    pub(super) fn end(mut self) -> Option<u64> {
+    pub(crate) fn end(&mut self) -> Option<u64> {
         self.look();
         self.seen
     }
@@ -233,6 +248,19 @@ mod tests {
             too_large(&[(1, 11), (2, 3 << 30)], 10).unwrap().to_string(),
             "2 chunks, the first of them chunk 1, needed up to 3.0 GiB of memory, and there were \
              10 bytes for chunks: each ran alone and may have exceeded the budget"
+        );
+    }
+
+    #[test]
+    fn a_peak_above_the_budget_is_told() {
+        let warning = Warning::BeyondBudget {
+            peak: 843 << 20,
+            budget: 600 << 20,
+        };
+        assert_eq!(
+            warning.to_string(),
+            "the process held up to 843.0 MiB of memory, more than the budget of 600.0 MiB: a run \
+             with fewer threads (`--threads`) holds less"
         );
     }
 
