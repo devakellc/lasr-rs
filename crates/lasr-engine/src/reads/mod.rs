@@ -330,7 +330,8 @@ fn needs(
 /// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
 /// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
 /// none. They do not go by the buffer, and are the same when a chunk is split. A filter in
-/// whose raster `local_maximum` finds the tops of trees counts as one that is written.
+/// whose raster `local_maximum` finds the tops of trees, or `region_growing` lets crowns
+/// grow, counts as one that is written.
 fn cells_beyond(
     pipeline: &Pipeline,
     catalog: &Catalog,
@@ -344,12 +345,17 @@ fn cells_beyond(
             stage.operation(),
             Operation::Focal { .. } | Operation::PitFill { .. }
         );
-        // So do those among whose cells tops of trees are, which one chunk owns each.
-        let has_tops = pipeline.stages().iter().enumerate().any(|(taker, stage)| {
-            matches!(stage.operation(), Operation::LocalMaximum { .. })
-                && pipeline.connection(taker, ConnectKey::Connect) == Some(index)
+        // So do those among whose cells tops of trees are, which one chunk owns each, and
+        // those in which crowns grow, whose raster has the same cells.
+        let has_trees = pipeline.stages().iter().enumerate().any(|(taker, stage)| {
+            let key = match stage.operation() {
+                Operation::LocalMaximum { .. } => ConnectKey::Connect,
+                Operation::RegionGrowing { .. } => ConnectKey::Connect1,
+                _ => return false,
+            };
+            pipeline.connection(taker, key) == Some(index)
         });
-        let is_merged = has_tops
+        let is_merged = has_trees
             || description.product == Product::Raster(Files::Merged)
             || pipeline.taken_at_end(index).is_some();
         // Behind a matrix a run has one chunk (D251).
