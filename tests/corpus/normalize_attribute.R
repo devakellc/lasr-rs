@@ -1,5 +1,6 @@
 # hag(): the height above ground in an attribute, on 80 by 80 m of
-# Topography.las, and the height of the ground in another.
+# Topography.las, and the height of the ground in another. HAG, an integer of
+# scale 1, takes the scale of Z, 0.00025 (ST-13).
 #
 # Covers: store_in_attribute, the operators - and = (ST-13)
 # Golden: yes

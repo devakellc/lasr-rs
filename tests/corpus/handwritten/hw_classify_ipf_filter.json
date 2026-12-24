@@ -3,7 +3,7 @@
   "_description": "classify_with_ipf with the points of class 2 as its filter.",
   "_covers": "ST-17, the filter of classify_with_ipf",
   "_golden": "yes",
-  "_deviations": "none",
+  "_deviations": "V301: lasR gives class 18 to points of other classes too, lasr-rs to points of class 2 alone [ipf_ground.laz#attribute:Classification, ipf_ground.laz#points]",
   "processing": {
     "ncores": [
       1,

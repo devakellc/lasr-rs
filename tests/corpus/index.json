@@ -293,7 +293,9 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [],
+      "runs": 10,
+      "runs_why": "V296: lasR's noise chooses anew among several first returns at one place and among triangles of four points on one circle"
     },
     {
       "id": "classify_csf",
@@ -369,7 +371,7 @@
       "id": "classify_ptd",
       "file": "tests/corpus/classify_ptd.json",
       "handwritten": false,
-      "description": "classify_with_ptd() with its default parameters on the whole of Topography.las, of which the points west of 273430 are written.",
+      "description": "classify_with_ptd() with its default parameters on the whole of Topography.las, of which the points west of 273429 are written.",
       "covers": "classify_with_ptd (ST-19)",
       "shows": "",
       "golden": true,
@@ -377,13 +379,24 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V335"
+          ],
+          "touches": "the class of point 2 of the file, at X 273357.17825, which is the first seed: 1 in lasR, 2 or 7 by ST-19",
+          "fields": [
+            "ptd.laz#attribute:Classification",
+            "ptd.laz#points"
+          ]
+        }
+      ]
     },
     {
       "id": "classify_ptd_filter",
       "file": "tests/corpus/classify_ptd_filter.json",
       "handwritten": false,
-      "description": "classify_with_ptd() on the first returns of Topography.las, of which the points west of 273430 are written, the other returns with them.",
+      "description": "classify_with_ptd() on the first returns of Topography.las, of which the points west of 273429 are written, the other returns with them.",
       "covers": "the filter of classify_with_ptd (ST-19)",
       "shows": "",
       "golden": true,
@@ -391,7 +404,27 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V300"
+          ],
+          "touches": "points of class 2 that are no first return lose their class in lasR and keep it by ST-19",
+          "fields": [
+            "ptd_first.laz#attribute:Classification",
+            "ptd_first.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V335"
+          ],
+          "touches": "the class of point 25 of the file, at X 273357.50950, which is the first seed: 1 in lasR, 2 or 7 by ST-19",
+          "fields": [
+            "ptd_first.laz#attribute:Classification"
+          ]
+        }
+      ]
     },
     {
       "id": "classify_sor",
@@ -1562,7 +1595,7 @@
         "outcome": "ok"
       },
       "deviations": [],
-      "runs": 10,
+      "runs": 20,
       "runs_why": "V296: lasR's noise chooses the diagonal of each square anew"
     },
     {
@@ -2259,7 +2292,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V295"
+          ],
+          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "fields": [
+            "size_03.tif#band:max"
+          ]
+        }
+      ]
     },
     {
       "id": "focal_window",
@@ -2697,7 +2740,18 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V298"
+          ],
+          "touches": "the value of the cell of the file, where lasR takes the cell 4 m beside it",
+          "fields": [
+            "band.laz#extra_bytes",
+            "band.laz#points"
+          ]
+        }
+      ]
     },
     {
       "id": "load_raster_dtm",
@@ -2732,7 +2786,7 @@
       "id": "normalize_attribute",
       "file": "tests/corpus/normalize_attribute.json",
       "handwritten": false,
-      "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another.",
+      "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another. HAG, an integer of scale 1, takes the scale of Z, 0.00025 (ST-13).",
       "covers": "store_in_attribute, the operators - and = (ST-13)",
       "shows": "",
       "golden": true,
@@ -2746,7 +2800,7 @@
       "id": "normalize_bcts_chunks",
       "file": "tests/corpus/normalize_bcts_chunks.json",
       "handwritten": false,
-      "description": "normalize() on the four bcts tiles by file, a strip of 1.1 m across the edges between them written to one file.",
+      "description": "normalize() on the four bcts tiles by file, a strip of 1.05 m across the edges between them written to one file.",
       "covers": "transform_with a triangulation in chunks with a buffer (ST-10, ST-13)",
       "shows": "",
       "golden": true,
@@ -2760,7 +2814,7 @@
       "id": "normalize_collinear",
       "file": "tests/corpus/normalize_collinear.json",
       "handwritten": false,
-      "description": "Heights above 30 ground points on one line.",
+      "description": "Heights above 30 ground points on one line, which make no triangle: lasR keeps all points, each above the ground point nearest to it.",
       "covers": "transform_with a triangulation of fewer than three places or of one line (ST-11, ST-13)",
       "shows": "",
       "golden": true,
@@ -2810,7 +2864,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V336"
+          ],
+          "touches": "lasR deletes every point, lasr-rs gives each the height above the nearest ground point: the summary counts 240",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_raster",
@@ -2866,7 +2930,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V336"
+          ],
+          "touches": "lasR deletes every point, lasr-rs gives each the height above the nearest ground point: the summary counts 240",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ]
     },
     {
       "id": "nothing_loop",
@@ -2930,6 +3004,30 @@
       "handwritten": false,
       "description": "The raster of pit_fill_chm in chunks of 30 m.",
       "covers": "pit_fill in chunks (ST-10, EN-15)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V311"
+          ],
+          "touches": "cells near the edges of chunks have the value of pit_fill_chm",
+          "fields": [
+            "filled.tif#band:max"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pit_fill_topography",
+      "file": "tests/corpus/pit_fill_topography.json",
+      "handwritten": false,
+      "description": "pit_fill() with its default parameters on the highest points of Topography.las at 2 m: at 0.5 m it leaves 89 cells with data.",
+      "covers": "pit_fill (ST-10)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -4406,7 +4504,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "EN-41"
+          ],
+          "touches": "another point of each voxel, while their number is the same",
+          "fields": [
+            "voxels_random.laz"
+          ]
+        }
+      ]
     },
     {
       "id": "set_crs_epsg",
@@ -4515,10 +4623,24 @@
       "deviations": []
     },
     {
+      "id": "spikefree_distinct",
+      "file": "tests/corpus/spikefree_distinct.json",
+      "handwritten": false,
+      "description": "spikefree() of 2 m with its default distances on the first point of each height of Topography.las, 46,779 points: no two are equal, so that lasR's result does not depend on their order.",
+      "covers": "spikefree (ST-16)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "spikefree_mixed",
       "file": "tests/corpus/spikefree_mixed.json",
       "handwritten": false,
-      "description": "spikefree() at 1 m with its default distances.",
+      "description": "spikefree() at 1 m with its default distances. All but 236 of the 37,657 points share their height with another, and lasR leaves their order open: tests/golden/README.md gives the tolerance.",
       "covers": "spikefree (ST-16)",
       "shows": "",
       "golden": true,
@@ -5695,7 +5817,21 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V297"
+          ],
+          "touches": "coordinates that lasR cuts off are rounded, at most one step apart",
+          "fields": [
+            "rotated.las#attribute:X",
+            "rotated.las#attribute:Y",
+            "rotated.las#attribute:Z",
+            "rotated.las#points",
+            "rotated.las#header:bounds"
+          ]
+        }
+      ]
     },
     {
       "id": "transform_matrix_translate",
@@ -5709,7 +5845,21 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V297"
+          ],
+          "touches": "coordinates that lasR cuts off are rounded, at most one step apart",
+          "fields": [
+            "translated.las#attribute:X",
+            "translated.las#attribute:Y",
+            "translated.las#attribute:Z",
+            "translated.las#points",
+            "translated.las#header:bounds"
+          ]
+        }
+      ]
     },
     {
       "id": "write_las_buffer_only_chunk",
@@ -6361,7 +6511,18 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V301"
+          ],
+          "touches": "lasR gives class 18 to points of other classes too, lasr-rs to points of class 2 alone",
+          "fields": [
+            "ipf_ground.laz#attribute:Classification",
+            "ipf_ground.laz#points"
+          ]
+        }
+      ]
     },
     {
       "id": "hw_defaults_rasterize",

@@ -1,4 +1,6 @@
-# spikefree() at 1 m with its default distances.
+# spikefree() at 1 m with its default distances. All but 236 of the 37,657
+# points share their height with another, and lasR leaves their order open:
+# tests/golden/README.md gives the tolerance.
 #
 # Covers: spikefree (ST-16)
 # Golden: yes

@@ -2,7 +2,9 @@
 #
 # Covers: load_matrix, transform_with a matrix, turned offsets (ST-14)
 # Golden: yes
-# Deviations: none
+# Deviations: V297: coordinates that lasR cuts off are rounded, at most one
+# step apart [rotated.las#attribute:X, rotated.las#attribute:Y,
+# rotated.las#attribute:Z, rotated.las#points, rotated.las#header:bounds]
 a <- pi / 6
 m <- diag(4)
 m[1:2, 1:2] <- c(cos(a), sin(a), -sin(a), cos(a))

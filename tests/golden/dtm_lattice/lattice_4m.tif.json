@@ -1,0 +1,49 @@
+{
+  "source": "lattice_4m.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 26,
+  "height": 26,
+  "bands": [
+    {
+      "name": "",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 529,
+      "min": 101.25,
+      "max": 119.83499908447266,
+      "sum": 58189.009033203125,
+      "sha256": "c1403d43864fb31587d447af2b234723a96d9bd3ae77b011d2c874a1a0ec4a36"
+    }
+  ],
+  "origin": [
+    1000.0,
+    2104.0
+  ],
+  "resolution": [
+    4.0,
+    4.0
+  ],
+  "geotransform": [
+    1000.0,
+    4.0,
+    0.0,
+    2104.0,
+    0.0,
+    -4.0
+  ],
+  "extent": [
+    1000.0,
+    2000.0,
+    1104.0,
+    2104.0
+  ],
+  "crs": {
+    "wkt": "",
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
+  },
+  "cells": "lattice_4m.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

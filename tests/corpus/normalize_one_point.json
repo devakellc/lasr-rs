@@ -10,7 +10,7 @@
       "filter": [],
       "independent_files": false,
       "output": "",
-      "uid": "b8dd891b3d70"
+      "uid": "2644e2a417a1"
     },
     {
       "algoname": "reader",
@@ -18,7 +18,7 @@
         ""
       ],
       "output": "",
-      "uid": "fd90950561fb"
+      "uid": "8166ed10e600"
     },
     {
       "algoname": "triangulate",
@@ -28,18 +28,18 @@
       ],
       "max_edge": 0.0,
       "output": "",
-      "uid": "73a7838c05d2",
+      "uid": "b2db0cf4572f",
       "use_attribute": "Z"
     },
     {
       "algoname": "transform_with",
       "bilinear": true,
-      "connect": "73a7838c05d2",
+      "connect": "b2db0cf4572f",
       "filter": [],
       "operator": "-",
       "output": "",
       "store_in_attribute": "",
-      "uid": "88d9e6e07ae9"
+      "uid": "26c2f98759d4"
     },
     {
       "algoname": "summarise",
@@ -48,17 +48,8 @@
       ],
       "iwbin": 50.0,
       "output": "",
-      "uid": "6d2d9a6e6df4",
+      "uid": "52f4462541e2",
       "zwbin": 2.0
-    },
-    {
-      "algoname": "write_las",
-      "filter": [
-        ""
-      ],
-      "keep_buffer": false,
-      "output": "@OUT@/one.las",
-      "uid": "2af35b610e73"
     }
   ],
   "processing": {

@@ -806,7 +806,8 @@ def crs_deviations(case: dict, target: Path) -> list:
     # Without build_catalog the files are those of processing (EN-5).
     files = catalog[0]["files"] if catalog else doc["processing"]["files"]
     current = source_crs(files[0])
-    kinds = {"summarise": "summary", "rasterize": "rasterize", "write_las": "write_las"}
+    makers = ("rasterize", "focal", "pit_fill", "spikefree")
+    kinds = {"summarise": "summary", "write_las": "write_las", **{m: m for m in makers}}
     stages = []
     for stage in pipeline:
         if stage["algoname"] == "set_crs":
@@ -819,12 +820,14 @@ def crs_deviations(case: dict, target: Path) -> list:
     entries = []
     rasters = []
     for i, element in enumerate(result):
+        if not isinstance(element, dict):
+            continue  # the matrix of load_matrix
         (key,) = element
         while stages[0][0] != key:
             stages.pop(0)
         at = stages.pop(0)[1]
         exp = expected_crs(at)
-        if key == "rasterize":
+        if key in makers:
             rasters.append(at)
         if key != "summary":
             continue

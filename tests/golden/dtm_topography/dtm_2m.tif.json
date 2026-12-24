@@ -1,0 +1,49 @@
+{
+  "source": "dtm_2m.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 144,
+  "height": 144,
+  "bands": [
+    {
+      "name": "",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 20158,
+      "min": 789.1044921875,
+      "max": 814.7749633789062,
+      "sum": 16228811.932250977,
+      "sha256": "1fd82960d4f28c01232f876b060fb69f207f4f50208a8749d69b8a9d9451112d"
+    }
+  ],
+  "origin": [
+    273356.0,
+    5274644.0
+  ],
+  "resolution": [
+    2.0,
+    2.0
+  ],
+  "geotransform": [
+    273356.0,
+    2.0,
+    0.0,
+    5274644.0,
+    0.0,
+    -2.0
+  ],
+  "extent": [
+    273356.0,
+    5274356.0,
+    273644.0,
+    5274644.0
+  ],
+  "crs": {
+    "wkt": "PROJCS[\"NAD83(CSRS) / MTM zone 7\",GEOGCS[\"NAD83(CSRS)\",DATUM[\"NAD83_Canadian_Spatial_Reference_System\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6140\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4617\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-70.5],PARAMETER[\"scale_factor\",0.9999],PARAMETER[\"false_easting\",304800],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"2949\"]]",
+    "epsg": 2949,
+    "horizontal_epsg": 2949,
+    "vertical_epsg": null
+  },
+  "cells": "dtm_2m.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

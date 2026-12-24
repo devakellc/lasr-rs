@@ -1,4 +1,5 @@
-# Heights above 30 ground points on one line.
+# Heights above 30 ground points on one line, which make no triangle:
+# lasR keeps all points, each above the ground point nearest to it.
 #
 # Covers: transform_with a triangulation of fewer than three places or of one
 # line (ST-11, ST-13)

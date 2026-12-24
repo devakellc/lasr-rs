@@ -5,6 +5,8 @@
 # ST-12)
 # Golden: yes
 # Deviations: none
+# Runs: 10, V296: lasR's noise chooses anew among several first returns at one
+# place and among triangles of four points on one circle
 tin <- triangulate(filter = keep_first())
 chm <- rasterize(0.5, tin, ofile = out("chm.tif"))
 pipeline <- reader_rectangles(481275, 3812935, 481335, 3812995) + tin + chm +

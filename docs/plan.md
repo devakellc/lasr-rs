@@ -1545,7 +1545,7 @@ first stage starts (2.2).
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P3-0 | This section: the packages, what decides OQ-8 and OQ-9, the tolerances of the exit | OQ-8, OQ-9, ST-10 to ST-20 | The packages below exist, and lasR's behaviour behind V295 to V304 was run in the reference image. Done 2026-12-24 |
-| P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for |
+| P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for. 50 cases exist; two keep ranges, `chm_tin_first` over ten runs and `dtm_lattice` over 20, since each of its squares has two answers (`Runs`, `tests/corpus/README.md`). The case of the filter of `classify_with_ipf` is written by hand, `hw_classify_ipf_filter`. V329 and OQ-289 came of it. Done 2026-12-24 |
 | P3a-1 | Spatial indexes: a 2D partition and a k-d tree in 2D and 3D | EN-18 to EN-21, EN-40 | The answers are those of a search through all points, ties by the number of the point, for every thread count |
 | P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check` |
 | P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `tiff` and `ruzstd` |
@@ -1554,12 +1554,12 @@ first stage starts (2.2).
 | P3b-2 | Incremental triangulation, for P3b-3b and P3c-3b | QR-13 | Without frozen triangles, that of P3b-1 for every order; frozen triangles stay; the cells that changed are told |
 | P3b-3a | `focal` and `pit_fill` over a slice of cells | EN-15, EN-32 | lasR's rasters bit for bit, but for the deviations it names |
 | P3b-3b | The kernel of `spikefree` | ST-16 | The tolerance of the exit for `spikefree`, on the cloud with distinct heights and on the three of P3-0; the points that go in first are those of ST-16; the same for every thread count |
-| P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `chm_tin_first` |
-| P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_bcts_chunks` |
-| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_chunks`, `spikefree_mixed`, `spikefree_adaptive`, `spikefree_distinct`, the cloud with distinct heights of the exit |
+| P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `dtm_lattice` (four points on one circle everywhere), `chm_tin_first` |
+| P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_bcts_chunks`, and `normalize_one_point`, `normalize_two_points`, `normalize_collinear` (V336) |
+| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_topography`, `pit_fill_chunks` (V311), `spikefree_mixed`, `spikefree_adaptive`, `spikefree_distinct`, the cloud with distinct heights of the exit |
 | P3c-1a | The kernels on voxels and cells: `filter_grid`, the three `sampling_*`, `classify_with_ivf`, `sort` | EN-29, EN-41 | Counts of voxels and cells are lasR's; the properties of each sample hold on random and nasty points |
-| P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `sampling_voxel`, `sampling_pixel_max`, `sampling_poisson`, `classify_ivf`, `sort_spatial` |
-| P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `classify_ipf_filter` (V301) |
+| P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `filter_grid_filter` (V304), `sampling_voxel`, `sampling_voxel_random` (their number alone), `sampling_pixel_max`, `sampling_poisson`, `classify_ivf`, `sort_spatial` |
+| P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_ipf_filter` (V301) |
 | P3c-3a | The kernel of `classify_with_csf` | ST-18 | The classes of lasR on one thread, without exception, for every thread count, on the three clouds of P3-0. The gain of the wavefront is measured against one thread |
 | P3c-3b | The kernel of `classify_with_ptd` | ST-19 | The tolerance of the exit for `classify_with_ptd`; the same for every thread count. Points at one height are taken in lasR's order: with the points of the square in another order lasR itself changes 1 ground point in 27 |
 | P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_csf_chunks` |
@@ -1598,9 +1598,8 @@ them, and P3a-3 follows P2b-2. When the contract of stages is merged, P3a-2,
 P3c-1b, P3c-2 and P3c-4 can go side by side; the DTM waits for P3a-2 and is the
 longest way: P3b-1, P3a-2, P3b-4, P3b-5.
 
-The corpus cases named above are to be made by P3-1. None was made by P3-0: the
-tests of the engine list the cases that they expect, so that a new one needs a
-change of code.
+The corpus cases named above were made by P3-1. The tests of the engine list the
+cases that they expect, and name for each of these the package that it waits for.
 
 **Exit.** Each number is compared with lasR on one thread, since it differs from
 itself on more (V296, V299, V300). The clouds are `Topography.las`,
@@ -1610,7 +1609,9 @@ heights 9 of 1,601,917 points, by 2 steps; of PTD with 8 threads 25 of 73,403
 points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-0).
 
 - DTM of 0.5 and 1 m: at most 1 cell in 5,000 differs by more than 1 mm or has
-  data in one only, and none by more than 0.1 m.
+  data in one only, and none by more than 0.1 m. With the highest point of each
+  place (D249) and the triangulation of QR-13 it holds: at most 8 of 159,995
+  cells, by 5 mm, and 5 of 40,000, by 18 mm (P3-1).
 - Normalised heights: at most 1 point in 10,000 differs by more than a step of
   the file, and none by more than 0.1 m.
 - Pit-free CHM from `rasterize` with `max` and `pit_fill`, of 0.5 m on
@@ -1628,9 +1629,12 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   cells in 1,000 lie within the range of ten runs of lasR, widened by 1 mm. Two
   of its own runs differ in up to 515 of 160,000 cells, by up to 26 m, and after
   `pit_fill` in 3,419. Its noise has no seed that could be set, so the number of
-  runs is fixed and the range is kept as a golden file. With one point left at
-  each place (OQ-249) the DTM's tolerance should hold; P3-1 checks both, which
-  P3-0 did not.
+  runs is fixed and the range is kept as a golden file. It can be met (P3-1,
+  `docs/benchmarks.md`): of lasR's own further runs at most 0.37 cells in 1,000
+  lie outside, and of the triangulation of QR-13 with the highest point of each
+  place (D249) 0.10, after `pit_fill` 0.50. The DTM's tolerance does not hold
+  here, even against lasR on the same points, one at each place: 37 of 160,000
+  cells differ, by up to 13.5 m, where four points lie on one circle.
 - Ground classification: `classify_with_csf` equal to lasR on one thread in
   every point; `classify_with_ptd` in all but 1 of 1,000, and of the points that
   either makes outliers (class 7) at most 1 in 100, or two where that is fewer,
