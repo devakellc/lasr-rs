@@ -891,6 +891,10 @@ gives the order of a run and why:
   `Settings::chunk_memory` in `prepare.rs` takes off what the I/O layer reserves
   also when no source is remote, which `Engine::run` does not. With 2 GiB over
   local files the plan says 1 GiB, and may warn of a chunk that fits.
+- Later, small and rare. A log, a timings or a progress file that is a pipe holds
+  the run once the pipe is full and its reader, still there, reads no more, also
+  against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C
+  ends the program. A reader that leaves costs a warning alone.
 
 What P2a-6a leaves to the parts that build on it:
 

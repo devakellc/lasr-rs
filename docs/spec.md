@@ -4201,11 +4201,11 @@ pub trait Execute: Sync {
   Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1). A signal that comes
   after the last chunk, while the stages finish, ends the run too, as long as no
   file of the run has its name: from the first on they all get theirs, and a
-  signal changes nothing, unless something is left that goes to standard output, a
-  pipe or a device: the result, or a result or a report whose file is one. Nobody
-  may ever read it (OQ-230): the signal ends the program at once with its status,
-  and what is not written by then is not, whether it came before the first byte
-  or after it. A run that a signal ended
+  signal changes nothing, unless something is left that goes to standard output,
+  a pipe or a device: the result, or a result or a report whose file is one.
+  Nobody may ever read it (OQ-230): the signal ends the program at once with its
+  status, and what is not written by then is not, whether it came before the
+  first byte or after it. A run that a signal ended
   writes no report to a pipe or a device. A log, a progress or a timings file
   that is a pipe waits for its reader before the run starts, when a signal ends
   the program too; one whose reader stops reading holds the run until the second

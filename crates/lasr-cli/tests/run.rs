@@ -600,6 +600,44 @@ fn a_signal_while_nobody_reads_a_pipe() {
     }
 }
 
+/// The reader of a progress or a log file that is a pipe leaves while the run goes on:
+/// one warning, and the run is done (EN-48).
+#[cfg(unix)]
+#[test]
+fn a_reader_that_leaves_during_a_run() {
+    for name in ["progress_file", "log_file"] {
+        let scratch = Scratch::new();
+        let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+        // Enough chunks that it is not over when the reader leaves.
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replacen("\"files\"", "\"chunk\": 3, \"files\"", 1),
+        )
+        .unwrap();
+        let pipe = pipe_at(&scratch);
+        with_options(&file, &format!("\"{name}\": \"{pipe}\""));
+        let mut child = Running::of(lasr(&["run", &file, "--no-progress"]).spawn().unwrap());
+        // Reads what there is first, one byte, and is gone.
+        let mut reader = Command::new("head");
+        set(&mut reader, &["-c", "1", &pipe]);
+        assert_eq!(running::output(&mut reader).stdout.len(), 1, "{name}");
+        let status = child.status();
+        assert_eq!(status.code(), Some(0), "{name}: {}", child.error());
+        let output = child.end();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error.matches("warning: ").count(), 1, "{name}: {error}");
+        assert!(
+            error.contains("the run goes on without it"),
+            "{name}: {error}"
+        );
+        assert!(
+            serde_json::from_slice::<Value>(&output.stdout).is_ok(),
+            "{name}"
+        );
+    }
+}
+
 /// The shell script runs before the program, which has its place as `$0`.
 #[cfg(unix)]
 fn through_shell(mut shell: Command, script: &str, arguments: &[&str]) -> Running {
