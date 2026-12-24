@@ -1,0 +1,463 @@
+//! `local_maximum` (ST-31) in a run, with a taker of the test in the place of
+//! `region_growing`.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+
+use lasr_core::PointCloud;
+use lasr_engine::engine::{Engine, Execute, Own, StageChunk, StageRun};
+use lasr_engine::pipeline::ConnectKey;
+use lasr_engine::plan;
+use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
+use lasr_engine::trees::{Tree, Trees};
+use serde_json::{Value, json};
+
+use super::made::{Dir, Input, no_files, pool, run};
+
+/// What the run gives of each chunk: its place, its trees, and its points where the taker
+/// is.
+type Look<'t> = &'t (dyn Fn(usize, &Trees, Option<&PointCloud>) + Sync);
+
+struct Taker<'t>(Look<'t>);
+
+impl Execute for Taker<'_> {
+    type State = ();
+    type Part = ();
+    type Output = ();
+    type Sum = ();
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<(), Error> {
+        let trees = chunk.connected(ConnectKey::Connect2)?;
+        (self.0)(chunk.plan().place(), trees, Some(points));
+        Ok(())
+    }
+
+    fn take(&self, _: &StageChunk<'_>, (): &mut (), (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+        let trees = chunk.connected(ConnectKey::Connect2)?;
+        (self.0)(chunk.plan().place(), trees, None);
+        Ok(())
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+/// Runs these stages, of which the first has the `uid` `r` and makes a raster and the last
+/// makes the trees, and gives the trees of each chunk by its place.
+fn ran(
+    files: &[String],
+    catalog: &Value,
+    stages: &[Value],
+    threads: usize,
+    look: Look<'_>,
+) -> BTreeMap<usize, Trees> {
+    let mut stages = stages.to_vec();
+    stages.last_mut().unwrap()["uid"] = "t".into();
+    let last = stages.len() + 1;
+    // It asks for next to no buffer of its own.
+    stages.push(
+        json!({"algoname": "region_growing", "connect1": "r", "connect2": "t",
+        "max_cr": 1e-6}),
+    );
+    let input = Input::new(files, catalog, &json!(stages));
+    let plan = input.plan();
+    let all = Mutex::new(BTreeMap::new());
+    let look = |place, trees: &Trees, points: Option<&PointCloud>| {
+        look(place, trees, points);
+        if points.is_none() {
+            let before = all.lock().unwrap().insert(place, trees.clone());
+            assert!(before.is_none());
+        }
+    };
+    let engine = Engine::with(&plan, |setup| {
+        (setup.index() == last).then(|| Own::new(Taker(&look)))
+    });
+    let (pool, files) = (pool(threads), no_files());
+    let ended = run(engine.unwrap(), &pool, &files, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    all.into_inner().unwrap()
+}
+
+fn trees(files: &[String], catalog: &Value, stages: &[Value], threads: usize) -> Vec<Trees> {
+    let all = ran(files, catalog, stages, threads, &|_, _, _| {});
+    all.into_values().collect()
+}
+
+fn raster(more: &Value) -> Value {
+    with(
+        json!({"algoname": "rasterize", "res": 1, "method": "max", "uid": "r"}),
+        more,
+    )
+}
+
+fn tops(more: &Value) -> Value {
+    with(json!({"algoname": "local_maximum", "ws": 5}), more)
+}
+
+fn with(mut stage: Value, more: &Value) -> Value {
+    let more = more.as_object().unwrap().clone();
+    stage.as_object_mut().unwrap().extend(more);
+    stage
+}
+
+/// The trees that the chunks own, by their places, and that no two own one.
+fn owned(all: &[Trees]) -> Vec<Tree> {
+    let owned = all
+        .iter()
+        .flat_map(|trees| trees.owned().map(|(_, tree)| *tree));
+    let mut owned: Vec<Tree> = owned.collect();
+    owned.sort_by_key(|tree| tree.key);
+    let twice = owned.windows(2).find(|two| two[0].key == two[1].key);
+    assert!(twice.is_none(), "{twice:?}");
+    owned
+}
+
+/// A LAS 1.2 file with points in format 1 at random over 150 by 130 m, many of them on
+/// whole metres and at the height of others. The GPS time of each is its place, from 0.
+/// Those for whose X `has` is false are left out.
+fn wood(count: usize, scale: f64, has: impl Fn(f64) -> bool) -> Vec<u8> {
+    let mut state = 11_u64;
+    let mut next = |below: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        ((state >> 33) % below) as i32
+    };
+    let points: Vec<(usize, [i32; 5])> = (0..count)
+        .map(|number| {
+            let step = if next(2) == 0 { 100 } else { 1 };
+            let place = [next(15_000), next(13_000)].map(|v| v / step * step);
+            let of = [place[0], place[1], 25 * next(80)];
+            // The nearest that the file can hold.
+            let [x, y, z] = of.map(|v| (f64::from(v) * 0.01 / scale).round() as i32);
+            (number, [x, y, z, next(200), next(3)])
+        })
+        .filter(|(_, [x, ..])| has(f64::from(*x) * scale))
+        .collect();
+    let mut bytes = vec![0; 227];
+    bytes[..4].copy_from_slice(b"LASF");
+    bytes[24..26].copy_from_slice(&[1, 2]);
+    bytes[94..96].copy_from_slice(&227_u16.to_le_bytes());
+    bytes[96..100].copy_from_slice(&227_u32.to_le_bytes());
+    bytes[104] = 1;
+    bytes[105..107].copy_from_slice(&28_u16.to_le_bytes());
+    bytes[107..111].copy_from_slice(&(points.len() as u32).to_le_bytes());
+    for axis in 0..3 {
+        let values = || points.iter().map(|(_, p)| f64::from(p[axis]) * scale);
+        let of = [
+            (131 + 8 * axis, scale),
+            (155 + 8 * axis, 0.0),
+            (179 + 16 * axis, values().fold(f64::NEG_INFINITY, f64::max)),
+            (187 + 16 * axis, values().fold(f64::INFINITY, f64::min)),
+        ];
+        for (at, value) in of {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    for (number, [x, y, z, intensity, class]) in points {
+        [x, y, z].iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+        bytes.extend((intensity as u16).to_le_bytes());
+        bytes.extend([0b1001, class as u8, 0, 0, 0, 0]);
+        bytes.extend((number as f64).to_le_bytes());
+    }
+    bytes
+}
+
+/// A file of these points.
+fn file(points: &[u8]) -> (Dir, [String; 1]) {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("a.las"), points).unwrap();
+    let files = [dir.text("a.las")];
+    (dir, files)
+}
+
+/// The trees of chunks that see all that they need are those of one chunk, each once, in
+/// whatever chunks and on however many threads. Gives how many there are.
+fn as_in_one_chunk(files: &[String], stages: &[Value]) -> usize {
+    let one = trees(files, &json!({}), stages, 4);
+    assert_eq!(one.len(), 1);
+    assert!(one[0].all().iter().all(|tree| tree.is_owned), "{stages:?}");
+    let expected = owned(&one);
+    for (chunk, buffer, threads) in [(37, 0, 1), (50, 0, 8), (100, 13, 2)] {
+        let catalog = json!({"chunk": chunk, "buffer": buffer});
+        let all = trees(files, &catalog, stages, threads);
+        assert!(all.len() > 1);
+        let found = owned(&all);
+        let place = |tree: &Tree| (tree.place, tree.height);
+        assert_eq!(found.len(), expected.len(), "{chunk} {stages:?}");
+        for (found, expected) in found.iter().zip(&expected) {
+            assert_eq!(place(found), place(expected), "{chunk} {stages:?}");
+        }
+        // What a chunk sees of its neighbours are their trees, but at the very edge of
+        // what it reads.
+        let is_known = |tree: &&Tree| {
+            let found = expected.binary_search_by_key(&tree.key, |tree| tree.key);
+            found.is_ok_and(|at| expected[at].place == tree.place)
+        };
+        let seen = all.iter().flat_map(Trees::all).filter(|t| !t.is_owned);
+        let (known, all) = (seen.clone().filter(is_known).count(), seen.count());
+        assert!(known > 0 && known * 3 > all, "{known} of {all}");
+    }
+    expected.len()
+}
+
+#[test]
+fn tops_of_points_are_those_of_one_chunk() {
+    let (_dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let table = json!({"ws": 0, "ws_lut": [2, 3, 6], "ws_lut_min": 5, "ws_lut_step": 7.5});
+    let mut counts = Vec::new();
+    for more in [
+        json!({}),
+        json!({"filter": "Intensity > 60", "min_height": 10}),
+        json!({"use_attribute": "Intensity"}),
+        table,
+    ] {
+        counts.push(as_in_one_chunk(&files, &[raster(&json!({})), tops(&more)]));
+    }
+    assert!(counts.iter().all(|count| *count > 300), "{counts:?}");
+}
+
+#[test]
+fn tops_of_a_raster_are_those_of_one_chunk() {
+    let (_dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let connected = tops(&json!({"connect": "r"}));
+    for more in [
+        json!({}),
+        json!({"method": "z_mean", "res": 1.7}),
+        json!({"method": "z_max", "res": 2, "window": 7}),
+    ] {
+        let count = as_in_one_chunk(&files, &[raster(&more), connected.clone()]);
+        assert!(count > 100, "{count} {more}");
+    }
+}
+
+/// The cells of a file, and those of a triangulation.
+#[test]
+fn tops_of_other_rasters_are_those_of_one_chunk() {
+    let (dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let written = raster(&json!({"output": dir.text("a.tif"), "res": 1.5}));
+    let input = Input::new(&files, &json!({}), &json!([written]));
+    let plan = input.plan();
+    let (threads, to) = (pool(2), no_files());
+    let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let connected = tops(&json!({"connect": "r"}));
+    let load = json!({"algoname": "load_raster", "file": dir.text("a.tif"), "uid": "r"});
+    let count = as_in_one_chunk(&files, &[load, connected.clone()]);
+    // Those of the raster itself.
+    let raster = raster(&json!({"res": 1.5}));
+    assert_eq!(count, as_in_one_chunk(&files, &[raster, connected.clone()]));
+
+    let (_dir, files) = file(&wood(2000, 0.01, |_| true));
+    let triangles = json!({"algoname": "triangulate", "max_edge": 12, "use_attribute": "Z",
+        "uid": "d"});
+    let cells = json!({"algoname": "rasterize", "connect": "d", "res": 1, "uid": "r"});
+    let count = as_in_one_chunk(&files, &[triangles, cells, connected]);
+    assert!(count > 100, "{count}");
+}
+
+/// The features of a file, and its bytes.
+fn features(dir: &Dir, name: &str) -> (Vec<Value>, Vec<u8>) {
+    let bytes = std::fs::read(dir.0.join(name)).unwrap();
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["name"], "layer");
+    (file["features"].as_array().unwrap().clone(), bytes)
+}
+
+/// The features are the trees that the chunks own, in their order, with their numbers and
+/// what is recorded, and the bytes those of any number of threads.
+#[test]
+fn the_features_are_the_trees_of_the_chunks() {
+    let points = wood(6000, 0.01, |_| true);
+    let (dir, files) = file(&points);
+    let (output, each) = (dir.text("all.geojson"), dir.text("*_t.geojson"));
+    let catalog = json!({"chunk": 50});
+    let recorded = json!({"record_attributes": true, "use_attribute": "Intensity"});
+    for (more, is_of_cells) in [(recorded, false), (json!({"connect": "r"}), true)] {
+        let mut before = None;
+        for threads in [1, 8] {
+            let stage = with(tops(&more), &json!({"output": output}));
+            let stages = [raster(&json!({"res": 1.7})), stage];
+            let all = trees(&files, &catalog, &stages, threads);
+            let (written, bytes) = features(&dir, "all.geojson");
+            assert!(before.is_none_or(|before| before == bytes), "{threads}");
+            before = Some(bytes);
+            let owned = all.iter().flat_map(Trees::owned);
+            let owned: Vec<Tree> = owned.map(|(_, tree)| *tree).collect();
+            assert_eq!(written.len(), owned.len());
+            assert!(owned.len() > 300, "{}", owned.len());
+            for (number, (of, tree)) in written.iter().zip(&owned).enumerate() {
+                assert_eq!(of["id"], number);
+                let [x, y, mut z] = tree.place;
+                let mut properties = json!({});
+                if is_of_cells {
+                    // The digits of the `f32`.
+                    z = (z as f32).to_string().parse().unwrap();
+                } else {
+                    let number = of["properties"]["gpstime"].as_f64().unwrap() as usize;
+                    let point = &points[227 + 28 * number..][..28];
+                    let intensity = u16::from_le_bytes([point[12], point[13]]);
+                    assert_eq!(tree.height, f64::from(intensity));
+                    properties = json!({"Intensity": intensity, "gpstime": number as f64,
+                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0});
+                }
+                let place = of["geometry"]["coordinates"].as_array().unwrap().iter();
+                let place: Vec<f64> = place.map(|v| v.as_f64().unwrap()).collect();
+                assert_eq!(place, [x, y, z]);
+                assert_eq!(of["properties"], properties);
+            }
+
+            // The same in a file for each chunk, where nobody takes the trees.
+            let stage = with(tops(&more), &json!({"output": each}));
+            let input = Input::new(&files, &catalog, &json!([stages[0], stage]));
+            let plan = input.plan();
+            let (pool, to) = (pool(threads), no_files());
+            let ended = run(Engine::new(&plan).unwrap(), &pool, &to, |_| {});
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            let StageResult::Vectors { key, files } = ended.results.last().unwrap() else {
+                panic!("{:?}", ended.results);
+            };
+            assert_eq!((*key, files.len()), ("local_maximum", all.len()));
+            let of_chunks = files.iter().flat_map(|file| features(&dir, file).0);
+            assert_eq!(of_chunks.collect::<Vec<_>>(), written);
+        }
+    }
+}
+
+/// Two files, each a chunk that reads its own file first: which of equal heights comes
+/// first is said by the catalog (D345). With other scales a chunk stores the points of its
+/// neighbour elsewhere, and the trees are each one chunk's all the same.
+#[test]
+fn chunks_by_file_have_the_tops_of_one_chunk() {
+    for scale in [0.01, 0.07] {
+        let dir = Dir::new();
+        // The second lies in the west.
+        let west = wood(8000, scale, |x| x < 80.0);
+        let east = wood(8000, 0.01, |x| x >= 70.0);
+        std::fs::write(dir.0.join("a.las"), &east).unwrap();
+        std::fs::write(dir.0.join("b.las"), &west).unwrap();
+        // Their points in one file, when both have the same scale.
+        let mut both = [&east, &west[227..]].concat();
+        let count = (both.len() - 227) / 28;
+        both[107..111].copy_from_slice(&(count as u32).to_le_bytes());
+        // The least X, and Y beyond all.
+        both[187..195].copy_from_slice(&west[187..195]);
+        both[195..203].copy_from_slice(&130_f64.to_le_bytes());
+        both[203..211].copy_from_slice(&0_f64.to_le_bytes());
+        std::fs::write(dir.0.join("c.las"), both).unwrap();
+        let files = [dir.text("a.las"), dir.text("b.las")];
+        for more in [json!({}), json!({"use_attribute": "Intensity"})] {
+            let stages = [raster(&json!({})), tops(&more)];
+            let one = match scale == 0.01 {
+                true => trees(&[dir.text("c.las")], &json!({}), &stages, 4),
+                false => trees(&files, &json!({"chunk": 60}), &stages, 4),
+            };
+            let two = trees(&files, &json!({}), &stages, 4);
+            assert_eq!(two.len(), 2);
+            let places = |all: &[Trees]| -> Vec<[f64; 3]> {
+                owned(all).iter().map(|tree| tree.place).collect()
+            };
+            let (one, two) = (places(&one), places(&two));
+            if scale == 0.01 {
+                assert_eq!(one, two);
+            }
+            let xy = |place: &[f64; 3]| [place[0], place[1]];
+            let is_there = |place: &&[f64; 3]| two.iter().any(|other| xy(other) == xy(place));
+            let differ = one.len() - one.iter().filter(is_there).count();
+            assert!(one.len() > 200 && differ * 20 < one.len(), "{differ}");
+        }
+    }
+}
+
+/// Every point gets 1 or 0, those of the buffer too, and later stages see it.
+#[test]
+fn the_tops_are_stored_with_the_points() {
+    let (_dir, files) = file(&wood(6000, 0.01, |_| true));
+    let add = json!({"algoname": "add_attribute", "name": "top", "data_type": "int",
+        "description": ""});
+    // What was there goes.
+    let edit = json!({"algoname": "edit_attribute", "attribute": "top", "value": 7});
+    let store = json!({"store_in_attribute": "top", "min_height": 5, "filter": "Intensity > 20"});
+    let stages = [raster(&json!({})), add, edit, tops(&store)];
+    for catalog in [json!({}), json!({"chunk": 50})] {
+        let points = AtomicUsize::new(0);
+        ran(&files, &catalog, &stages, 2, &|_, trees, cloud| {
+            let Some(cloud) = cloud else { return };
+            let schema = cloud.schema();
+            let top = schema.find("top").unwrap();
+            let mut values = vec![0.0; cloud.len()];
+            cloud.read_f64(top, 0, &mut values).unwrap();
+            assert!(values.iter().all(|&v| v == 0.0 || v == 1.0));
+            let tops = (0..cloud.len()).filter(|&i| values[i] == 1.0);
+            let z = schema.coordinates()[2];
+            let tops: Vec<f64> = tops.map(|i| z.coordinate(cloud.z()[i])).collect();
+            let heights: Vec<f64> = trees.all().iter().map(|tree| tree.height).collect();
+            assert_eq!(tops, heights);
+            assert!(!tops.is_empty());
+            points.fetch_add(cloud.len(), SeqCst);
+        });
+        assert!(points.into_inner() >= 6000);
+    }
+}
+
+/// No point passes, or none is left: no trees, and a file that says so.
+#[test]
+fn a_run_without_tops_writes_an_empty_file() {
+    let (dir, files) = file(&wood(500, 0.01, |_| true));
+    let output = dir.text("none.geojson");
+    let delete = json!({"algoname": "filter", "filter": "Z > -1"});
+    let filtered = json!({"filter": "Intensity > 1000", "record_attributes": true});
+    for (before, more) in [
+        (None, json!({"min_height": 1000})),
+        (None, filtered),
+        (None, json!({"min_height": 1000, "connect": "r"})),
+        (Some(delete), json!({})),
+    ] {
+        let mut stages = vec![raster(&json!({}))];
+        stages.extend(before);
+        stages.push(with(tops(&more), &json!({"output": output})));
+        let all = trees(&files, &json!({"chunk": 50}), &stages, 2);
+        assert!(all.len() > 1 && all.iter().all(|trees| trees.all().is_empty()));
+        assert_eq!(features(&dir, "none.geojson").0, [Value::Null; 0]);
+        std::fs::remove_file(&output).unwrap();
+    }
+}
+
+/// An attribute that the points do not have is told before the run (DM-6), and is no
+/// height but 0, as anywhere.
+#[test]
+fn an_attribute_that_is_not_there_is_told() {
+    let (dir, files) = file(&wood(500, 0.01, |_| true));
+    let output = dir.text("none.geojson");
+    let stage = tops(&json!({"use_attribute": "nope", "output": output, "min_height": -5}));
+    let input = Input::new(&files, &json!({}), &json!([stage]));
+    let plan = input.plan();
+    let warnings: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
+    assert!(warnings.iter().any(|text| text.contains("nope")));
+    let (threads, to) = (pool(2), no_files());
+    let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    // All are as high, and the first in each window is the top.
+    assert!(!features(&dir, "none.geojson").0.is_empty());
+}

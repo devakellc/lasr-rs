@@ -15,6 +15,7 @@ mod noise;
 mod rasterize;
 mod shape;
 mod summarise;
+mod tops;
 mod triangulate;
 mod write_las;
 
@@ -187,9 +188,15 @@ pub(super) fn made<'p, 'c: 'p>(
             })?;
             stage.and_then(some)
         }
-        Operation::TransformWith { .. }
-        | Operation::LocalMaximum { .. }
-        | Operation::RegionGrowing { .. } => {
+        Operation::LocalMaximum { .. } => {
+            let stage = tops::LocalMaximum::new(setup, &mut making.warnings);
+            let stage = stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
+        }
+        Operation::TransformWith { .. } | Operation::RegionGrowing { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

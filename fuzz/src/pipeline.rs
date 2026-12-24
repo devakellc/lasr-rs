@@ -24,7 +24,7 @@ use std::fmt::{Display, Write as _};
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
     self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
-    StopCondition,
+    StopCondition, Windows,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -73,15 +73,11 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "a table of windows in `local_maximum` (P4c-1)",
-        &["tops_windows"],
-    ),
-    (
         "`region_growing` whose raster gives points their tree (P4c-2); `crowns_pit_fill` `pit_fill` (P3b-6)",
         &["crowns_label", "crowns_pit_fill"],
     ),
     (
-        "`hulls`, and `triangulate` with `output` (P4c-3); those that connect also `triangulate` (P3b-4)",
+        "`hulls`, and `triangulate` with `output` (P4c-3)",
         &[
             "hulls_chunks",
             "hulls_files",
@@ -442,9 +438,33 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(metrics.names(), texts("metrics"));
             assert!(!metrics.is_empty());
         }
-        Operation::LocalMaximum { ws, min_height } => {
-            assert_eq!(*ws, number("ws", 0.0));
-            assert_eq!(*min_height, number("min_height", 2.0));
+        Operation::LocalMaximum {
+            tops,
+            attribute,
+            record,
+            store_in,
+        } => {
+            let table: Vec<f64> = list(&element["ws_lut"])
+                .iter()
+                .map(|window| window.as_f64().expect("a number"))
+                .collect();
+            let windows = match table.is_empty() {
+                true => Windows::fixed(number("ws", 0.0)),
+                false => {
+                    Windows::table(number("ws_lut_min", 0.0), number("ws_lut_step", 0.5), table)
+                }
+            };
+            assert_eq!(Ok(&tops.windows), windows.as_ref());
+            assert_eq!(tops.min_height, number("min_height", 2.0));
+            let expected = element["use_attribute"].as_str().unwrap_or("Z");
+            assert_eq!(attribute, expected);
+            assert_eq!(*record, boolean("record_attributes"));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
+            let of_cells = attribute == "Z" && !record && store_in.is_none();
+            assert!(stage.connect().is_none() || (of_cells && filter.is_empty()));
         }
         Operation::RegionGrowing {
             th_tree,

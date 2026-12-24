@@ -33,9 +33,11 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `classify_with_csf` and `classify_with_ptd` for the ground;
   `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
   `svd` for the shape of the neighbours of a point; `load_matrix` with
-  `transform_with`, which moves points by a matrix; and `load_raster`, which
-  reads GeoTIFF files. The [reference](docs/pipelines.md) describes each, with
-  examples.
+  `transform_with`, which moves points by a matrix; `load_raster`, which reads
+  GeoTIFF files; `local_maximum`, which finds the tops of trees among points or
+  in a raster and writes them to a GeoJSON file; and `neighborhood_metrics` for
+  the metrics of the points around each tree. The
+  [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 
@@ -59,7 +61,8 @@ notices first:
 - One number of threads takes the place of the four parallel strategies. The
   strategies of a pipeline are read and give that number.
 - No `.lax` file is written beside the sources.
-- `classify_with_ipf` looks as far as its `radius` and `svd` as far as its `r`,
+- `classify_with_ipf` looks as far as its `radius`, and `svd` and
+  `neighborhood_metrics` as far as their `r`,
   lasR only as far as the square root of it.
 - `classify_with_csf` and `classify_with_ptd` give the same classes for every
   number of threads, and refuse points in degrees. `classify_with_ptd` converts

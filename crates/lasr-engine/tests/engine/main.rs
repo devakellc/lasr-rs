@@ -12,6 +12,8 @@
 //! - `products`: what stages make for others, and the stages that connect to them;
 //! - `rasters`: the raster files that a run reads by window;
 //! - `told`: warnings and errors, where they go, how often, and without what;
+//! - `tops`: the tops of trees among points and among cells;
+//! - `trees`: trees as a product, two connections of a stage, and the numbers of trees;
 //! - `triangulate`: the triangles of the chunks, for the stages that take them;
 //! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
@@ -37,5 +39,7 @@ mod rasters;
 #[path = "../requests/server.rs"]
 mod server;
 mod told;
+mod tops;
+mod trees;
 mod triangulate;
 mod waiting;

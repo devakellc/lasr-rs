@@ -26,7 +26,8 @@
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
 //! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18), and
-//! the shape that the neighbours of a point have by [`shape`] (FX-35).
+//! the shape that the neighbours of a point have by [`shape`] (FX-35). The tops of
+//! trees, on points and on cells, are those of [`tops`] (FX-30 to FX-32).
 
 #![forbid(unsafe_code)]
 
@@ -55,6 +56,7 @@ pub mod shape;
 pub mod sor;
 pub mod sorting;
 pub mod spikefree;
+pub mod tops;
 mod voxels;
 
 pub use attributes::{AttributeError, Change, Descriptors};

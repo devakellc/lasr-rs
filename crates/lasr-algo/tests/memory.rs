@@ -10,7 +10,8 @@ use std::num::NonZeroUsize;
 
 use lasr_algo::index::{Groups, KdTree, Partition, Points};
 use lasr_algo::shape::{self, Near, shapes};
-use lasr_algo::{ipf, sor};
+use lasr_algo::tops::{Tops, Windows};
+use lasr_algo::{ipf, sor, tops};
 use lasr_core::Scaling;
 use peak_alloc::PeakAlloc;
 
@@ -82,6 +83,18 @@ fn the_work_takes_the_memory_that_it_says() {
             check("shapes", said, || {
                 shapes(&space, near, |around| [around.shape.eigensum(); 10]).unwrap()
             });
+        }
+        let highest = |points: usize, window| {
+            let tops = Tops {
+                min_height: 0.0,
+                windows: Windows::fixed(window).unwrap(),
+            };
+            let height = move |p: usize| if p < points { p as f64 } else { -1.0 };
+            tops.of_points([&c[0], &c[1]], [Scaling::IDENTITY; 2], None, height)
+        };
+        for (points, window) in [(POINTS, 100.0), (POINTS, 1e6), (1500, 100.0)] {
+            let said = tops::bytes(POINTS, points);
+            check("tops", said, || highest(points, window).unwrap());
         }
 
         // Few points that count, in a large cloud: the results of all are there.

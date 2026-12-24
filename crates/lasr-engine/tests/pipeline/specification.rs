@@ -311,8 +311,6 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
             let mut keys: Vec<&str> = words
                 .filter(|w| w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
                 .filter(|w| !matches!(*w, "filter" | "connect" | "keep_attributes"))
-                // Not read yet.
-                .filter(|w| stage != "local_maximum" || matches!(*w, "ws" | "min_height"))
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
