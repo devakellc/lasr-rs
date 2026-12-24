@@ -175,13 +175,11 @@ impl<'a> Lookup<'a> {
     /// it (D346).
     fn of(&self, cell: Cell) -> Found {
         let value = self.raster.value(0, cell);
-        let [rows, cols] = self.raster.complete();
-        let is_complete = rows.contains(&cell.row) && cols.contains(&cell.col);
         let is_in =
             self.raster.rows().contains(&cell.row) && self.raster.cols().contains(&cell.col);
         Found {
             value: value.map(f64::from),
-            is_sure: is_complete || (value.is_some() && !is_in),
+            is_sure: self.raster.is_complete(cell) || (value.is_some() && !is_in),
         }
     }
 

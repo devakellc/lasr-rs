@@ -154,6 +154,11 @@ pub struct Runner<'a> {
     look: Duration,
 }
 
+/// The most chunks that run at once on a pool with so many threads: two for each (D214).
+pub(crate) fn at_once(threads: NonZeroUsize) -> NonZeroUsize {
+    threads.saturating_mul(NonZeroUsize::MIN.saturating_add(1))
+}
+
 impl<'a> Runner<'a> {
     /// A runner on `pool` with `memory` bytes for the chunks, which stops at
     /// the first error and which nobody interrupts.
@@ -161,9 +166,7 @@ impl<'a> Runner<'a> {
         Self {
             pool,
             memory,
-            most: pool
-                .threads()
-                .saturating_mul(NonZeroUsize::MIN.saturating_add(1)),
+            most: at_once(pool.threads()),
             keep_going: false,
             seed: 0,
             cut: false,
@@ -767,6 +770,11 @@ impl Chunk<'_> {
         seed(self.shared.seed, index, piece, batch)
     }
 
+    /// The seed of the run, for what all chunks draw alike (D271).
+    pub fn seed_of_run(&self) -> u64 {
+        self.shared.seed
+    }
+
     /// It turned out to need more memory than its estimate: it counts with so many
     /// bytes from now on, never with fewer than before, and the chunks after it
     /// start when there is room beside that (EN-24). It does not wait itself.
@@ -821,6 +829,12 @@ impl Chunk<'_> {
             return Err(Error::Stopped);
         }
         Ok(())
+    }
+
+    /// Stops the run for a signal that the chunk heard of before the runner asked.
+    pub(crate) fn interrupt(&self, signal: Signal) {
+        self.shared.stop.interrupt(signal);
+        self.shared.wake();
     }
 
     /// The pool of the run.

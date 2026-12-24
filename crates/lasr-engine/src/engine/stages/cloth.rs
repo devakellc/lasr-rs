@@ -15,7 +15,6 @@ use rayon::prelude::*;
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Stage, StageName};
 use crate::plan;
-use crate::reads::ReadPlan;
 use crate::result::StageResult;
 use crate::runner::Error;
 
@@ -28,21 +27,19 @@ const WORK: usize = 1 << 16;
 
 /// The stage. The points that its filter leaves out are not under the cloth, and keep
 /// their class.
-pub(super) fn ground<'p, 'c: 'p>(
-    setup: &Setup<'p, 'c>,
+pub(super) fn ground<'p>(
+    setup: &Setup<'p, '_>,
     parameters: csf::Parameters,
     class: u8,
-) -> impl Execute + use<'p, 'c> {
+) -> impl Execute + use<'p> {
     Cloths {
-        plan: setup.plan(),
         stage: setup.stage(),
         parameters,
         class,
     }
 }
 
-struct Cloths<'p, 'c> {
-    plan: &'p ReadPlan<'c>,
+struct Cloths<'p> {
     stage: &'p Stage,
     parameters: csf::Parameters,
     class: u8,
@@ -101,7 +98,7 @@ impl Hanging {
     }
 }
 
-impl Execute for Cloths<'_, '_> {
+impl Execute for Cloths<'_> {
     /// Why the cloth did not arrive.
     type State = Option<csf::Hanging>;
     type Part = Option<csf::Hanging>;
@@ -118,7 +115,6 @@ impl Execute for Cloths<'_, '_> {
         points: &mut Arc<PointCloud>,
     ) -> Result<Option<csf::Hanging>, Error> {
         let Self {
-            plan,
             stage,
             parameters,
             class,
@@ -128,7 +124,7 @@ impl Execute for Cloths<'_, '_> {
         let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
         let columns = columns(cloud, matched.as_ref());
-        make_room(chunk, &columns, parameters, plan.cloth_memory(chunk.plan()));
+        make_room(chunk, &columns, parameters, chunk.laid());
         let [x, y, z] = &columns;
         let runner = chunk.runner();
         let threads = runner.threads();
@@ -223,7 +219,7 @@ fn columns(cloud: &PointCloud, matched: Option<&Mask>) -> [Vec<f64>; 3] {
 /// Counts what the cloth over the points as they are takes beyond that of the estimate:
 /// they can lie beyond the box that their source declares, by which the chunk was let
 /// in. More points than estimated are counted when they are read, with the columns.
-/// `estimated` is the largest cloth of the chunk. Called once for each cloth: a second
+/// `estimated` is the largest cloth or triangulation of the chunk. Called once for each cloth: a second
 /// one that is too large adds to the first, which is gone, so that the chunk counts with
 /// too much then.
 fn make_room(

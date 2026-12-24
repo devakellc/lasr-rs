@@ -227,6 +227,126 @@ fn chunks_give_what_one_chunk_gives() {
     }
 }
 
+/// A raster that the run makes itself, of metrics, of triangles or of the cells of another,
+/// gives the points the same in chunks as in one; those that its cells do not settle are told.
+#[test]
+fn a_raster_of_the_run_gives_the_same_in_chunks() {
+    let metric = json!([{"algoname": "rasterize", "uid": "r", "res": 5, "method": ["min", "max"]}]);
+    let mesh = json!([
+        {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
+        {"algoname": "rasterize", "uid": "r", "res": 5, "connect": "t"},
+    ]);
+    let of_metric = |filter: Value| {
+        let first = json!({"algoname": "rasterize", "uid": "m", "res": 5, "method": "max"});
+        json!([first, filter])
+    };
+    let mean = of_metric(json!({"algoname": "focal", "uid": "r", "connect": "m", "size": 12}));
+    let surface = json!([{"algoname": "spikefree", "uid": "r", "res": 5}]);
+    for (raster, bilinear) in [
+        (&metric, true),
+        (&metric, false),
+        (&mesh, true),
+        (&mean, true),
+        (&surface, true),
+    ] {
+        let mut all = stages(json!({}), "-", "height", bilinear);
+        all.splice(1..2, raster.as_array().unwrap().iter().cloned());
+        let of = |catalog: Value, threads| {
+            left(&over(&tiles(), &catalog, all.clone()), "height", threads)
+        };
+        let whole = of(json!({"chunk": 1_000_000}), 1);
+        assert_eq!(whole.warnings, [""; 0]);
+        let whole = whole.by_place();
+        for (catalog, is_wide) in [
+            (json!({"chunk": 50, "buffer": 200}), true),
+            (json!({"buffer": 200}), true),
+            (json!({"chunk": 50}), false),
+        ] {
+            let mut told = Vec::new();
+            for threads in [1, 8] {
+                let found = of(catalog.clone(), threads);
+                let places = found.by_place();
+                assert_eq!(places.len(), whole.len());
+                let differ = places
+                    .iter()
+                    .filter(|(at, value)| whole[*at] != **value)
+                    .count();
+                let unsure = found.warnings.iter().find_map(|warning| {
+                    let rest = warning.split("the value of ").nth(1)?;
+                    rest.split(' ').next()?.parse().ok()
+                });
+                println!("{catalog} {bilinear}: {differ} differ, {unsure:?} not sure");
+                assert!(differ <= unsure.unwrap_or(0_usize), "{:?}", found.warnings);
+                assert!(
+                    !is_wide || found.warnings.is_empty(),
+                    "{:?}",
+                    found.warnings
+                );
+                told.push((places, found.warnings));
+            }
+            assert!(told[0] == told[1], "{catalog}");
+        }
+    }
+}
+
+/// In circles the points have the same values too, and nothing is told: a chunk of a circle
+/// knows of each cell whether it is whole, also where its buffer ends within the files.
+#[test]
+fn a_raster_of_the_run_in_circles() {
+    let raster = json!({"algoname": "rasterize", "uid": "r", "res": 5, "method": "min"});
+    let stages = stages(raster, "-", "height", true);
+    let whole = left(
+        &over(&tiles(), &json!({"chunk": 1_000_000}), stages.clone()),
+        "height",
+        1,
+    );
+    let whole = whole.by_place();
+    // The one that the stages need by themselves ends within the files.
+    for buffer in [0, 100] {
+        let mut all = vec![
+            json!({"algoname": "build_catalog", "files": tiles(), "buffer": buffer}),
+            json!({"algoname": "reader", "xcenter": [1030, 1100], "ycenter": [2040, 2050],
+                "radius": [25, 30]}),
+        ];
+        all.extend(stages.clone());
+        all.push(json!({"algoname": "nothing"}));
+        let input = Input::of(json!({ "pipeline": all }).to_string().as_bytes());
+        let found = left(&input, "height", 2);
+        assert!(found.points.len() > 20);
+        for (place, values) in found.by_place() {
+            assert_eq!(whole[&place], values, "{place:?}");
+        }
+        assert_eq!(found.warnings, [""; 0], "{buffer}");
+    }
+}
+
+/// The raster of a `pit_fill`, which leaves no cell of the small tiles: with the cells that
+/// it reaches read around each chunk, the points have the same values as in one chunk.
+#[test]
+fn a_filled_raster_gives_the_same_in_chunks() {
+    let mut all = stages(json!({}), "-", "height", true);
+    let filled = json!([
+        {"algoname": "rasterize", "uid": "m", "res": 5, "method": "max"},
+        {"algoname": "pit_fill", "uid": "r", "connect": "m"},
+    ]);
+    all.splice(1..2, filled.as_array().unwrap().iter().cloned());
+    let of = |catalog: Value, threads| {
+        left(
+            &over(&[data(POINTS)], &catalog, all.clone()),
+            "height",
+            threads,
+        )
+    };
+    let whole = of(json!({"chunk": 1_000_000}), 2);
+    assert_eq!(whole.warnings, [""; 0]);
+    assert_eq!(whole.points.len(), 46_779);
+    let found = of(json!({"chunk": 150}), 4);
+    println!("{:?}", found.warnings);
+    let (whole, found) = (whole.by_place(), found.by_place());
+    assert_eq!(whole.len(), found.len());
+    assert!(whole == found);
+}
+
 /// The same over many points and large holes.
 #[test]
 #[ignore = "slow without optimization"]
@@ -323,6 +443,9 @@ fn a_raster_without_values_deletes_the_points() {
         );
     }
     let gone = of("-", "Z", json!({"chunk": 10}));
+    // Those that a chunk has for its neighbours are not counted.
+    let of_run = format!("'transform_with': {count} points of chunks ");
+    assert!(gone.warnings[0].contains(&of_run), "{:?}", gone.warnings);
     assert!(
         gone.warnings[0].contains(" more, where there is no cell"),
         "{:?}",
@@ -338,6 +461,93 @@ fn a_raster_without_values_deletes_the_points() {
     );
     let kept = of("=", "height", json!({}));
     assert!(kept.points.len() == count && kept.points.iter().all(|(_, value)| *value == 0.0));
+}
+
+/// A cell with a value that no chunk read: every point is deleted, and each is counted once,
+/// by its own chunk, as deleted and as not sure.
+#[test]
+fn points_whose_chunk_knows_no_value_are_told_once() {
+    let folder = Dir::new();
+    let path = folder.text("one.tif");
+    let mut cells = f32::NAN.to_le_bytes().repeat(256 * 256);
+    cells[..4].copy_from_slice(&5.0_f32.to_le_bytes());
+    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    let of = |catalog: Value, operator| {
+        let stages = stages(load(&path, 1), operator, "height", true);
+        left(&over(&tiles(), &catalog, stages), "height", 4)
+    };
+    let whole = of(json!({"chunk": 1_000_000, "buffer": 1000}), "=");
+    assert!(whole.points.iter().all(|(_, value)| *value == 5.0));
+    assert_eq!(whole.warnings, [""; 0]);
+    let count = whole.points.len();
+    let gone = of(json!({"chunk": 50, "buffer": 20}), "-");
+    assert!(gone.points.is_empty());
+    let [deleted, unsure] = &gone.warnings[..] else {
+        panic!("{:?}", gone.warnings)
+    };
+    let of_run = format!("'transform_with': {count} points of chunks ");
+    assert!(deleted.contains(&of_run), "{deleted}");
+    let of_run = format!("the value of {count} points is not sure");
+    assert!(unsure.contains(&of_run), "{unsure}");
+}
+
+/// ST-13: a value that the scale of Z cannot hold is told, once, where the stage leaves the
+/// point as it is; one that it holds stays without a word.
+#[test]
+fn a_value_that_the_new_scale_cannot_hold_is_told() {
+    let folder = Dir::new();
+    let path = folder.text("empty.tif");
+    let cells = f32::NAN.to_le_bytes().repeat(256 * 256);
+    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    let of = |held: f64, operator: &str| {
+        let mut all = stages(load(&path, 1), operator, "HAG", true);
+        all.insert(
+            1,
+            json!({"algoname": "edit_attribute", "attribute": "HAG", "value": held}),
+        );
+        let catalog = json!({"chunk": 50, "buffer": 1000});
+        left(&over(&tiles(), &catalog, all), "HAG", 4)
+    };
+    for held in [0.0, 5.0, -70_001.0] {
+        let kept = of(held, "=");
+        assert_eq!(kept.warnings, [""; 0]);
+        assert!(
+            kept.points
+                .iter()
+                .all(|(_, value)| (value - held).abs() < 1e-6)
+        );
+    }
+    let kept = of(2e9, "=");
+    assert!(kept.points.iter().all(|(_, value)| *value < 1e9));
+    let [warning] = &kept.warnings[..] else {
+        panic!("{:?}", kept.warnings)
+    };
+    let expected = format!("the value that {} points without one", kept.points.len());
+    assert!(warning.contains(&expected), "{warning}");
+    // Those that are deleted have none to lose.
+    let gone = of(2e9, "-");
+    assert!(
+        gone.points.is_empty() && gone.warnings.len() == 1,
+        "{:?}",
+        gone.warnings
+    );
+}
+
+/// The operators, by hand.
+#[test]
+fn what_the_operators_do() {
+    let folder = Dir::new();
+    let path = folder.text("flat.tif");
+    let cells = 2.5_f32.to_le_bytes().repeat(256 * 256);
+    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    for (operator, of) in [("+", [1.0, 2.5]), ("-", [1.0, -2.5]), ("=", [0.0, 2.5])] {
+        let stages = stages(load(&path, 1), operator, "height", true);
+        let left = left(&over(&tiles(), &json!({}), stages), "height", 2);
+        assert!(left.points.len() > 100);
+        for ([_, _, z], value) in left.points {
+            assert_eq!(value, of[0] * z + of[1], "{operator}");
+        }
+    }
 }
 
 /// A value beyond what the attribute can hold is the nearest that it can (ST-4).

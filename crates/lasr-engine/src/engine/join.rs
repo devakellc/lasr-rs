@@ -2,7 +2,7 @@
 
 use lasr_core::Crs;
 
-use super::chunk::{Counted, OfChunk, Slot, named};
+use super::chunk::{Counted, OfChunk, Slot, named, partly_named};
 use super::contract::{Message, StageRun, name};
 use super::dynamic::InRun;
 use crate::output::OutputFiles;
@@ -102,14 +102,27 @@ impl<'e, 'c> Joined<'e, 'c> {
                 finished.map_err(|error| named(error, || name(pipeline, stage)))?;
             }
         }
-        // From here on the files of the run get their names, all or none.
-        check()?;
+        // Whatever the stages have written goes to the disk, and only then is the run
+        // asked for the last time: from here on its files get their names, all or none.
+        let outputs = self.plan.outputs();
+        self.run.files.sync(&check, &|error, output| {
+            let mut stages = 0..self.sums.len();
+            let of = stages.find(|&k| outputs.at_the_end(k).any(|(_, file)| file == output));
+            match of {
+                Some(stage) => named(error, || name(pipeline, stage)),
+                None => error,
+            }
+        })?;
         let mut results = Vec::new();
         for stage in 0..self.sums.len() {
             let run = self.of(stage);
             if let Some(sum) = self.sums[stage].take() {
                 let result = sum.result(&run);
-                results.extend(result.map_err(|error| named(error, || name(pipeline, stage)))?);
+                results.extend(result.map_err(|error| {
+                    let error = named(error, || name(pipeline, stage));
+                    let files = (0..self.sums.len()).flat_map(|k| outputs.at_the_end(k));
+                    partly_named(error, self.run.files, files.map(|(_, file)| file))
+                })?);
             }
         }
         Ok(results)

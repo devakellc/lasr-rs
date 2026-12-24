@@ -305,6 +305,126 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
     }
 }
 
+/// The surface of a chunk is made of all its points, with those of 20 m around it
+/// (ST-16, D307).
+#[test]
+fn a_surface_loads_the_points_of_20_metres_around() {
+    let of = |more: Value| form("spikefree", more);
+    let found = of(json!({"res": 2, "output": "a.tif", "filter": ["UserData > 1"]}));
+    assert_eq!(found.loads, Some(Loads::Surface));
+    assert_eq!(found.one_per_chunk, Some(OnePerChunk::Triangulation));
+    assert_eq!(found.buffer, Some(BufferNeed::of_metres(20.0)));
+    let read = names(&["X", "Y", "Z", "UserData"]);
+    assert_eq!(found.attributes.reads, read);
+    assert!(!found.needs_order);
+    assert_eq!(found.result_key, Some("spikefree"));
+    // With a byte that says whether a cell is in the region of a chunk (D357).
+    assert_eq!((found.memory.per_area, found.keeps_chunks), (2.25, None));
+    // What the kernel says, a coordinate of each axis and the filter.
+    assert_eq!(found.memory.per_point, 285.0 + 12.0 + 0.125);
+    let file = of(json!({"res": 2, "output": "a_*.tif"}));
+    assert_eq!(file.keeps_chunks, Some(KeepsChunks::FilePerChunk));
+    assert_eq!(file.memory.per_area, 3.25);
+    assert_eq!(of(json!({})).result_key, None);
+}
+
+/// ST-19: what `classify_with_ptd` reads, and the buffer that it needs, in metres
+/// whatever its parameters (D253).
+#[test]
+fn the_ground_is_found_in_the_chunk_and_its_buffer() {
+    let found = form(
+        "classify_with_ptd",
+        json!({"buffer_size": 5, "res": 100, "filter": ["UserData > 1"]}),
+    );
+    assert_eq!(found.loads, Some(Loads::Densification));
+    let reads = ["X", "Y", "Z", "Classification", "UserData"];
+    assert_eq!(found.attributes.reads, names(&reads));
+    let writes = found.attributes.writes.iter().map(String::as_str);
+    assert!(writes.eq(["Classification"]));
+    assert_eq!(found.buffer, Some(BufferNeed::of_metres(30.0)));
+    assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    assert_eq!(found.memory.densification.unwrap().res, 100.0);
+    assert_eq!(found.one_per_chunk, Some(OnePerChunk::Triangulation));
+}
+
+/// 8.3, as far as it is built: what the stages on voxels and cells read, and the buffer
+/// that they need.
+#[test]
+fn stages_on_voxels_and_cells() {
+    let xyz = ["X", "Y", "Z"];
+    let plus = |more: &[&str]| names(&[&xyz[..], more].concat());
+    let class = "Classification";
+    let filter = ["UserData > 1"];
+    for (name, more, reads, reach) in [
+        ("sampling_voxel", json!({"res": 3}), names(&xyz), 3.0),
+        (
+            "sampling_voxel",
+            json!({"res": 3, "filter": filter}),
+            plus(&["UserData"]),
+            3.0,
+        ),
+        // In a random order the rank of a point is made of its Z too.
+        ("sampling_pixel", json!({"res": 3}), names(&xyz), 3.0),
+        (
+            "sampling_pixel",
+            json!({"res": 3, "method": "min", "use_attribute": "i"}),
+            names(&["X", "Y", "Intensity"]),
+            3.0,
+        ),
+        (
+            "sampling_poisson",
+            json!({"distance": 3}),
+            names(&xyz),
+            15.0,
+        ),
+        (
+            "sampling_poisson",
+            json!({"distance": 3, "shuffle_size": 0}),
+            names(&xyz),
+            3.0,
+        ),
+        ("filter_grid", json!({"res": 3}), names(&xyz), 3.0),
+        (
+            "classify_with_ivf",
+            json!({"res_x": 2, "res_y": 3, "res_z": 9}),
+            plus(&[class]),
+            6.0,
+        ),
+    ] {
+        let found = form(name, more.clone());
+        let loads = match name {
+            "sampling_poisson" => Loads::Neighbours,
+            _ => Loads::Cells,
+        };
+        assert_eq!(found.loads, Some(loads), "{name}");
+        assert_eq!(found.attributes.reads, reads, "{name} {more}");
+        let buffer = found.buffer.unwrap();
+        // Beyond a disc the corner of a cell is as far as its diagonal (FX-17).
+        let of_disc = match name {
+            "sampling_poisson" => reach,
+            "classify_with_ivf" => 2.0 * 2_f64.hypot(3.0),
+            _ => 3_f64.hypot(3.0),
+        };
+        assert_eq!(
+            (buffer.by_query, buffer.by_area),
+            (of_disc, reach),
+            "{name}"
+        );
+        assert_eq!(buffer.metres, 0.0);
+        assert_eq!(buffer.cell, 3.0, "{name}");
+        let writes = found.attributes.writes.iter().map(String::as_str);
+        let expected = (name == "classify_with_ivf").then_some(class);
+        assert!(writes.eq(expected), "{name}");
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    }
+    let sort = form("sort", json!({}));
+    assert_eq!((sort.loads, sort.buffer), (Some(Loads::Order), None));
+    assert_eq!(sort.attributes.reads, names(&["X", "Y"]));
+    let nothing = form("sort", json!({"spatial": false}));
+    assert_eq!((nothing.loads, nothing.buffer), (None, None));
+    assert!(nothing.attributes.reads.is_empty() && nothing.reads_points);
+}
+
 /// 8.3 and 8.5: what `classify_with_csf` reads, the buffer that it needs, and the memory
 /// of its cloth.
 #[test]
@@ -385,6 +505,15 @@ fn what_depends_on_the_order_of_the_points() {
         ("filter", json!({}), false),
         ("triangulate", json!({}), false),
         ("triangulate", json!({"use_attribute": "Intensity"}), false),
+        ("classify_with_ptd", json!({}), true),
+        // Of equal points the first counts.
+        ("sampling_voxel", json!({}), true),
+        ("sampling_pixel", json!({}), true),
+        ("sampling_poisson", json!({}), true),
+        ("filter_grid", json!({}), true),
+        ("classify_with_ivf", json!({}), true),
+        ("sort", json!({}), true),
+        ("sort", json!({"spatial": false}), false),
         ("classify_with_csf", json!({}), true),
         ("classify_with_sor", json!({}), true),
         ("classify_with_ipf", json!({}), false),
@@ -427,6 +556,16 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
         ("triangulate", filter.clone(), 4.125, false),
+        ("classify_with_ptd", filter.clone(), 8.375, false),
+        // FX-17, a voxel for each point.
+        ("sampling_voxel", filter.clone(), 40.125, true),
+        ("sampling_pixel", json!({}), 40.0, true),
+        ("sampling_pixel", json!({"method": "max"}), 48.0, true),
+        ("sampling_poisson", json!({}), 100.0, true),
+        ("filter_grid", json!({}), 40.0, true),
+        ("classify_with_ivf", json!({}), 100.0, false),
+        ("sort", json!({}), 40.0, true),
+        ("sort", json!({"spatial": false}), 0.0, false),
         ("classify_with_csf", filter.clone(), 25.5, false),
     ] {
         let found = memory(name, more.clone());
@@ -503,7 +642,7 @@ fn the_stages_of_the_corpus_are_described() {
         };
         let pipeline = document.pipeline;
         // The files of rasters are not there.
-        let described = describe_with(&pipeline, |_| Some(10.0));
+        let described = describe_with(&pipeline, |_| Some([10.0; 2]));
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
         let all = pipeline.stages().iter().zip(&described);
         for (index, (stage, description)) in all.enumerate() {

@@ -5,7 +5,7 @@ use lasr_io::geotiff::GeoTiff;
 use lasr_io::{ByteSources, Environment, HttpSettings};
 
 use super::read::{DATA, Made, file, gdal, longs, open, shorts, whole};
-use super::test_server::TestServer;
+use super::test_server::{Fault, TestServer};
 use super::*;
 
 /// The connections are closed before the server stops (Windows).
@@ -87,6 +87,26 @@ fn strips_side_by_side_are_one_request() {
     assert_eq!(requests(400, 3000, [0..400, 5..6]), 1);
     // Else a request for each row, side by side: more than 64 KiB apart.
     assert_eq!(requests(60, 80_000, [0..60, 40_000..40_001]), 60);
+}
+
+/// Cells far from each other are asked for side by side: the server answers none before
+/// it has all requests.
+#[test]
+fn windows_in_many_places_are_asked_for_together() {
+    let remote = Remote::start();
+    let tiff = remote.open(strips(60, 80_000).bytes()).unwrap();
+    let before = remote.1.seen().len();
+    let windows: Vec<_> = (0..8_u32)
+        .map(|at| [at * 7..at * 7 + 1, at * 9_000..at * 9_000 + 2])
+        .collect();
+    remote.1.faults_any(vec![Fault::Hold(8); 8]);
+    let mut cells = vec![0.0; 16];
+    tiff.read_parts(1, &windows, &mut cells).unwrap();
+    let expected = windows
+        .iter()
+        .flat_map(|[r, c]| c.clone().map(|c| f32::from((r.start * 7 + c) as u8)));
+    assert!(expected.eq(cells));
+    assert_eq!(remote.1.seen().len() - before, 8);
 }
 
 /// Of two damaged strips the first is told, whichever arrives first.

@@ -491,6 +491,9 @@ fn refusals_of_plan_time() {
     let times = r#""synthetic/gps/adjusted.las", "synthetic/gps/week.las""#;
     let times = write("f.json", pipeline(times, later));
     let twice = write("e.json", pipeline(&format!("{WEST}, {WEST}"), SUMMARISE));
+    let ground = r#", {"algoname": "classify_with_ptd"}"#;
+    let degrees = r#""synthetic/crs/geotiff_geographic.las""#;
+    let degrees = write("g.json", pipeline(degrees, ground));
     let two = scratch.0.join("r.json").to_str().unwrap().to_owned();
     let directory = scratch.0.to_str().unwrap();
     for (arguments, part) in [
@@ -504,6 +507,7 @@ fn refusals_of_plan_time() {
         (&[&twice], "west.las"),
         // What a stage refuses, by the headers.
         (&[&times], "GPS times of two encodings"),
+        (&[&degrees], "geographic coordinates (EPSG:4269)"),
         (&[&good, "--report", &good], "it is an input of the run"),
         (&[&good, "--report", &two, "--result", &two], "--report"),
         (&[&good, "--result", directory], "it is a directory"),
@@ -711,6 +715,48 @@ fn a_plan_refuses_the_rasters_that_a_run_refuses() {
     }
 }
 
+/// EN-24: what `write_las` holds of a chunk goes by the points that the chunk decodes,
+/// so that a small budget runs small chunks side by side.
+#[test]
+fn what_a_stage_takes_goes_by_the_points_of_a_chunk() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let writer = format!(
+        r#", {{"algoname": "write_las", "output": "{}"}}"#,
+        path("*.las")
+    );
+    let plans = ["", &writer].map(|stage| {
+        let text = pipeline(
+            r#""lasr/ept-test-multi/ept.json""#,
+            &format!("{SUMMARISE}{stage}"),
+        );
+        let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        document["pipeline"][0]["chunk"] = serde_json::json!(100);
+        let file = scratch.write("p.json", document.to_string());
+        let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        serde_json::from_str::<serde_json::Value>(&plan).unwrap()
+    });
+    let estimates = |plan: &serde_json::Value, of: &str| -> Vec<u64> {
+        let chunks = plan["chunks"].as_array().unwrap().iter();
+        chunks.filter_map(|c| c["estimate"][of].as_u64()).collect()
+    };
+    let decoded = estimates(&plans[0], "points_decoded");
+    // Of the 73,403 points of the dataset.
+    let (least, most) = (
+        *decoded.iter().min().unwrap(),
+        *decoded.iter().max().unwrap(),
+    );
+    assert!(decoded.len() > 4 && 2 * least < most, "{decoded:?}");
+    let [without, with] = plans.each_ref().map(|plan| estimates(plan, "memory"));
+    for ((points, without), with) in decoded.iter().zip(without).zip(with) {
+        // The buffer of its file, once. A point as columns and as a record, and the
+        // attributes that are read for it.
+        let point = (with - without - (1 << 20)) / points;
+        assert!((2 * 20..2 * 100).contains(&point), "{point} of {points}");
+    }
+}
+
 /// Without `--memory` the budget is 60 % of what the machine has available (EN-22), as
 /// much or as little as that is. Others take and free memory between the plan and the
 /// looks at it here, so that half and twice as much will do, and another try.
@@ -807,6 +853,33 @@ fn chunks_that_a_stage_makes_too_large() {
     let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
     assert_eq!(status, Some(0), "{error}");
     assert!(error.contains("may exceed the budget\n"), "{error}");
+}
+
+/// Where there is memory for chunks and one is too large, the advice goes by the most
+/// that the stages take for the points of a chunk, which goes by the threads.
+#[test]
+fn what_to_do_about_a_chunk_that_is_too_large() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("*.las").to_str().unwrap().replace('\\', "/");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let source = r#""lasr/ept-test-multi/ept.json""#;
+    let file = scratch.write("p.json", pipeline(source, &writer));
+    let smaller = "; the `chunk` option makes smaller chunks";
+    for (threads, memory, planned, ran) in [
+        ("1", "13100K", smaller, smaller),
+        ("2", "17M", "; fewer threads need less", ""),
+    ] {
+        for (command, advice) in [("plan", planned), ("run", ran)] {
+            let of = [command, &file, "--threads", threads, "--memory", memory];
+            let quiet = (command == "run").then_some("--no-progress");
+            let of: Vec<&str> = of.into_iter().chain(quiet).collect();
+            let (status, _, error) = run(&of);
+            assert_eq!(status, Some(0), "{error}");
+            assert!(!error.contains(" 0 bytes "), "{error}");
+            let end = format!("may exceed the budget{advice}\n");
+            assert!(error.contains(&end), "{command} {threads}: {error}");
+        }
+    }
 }
 
 /// The name of a chunk is that of a file, and acts on no terminal.

@@ -13,6 +13,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::corpus::Image;
+use super::filtered::focal_of;
 use super::golden::Manifest;
 use super::made::{Dir, Input, data, pool, run, text};
 use super::runs::{FAR, Made, WAYS, Way, document, files_of, in_ways, made};
@@ -80,8 +81,8 @@ fn is_case(id: &str, ways: &[Way]) {
 }
 
 /// The cases whose ties lasR's noise decides, against the range of its runs.
-fn is_in_ranges(id: &str, file: &str, ways: &[Way], change: &dyn Fn(String) -> String) {
-    let made = in_ways(ways, &|dir| change(document(id, dir)));
+fn is_in_ranges(id: &str, file: &str, ways: &[Way]) {
+    let made = in_ways(ways, &|dir| document(id, dir));
     let (found, ranges) = (made.image(file), Manifest::load().case(id).ranges(file));
     let outside = ranges.outside(0, &found.bands[0].1, 1e-3);
     println!("{id} {file}: {outside} of {} outside", ranges.cells);
@@ -92,7 +93,7 @@ fn is_in_ranges(id: &str, file: &str, ways: &[Way], change: &dyn Fn(String) -> S
 fn the_cells_are_those_of_lasr() {
     is_case("dtm_collinear", &WAYS);
     is_case("dtm_no_ground", &WAYS);
-    is_in_ranges("dtm_lattice", "lattice_4m.tif", &WAYS, &|text| text);
+    is_in_ranges("dtm_lattice", "lattice_4m.tif", &WAYS);
 }
 
 #[test]
@@ -101,13 +102,8 @@ fn large_fixtures_the_cells_are_those_of_lasr() {
     for id in ["dtm_topography", "dtm_max_edge", "dtm_attribute"] {
         is_case(id, &FAR);
     }
-    // Without the filter of cells that takes it.
-    is_in_ranges("chm_tin_first", "chm.tif", &FAR, &|text| {
-        let mut document: Value = serde_json::from_str(&text).unwrap();
-        let stages = document["pipeline"].as_array_mut().unwrap();
-        stages.retain(|stage| stage["algoname"] != "pit_fill");
-        document.to_string()
-    });
+    is_in_ranges("chm_tin_first", "chm.tif", &FAR);
+    is_in_ranges("chm_tin_first", "chm_filled.tif", &FAR);
     let made = in_ways(&FAR, &|dir| document("dtm_chunks", dir));
     let (found, lasr) = (
         made.image("dtm_chunks_2m.tif"),
@@ -119,6 +115,34 @@ fn large_fixtures_the_cells_are_those_of_lasr() {
         count <= has_value(&lasr) / 5000 && most <= 0.1,
         "{count} {most}"
     );
+}
+
+/// The model of the ground of `normalize_raster`, whose query cuts the points. lasR reads
+/// 20 m beyond it; a run whose points take the raster reads its cells besides, 24 m. The
+/// cells that these points change are the only others, all at the north edge (V330), and
+/// with a buffer of 24 m lasR has ours there (run in the reference image).
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_a_model_that_a_query_cuts() {
+    let made = in_ways(&FAR, &|dir| document("normalize_raster", dir));
+    let (found, lasr) = (
+        made.image("dtm.tif"),
+        of_lasr("normalize_raster", "dtm.tif"),
+    );
+    assert_eq!((found.size, found.origin), (lasr.size, lasr.origin));
+    let mut at_edge = 0;
+    let cells = found.bands[0].1.iter().zip(&lasr.bands[0].1);
+    for (at, (&ours, &theirs)) in cells.enumerate() {
+        let (row, col) = (at / found.size[0] as usize, at % found.size[0] as usize);
+        let by = (f64::from(ours) - f64::from(theirs)).abs();
+        if row < 4 && (5..=16).contains(&col) && by > 0.0 {
+            assert!(by < 0.0511, "{row} {col}: {by}");
+            at_edge += 1;
+        } else {
+            assert!(by <= 1e-4, "{row} {col}: {by}");
+        }
+    }
+    assert_eq!(at_edge, 33);
 }
 
 type Look<'t> = &'t (dyn Fn(&StageChunk<'_>) + Sync);
@@ -445,6 +469,70 @@ fn what_judged_points_say_is_not_sure() {
         all = [all[0] + unsure, all[1] + differ];
     }
     assert!(all[0] > 0, "{all:?}");
+    // Those that have two others or fewer in the voxels around them are gone.
+    let ivf = [
+        json!({"algoname": "classify_with_ivf", "res": 1, "n": 2, "class": 18}),
+        json!({"algoname": "filter", "filter": ["Classification == 18"]}),
+    ];
+    // The first or the highest of each cell, which a chunk may have cut.
+    let sampling = |method: &str| {
+        [
+            json!({"algoname": "sampling_pixel", "res": 2, "method": method,
+            "use_attribute": "Z", "filter": [""]}),
+        ]
+    };
+    let (first, max) = (sampling("random"), sampling("max"));
+    for (name, before) in [("ivf", &ivf[..]), ("random", &first), ("max", &max)] {
+        let files = [from.text("a.las")];
+        let (catalog, one) = (json!({"chunk": 25}), json!({}));
+        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], before, "", 0.0, 0.5);
+        println!("{name}: {unsure} not sure, {differ} differ");
+        assert!(unsure > 0, "{name}");
+    }
+}
+
+/// D254, D256: behind a stage with a rule for each chunk, cells that are called sure can
+/// differ, which a warning says before a run of several chunks, and only then.
+#[test]
+fn stages_that_decide_by_chunk_are_named() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(4000))).unwrap();
+    let files = [from.text("a.las")];
+    let sor = json!({"algoname": "classify_with_sor", "k": 8, "m": 1});
+    let csf = json!({"algoname": "classify_with_csf", "cloth_resolution": 5});
+    let ptd = json!({"algoname": "classify_with_ptd", "res": 10});
+    let ipf = json!({"algoname": "classify_with_ipf", "radius": 2, "n": 2});
+    let taken = json!({"algoname": "rasterize", "connect": "t", "res": 5, "output": "@"});
+    let of = |catalog: Value, before: &[&Value], after: &[&Value]| {
+        let mut stages: Vec<Value> = before.iter().map(|&stage| stage.clone()).collect();
+        stages.push(
+            json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "uid": "t"}),
+        );
+        stages.extend(after.iter().map(|&stage| stage.clone()));
+        let made = in_ways(&FAR, &|dir| {
+            let text = text_of(&files, &catalog, &json!(stages));
+            String::from_utf8(text)
+                .unwrap()
+                .replace("\"@\"", &json!(dir.text("a.tif")).to_string())
+        });
+        let told = made.warnings.into_iter();
+        told.filter(|w| w.contains("for each chunk by itself"))
+            .collect::<Vec<_>>()
+    };
+    let (chunks, one) = (json!({"chunk": 25}), json!({}));
+    let told = of(chunks.clone(), &[&sor, &csf, &ipf], &[&taken]);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let names = "'classify_with_sor' and 'classify_with_csf' before it";
+    assert!(told[0].contains(names), "{told:?}");
+    assert!(!of(chunks.clone(), &[&csf], &[&taken])[0].contains("sor"));
+    assert!(of(chunks.clone(), &[&ptd], &[&taken])[0].contains("'classify_with_ptd' before"));
+    let none = Vec::<String>::new();
+    assert_eq!(of(one, &[&sor], &[&taken]), none);
+    assert_eq!(of(chunks.clone(), &[&ipf], &[&taken]), none);
+    assert_eq!(of(chunks, &[&sor], &[]), none);
+    let alone = json!({"independent_files": true});
+    assert_eq!(of(alone, &[&sor], &[&taken]), none);
 }
 
 /// A LAS 1.2 file of points in whole centimetres.
@@ -655,6 +743,117 @@ fn a_gap_between_files_is_filled_by_one_chunk_alone() {
     assert_eq!(counted(&by_file), 0, "{:?}", by_file.warnings);
     let (all, without) = empty(&one);
     assert!(without * 5 < all, "{without} of {all}");
+}
+
+/// What a filter makes of the raster of a triangulation (ST-21, D356): the values of the
+/// raster as it is written, also between the files, whichever chunk writes them; and the
+/// cells that a chunk calls complete are those of a run in one chunk.
+#[test]
+fn a_filter_of_a_triangulation_has_what_the_raster_has() {
+    let from = Dir::new();
+    let mut state = 5_u64;
+    let mut tile = |name: &str, west: i32, count: usize| {
+        let mut next = |below: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            west + ((state >> 33) % below) as i32
+        };
+        let mut points = vec![[west, 0, 100], [west + 4000, 4000, 900]];
+        points.extend((0..count).map(|_| [next(4001), next(4001) - west, next(2000) - west]));
+        std::fs::write(from.0.join(name), las(&points)).unwrap();
+        from.text(name)
+    };
+    let gapped = [tile("a.las", 0, 150), tile("b.las", 4600, 150)];
+    let whole = [tile("c.las", 0, 150)];
+    let mut seen = [0; 2];
+    for (files, catalog) in [
+        (&gapped[..], json!({})),
+        (&gapped[..], json!({"chunk": 20, "buffer": 1})),
+        (&whole[..], json!({"chunk": 20, "buffer": 1})),
+        (&whole[..], json!({"chunk": 20})),
+    ] {
+        for filter in [
+            json!({"algoname": "focal", "size": 7, "connect": "r", "uid": "f"}),
+            json!({"algoname": "pit_fill", "connect": "r", "uid": "f"}),
+        ] {
+            let stages = |dir: &Dir| {
+                let mut filter = filter.clone();
+                filter["output"] = dir.text("f.tif").into();
+                json!([
+                    {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+                    {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                        "output": dir.text("r.tif")},
+                    filter,
+                ])
+            };
+            let of = |catalog: &Value| {
+                in_ways(&FAR, &|dir| {
+                    String::from_utf8(text(files, catalog, &stages(dir))).unwrap()
+                })
+            };
+            let made = of(&catalog);
+            let filtered = made.image("f.tif");
+            let by_file = catalog == json!({});
+            if filter["algoname"] == "focal" {
+                let expected = focal_of(&made.image("r.tif"), 7.0, "mean");
+                let (differ, _) = differences(&filtered, &expected);
+                // The chunks of a grid can differ in what they have beside their regions,
+                // where they do not know all points.
+                assert!(
+                    differ <= if by_file { 0 } else { 40 },
+                    "{catalog}: {differ}"
+                );
+                // Three cells beside a file, of the six between the two.
+                if by_file {
+                    let [of_raster, of_filter] = ["r.tif", "f.tif"].map(|name| {
+                        let image = made.image(name);
+                        [42.5, 43.5, 44.5].map(|x| value_at(&image, x, 20.5) != NODATA)
+                    });
+                    assert_eq!((of_raster, of_filter), ([false; 3], [true; 3]));
+                }
+            }
+            let of_one = of(&json!({"chunk": 1e6})).image("f.tif");
+            // What one chunk has between two files, a run by file does not (D354), and
+            // the buffer has all of the other file here. A cell of the run in chunks can
+            // be wrong where another chunk is sure of it.
+            let expected = if by_file { &filtered } else { &of_one };
+            let looked = Mutex::new([0_usize; 2]);
+            let look = |chunk: &StageChunk<'_>| {
+                let raster = chunk.connected_raster().unwrap();
+                let [rows, cols] = raster.complete();
+                let mut looked = looked.lock().unwrap();
+                looked[1] += raster.rows().len() * raster.cols().len();
+                for cell in rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col })) {
+                    let [x, y] = raster.centre(cell);
+                    looked[0] += 1;
+                    let found = raster.value(0, cell).unwrap_or(NODATA);
+                    assert_eq!(
+                        found,
+                        value_at(expected, x, y),
+                        "{filter} {catalog}: {x} {y}"
+                    );
+                }
+            };
+            let dir = Dir::new();
+            let mut all = stages(&dir).as_array().unwrap().clone();
+            all.push(json!({"algoname": "transform_with", "connect": "f"}));
+            let input = Input::of(&text(files, &catalog, &json!(all)));
+            let plan = input.plan();
+            let last = all.len() - 1;
+            let engine = Engine::with(&plan, |setup| {
+                let is_last = setup.name().to_string().contains("transform_with");
+                (is_last && last > 0).then(|| Own::new(Taker(&look)))
+            });
+            let (pool, output) = (pool(3), OutputFiles::new(false, None).unwrap());
+            let ended = run(engine.unwrap(), &pool, &output, |_| {});
+            assert_eq!(ended.message, None);
+            let [complete, all] = looked.into_inner().unwrap();
+            println!("{filter} {catalog}: {complete} of {all} complete");
+            seen = [seen[0] + complete, seen[1] + all - complete];
+        }
+    }
+    assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
 }
 
 /// A circle has the cells of its mask, a rectangle its own, each chunk its file, and the

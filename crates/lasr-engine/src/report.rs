@@ -146,6 +146,9 @@ pub struct RunReport {
     pub estimated: Volume,
     /// What was measured.
     pub measured: Volume,
+    /// The time that the engine waited for the disk to have what the stages wrote, which
+    /// is in that of no stage; that of chunks side by side added up.
+    pub syncing: Duration,
     /// The stages, in pipeline order.
     pub stages: Vec<StageReport>,
     /// The I/O counters (IO-13).
@@ -160,6 +163,7 @@ pub struct RunReport {
     stray_points_without_owner: u64,
     warnings: Listed<u64, String>,
     kept: Listed<u64, String>,
+    new: Listed<u64, String>,
 }
 
 impl RunReport {
@@ -269,6 +273,12 @@ impl RunReport {
         self.kept.push(number, file.to_string_lossy().into_owned());
     }
 
+    /// Adds an output of a run that failed when it had given this one its name.
+    pub fn new_file(&mut self, name: &str) {
+        let number = self.new.named.len() as u64 + self.new.others;
+        self.new.push(number, name.to_owned());
+    }
+
     /// The report as JSON, with a line end at its end. A number that is not
     /// known is `null`, times are in seconds and sizes in bytes.
     pub fn to_json(&self) -> String {
@@ -324,6 +334,7 @@ impl RunReport {
             "outcome": outcome,
             "error": error,
             "seconds": self.time.as_secs_f64(),
+            "seconds_syncing": self.syncing.as_secs_f64(),
             "threads": self.threads,
             "memory": { "budget": self.memory_budget, "peak": self.peak_memory },
             "plan": {
@@ -347,6 +358,7 @@ impl RunReport {
             "outside_bounds": strays,
             "warnings": self.warnings.json(text),
             "partial_files": self.kept.json(text),
+            "new_files": self.new.json(text),
         });
         let mut text = printable_json(format!("{report:#}"));
         text.push('\n');

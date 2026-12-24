@@ -34,8 +34,10 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/spikefree.txt   surfaces of lasR's spikefree
-  raster_filters/          what lasR's focal and pit_fill make of rasters
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
+  delaunay/ptd_large.txt   the same of three whole clouds
+  delaunay/ptd_jittered.txt  the same of 20,000 points, 315 of them outliers
+  raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
   transform_with/          rasters with holes, and what lasR's transform_with
@@ -285,17 +287,22 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 
 | Cases | May differ | None by more than |
 |---|---|---|
-| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
+| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` but for the 33 cells that its header names | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
 | `dtm_lattice`, `chm_tin_first` | 1 cell in 1,000 outside the ranges above | |
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |
 | `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
-| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
+| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
-| `classify_ptd*` | the class of 1 point in 1,000, the first seed not counted (V335); and of the points that either puts in class 7, 1 in 100, or two where that is fewer, may be in it in one only | |
+| `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
 | `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
 | `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
+
+`spikefree_adaptive` is compared twice, since lasr-rs reads the points of 20 m
+around a query and lasR those of 2 m (D307, D330): the raster of the stage, of
+whose cells at the edge of the query at most 150 may differ, and that of the
+kernel over lasR's points, by the tolerance of the table everywhere.
 
 The deviations of a case come on top. The classes that have a tolerance are kept
 point by point: `<cloud>.classes.u8` has a byte for each point, in the order of
@@ -438,7 +445,13 @@ of equal keys from the C++ library. The format is at the head of
 [ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
 `crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
 that of the first seed (V335), and those of
-`crates/lasr-algo/src/ptd/like_cpp.rs`.
+`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
+of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
+of the large fixtures beside it, by D320. `delaunay/ptd_jittered.txt` has those
+of 20,000 generated points in the same format: every class, that of each outlier
+too, must be lasR's. The points were chosen by lasR alone: those on which it
+finds the same when it leaves no cell out (V322).
 
 ## Filters of rasters
 

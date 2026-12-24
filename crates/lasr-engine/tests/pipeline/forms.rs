@@ -423,6 +423,94 @@ fn values_that_are_refused() {
             "`iwbin` must be a number above 0",
         ),
         (
+            json!({"algoname": "classify_with_ptd", "distance": 0}),
+            "`distance` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "res": -1}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "res": 1e60}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "spacing": 1e-60}),
+            "`spacing` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "angle": 91}),
+            "`angle` must be a number of degrees from 0 to 90",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "buffer_size": -1}),
+            "`buffer_size` must be 0 or a number above it",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "max_iter": -1}),
+            "`max_iter` must be a whole number from 0 to 2147483647",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "class": 256}),
+            "`class` must be a class from 0 to 255",
+        ),
+        (
+            json!({"algoname": "sampling_voxel"}),
+            "the key `res` is missing",
+        ),
+        (
+            json!({"algoname": "sampling_voxel", "res": 0}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "sampling_voxel", "res": 1, "method": "max"}),
+            "`method` must be `random`, and is 'max'",
+        ),
+        (
+            json!({"algoname": "sampling_voxel", "res": 1, "shuffle_size": 3000000000u32}),
+            "`shuffle_size` is out of range",
+        ),
+        (
+            json!({"algoname": "sampling_pixel", "res": 1, "method": "mean"}),
+            "`method` must be `random` or `min` or `max`, and is 'mean'",
+        ),
+        (
+            json!({"algoname": "sampling_pixel", "res": 1, "method": "max", "use_attribute": " "}),
+            "`use_attribute` names no attribute",
+        ),
+        (
+            json!({"algoname": "sampling_poisson"}),
+            "the key `distance` is missing",
+        ),
+        (
+            json!({"algoname": "sampling_poisson", "distance": 1e200}),
+            "`distance` is too small or too large to be compared",
+        ),
+        (
+            json!({"algoname": "filter_grid", "res": 1, "operator": "mean"}),
+            "`operator` must be `min` or `max`, and is 'mean'",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "res_y": 0}),
+            "`res_y` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "n": -1}),
+            "`n` must be a number of points from 0 to 4294967295",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "n": 5_000_000_000u64}),
+            "`n` must be a number of points from 0 to 4294967295",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "class": 256}),
+            "`class` must be a class from 0 to 255",
+        ),
+        (
+            json!({"algoname": "sort", "filter": ["Z > 1"]}),
+            "it takes no `filter`, and would change every point",
+        ),
+        (
             json!({"algoname": "classify_with_csf", "cloth_resolution": 0}),
             "`cloth_resolution` must be a number above 0",
         ),
@@ -591,6 +679,46 @@ fn values_that_are_refused() {
         (
             json!({"algoname": "rasterize", "res": 0, "method": "max"}),
             "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a"}),
+            "`size` is missing",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a", "size": -1}),
+            "`size` must be a number of 0 or more",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a", "size": 1, "fun": "mode"}),
+            "`fun` must be mean, median, sum, min or max, not 'mode'",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "lap_size": 0}),
+            "`lap_size` must be a number of cells of 1 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "med_size": 5_000_000_000_u64}),
+            "`med_size` must be a number of cells of 1 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "dil_radius": -1}),
+            "`dil_radius` must be a number of cells of 0 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "filter": "Z > 1"}),
+            "it takes no `filter`",
+        ),
+        (
+            json!({"algoname": "spikefree", "res": -1}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "spikefree", "freeze_distance": -0.5}),
+            "`freeze_distance` must be a number of 0 or more",
+        ),
+        (
+            json!({"algoname": "spikefree", "height_buffer": 0}),
+            "`height_buffer` must be a number above 0",
         ),
         (
             json!({"algoname": "rasterize", "res": 1, "method": "max", "default_value": 1e300}),
