@@ -1,0 +1,753 @@
+//! The stages on voxels and cells (FX-17 to FX-22) on the engine of the product: against
+//! a plain model in one chunk, against that chunk in every way of cutting a run, and
+//! against what lasR wrote.
+
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
+use std::sync::Mutex;
+
+use lasr_algo::removal::{compact, mark_removed};
+use lasr_algo::sampling::{self, Choice, Order};
+use lasr_algo::{Coordinates, Descriptors, Mask, sorting};
+use lasr_core::PointCloud;
+use lasr_engine::engine::{Engine, Own, Settings, Setup};
+use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::{self, Extreme, Operation, PixelMethod, Stage};
+use lasr_engine::plan::Split;
+use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
+use lasr_engine::runner::Pool;
+use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+use serde_json::{Value, json};
+
+use super::cases::CELLS;
+use super::deviating::read;
+use super::golden::{self, Digest, Manifest};
+use super::pipeline::{apply, plan as change, writes};
+use super::pruning::Rng;
+use super::stages::{Keep, Row, rows, sorted, stage};
+use super::{engine, pruning};
+
+/// What a run has given.
+struct Done {
+    mode: Mode,
+    warnings: Vec<String>,
+    /// The points that came to its `write_las`, by chunk.
+    points: Vec<PointCloud>,
+}
+
+/// How a run is run.
+#[derive(Clone, Copy)]
+struct How {
+    threads: usize,
+    seed: u64,
+    /// The most points of a piece of a chunk (EN-12).
+    split: u64,
+}
+
+const HOW: How = How {
+    threads: 2,
+    seed: 0,
+    split: u64::MAX,
+};
+
+/// Runs these stages after a reader and before a `write_las`. The error is of the plan or
+/// of the run.
+fn try_run(catalog: &Value, stages: &[Value], how: How) -> Result<Done, String> {
+    let output = std::env::temp_dir().join("no_file_of_lasr_rs.las");
+    let mut all = vec![catalog.clone(), json!({"algoname": "reader"})];
+    all.extend(stages.iter().cloned());
+    all.push(json!({"algoname": "write_las", "output": output}));
+    let text = json!({ "pipeline": all }).to_string();
+    let read = pipeline::read(text.as_bytes()).map_err(|error| error.to_string())?;
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let catalog = Catalog::build(&read.pipeline.catalog().files, &sources).unwrap();
+    let settings = ReadSettings {
+        split: Split {
+            target: how.split,
+            ..Split::default()
+        },
+        ..ReadSettings::default()
+    };
+    let plan = ReadPlan::new(&read.pipeline, &catalog, &sources, settings, &[]);
+    let plan = plan.map_err(|error| error.to_string())?;
+    let kept = Mutex::default();
+    let own = |setup: &Setup<'_, '_>| writes(setup.stage()).then(|| Own::new(Keep(&kept)));
+    let engine = Engine::with(&plan, own).map_err(|error| error.to_string())?;
+    let pool = Pool::separate(NonZeroUsize::new(how.threads).unwrap()).unwrap();
+    let files = OutputFiles::new(false, None).unwrap();
+    let mut settings = Settings::new(&pool, 1 << 32, &files);
+    settings.seed = how.seed;
+    let ended = engine.run(settings);
+    if let Some(message) = ended.message {
+        return Err(message);
+    }
+    Ok(Done {
+        mode: plan.mode(),
+        warnings: plan.warnings().iter().map(ToString::to_string).collect(),
+        points: kept.into_inner().unwrap(),
+    })
+}
+
+fn run(catalog: &Value, stages: &[Value], how: How) -> Done {
+    let text = || json!([catalog, stages]);
+    try_run(catalog, stages, how).unwrap_or_else(|error| panic!("{}: {error}", text()))
+}
+
+/// The points of the core of all chunks, in their order.
+fn core(clouds: &[PointCloud]) -> Vec<Row> {
+    clouds.iter().flat_map(|c| rows(c)[0].clone()).collect()
+}
+
+/// A catalog of fixtures, by file or by a grid of this size.
+fn files(names: &[&str], chunk: f64) -> Value {
+    let path = |name: &&str| {
+        let path = golden::path(&format!("tests/data/{name}"));
+        let path = path.to_str().unwrap();
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+    };
+    let names: Vec<String> = names.iter().map(path).collect();
+    json!({"algoname": "build_catalog", "files": names, "chunk": chunk})
+}
+
+/// One chunk, whatever the files.
+const ONE: f64 = 1e7;
+
+const FILE: [&str; 1] = ["synthetic/pdrf6/dataset.las"];
+const OCTREE: [&str; 1] = ["synthetic/pdrf6/dataset.copc.laz"];
+const TILES: [&str; 2] = [
+    "synthetic/edges/tiles/west.las",
+    "synthetic/edges/tiles/east.las",
+];
+
+/// The number of the cell of a coordinate; one within 10⁻⁶ of a line is on it (DM-29).
+fn cell(coordinate: f64, size: f64) -> i64 {
+    (coordinate / size + 1e-6).floor() as i64
+}
+
+/// The voxel of a point (FX-17).
+fn voxel(at: [f64; 3], size: [f64; 3]) -> [i64; 3] {
+    [0, 1, 2].map(|axis| cell(at[axis], size[axis]))
+}
+
+/// Its cell: the row, from the north, and the column. A point on a line lies south of it.
+fn square(at: [f64; 3], size: f64) -> [i64; 3] {
+    [cell(-at[1], size), cell(at[0], size), 0]
+}
+
+/// The points that are kept when each cell keeps the first for which nothing is better.
+fn best(
+    points: &[usize],
+    cell: impl Fn(usize) -> [i64; 3],
+    is_better: impl Fn(usize, usize) -> bool,
+) -> Vec<usize> {
+    let mut kept: HashMap<[i64; 3], usize> = HashMap::new();
+    for &point in points {
+        let best = kept.entry(cell(point)).or_insert(point);
+        if is_better(point, *best) {
+            *best = point;
+        }
+    }
+    kept.into_values().collect()
+}
+
+/// What a stage leaves of the points of one chunk, point by point. The random orders are
+/// those of the kernels, whose own tests know what they keep.
+fn model(stage: &Stage, place: u32, seed: u64, cloud: &mut PointCloud) {
+    let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
+    let mask = filter.map_or_else(|| Mask::all(cloud.len()), |f| f.evaluate(cloud));
+    let points: Vec<usize> = mask.iter().collect();
+    let coordinates = Coordinates::of(cloud);
+    let at: Vec<[f64; 3]> = (0..cloud.len()).map(|i| coordinates.at(i)).collect();
+    let left_by = |gone: Mask| points.iter().copied().filter(move |&p| !gone.contains(p));
+    let random = Order::of_stage(seed, place);
+    let first = |_, _| false;
+    let mut leaves_others = true;
+    let kept: Vec<usize> = match stage.operation() {
+        Operation::SamplingVoxel { res, shuffle_size } => {
+            if *shuffle_size > 0 {
+                left_by(sampling::voxels(&coordinates, &mask, *res, random).unwrap()).collect()
+            } else {
+                best(&points, |p| voxel(at[p], [*res; 3]), first)
+            }
+        }
+        Operation::SamplingPixel {
+            res,
+            method,
+            use_attribute,
+            shuffle_size,
+        } => {
+            let of = |p| square(at[p], *res);
+            let mut values = vec![0.0; cloud.len()];
+            if let Some(id) = cloud.schema().find(use_attribute) {
+                cloud.read_f64(id, 0, &mut values).unwrap();
+            }
+            match method {
+                PixelMethod::Random if *shuffle_size > 0 => {
+                    let choice = Choice::First(random);
+                    left_by(sampling::pixels(&coordinates, &mask, *res, choice).unwrap()).collect()
+                }
+                PixelMethod::Random => best(&points, of, first),
+                PixelMethod::Min => best(&points, of, |a, b| values[a] < values[b]),
+                PixelMethod::Max => best(&points, of, |a, b| values[a] > values[b]),
+            }
+        }
+        Operation::SamplingPoisson {
+            distance,
+            shuffle_size,
+        } => {
+            if *shuffle_size > 0 {
+                left_by(sampling::poisson(&coordinates, &mask, *distance, random).unwrap())
+                    .collect()
+            } else {
+                let mut kept: Vec<usize> = Vec::new();
+                for &p in &points {
+                    let is_near = |&q: &usize| {
+                        let d = [0, 1, 2].map(|axis| at[p][axis] - at[q][axis]);
+                        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < distance * distance
+                    };
+                    if !kept.iter().any(is_near) {
+                        kept.push(p);
+                    }
+                }
+                kept
+            }
+        }
+        Operation::FilterGrid { res, operator } => {
+            leaves_others = false;
+            let of = |p| square(at[p], *res);
+            match operator {
+                Extreme::Lowest => best(&points, of, |a, b| at[a][2] < at[b][2]),
+                Extreme::Highest => best(&points, of, |a, b| at[a][2] > at[b][2]),
+            }
+        }
+        Operation::ClassifyWithIvf { res, n, class } => {
+            let mut counts: HashMap<[i64; 3], u32> = HashMap::new();
+            for &p in &points {
+                *counts.entry(voxel(at[p], *res)).or_default() += 1;
+            }
+            let isolated = Mask::from_fn(cloud.len(), |p| {
+                let [x, y, z] = voxel(at[p], *res);
+                let mut around = 0;
+                for i in 0..27 {
+                    let other = [x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1];
+                    if i != 13 {
+                        around += counts.get(&other).copied().unwrap_or(0);
+                    }
+                }
+                mask.contains(p) && around < *n
+            });
+            let class = f64::from(*class);
+            let class = pipeline::stages::edit_attribute(&[], "Classification", class).unwrap();
+            let Operation::EditAttribute { attribute, value } = class.operation() else {
+                unreachable!()
+            };
+            lasr_algo::attributes::edit_attribute(cloud, attribute, *value, Some(&isolated))
+                .unwrap();
+            return;
+        }
+        _ => {
+            change(stage, cloud.schema(), Descriptors::AllRead).unwrap();
+            return apply(stage, cloud);
+        }
+    };
+    let mut stays = vec![false; cloud.len()];
+    kept.into_iter().for_each(|point| stays[point] = true);
+    let gone = Mask::from_fn(cloud.len(), |p| {
+        !stays[p] && (mask.contains(p) || !leaves_others)
+    });
+    mark_removed(cloud, &gone);
+    compact(cloud).unwrap();
+}
+
+/// A `sort` by cells of this size.
+fn sort(cloud: &mut PointCloud, size: f64) {
+    let coordinates = Coordinates::of(cloud);
+    let mut order: Vec<u32> = (0..cloud.len() as u32).collect();
+    order.sort_by_key(|&point| square(coordinates.at(point as usize), size));
+    sorting::reorder(cloud, &order).unwrap();
+}
+
+/// What all stages of a run leave of these points.
+fn modelled(points: &PointCloud, stages: &[Value], seed: u64) -> PointCloud {
+    let mut all = vec![files(&FILE, 0.0), json!({"algoname": "reader"})];
+    all.extend(stages.iter().cloned());
+    let text = json!({ "pipeline": all }).to_string();
+    let pipeline = pipeline::read(text.as_bytes()).unwrap().pipeline;
+    let mut cloud = points.clone();
+    // The CRS of all fixtures here is in metres, or there is none.
+    let mut size = 50.0;
+    for (place, stage) in (0..).zip(pipeline.stages()) {
+        match stage.operation() {
+            Operation::Reader(_) | Operation::Nothing { .. } => {}
+            Operation::SetCrs { epsg, .. } => {
+                size = match epsg {
+                    // International feet, and degrees.
+                    Some(2222) => 50.0 / 0.3048,
+                    Some(4326) => 0.00045,
+                    _ => 50.0,
+                }
+            }
+            Operation::Sort { spatial } => {
+                if *spatial {
+                    sort(&mut cloud, size);
+                }
+            }
+            _ if cloud.is_empty() => {}
+            _ => model(stage, place, seed, &mut cloud),
+        }
+    }
+    cloud
+}
+
+/// A stage on voxels or cells.
+fn on_cells(r: &mut Rng) -> Value {
+    let res = [0.3, 1.0, 2.5, 4.0, 7.3, 10.0][r.below(6)];
+    // More often in a random order, which every cut keeps.
+    let size = [0, 10_000, i32::MAX, 1, -1, 5][r.below(6)];
+    let some = r.below(2) == 0;
+    let filter = match some {
+        true => json!([]),
+        false => pruning::filter(r),
+    };
+    match r.below(12) {
+        0 | 1 => json!({"algoname": "sampling_voxel", "res": res, "shuffle_size": size,
+                        "filter": filter}),
+        2 => json!({"algoname": "sampling_pixel", "res": res, "shuffle_size": size,
+                    "filter": filter}),
+        3 | 4 => json!({"algoname": "sampling_pixel", "res": res, "filter": filter,
+                        "method": r.of(&["min", "max"]),
+                        "use_attribute": r.of(&["Z", "Intensity", "gpstime", "X", "nothing"])}),
+        5 => json!({"algoname": "sampling_poisson", "distance": res, "shuffle_size": size,
+                    "filter": filter}),
+        6 | 7 => json!({"algoname": "filter_grid", "res": res, "filter": filter,
+                        "operator": r.of(&["min", "max"])}),
+        8..=10 => json!({"algoname": "classify_with_ivf", "res_x": res, "res_y": res * 0.8,
+                         "res_z": 3, "n": r.below(9), "class": 30, "filter": filter}),
+        _ => json!({"algoname": "sort", "spatial": r.below(5) != 0}),
+    }
+}
+
+fn is(stage: &Value, name: &str) -> bool {
+    stage["algoname"] == name
+}
+
+/// Whether a stage chooses by the order of the points, or by values that several can
+/// have, and then by the order.
+fn goes_by_order(stage: &Value) -> bool {
+    match stage["algoname"].as_str().unwrap() {
+        "sampling_voxel" => stage["shuffle_size"].as_i64().unwrap() <= 0,
+        "sampling_pixel" => stage["shuffle_size"].as_i64().is_none_or(|size| size <= 0),
+        "filter_grid" => true,
+        _ => false,
+    }
+}
+
+fn check(seeds: std::ops::Range<u64>, threads: &[usize]) {
+    let inputs: [&[&str]; 3] = [&FILE, &OCTREE, &TILES];
+    let wholes = inputs.map(|names| {
+        let read = json!({"algoname": "nothing", "loop": true});
+        let mut done = run(&files(names, ONE), &[read], HOW);
+        assert_eq!((done.points.len(), done.mode), (1, Mode::Loaded));
+        done.points.pop().unwrap()
+    });
+    let (mut cut, mut split, mut by_file, mut in_a_row) = (0, 0, 0, 0);
+    let mut had_effect: HashMap<String, usize> = HashMap::new();
+    for seed in seeds {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let input = r.below(inputs.len());
+        let (names, whole) = (inputs[input], &wholes[input]);
+        let mut stages = Vec::new();
+        for _ in 0..1 + r.below(3) {
+            if r.below(3) == 0 {
+                // One that the points have, whatever came before.
+                let other = stage(&mut r);
+                let edits = is(&other, "edit_attribute") && other["attribute"] != "foo";
+                if edits
+                    && whole
+                        .schema()
+                        .find(other["attribute"].as_str().unwrap())
+                        .is_some()
+                    || is(&other, "filter")
+                {
+                    stages.push(other);
+                }
+            }
+            if r.below(6) == 0 {
+                let epsg = [2222, 4326, 2949][r.below(3)];
+                stages.push(json!({"algoname": "set_crs", "epsg": epsg}));
+            }
+            stages.push(on_cells(&mut r));
+        }
+        // Some do nothing alone, and would let the run stream.
+        stages.push(json!({"algoname": "nothing", "loop": true}));
+        let run_seed = seed % 3;
+        let text = json!([names, stages]);
+
+        for (k, stage) in stages.iter().enumerate() {
+            let [before, after] = [k, k + 1].map(|k| modelled(whole, &stages[..k], run_seed));
+            if core(&[before]) != core(&[after]) {
+                let name = stage["algoname"].as_str().unwrap();
+                *had_effect.entry(name.to_owned()).or_default() += 1;
+            }
+        }
+        let expected = core(&[modelled(whole, &stages, run_seed)]);
+        let how = How {
+            seed: run_seed,
+            ..HOW
+        };
+        for &threads in threads {
+            let done = run(&files(names, ONE), &stages, How { threads, ..how });
+            assert_eq!(done.mode, Mode::Loaded);
+            assert!(
+                core(&done.points) == expected,
+                "{text}: {threads} threads: other points than the model"
+            );
+        }
+        // Whether a point stays goes by others at any distance (FX-20).
+        if stages.iter().any(|stage| is(stage, "sampling_poisson")) {
+            continue;
+        }
+        let expected = sorted(expected);
+        let on =
+            |stage: &&Value| !is(stage, "sort") && on_names(stage["algoname"].as_str().unwrap());
+        in_a_row += usize::from(stages.iter().filter(on).count() > 1);
+        let size = [9.0, 13.7, 20.0, 31.0][r.below(4)] * if input == 2 { 3.0 } else { 1.0 };
+        let done = run(&files(names, size), &stages, how);
+        assert!(
+            done.points.len() > 1 || expected.len() < 5,
+            "{text}: {size}"
+        );
+        assert!(
+            sorted(core(&done.points)) == expected,
+            "{text}: other points in chunks of {size}"
+        );
+        cut += 1;
+        if input == 1 {
+            let done = run(&files(names, 0.0), &stages, How { split: 300, ..how });
+            assert!(done.points.len() > 1 || expected.len() < 5, "{text}: split");
+            assert!(
+                sorted(core(&done.points)) == expected,
+                "{text}: other points when the chunk is split"
+            );
+            split += 1;
+        }
+        if input == 2 && !stages.iter().any(goes_by_order) {
+            let done = run(&files(names, 0.0), &stages, how);
+            assert!(
+                sorted(core(&done.points)) == expected,
+                "{text}: other points by file"
+            );
+            by_file += 1;
+        }
+    }
+    // Enough of each, where there are many.
+    println!("{cut} {split} {by_file} {in_a_row} {had_effect:?}");
+    assert!(cut > 0 && split > 0 && by_file > 0 && in_a_row > 0);
+    let all = [
+        "sampling_voxel",
+        "sampling_pixel",
+        "sampling_poisson",
+        "filter_grid",
+        "classify_with_ivf",
+        "sort",
+    ];
+    assert!(
+        all.iter().all(|name| had_effect.contains_key(*name)),
+        "{had_effect:?}"
+    );
+}
+
+/// Whether a stage is one on voxels or cells.
+fn on_names(name: &str) -> bool {
+    name.starts_with("sampling_") || matches!(name, "filter_grid" | "classify_with_ivf")
+}
+
+#[test]
+fn pipelines_at_random_leave_the_points_of_a_plain_model() {
+    check(0..40, &[1, 8]);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn many_pipelines_at_random_leave_the_points_of_a_plain_model() {
+    check(40..1500, &[1, 2, 8, 32]);
+}
+
+fn sampled(name: &str, size: i32) -> Value {
+    let of = if name == "sampling_poisson" {
+        "distance"
+    } else {
+        "res"
+    };
+    json!({"algoname": name, of: 4, "shuffle_size": size})
+}
+
+/// The seed of the run and the place of the stage make the order of the points, and
+/// neither the threads nor the chunks do (EN-41, D271).
+#[test]
+fn the_random_order_is_that_of_the_run_and_the_stage() {
+    let all = files(&FILE, ONE);
+    for name in ["sampling_voxel", "sampling_pixel", "sampling_poisson"] {
+        let of = |stages: &[Value], how| core(&run(&all, stages, how).points);
+        let stage = [sampled(name, 7)];
+        let one = of(&stage, HOW);
+        assert!(!one.is_empty() && one.len() < 3002);
+        for threads in [1, 8, 32] {
+            assert!(of(&stage, How { threads, ..HOW }) == one, "{name}");
+        }
+        assert!(of(&stage, How { seed: 1, ..HOW }) != one, "{name}: a seed");
+        // Any other number above 0 is the same order.
+        assert!(of(&[sampled(name, i32::MAX)], HOW) == one, "{name}");
+        let later = [
+            json!({"algoname": "nothing", "loop": true}),
+            stage[0].clone(),
+        ];
+        assert!(of(&later, HOW) != one, "{name}: a place");
+        // None is that of the cloud, for any seed.
+        let first = of(&[sampled(name, 0)], HOW);
+        assert!(first != one);
+        assert!(of(&[sampled(name, -3)], How { seed: 1, ..HOW }) == first);
+    }
+}
+
+/// The buffer of a run holds what each stage needs beyond what those before it need,
+/// which changed or removed the points that it sees (OQ-325).
+#[test]
+fn needs_of_stages_in_a_row_add_up() {
+    let voxel = json!({"algoname": "sampling_voxel", "res": 4});
+    let ivf = json!({"algoname": "classify_with_ivf", "res": 3});
+    let poisson = json!({"algoname": "sampling_poisson", "distance": 1});
+    let grid = json!({"algoname": "filter_grid", "res": 5});
+    let edit = json!({"algoname": "edit_attribute", "attribute": "UserData", "value": 1});
+    let raster = json!({"algoname": "rasterize", "res": 2, "method": ["z_mean"]});
+    let sort = json!({"algoname": "sort"});
+    let of = |catalog: &Value, stages: &[&Value]| {
+        let stages: Vec<Value> = stages.iter().map(|&stage| stage.clone()).collect();
+        let mut all = vec![catalog.clone(), json!({"algoname": "reader"})];
+        all.extend(stages);
+        let text = json!({ "pipeline": all }).to_string();
+        let read = pipeline::read(text.as_bytes()).unwrap().pipeline;
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&read.catalog().files, &sources).unwrap();
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(&read, &catalog, &sources, settings, &[]).unwrap();
+        plan.chunks().buffer().width()
+    };
+    let by_file = files(&FILE, 0.0);
+    for (stages, width) in [
+        (vec![&voxel], 4.0),
+        (vec![&ivf], 6.0),
+        (vec![&poisson], 5.0),
+        (vec![&sort, &edit], 0.0),
+        (vec![&voxel, &ivf], 10.0),
+        (vec![&voxel, &edit, &sort, &ivf, &grid], 15.0),
+        // A raster changes no point.
+        (vec![&raster, &voxel], 4.0),
+        (vec![&voxel, &raster], 6.0),
+        (vec![&raster, &raster], 2.0),
+    ] {
+        assert_eq!(of(&by_file, &stages), width, "{stages:?}");
+    }
+    let mut asked = by_file.clone();
+    asked["buffer"] = json!(12);
+    assert_eq!(of(&asked, &[&voxel, &ivf]), 12.0);
+    let mut alone = by_file;
+    alone["independent_files"] = json!(true);
+    assert_eq!(of(&alone, &[&voxel, &ivf]), 0.0);
+}
+
+/// Without room for both, the second stage would see, beside the core, points that the
+/// first left there only because the chunk ends, and one of them can win a cell from a
+/// point of the core.
+#[test]
+fn stages_in_a_row_leave_what_they_leave_in_one_chunk() {
+    let highest = |res: f64| json!({"algoname": "sampling_pixel", "res": res, "method": "max"});
+    let mixed = [
+        json!({"algoname": "sampling_voxel", "res": 3}),
+        json!({"algoname": "classify_with_ivf", "res": 3, "n": 9}),
+        json!({"algoname": "filter", "filter": ["Classification == 18"]}),
+        highest(4.0),
+    ];
+    for stages in [&mixed[..], &[highest(2.0), highest(3.1), highest(4.3)]] {
+        let one = sorted(core(&run(&files(&OCTREE, ONE), stages, HOW).points));
+        assert!(one.len() > 20, "{}", one.len());
+        for size in [5.0, 7.0, 11.0, 16.0] {
+            let done = run(&files(&OCTREE, size), stages, HOW);
+            assert!(done.points.len() > 3);
+            assert!(sorted(core(&done.points)) == one, "chunks of {size}");
+        }
+    }
+}
+
+/// D272, and what the order of the files does to the other stages.
+#[test]
+fn a_choice_that_depends_on_the_chunks_is_a_warning() {
+    let told = |catalog: &Value, stage: Value| {
+        let mut warnings = run(catalog, &[stage], HOW).warnings;
+        warnings.retain(|warning| warning.contains("shuffle_size"));
+        warnings
+    };
+    let poisson = |size| sampled("sampling_poisson", size);
+    let voxel = |size| sampled("sampling_voxel", size);
+    let grid = files(&FILE, 16.0);
+    let found = told(&grid, poisson(0));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("stage 3, 'sampling_poisson' takes the points in their order"),
+        "{found:?}"
+    );
+    assert!(found[0].contains("nearer than its distance"));
+    // One chunk, or a random order.
+    assert_eq!(told(&files(&FILE, 0.0), poisson(0)), [""; 0]);
+    assert_eq!(told(&grid, poisson(1)), [""; 0]);
+    // In chunks by file the second has its own file first, and the first file after it.
+    let found = told(&files(&TILES, 0.0), voxel(0));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("reads its own file first"), "{found:?}");
+    assert_eq!(
+        told(&files(&TILES, 0.0), sampled("sampling_pixel", -1)).len(),
+        1
+    );
+    for (catalog, stage) in [
+        (files(&TILES, 50.0), voxel(0)),
+        (files(&TILES, 0.0), voxel(1)),
+        (grid, voxel(0)),
+        (
+            files(&TILES, 0.0),
+            json!({"algoname": "sampling_pixel", "res": 4, "method": "max", "shuffle_size": 0}),
+        ),
+    ] {
+        assert_eq!(told(&catalog, stage.clone()), [""; 0], "{stage}");
+    }
+}
+
+/// `sort` without `spatial` lets a run stream and leaves the points as they are; with it
+/// the cells are 50 m in the unit of the CRS (ST-20, FX-22).
+#[test]
+fn a_sort_has_cells_in_the_unit_of_the_crs() {
+    let all = files(&TILES, ONE);
+    let of = |stages: &[Value]| run(&all, stages, HOW);
+    let as_read = of(&[]);
+    let nothing = of(&[json!({"algoname": "sort", "spatial": false})]);
+    assert_eq!(nothing.mode, Mode::Streaming);
+    assert!(core(&nothing.points) == core(&as_read.points));
+    let whole = of(&[json!({"algoname": "nothing", "loop": true})]);
+    let mut orders = Vec::new();
+    for (epsg, size) in [
+        (None, 50.0),
+        (Some(2222), 50.0 / 0.3048),
+        (Some(4326), 0.00045),
+    ] {
+        let mut stages = vec![json!({"algoname": "sort"})];
+        if let Some(epsg) = epsg {
+            stages.insert(0, json!({"algoname": "set_crs", "epsg": epsg}));
+        }
+        // One behind it changes nothing.
+        stages.push(json!({"algoname": "set_crs", "epsg": 4326}));
+        let mut expected = whole.points[0].clone();
+        sort(&mut expected, size);
+        let found = core(&of(&stages).points);
+        assert!(found == core(&[expected]), "{epsg:?}");
+        orders.push(found);
+    }
+    assert!(orders[0] != orders[1] && orders[0] != orders[2] && orders[1] != orders[2]);
+}
+
+#[test]
+fn what_a_stage_on_cells_cannot_do_is_told() {
+    let all = files(&FILE, ONE);
+    let class = json!({"algoname": "classify_with_ivf"});
+    let gone = json!({"algoname": "remove_attributes", "names": ["Classification"]});
+    let error = try_run(&all, &[gone, class], HOW).err().unwrap();
+    assert!(error.contains("Classification"), "{error}");
+    // Only the points tell.
+    let fine = json!({"algoname": "sampling_voxel", "res": 1e-7});
+    let error = try_run(&all, &[fine], HOW).err().unwrap();
+    assert!(
+        error.contains("sampling_voxel") && error.contains("too fine"),
+        "{error}"
+    );
+    // An attribute that is not there is 0 (DM-6): the first point of each cell stays.
+    let of = |method, attribute| {
+        json!({"algoname": "sampling_pixel", "res": 4, "method": method,
+               "use_attribute": attribute, "shuffle_size": 0})
+    };
+    let done = run(&all, &[of("max", "foo")], HOW);
+    assert!(
+        done.warnings[0].contains("no attribute 'foo'"),
+        "{:?}",
+        done.warnings
+    );
+    let first = run(&all, &[of("random", "foo")], HOW);
+    assert_eq!(first.warnings, [""; 0]);
+    assert!(core(&done.points) == core(&first.points));
+    // Aliases and absolute values, as in a metric.
+    let by = |attribute| core(&run(&all, &[of("min", attribute)], HOW).points);
+    assert!(by("i") == by("Intensity") && by("i") != by("Z"));
+    assert!(by("|angle|") != by("angle"));
+}
+
+/// No point left, by a filter that no point matches: `filter_grid` deletes all of them,
+/// the other stages none (FX-19).
+#[test]
+fn a_filter_that_no_point_matches() {
+    let all = files(&FILE, 16.0);
+    let none = json!(["Z < 0"]);
+    for name in ["sampling_voxel", "sampling_pixel", "sampling_poisson"] {
+        let mut stage = sampled(name, 0);
+        stage["filter"] = none.clone();
+        assert_eq!(core(&run(&all, &[stage], HOW).points).len(), 3002, "{name}");
+    }
+    let grid = json!({"algoname": "filter_grid", "res": 4, "filter": none});
+    let after = json!({"algoname": "classify_with_ivf"});
+    assert!(core(&run(&all, &[grid, after], HOW).points).is_empty());
+}
+
+/// FX-18 to FX-22: the points are those of the files that lasR wrote, in its order; of
+/// its random order their number, and one in each voxel.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_points_are_those_of_lasr() {
+    let mut problems = Vec::new();
+    for id in CELLS {
+        let case = Manifest::load().case(id);
+        let done = engine::try_run(id, 4).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let [cloud] = &done.written[..] else {
+            panic!("{id}: one chunk")
+        };
+        let mut files = case
+            .files
+            .iter()
+            .filter_map(|file| file.strip_suffix(".json"));
+        let file = files.find(|file| *file != "result").unwrap();
+        if id == "sampling_voxel_random" {
+            let golden = read(case.dir.join(file));
+            let voxels = |cloud: &PointCloud| {
+                let all = Coordinates::of(cloud);
+                let voxels = (0..all.len()).map(|i| voxel(all.at(i), [5.0; 3]));
+                let mut voxels: Vec<_> = voxels.collect();
+                voxels.sort_unstable();
+                voxels
+            };
+            let (mut found, lasr) = (voxels(cloud), voxels(&golden));
+            assert!(found == lasr, "{id}: {} {}", found.len(), lasr.len());
+            found.dedup();
+            assert_eq!(found.len(), cloud.len(), "{id}: one in each voxel");
+            continue;
+        }
+        assert!(case.deviations.is_empty(), "{id}");
+        let points = &case.summary(file)["points"];
+        assert_eq!(points["count"].as_u64(), Some(cloud.len() as u64), "{id}");
+        let attributes = points["attributes"].as_object().unwrap();
+        assert!(attributes.len() > 10);
+        for (name, expected) in attributes {
+            let digest = match golden::attribute_values(cloud, name) {
+                Some(Ok(values)) => Digest::of_integers(&values),
+                Some(Err(values)) => Digest::of_floats(&values),
+                None => panic!("{id}: no {name}"),
+            };
+            problems.extend(digest.differences(expected, &format!("{id}: {name}")));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

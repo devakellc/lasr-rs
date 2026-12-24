@@ -3,10 +3,11 @@
 use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
-    CatalogOptions, Document, Operation, Options, Pipeline, Query, Stage, StopCondition, stages,
+    CatalogOptions, Document, Extreme, Operation, Options, Pipeline, PixelMethod, Query, Stage,
+    StopCondition, stages,
 };
 use lasr_io::Location;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{cases, fuzz_pipeline, load, path, read};
 
@@ -83,6 +84,10 @@ fn string(value: &Value) -> &str {
 
 fn boolean(value: &Value) -> bool {
     value.as_bool().expect("a boolean")
+}
+
+fn whole(value: &Value) -> i32 {
+    value.as_i64().unwrap().try_into().unwrap()
 }
 
 /// The stage that a constructor makes from the arguments that lasR's was
@@ -168,6 +173,39 @@ fn construct(json: &Value) -> Stage {
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
         }
+        "sampling_voxel" => {
+            assert_eq!(take("method"), "random");
+            stages::sampling_voxel(number(take("res")), &filter, whole(take("shuffle_size")))
+        }
+        "sampling_pixel" => {
+            let method = match string(take("method")) {
+                "random" => PixelMethod::Random,
+                "min" => PixelMethod::Min,
+                "max" => PixelMethod::Max,
+                other => panic!("{other}"),
+            };
+            let (res, size) = (number(take("res")), whole(take("shuffle_size")));
+            stages::sampling_pixel(res, &filter, method, string(take("use_attribute")), size)
+        }
+        "sampling_poisson" => {
+            let (distance, size) = (number(take("distance")), whole(take("shuffle_size")));
+            stages::sampling_poisson(distance, &filter, size)
+        }
+        "filter_grid" => {
+            let operation = match string(take("operator")) {
+                "min" => Extreme::Lowest,
+                "max" => Extreme::Highest,
+                other => panic!("{other}"),
+            };
+            stages::filter_with_grid(number(take("res")), operation, &filter)
+        }
+        "classify_with_ivf" => {
+            let res = ["res_x", "res_y", "res_z"].map(|k| number(take(k)));
+            let [n, class] = ["n", "class"].map(|k| whole(take(k)));
+            let (n, class) = (n.try_into().unwrap(), class.try_into().unwrap());
+            stages::classify_with_ivf(&res, n, class, &filter)
+        }
+        "sort" => stages::sort_points(boolean(take("spatial"))),
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -229,8 +267,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write.
-    assert_eq!(seen.len(), 15, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, and the
+    // six on voxels and cells.
+    assert_eq!(seen.len(), 21, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
@@ -283,6 +322,48 @@ fn absent_keys_take_the_defaults_of_lasr() {
     assert_eq!(*every.operation(), Operation::DeletePoints);
     assert!(every.filter().is_empty());
     assert!(stages::delete_points(&[]).is_err());
+
+    // Those on voxels and cells have no such case.
+    let of = |stage: Value| {
+        let document = json!({"pipeline": [{"algoname": "reader"}, stage],
+                              "processing": {"files": ["a.las"]}});
+        read(&document).unwrap().pipeline.stages()[1].clone()
+    };
+    let second = |stage: Stage| stage.with_uid("stage-2");
+    for (stage, made) in [
+        (
+            json!({"algoname": "sampling_voxel", "res": 3}),
+            stages::sampling_voxel(3.0, &[], 10_000),
+        ),
+        (
+            json!({"algoname": "sampling_pixel", "res": 3}),
+            stages::sampling_pixel(3.0, &[], PixelMethod::Random, "Z", 10_000),
+        ),
+        (
+            json!({"algoname": "sampling_poisson", "distance": 3}),
+            stages::sampling_poisson(3.0, &[], 10_000),
+        ),
+        // The highest, though lasR's function takes the lowest.
+        (
+            json!({"algoname": "filter_grid", "res": 3}),
+            stages::filter_with_grid(3.0, Extreme::Highest, &[]),
+        ),
+        (
+            json!({"algoname": "filter_grid", "res": 3, "operator": ""}),
+            stages::filter_with_grid(3.0, Extreme::Highest, &[]),
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "force_map": true}),
+            stages::classify_with_ivf(&[5.0], 6, 18, &[]),
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "res": 2, "res_y": 3}),
+            stages::classify_with_ivf(&[2.0, 3.0, 2.0], 6, 18, &[]),
+        ),
+        (json!({"algoname": "sort"}), stages::sort_points(true)),
+    ] {
+        assert_eq!(of(stage.clone()), second(made.unwrap()), "{stage}");
+    }
 
     let both = handwritten("hw_reader_circles_and_rectangles").pipeline;
     let Operation::Reader(queries) = both.stages()[0].operation() else {
@@ -385,6 +466,32 @@ fn constructors_check_their_arguments() {
             "`window`",
         ),
         (stages::rasterize(1.0, 1.0, &[], &[], "", None), "`method`"),
+        (stages::sampling_voxel(0.0, &[], 1), "`res`"),
+        (
+            stages::sampling_pixel(nan, &[], PixelMethod::Max, "Z", 1),
+            "`res`",
+        ),
+        (
+            stages::sampling_pixel(1.0, &[], PixelMethod::Max, "", 1),
+            "`use_attribute`",
+        ),
+        (stages::sampling_poisson(-1.0, &[], 1), "`distance`"),
+        (
+            stages::sampling_poisson(1e-160, &[], 1),
+            "`distance` is too small",
+        ),
+        (
+            stages::filter_with_grid(f64::INFINITY, Extreme::Lowest, &[]),
+            "`res`",
+        ),
+        (
+            stages::classify_with_ivf(&[1.0, 2.0], 6, 18, &[]),
+            "neither one side nor three",
+        ),
+        (
+            stages::classify_with_ivf(&[1.0, 1.0, 0.0], 6, 18, &[]),
+            "`res_z`",
+        ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),

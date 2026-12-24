@@ -153,7 +153,21 @@ fn side(crs: Option<&Crs>) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use lasr_core::{Column, Scaling, Schema};
+
     use super::*;
+
+    /// They are read in blocks.
+    #[test]
+    fn values_of_many_points_are_their_own() {
+        let x: Vec<i32> = (0..150_000).collect();
+        let column = || Column::from(x.clone());
+        let schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
+        let columns = vec![column(), column(), column()];
+        let cloud = PointCloud::from_columns(schema, columns, vec![0; x.len()]).unwrap();
+        let expected: Vec<f64> = x.iter().copied().map(f64::from).collect();
+        assert!(values(&cloud, "Z") == expected);
+    }
 
     #[test]
     fn a_cell_of_sort_is_50_m_in_the_unit_of_the_crs() {
@@ -164,7 +178,11 @@ mod tests {
         assert!((of(2222) - 164.041_995).abs() < 1e-6);
         assert!((of(2225) - 164.041_667).abs() < 1e-6);
         assert_eq!(of(4326), 0.00045);
-        // A code that the table lacks.
-        assert_eq!(of(999_999), 50.0);
+        // One that does not say.
+        let local = Crs::given(None, Some("LOCAL_CS[\"here\"]"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(local.crs.info().linear_unit, None);
+        assert_eq!(side(Some(&local.crs)), 50.0);
     }
 }

@@ -302,6 +302,69 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
     }
 }
 
+/// 8.3, as far as it is built: what the stages on voxels and cells read, and the buffer
+/// that they need.
+#[test]
+fn stages_on_voxels_and_cells() {
+    let xyz = ["X", "Y", "Z"];
+    let plus = |more: &[&str]| names(&[&xyz[..], more].concat());
+    let class = "Classification";
+    let filter = ["UserData > 1"];
+    for (name, more, reads, reach) in [
+        ("sampling_voxel", json!({"res": 3}), names(&xyz), 3.0),
+        (
+            "sampling_voxel",
+            json!({"res": 3, "filter": filter}),
+            plus(&["UserData"]),
+            3.0,
+        ),
+        // In a random order the rank of a point is made of its Z too.
+        ("sampling_pixel", json!({"res": 3}), names(&xyz), 3.0),
+        (
+            "sampling_pixel",
+            json!({"res": 3, "method": "min", "use_attribute": "i"}),
+            names(&["X", "Y", "Intensity"]),
+            3.0,
+        ),
+        (
+            "sampling_poisson",
+            json!({"distance": 3}),
+            names(&xyz),
+            15.0,
+        ),
+        (
+            "sampling_poisson",
+            json!({"distance": 3, "shuffle_size": 0}),
+            names(&xyz),
+            3.0,
+        ),
+        ("filter_grid", json!({"res": 3}), names(&xyz), 3.0),
+        (
+            "classify_with_ivf",
+            json!({"res_x": 2, "res_y": 3, "res_z": 9}),
+            plus(&[class]),
+            6.0,
+        ),
+    ] {
+        let found = form(name, more.clone());
+        assert_eq!(found.loads, Some(Loads::Neighbours), "{name}");
+        assert_eq!(found.attributes.reads, reads, "{name} {more}");
+        let buffer = found.buffer.unwrap();
+        assert_eq!((buffer.by_query, buffer.by_area), (reach, reach), "{name}");
+        assert_eq!(buffer.cell, 3.0, "{name}");
+        let writes = found.attributes.writes.iter().map(String::as_str);
+        let expected = (name == "classify_with_ivf").then_some(class);
+        assert!(writes.eq(expected), "{name}");
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    }
+    let sort = form("sort", json!({}));
+    assert_eq!((sort.loads, sort.buffer), (Some(Loads::Order), None));
+    assert_eq!(sort.attributes.reads, names(&["X", "Y"]));
+    let nothing = form("sort", json!({"spatial": false}));
+    assert_eq!((nothing.loads, nothing.buffer), (None, None));
+    assert!(nothing.attributes.reads.is_empty() && nothing.reads_points);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -318,6 +381,14 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        // Of equal points the first counts.
+        ("sampling_voxel", json!({}), true),
+        ("sampling_pixel", json!({}), true),
+        ("sampling_poisson", json!({}), true),
+        ("filter_grid", json!({}), true),
+        ("classify_with_ivf", json!({}), true),
+        ("sort", json!({}), true),
+        ("sort", json!({"spatial": false}), false),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -356,6 +427,15 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["max"]}), 0.0, false),
         ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
         ("write_las", filter.clone(), 0.125, false),
+        // FX-17, a voxel for each point.
+        ("sampling_voxel", filter.clone(), 40.125, true),
+        ("sampling_pixel", json!({}), 40.0, true),
+        ("sampling_pixel", json!({"method": "max"}), 48.0, true),
+        ("sampling_poisson", json!({}), 100.0, true),
+        ("filter_grid", json!({}), 40.0, true),
+        ("classify_with_ivf", json!({}), 100.0, false),
+        ("sort", json!({}), 40.0, true),
+        ("sort", json!({"spatial": false}), 0.0, false),
     ] {
         let found = memory(name, more.clone());
         assert_eq!(

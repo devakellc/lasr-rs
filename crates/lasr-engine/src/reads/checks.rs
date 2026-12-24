@@ -76,10 +76,18 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
-/// Whether what a stage leaves depends on how the run is cut, whatever the buffer: a
-/// `sampling_poisson` in the order of the points (D272).
-fn depends_on_chunks(operation: &Operation) -> bool {
-    matches!(operation, Operation::SamplingPoisson { shuffle_size, .. } if *shuffle_size <= 0)
+/// Whether a stage takes the points in their order, of which it keeps the first. What a
+/// `sampling_poisson` leaves then depends on how the run is cut, whatever the buffer
+/// (D272); what the others leave where two chunks read the same files in another order,
+/// as chunks by file do, each its own file first.
+fn keeps_the_first(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::SamplingPoisson { shuffle_size, .. }
+        | Operation::SamplingVoxel { shuffle_size, .. }
+        | Operation::SamplingPixel { method: PixelMethod::Random, shuffle_size, .. }
+            if *shuffle_size <= 0
+    )
 }
 
 /// The value by which a `sampling_pixel` chooses.
@@ -254,19 +262,26 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
-    // The stages whose points depend on the chunks, and how many chunks come to each.
-    let mut depend: Vec<(usize, usize)> = (0..)
-        .zip(plan.pipeline.stages())
-        .filter(|(_, stage)| depends_on_chunks(stage.operation()))
-        .map(|(index, _)| (index, 0))
+    // The stages that take the points in their order, how many chunks come to each,
+    // and whether one has them in another order than the catalog has the sources.
+    let ordered = (0..).zip(plan.pipeline.stages());
+    let mut ordered: Vec<(usize, &Operation, usize, bool)> = ordered
+        .filter(|(_, stage)| keeps_the_first(stage.operation()))
+        .map(|(index, stage)| (index, stage.operation(), 0, false))
         .collect();
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
-        for (stage, chunks) in &mut depend {
-            *chunks += usize::from(stopped.is_none_or(|stopped| stopped > *stage));
+        if !ordered.is_empty() {
+            let is_turned = !chunk.sources().is_sorted_by_key(|source| source.index);
+            for (stage, _, chunks, turned) in &mut ordered {
+                if stopped.is_none_or(|stopped| stopped > *stage) {
+                    *chunks += 1;
+                    *turned |= is_turned;
+                }
+            }
         }
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
@@ -335,8 +350,14 @@ pub(super) fn chunks(
             sources,
         });
     }
-    for (stage, _) in depend.into_iter().filter(|&(_, chunks)| chunks > 1) {
-        warnings.push(ReadWarning::DependsOnChunks(name(plan.pipeline, stage)));
+    for (stage, operation, chunks, turned) in ordered {
+        let is_poisson = matches!(operation, Operation::SamplingPoisson { .. });
+        if chunks > 1 && (is_poisson || turned) {
+            warnings.push(ReadWarning::DependsOnChunks {
+                stage: name(plan.pipeline, stage),
+                is_poisson,
+            });
+        }
     }
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())

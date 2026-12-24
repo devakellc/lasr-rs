@@ -423,6 +423,58 @@ fn values_that_are_refused() {
             "`iwbin` must be a number above 0",
         ),
         (
+            json!({"algoname": "sampling_voxel"}),
+            "the key `res` is missing",
+        ),
+        (
+            json!({"algoname": "sampling_voxel", "res": 0}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "sampling_voxel", "res": 1, "method": "max"}),
+            "`method` must be `random`, and is 'max'",
+        ),
+        (
+            json!({"algoname": "sampling_voxel", "res": 1, "shuffle_size": 3000000000u32}),
+            "`shuffle_size` is out of range",
+        ),
+        (
+            json!({"algoname": "sampling_pixel", "res": 1, "method": "mean"}),
+            "`method` must be `random` or `min` or `max`, and is 'mean'",
+        ),
+        (
+            json!({"algoname": "sampling_pixel", "res": 1, "method": "max", "use_attribute": " "}),
+            "`use_attribute` names no attribute",
+        ),
+        (
+            json!({"algoname": "sampling_poisson"}),
+            "the key `distance` is missing",
+        ),
+        (
+            json!({"algoname": "sampling_poisson", "distance": 1e200}),
+            "`distance` is too small or too large to be compared",
+        ),
+        (
+            json!({"algoname": "filter_grid", "res": 1, "operator": "mean"}),
+            "`operator` must be `min` or `max`, and is 'mean'",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "res_y": 0}),
+            "`res_y` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "n": -1}),
+            "`n` must be a number of points from 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "class": 256}),
+            "`class` must be a class from 0 to 255",
+        ),
+        (
+            json!({"algoname": "sort", "filter": ["Z > 1"]}),
+            "it takes no `filter`, and would change every point",
+        ),
+        (
             json!({"algoname": "edit_attribute", "value": 1}),
             "`attribute`, the name of the attribute to edit, is missing",
         ),

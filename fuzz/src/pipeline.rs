@@ -22,7 +22,9 @@ use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
+use lasr_engine::pipeline::{
+    self, Document, Extreme, Operation, Options, PixelMethod, Query, Stage, StopCondition,
+};
 use lasr_io::Location;
 use serde_json::Value;
 
@@ -101,20 +103,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "spikefree_adaptive",
             "spikefree_distinct",
             "spikefree_mixed",
-        ],
-    ),
-    (
-        "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
-        &[
-            "classify_ivf",
-            "filter_grid_filter",
-            "filter_grid_max",
-            "filter_grid_min",
-            "sampling_pixel_max",
-            "sampling_poisson",
-            "sampling_voxel",
-            "sampling_voxel_random",
-            "sort_spatial",
         ],
     ),
     (
@@ -343,6 +331,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::Sort { .. }
     );
     assert!(filter.is_empty() || !takes_none, "a filter without effect");
     // The parsers have targets of their own: here, that each got its texts.
@@ -480,6 +469,51 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::SamplingVoxel { res, shuffle_size } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPixel {
+            res,
+            method,
+            use_attribute,
+            shuffle_size,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            let expected = match element["method"].as_str() {
+                None | Some("random") => PixelMethod::Random,
+                Some("min") => PixelMethod::Min,
+                Some("max") => PixelMethod::Max,
+                Some(other) => panic!("a method {other:?}"),
+            };
+            assert_eq!(*method, expected);
+            assert_eq!(
+                use_attribute,
+                element["use_attribute"].as_str().unwrap_or("Z")
+            );
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPoisson {
+            distance,
+            shuffle_size,
+        } => {
+            assert_eq!(*distance, number("distance", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::FilterGrid { res, operator } => {
+            assert_eq!(*res, number("res", 0.0));
+            let lowest = text("operator") == "min";
+            assert_eq!(*operator == Extreme::Lowest, lowest);
+        }
+        Operation::ClassifyWithIvf { res, n, class } => {
+            let all = number("res", 5.0);
+            assert_eq!(*res, ["res_x", "res_y", "res_z"].map(|k| number(k, all)));
+            assert_eq!(f64::from(*n), number("n", 6.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Sort { spatial } => {
+            assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

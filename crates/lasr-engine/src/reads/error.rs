@@ -216,9 +216,14 @@ pub enum ReadWarning {
         /// The sources with times of each.
         sources: GpsSources,
     },
-    /// A stage of a run of several chunks that keeps other points than in one of a
-    /// single chunk (D272).
-    DependsOnChunks(StageName),
+    /// A stage that takes the points in their order in a run of several chunks, and keeps
+    /// other points than in a run of one (D272).
+    DependsOnChunks {
+        /// The stage.
+        stage: StageName,
+        /// Whether it is a `sampling_poisson`, which does so whatever the files.
+        is_poisson: bool,
+    },
 }
 
 impl fmt::Display for ReadWarning {
@@ -240,12 +245,20 @@ impl fmt::Display for ReadWarning {
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
             ),
-            Self::DependsOnChunks(stage) => write!(
-                f,
-                "{stage} takes the points in their order (`shuffle_size` 0): which ones it keeps \
-                 depends on how the run is cut into chunks, and two on either side of an edge can \
-                 be nearer than its distance; a random order avoids both"
-            ),
+            Self::DependsOnChunks { stage, is_poisson } => {
+                write!(
+                    f,
+                    "{stage} takes the points in their order (`shuffle_size` 0): which ones it \
+                     keeps depends on how the run is cut into chunks, "
+                )?;
+                f.write_str(if *is_poisson {
+                    "and two on either side of an edge can be nearer than its distance; \
+                     a random order avoids both"
+                } else {
+                    "since each reads its own file first, and a voxel or a cell across an edge \
+                     can keep a point of each file; a random order avoids that"
+                })
+            }
         }
     }
 }

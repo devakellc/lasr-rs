@@ -296,16 +296,31 @@ fn compare_value<'a>(
     }
 }
 
+/// The cases of the stages on voxels and cells, which `cells` compares.
+pub const CELLS: [&str; 9] = [
+    "classify_ivf",
+    "filter_grid_filter",
+    "filter_grid_max",
+    "filter_grid_min",
+    "sampling_pixel_max",
+    "sampling_poisson",
+    "sampling_voxel",
+    "sampling_voxel_random",
+    "sort_spatial",
+];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 17] = [
+    const STAGES: [&str; 23] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
+        "classify_with_ivf",
         "delete_points",
         "edit_attribute",
         "filter",
+        "filter_grid",
         "info",
         "keep_attributes",
         "nothing",
@@ -314,7 +329,11 @@ fn every_case_of_point_stages_is_named() {
         "remove_attribute",
         "remove_attributes",
         "remove_rgb",
+        "sampling_pixel",
+        "sampling_poisson",
+        "sampling_voxel",
         "set_crs",
+        "sort",
         "stop_if",
         "summarise",
     ];
@@ -323,6 +342,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(ENGINE.iter().chain(&ENGINE_LARGE).map(|(id, _)| id));
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
+    named.extend(CELLS);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));

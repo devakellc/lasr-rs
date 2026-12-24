@@ -3792,20 +3792,25 @@ Before reading any point the planner decides what to read and how.
   asked of servers for all of this, with the headers, as requests and bytes
   (EN-17).
 - **EN-15.** The buffer of a run is the largest of the user's value and the
-  needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`). A
-  stage states its need from its parameters. A stage that makes or changes the
-  cells of a raster counts from the cells a chunk writes, which reach up to one
-  cell beyond its core region (FX-15), and adds the need of the raster it
-  reads, when it reads one, to its own. The buffer is one number for the run:
-  every stage that sees buffer points, and `write_las` with `keep_buffer`, gets
-  more of them than in lasR when the need of another stage is larger here
-  (D138, D142). The region that DM-23 tests is grown by
-  the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶ of the
-  cell that asks for it when that is more: a point exactly at the end of the
-  need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a cell.
-  The tolerance does not count in the cells of DM-30, nor in which chunks there
-  are and how they are named (DM-18, DM-19). With `independent_files`
-  the buffer is 0, and the cells that chunks share may miss points.
+  needs of the stages that cannot stream. A stage states its need from its
+  parameters. To it are added the needs of the earlier stages that change or
+  remove points by their neighbours (`sampling_*`, `filter_grid` and
+  `classify_with_*`): what a stage sees must be right as far as it looks, and
+  what an earlier one did there is right only when that saw its own neighbours
+  too (OQ-325). `sampling_voxel` of 2 m before `classify_with_ivf` of 3 m asks
+  for 8 m. lasR takes the largest need alone (`Engine::need_buffer`, V361). A
+  stage that makes or changes the cells of a raster counts from the cells a
+  chunk writes, which reach up to one cell beyond its core region (FX-15), and
+  adds the need of the raster it reads, when it reads one, to its own. The
+  buffer is one number for the run: every stage that sees buffer points, and
+  `write_las` with `keep_buffer`, gets more of them than in lasR when the need
+  of another stage is larger here (D138, D142). The region that DM-23 tests is
+  grown by the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶
+  of the cell that asks for it when that is more: a point exactly at the end of
+  the need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a
+  cell. The tolerance does not count in the cells of DM-30, nor in which chunks
+  there are and how they are named (DM-18, DM-19). With `independent_files` the
+  buffer is 0, and the cells that chunks share may miss points.
 - **EN-16.** A pipeline whose stages can all stream is run in streaming mode
   (6.4). A pipeline that reads no points (only headers) reads none.
 - **EN-17.** `lasr plan` prints the plan without executing it: chunks, buffer,
@@ -4573,13 +4578,13 @@ are marked (DM-10).
   bits do not number the voxels between them.
 - **FX-18.** `sampling_voxel` keeps one point of each voxel, and
   `sampling_pixel` with the method `random` one of each cell: the first in an
-  order. With a `shuffle_size` of 0 it is the order of the cloud, and the points
-  kept are lasR's. With any other it is a random order (D271): each point has a
-  rank, made by SplitMix64 over the seed of the stage (EN-41) and its X, Y and
-  Z, and the least rank is the first, equal ones in the order of the cloud. As
-  many points stay as in lasR, but not the same ones. lasR shuffles pieces of
-  `shuffle_size` points, which saves time there and not here. The buffer need is
-  the size.
+  order. With a `shuffle_size` of 0 or less it is the order of the cloud, and
+  the points kept are lasR's. With any other it is a random order (D271): each
+  point has a rank, made by SplitMix64 over the seed of the stage (EN-41) and
+  its X, Y and Z, and the least rank is the first, equal ones in the order of
+  the cloud. As many points stay as in lasR, but not the same ones. lasR
+  shuffles pieces of `shuffle_size` points, which saves time there and not here.
+  The buffer need is the size.
 
   For the rank each coordinate is rounded to a whole number of decimal steps of
   a hundredth of the first digit of the scale (0.0001 for scales of 0.01 and
@@ -4704,9 +4709,9 @@ this document says otherwise.
 | `nothing` | internal | 2 | For tests |
 | `rasterize` without `connect` | `rasterize`, `chm`, `dsm` | 2 | |
 | `write_las` | `write_las` | 2 | LAS and LAZ; COPC in phase 5 |
-| `sort` | `sort_points` | 3 | |
-| `sampling_voxel`, `sampling_pixel`, `sampling_poisson` | same | 3 | |
-| `filter_grid` | `filter_with_grid` | 3 | |
+| `sort` | `sort_points` | 3 | Built |
+| `sampling_voxel`, `sampling_pixel`, `sampling_poisson` | same | 3 | Built |
+| `filter_grid` | `filter_with_grid` | 3 | Built |
 | `triangulate` | `triangulate` | 3 | Vector output in phase 4 |
 | `rasterize` with `connect` | `rasterize_triangulation`, `dtm` | 3 | |
 | `transform_with` | `transform_with`, `normalize`, `hag` | 3 | Raster, triangulation or matrix |
@@ -4715,7 +4720,8 @@ this document says otherwise.
 | `focal` | `focal` | 3 | |
 | `pit_fill` | `pit_fill` | 3 | |
 | `spikefree` | `spikefree` | 3 | |
-| `classify_with_sor`, `classify_with_ipf`, `classify_with_ivf` | same | 3 | |
+| `classify_with_ivf` | same | 3 | Built |
+| `classify_with_sor`, `classify_with_ipf` | same | 3 | |
 | `classify_with_csf` | same | 3 | |
 | `classify_with_ptd` | same | 3 | |
 | `local_maximum` | `local_maximum`, `local_maximum_raster` | 4 | |
@@ -4918,16 +4924,17 @@ stages that call them are parts of phase 3.
 ### 8.3 Phase 3 stages: what they need of a run
 
 The kernels are functions of `lasr-algo` with requirements of their own. This
-section says what the stages around them read, wait for and refuse. None of
-them can stream but `load_raster` and `load_matrix`. All read points but those
-two, `focal` and `pit_fill`. Their buffer needs are lasR's (`need_buffer`), but
-for the filters of cells, whose needs are in their own requirements.
+section says what the stages around them read, wait for and refuse. None of them
+can stream but `load_raster`, `load_matrix` and a `sort` that does nothing. All
+read points but those two, `focal` and `pit_fill`. Their buffer needs are lasR's
+(`need_buffer`), but for the filters of cells, whose needs are in their own
+requirements, and where the table names another.
 
 | Stage | Buffer need | `connect` names | Product |
 |---|---|---|---|
-| `sort` | 0 | | none |
+| `sort` | 0; without `spatial` it streams | | none |
 | `sampling_voxel`, `sampling_pixel`, `filter_grid` | `res` | | none |
-| `sampling_poisson` | `distance` | | none |
+| `sampling_poisson` | 5 × `distance`; `distance` in the order of the cloud (D272) | | none |
 | `triangulate` | 20 m | | triangulation |
 | `rasterize` with `connect` | `res` | `triangulate` | raster, one band |
 | `transform_with` | a cell of the raster; 0 for the others | a raster, a triangulation or a matrix | none |
@@ -4937,7 +4944,7 @@ for the filters of cells, whose needs are in their own requirements.
 | `spikefree` | 2 m | | raster, one band |
 | `classify_with_sor` | 10 m | | none |
 | `classify_with_ipf` | `radius` | | none |
-| `classify_with_ivf` | the larger of `res_x` and `res_y` | | none |
+| `classify_with_ivf` | 2 × the larger of `res_x` and `res_y` (FX-21) | | none |
 | `classify_with_csf` | 5 × `cloth_resolution` | | none |
 | `classify_with_ptd` | 30 m | | none |
 
@@ -5043,7 +5050,8 @@ for the filters of cells, whose needs are in their own requirements.
 - **ST-17.** `classify_with_sor`, `_ipf` and `_ivf`. The neighbours are the points
   that pass the filter, and only these get the class (EN-29, V301). The mean and
   the deviation of `sor` are those of a chunk with its buffer, as in lasR
-  (OQ-254).
+  (OQ-254). The class is checked as that of `edit_attribute`: a cloud without
+  `Classification` is refused before the run.
 - **ST-18.** `classify_with_csf`. The points that pass the filter and have `class`
   already are set to 0 first; ground gets `class`, but for points of class 9,
   which keep it, as in lasR. The classes are those of lasR on one thread
@@ -5057,7 +5065,15 @@ for the filters of cells, whose needs are in their own requirements.
 - **ST-20.** `sort` with `spatial` false changes nothing, as in lasR. The cells
   of a spatial sort have sides of 50 m, converted to the unit of the CRS as in
   D253: 164.04 feet, where lasR has 15.24 (V316, which P3c-1a writes). A stage
-  after it sees the new order; ordinals (EN-21) are those after the sort.
+  after it sees the new order; ordinals (EN-21) are those after the sort. The CRS
+  is the one that the points have at its place, after a `set_crs` before it.
+- **ST-22.** `sampling_voxel`, `sampling_pixel` and `sampling_poisson` have the
+  seed of their place (EN-41), and `sampling_pixel` with `max` or `min` reads an
+  attribute that a cloud lacks as 0, with the warning of DM-6. In the order of
+  the cloud `sampling_poisson` has the warning of D272 when more than one chunk
+  comes to it, and the others one when besides that a chunk reads its sources in
+  another order than the catalog has them, as chunks by file do whose neighbours
+  come before them (FX-18).
 
 ### 8.4 Triangulation
 
@@ -5788,6 +5804,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V329 | A raster of a triangulation counts the centre of a cell as inside a triangle when it lies up to 0.14 mm beside it (`TriangleXYZ::contains`: a squared distance of 2 × 10⁻⁸, in the unit of the coordinates), and takes the plane of whichever such triangle comes last. Of a canopy model of 0.5 m from the first returns of `Topography.las` 15 of 326,914 cells differ by more than 1 mm from the value in the triangle that holds the centre, by up to 66 mm, and one of them lies outside the hull; of a DTM of 1 m 1 of 81,653, by 2 mm (run in the reference image against `spikes/src/delaunay.rs`, each cell checked with exact numbers) | The triangle that holds the centre (ST-12) | No cell depends on the order of the triangles |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
+| V361 | The buffer of a run is the largest need of its stages, though a stage sees points near the end of the buffer that an earlier one chose without its neighbours (`Engine::need_buffer`, read) | The needs of stages that change points by their neighbours add up (EN-15, OQ-325) | A chunked run equals an unchunked one |
+| V362 | A value that a stage cannot use passes: any `operator` of `filter_grid` but `min` is `max` (`mean` kept the 3,042 points of `max`), a `method` of `sampling_voxel` is ignored, a negative `n` of `classify_with_ivf` classifies nothing, a `class` of 300 becomes 255, and a `shuffle_size` of 3 × 10⁹ wraps below 0, the order of the cloud (all run in the reference image on `Topography.las`) | An error before the run; no `operator` is `max`, as in lasR | A mistyped value would give another result in silence |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6011,6 +6029,7 @@ they stay cheap:
 | OQ-275 | Points whose scales of X and Y differ (AL-1). Options: (a) the test of the circle takes the ratio of the scales rounded to 22 binary digits, which is exact for all decimal scales in use, and refuses a ratio of 2²² or more, as built; (b) an error for every pair of scales that differ; (c) the circles of the stored numbers, which are ellipses on the ground. Recommendation: (a). Answered on 2026-12-24 (D282): (a) | Answered; built |
 | OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a). Answered on 2026-12-24 (D283): (a) | Answered; the warning with the stages |
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
+| OQ-325 | The buffer of stages in a row that change points by their neighbours (EN-15): a `sampling_pixel` with `max` of 3 m before a `classify_with_ivf` of 2 m finds 3,358 isolated points in `Topography.las` in one chunk, and in chunks of 47 m 3,355 with the largest need, 4 m, and 3,358 with 7; three other pairs gave the same points either way, and points made to show it differ. Options: (a) the largest need, as EN-15 said and lasR does, which is less to read; (b) the needs of such stages added up, those of rasters and other products not; then each stage sees what it sees in one chunk; (c) (a) with a warning. Recommendation: (b): the promise of FX-18 to FX-21 holds for a pipeline and not for one stage alone, and the needs are small beside a chunk. Built: (b) | Open; built as recommended |
 
 ## 15. References
 
@@ -6138,7 +6157,7 @@ its stage's parameter needs (phase 3 onwards).
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `force_map` | boolean |
 | `matrix` | array of numbers |
 
 ## Appendix C. Changes since draft 1
@@ -8030,3 +8049,12 @@ P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
   and which piece of a chunk prints it.
 - DM-39 says when the header of the first file of a VPC is read for its CRS.
 - New: V275 to V278 and OQ-224 to OQ-226.
+
+P3c-1b, the stages on voxels and cells (2026-12-24):
+
+- EN-15: the needs of stages that change points by their neighbours add up.
+- ST-22 is new, and the table of 8.3 has the buffer needs that FX-20 and FX-21
+  give.
+- FX-18: a `shuffle_size` below 0 is the order of the cloud, as 0 is.
+- Appendix B has the shape of `force_map`.
+- New: V361, V362 and OQ-325.

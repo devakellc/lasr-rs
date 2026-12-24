@@ -10,6 +10,8 @@
 //! and by a grid over one file, in one thread); it goes when the stages have their
 //! place in the engine (P2a-5b; plan, section 6).
 //!
+//! - `cells`: the stages on voxels and cells (FX-17 to FX-22), against a plain model and
+//!   lasR, in one chunk and in many;
 //! - `cases`: every case of point stages: run, refused, or named with the part
 //!   of the engine that it waits for;
 //! - `deviating`: what the specification says of the fields that a deviation
@@ -25,6 +27,7 @@
 mod golden;
 
 mod cases;
+mod cells;
 mod deviating;
 mod engine;
 mod pipeline;
