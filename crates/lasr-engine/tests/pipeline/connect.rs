@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Loads, describe, describe_with};
+use lasr_engine::describe::{Description, Loads, describe, describe_with};
 use lasr_engine::pipeline::{Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -162,6 +162,28 @@ fn a_raster_that_is_taken_at_the_end_asks_for_nothing() {
         refused.contains("which makes a matrix, and it takes a raster"),
         "{refused}"
     );
+}
+
+/// A maker whose raster is taken at the end counts as one that writes it as one file,
+/// whatever it writes itself (EN-15, EN-24), and the cells of a raster file count too.
+#[test]
+fn a_raster_that_is_taken_at_the_end_counts_as_a_merged_one() {
+    let cog = json!({"algoname": "write_cog", "connect": "a", "output": "c.tif"});
+    let maker = |output: &str| {
+        json!({"algoname": "rasterize", "res": 2, "window": 6, "method": ["z_mean"],
+            "output": output, "uid": "a"})
+    };
+    let merged = &describe(&piped(&[maker("a.tif")]))[1];
+    assert!(merged.memory.patch_per_area > 0.0 && merged.memory.patch_per_point > 0.0);
+    for output in ["", "*_a.tif", "a.vrt", "a.tif"] {
+        let found = &describe(&piped(&[maker(output), cog.clone()]))[1];
+        assert_eq!(found.buffer, merged.buffer, "{output}");
+        let patch = |d: &Description| [d.memory.patch_per_area, d.memory.patch_per_point];
+        assert_eq!(patch(found), patch(merged), "{output}");
+    }
+    let file = json!({"algoname": "load_raster", "file": "a.tif", "uid": "a"});
+    let of_file = describe_with(&piped(&[file, cog]), |_| Some(2.0));
+    assert_eq!(of_file[2].memory.per_area, 1.0);
 }
 
 /// ST-14: what `check` says of a matrix, and the numbers of one.
