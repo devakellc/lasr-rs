@@ -1535,9 +1535,10 @@ end is written, and nothing is published or proposed to lasR (OQ-409).
 
 **Start.** P6a-3 and P6c-1 need only the program and can start at once. The
 others work on what `lasr run` does around the engine, and start when no other
-package changes `lasr-cli/src/run.rs`. OQ-400 to OQ-408 are to be decided first,
-each by the package that its row names; the recommendations are what the
-specification has now (section 13).
+package changes `lasr-cli/src/run.rs`. The questions are answered (D395 to
+D402), but for OQ-401, on the C interface, which changes QR-15 and is the
+owner's: P6b-1 waits for it, and P6c-2 for P6b-1. The merge of phase 6 into
+`main` is the owner's to allow, too.
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
@@ -1554,11 +1555,11 @@ What each waits for, and where it works:
 
 | ID | Waits for | Files | Shared files |
 |---|---|---|---|
-| P6a-1 | OQ-400, OQ-402; the stages of phase 4, whose results the interface names | `lasr-engine/src/api`, `lasr-cli/src` | `lib.rs`, the words of `pub` in `lasr-engine` |
-| P6a-2 | P6a-1, OQ-403 | `api`, `runner/pool`, a new test program | `runner/error`, `prepare` |
-| P6a-3 | OQ-405, OQ-406 | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
-| P6b-1 | P6a-2, OQ-401, OQ-404 | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
-| P6c-1 | OQ-407, OQ-408 | `tools/bindings`, from `spikes/bindings` | the nightly workflow |
+| P6a-1 | The stages of phase 4, whose results the interface names | `lasr-engine/src/api`, `lasr-cli/src` | `lib.rs`, the words of `pub` in `lasr-engine` |
+| P6a-2 | P6a-1 | `api`, `runner/pool`, a new test program | `runner/error`, `prepare` |
+| P6a-3 | Nothing | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
+| P6b-1 | P6a-2, OQ-401 | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
+| P6c-1 | Nothing | `tools/bindings`, from `spikes/bindings` | the nightly workflow |
 | P6c-2 | P6b-1, P6c-1 | `tools/bindings` | |
 | P6-1 | all | | |
 
@@ -1680,7 +1681,7 @@ exits.
 | BN-1, BN-3 | P6a-1 |
 | BN-2 | P1-1 |
 | BN-4, BN-5 | P6a-2 |
-| BN-6 | None in version 1 (OQ-404) |
+| BN-6 | None in version 1 (D398) |
 | BN-7 | P6b-1 |
 | BN-8, BN-9 | P6a-3 |
 

@@ -4207,7 +4207,7 @@ counted below.
 
 The pass column without a run says nothing about lasr-rs. 55 R tests fail
 through lasR here, most for want of `sf` and of functions of `terra`, so that
-the derived image of OQ-407 has to come before the list of P6c-1.
+the derived image of D401 has to come before the list of P6c-1.
 
 The other 16 of R, each looked at:
 
@@ -4223,8 +4223,8 @@ The other 16 of R, each looked at:
 - The bin 0 of a histogram without points is made by lasR's R code, not its
   JSON.
 - One message, of the number of threads that decode.
-- **A difference that no row named**: a query with a buffer and a metric that
-  streams (below).
+- A query with a buffer and a metric that streams (below). No row named it; D394
+  decides it as lasR has it.
 
 The other two of Python: the points of two files over one place, which lasR
 counts twice (V13), and a cell of −1, which its test calls questionable and we
