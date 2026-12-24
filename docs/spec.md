@@ -3606,10 +3606,11 @@ decoded once per run even with buffers, saves little (OQ-9).
   tiles that were unpacked can be kept for the reads that follow, by all threads
   together, up to a number of bytes that the caller gives and counts in the
   memory of the run; none are without it. One that several threads want at once
-  is unpacked once, and the ones not used for longest go first. Chunks lie side
-  by side, and a strip runs through all of them: kept with the strips that a row
-  of chunks meets, each is unpacked once, and else once for every chunk. Damage
-  is an error that names the file and the strip or tile.
+  is unpacked once, an error of it being that of all who wait, and the ones not
+  used for longest go first. Chunks lie side by side, and a strip runs through
+  all of them: kept with the strips that a row of chunks meets, each is unpacked
+  once, and else once for every chunk. Damage is an error that names the file
+  and the strip or tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 

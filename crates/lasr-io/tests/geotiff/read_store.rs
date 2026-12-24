@@ -182,43 +182,64 @@ fn the_store_of_a_row_of_chunks() {
     }
 }
 
-/// A block that cannot be read is an error for each thread that wants it, and
-/// is read again the next time.
+/// Five threads that want the same block at once: how many got it, an error, or
+/// a panic, in this order.
+fn five<F>(tiff: &GeoTiff, source: &Asked<F>) -> ([usize; 3], usize) {
+    let barrier = Barrier::new(5);
+    let mut ends = [0; 3];
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..5)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    window(tiff, 0..10, 0..10)
+                })
+            })
+            .collect();
+        for thread in threads {
+            ends[match thread.join() {
+                Ok(Ok(_)) => 0,
+                Ok(Err(e)) => {
+                    assert!(e.contains("it is no TIFF file"), "{e}");
+                    1
+                }
+                Err(_) => 2,
+            }] += 1;
+        }
+    });
+    (ends, times(source).0)
+}
+
+/// An error ends those who wait for the block too, and is not kept: who comes
+/// later tries again.
 #[test]
-fn what_fails_is_not_kept() {
-    let failed = Arc::new(AtomicUsize::new(0));
-    let count = failed.clone();
+fn a_failure_ends_those_who_wait() {
+    let first = AtomicUsize::new(0);
     let (tiff, source) = asked(raster(), move || {
-        if count.fetch_add(1, Ordering::SeqCst) < 5 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            assert!(
-                count.load(Ordering::SeqCst) != 1,
-                "a panic while it is read"
-            );
+        if first.fetch_add(1, Ordering::SeqCst) == 0 {
+            // The others are there by then.
+            std::thread::sleep(std::time::Duration::from_millis(700));
             let none = MemorySource::new(Location::Local("a.tif".into()), vec![]);
             return GeoTiff::open(Arc::new(none)).map(|_| ());
         }
         Ok(())
     });
     let tiff = tiff.with_store(1 << 30);
-    let barrier = Barrier::new(5);
-    std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..5)
-            .map(|_| {
-                scope.spawn(|| {
-                    barrier.wait();
-                    window(&tiff, 0..10, 0..10)
-                })
-            })
-            .collect();
-        for thread in threads {
-            // One of them panics when it is the only one that reads by then.
-            assert!(!matches!(thread.join(), Ok(Ok(_))));
-        }
+    assert_eq!(five(&tiff, &source), ([0, 5, 0], 1));
+    assert_eq!(five(&tiff, &source), ([5, 0, 0], 1));
+}
+
+/// After a panic another one reads the block.
+#[test]
+fn a_panic_ends_one_read() {
+    let first = AtomicUsize::new(0);
+    let (tiff, source) = asked(raster(), move || {
+        let n = first.fetch_add(1, Ordering::SeqCst);
+        assert!(n > 0, "a panic on purpose, while a block is read");
+        Ok(())
     });
-    let expected = window(&asked(raster(), || Ok(())).0, 0..10, 0..10);
-    assert!(window(&tiff, 0..10, 0..10) == expected);
-    assert_eq!(times(&source), (6, 1));
+    let tiff = tiff.with_store(1 << 30);
+    assert_eq!(five(&tiff, &source), ([4, 0, 1], 2));
 }
 
 #[test]
