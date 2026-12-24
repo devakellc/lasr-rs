@@ -5,6 +5,8 @@ use robust::{Coord, incircle};
 use super::*;
 use crate::plane::Place;
 
+mod outline;
+
 /// SplitMix64.
 struct Random(u64);
 

@@ -17,6 +17,11 @@
 //! the border of the region, and beside wide gaps between the points, the circles
 //! are larger than the buffer, and the triangles may be others.
 //!
+//! # What some of them cover
+//!
+//! [`Delaunay::border`] has the sides around the triangles that are kept, and
+//! [`Delaunay::outline`] the polygons that they make.
+//!
 //! # Time
 //!
 //! About `n log n` for evenly spread points. The sweep, as every method that
@@ -25,6 +30,7 @@
 
 pub mod incremental;
 mod locate;
+mod outline;
 mod sweep;
 
 use std::cmp::Ordering;
@@ -34,6 +40,7 @@ use lasr_core::{BoundingBox, Scaling};
 use rayon::prelude::*;
 
 pub use locate::{Cursor, Locator, Position};
+pub use outline::Polygon;
 
 use crate::mask::Mask;
 use crate::plane::{Plane, ScalesApart, Site, orient};

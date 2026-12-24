@@ -32,6 +32,7 @@ without any tool (spec VF-1, VF-2).
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
 | [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
+| [outline.py](outline.py) | Records what GDAL finds of outlines of triangles that lasr-rs made, into `tests/golden/outline` |
 | [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
@@ -162,6 +163,8 @@ tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
 tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
 tools/reference/run.sh geotiff_read --check   # fail if they would change
+tools/reference/run.sh outline           # what GDAL finds of our outlines
+tools/reference/run.sh outline --check   # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -184,7 +187,8 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
 `tests/golden/voxels` for `voxels`,
 `tests/golden/geotiff` for `geotiff`, `tests/golden/geotiff_read` for
-`geotiff_read`, `tests/data` for `fixtures`),
+`geotiff_read`, `tests/golden/outline` for `outline`,
+`tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -324,6 +328,11 @@ corpus and takes about 20 seconds.
 It records as well which codes of EPSG are vertical CRS for GDAL, and which
 codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
+
+`outline` has GDAL check the polygons of `tests/golden/outline/outlines.txt`,
+which a test of `lasr-algo` wrote (spec FX-34), and records whether each is valid,
+its parts, holes and area. `cargo test -p lasr-algo --test outline_golden --
+--ignored` writes them again. It takes a second.
 
 `geotiff_read` has GDAL write small rasters with each layout, compression,
 predictor, byte order and sample type of IO-59, and some that are refused, and
