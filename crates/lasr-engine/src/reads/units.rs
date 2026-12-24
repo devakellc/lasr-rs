@@ -122,7 +122,9 @@ pub enum ReadUnit {
     /// A piece of a plain file: a chunk of a LAZ file, or small ones that follow
     /// one another; the whole of one without a usable chunk table
     /// ([`FilePiece::is_sequential`]), to be read through a cursor (IO-29); or
-    /// up to a million records of an uncompressed file.
+    /// up to a million records of an uncompressed file. Where the chunk has
+    /// [`candidates`](SourceUnits::candidates), its points are to be checked
+    /// against them.
     Piece(FilePiece),
     /// The candidates of an index in a piece, or in an interval of an
     /// uncompressed file (IO-48). They are of the
@@ -258,7 +260,8 @@ pub struct SourceUnits {
     /// units are checked, or an index of other points loses some:
     /// `LasFile::read_candidates` does it for [`ReadUnit::Candidates`], and
     /// `LasFile::check_candidates` is to be called with the records and the
-    /// points of each [`ReadUnit::Piece`], decoded whole.
+    /// points of each [`ReadUnit::Piece`], decoded whole. Every chunk does so
+    /// with its own candidates, also for a piece that was decoded for another.
     pub candidates: Option<Candidates>,
     /// What they come to.
     pub estimate: Estimate,
@@ -572,7 +575,9 @@ impl<'c> OpenSource<'c> {
             return Ok(());
         }
         // Of chunks taken together an index says which pieces to decode. They are
-        // decoded whole, as those that other chunks need too.
+        // decoded whole, as those that other chunks need too. The boxes that
+        // others learned leave out none of them: whether a point is missing where
+        // the index has one must not depend on which chunk came first (EN-40).
         let in_index = |of: Option<&Candidates>, piece: &FilePiece| {
             of.is_none_or(|of| meets(of.intervals(), &piece.records()))
         };
@@ -582,12 +587,14 @@ impl<'c> OpenSource<'c> {
         };
         // By the boxes of the pieces, once each is known.
         let mut by_boxes = Some(0.0);
-        for (at, piece) in plain.boxes.holding(region.as_ref()) {
+        let near = region.as_ref().filter(|_| candidates.is_none());
+        for (at, piece) in plain.boxes.holding(near) {
             if !in_index(candidates.as_ref(), piece) {
                 continue;
             }
             let core = part.map_or(all_core, |core| {
-                in_index(of_core.as_ref(), piece) && plain.boxes.may_hold_at(at, Some(&core))
+                in_index(of_core.as_ref(), piece)
+                    && (of_core.is_some() || plain.boxes.may_hold_at(at, Some(&core)))
             });
             by_boxes = by_boxes.zip(plain.boxes.known_box(at)).map(|(sum, found)| {
                 let share = share(found, region.as_ref()) * UNEVEN;
