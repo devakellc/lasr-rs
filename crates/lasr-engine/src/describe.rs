@@ -433,9 +433,15 @@ pub fn describe_with(
 /// or removes them.
 pub(crate) fn replaces_gps_times(stage: &Stage, attributes: &Attributes) -> bool {
     let gps = canonical::GPS_TIME;
-    // With it, a point without a value keeps what it has (ST-13).
-    let is_all =
-        !matches!(stage.operation(), Operation::TransformWith { .. }) && stage.filter().is_empty();
+    // With `=` a point without a value keeps what it has; the others delete it (ST-13).
+    let keeps_some = matches!(
+        stage.operation(),
+        Operation::TransformWith {
+            operator: Operator::Set,
+            ..
+        }
+    );
+    let is_all = !keeps_some && stage.filter().is_empty();
     attributes.removes.contains(gps.name()) || (is_all && attributes.writes.contains(gps.name()))
 }
 

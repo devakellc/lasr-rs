@@ -5430,27 +5430,28 @@ the filters of cells, whose needs are in their own requirements.
   attribute of scale 1 first gets the scale of Z, as in lasR; `hag()`, which
   adds `HAG` so, relies on it, and without it heights would be whole metres. On
   `Topography.las` the scale of `HAG` becomes 0.00025. What the attribute holds
-  stays the same value (V400). `X` and `Y` take no value: an error at plan time,
-  as is an attribute that is not there or of another type; names are compared
-  exactly, without aliases, as in lasR. The value is rounded and clamped to the
-  storage type, as in ST-4. A point outside the triangulation
-  takes the value of the nearest vertex, or of the nearest cell that has one
-  (D250), of equally near ones that of the smaller X, then Y (D287), and so does
-  every point of a chunk that has a ground point but no triangulation (V336); in
-  a hole that `max_edge` leaves it has no value. Points that are not sure
-  (ST-11) are counted in a warning; with a raster, a point
-  that takes the nearest cell is sure when the circle around it through the
-  centre of that cell is covered by the cells that the chunk has, those beyond
-  the raster of the run not counted. A chunk without any ground point gives no
-  value. A point without a value is deleted by `-` and `+` and left as it is by
-  `=`, as in lasR, and the number deleted is a warning, which for a chunk
-  without any ground point also names the chunk. `bilinear` interpolates between
-  the centres of four cells, its weights divided by the sum of those of the
-  cells that have a value, and the result rounded to `f32`, as in lasR; without
-  it the value is that of the point's own cell. A point beside the raster by up
-  to half a cell still lies between cells at its rim. An infinity in a cell
-  counts between the centres, and a point whose value is not finite takes that of
-  the nearest cell that is, as in lasR.
+  stays the same value (V400), but for one that the new scale cannot hold: a
+  warning counts the points that `=` leaves whose value so becomes another. `X`
+  and `Y` take no value: an error at plan time, as is an attribute that is not
+  there or of another type; names are compared exactly, without aliases, as in
+  lasR. The value is rounded and clamped to the storage type, as in ST-4. A
+  point outside the triangulation takes the value of the nearest vertex, or of
+  the nearest cell that has one (D250), of equally near ones that of the smaller
+  X, then Y (D287), and so does every point of a chunk that has a ground point
+  but no triangulation (V336); in a hole that `max_edge` leaves it has no value.
+  Points that are not sure (ST-11) are counted in a warning; with a raster, a
+  point that takes the nearest cell is sure when the circle around it through
+  the centre of that cell is covered by the cells that the chunk has, those
+  beyond the raster of the run not counted. A chunk without any ground point
+  gives no value. A point without a value is deleted by `-` and `+` and left as
+  it is by `=`, as in lasR, and the number deleted is a warning, which for a
+  chunk without any ground point also names the chunk. `bilinear` interpolates
+  between the centres of four cells, its weights divided by the sum of those of
+  the cells that have a value, and the result rounded to `f32`, as in lasR;
+  without it the value is that of the point's own cell. A point beside the
+  raster by up to half a cell still lies between cells at its rim. An infinity
+  in a cell counts between the centres, and a point whose value is not finite
+  takes that of the nearest cell that is, as in lasR.
   `Z` is the only coordinate that it changes, so ownership (DM-21) does not
   move. A point whose cell lies outside the raster of its chunk, as one outside
   the declared box can (DM-24), is like one in a cell without data; of a raster
@@ -6495,7 +6496,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
 | V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
 | V365 | `remove_attribute(s)` and `keep_attributes` say nothing of a name that the points do not have: `i` in the first removes nothing, in the second drops `Intensity` (run in the reference image) | The same result, with a warning for each stage (ST-6, D341) | A mistyped or short name goes unnoticed, and what reads the attribute later reads 0 |
-| V400 | `transform_with` gives an `i32` attribute of scale 1 the scale of Z and leaves the numbers stored in it, so that the 5 of a point that it does not change, with `=` where a raster has no value, becomes 0.00125 on `Topography.las`; the other attributes keep theirs (`transformwith.cpp`; read) | The values stay as they are, and are stored anew in the new scale, clamped to the type (ST-13) | A stage does not change the points that it leaves |
+| V400 | `transform_with` gives an `i32` attribute of scale 1 the scale of Z and leaves the numbers stored in it, so that the 5 of a point that it does not change, with `=` where a raster has no value, becomes 0.00125 on `Topography.las`; the other attributes keep theirs (`transformwith.cpp`; read) | The values stay as they are, and are stored anew in the new scale, clamped to the type (ST-13); a warning counts those that the new scale cannot hold, such as 2,000,000,000 in steps of 0.01 | A stage does not change the points that it leaves |
 | V401 | `transform_with` says nothing of the points that it deletes for want of a value, unless it deletes all of a chunk, and then that there is no Delaunay triangulation, also with a raster. Nor does it say which points have the value of a cell or vertex that another chunk could correct (`transformwith.cpp`; read) | Both are counted for the run, and chunks without any value are named (ST-13) | No loss is silent |
 | V402 | Beside a cell that is infinite, a point on the line of the centres of the other cells gets from `transform_with` with `bilinear` the value of the nearest finite cell: lasR multiplies the infinity by its weight of 0, which is no number (`transformwith.cpp`, `Raster.cpp`; read) | A cell with a weight of 0 does not count, so the value is that between the others, as beside any other cell | A cell without weight has no say |
 

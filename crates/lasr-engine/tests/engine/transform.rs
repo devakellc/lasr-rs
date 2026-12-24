@@ -465,6 +465,48 @@ fn points_whose_chunk_knows_no_value_are_told_once() {
     assert!(unsure.contains(&of_run), "{unsure}");
 }
 
+/// ST-13: a value that the scale of Z cannot hold is told, once, where the stage leaves the
+/// point as it is; one that it holds stays without a word.
+#[test]
+fn a_value_that_the_new_scale_cannot_hold_is_told() {
+    let folder = Dir::new();
+    let path = folder.text("empty.tif");
+    let cells = f32::NAN.to_le_bytes().repeat(256 * 256);
+    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    let of = |held: f64, operator: &str| {
+        let mut all = stages(load(&path, 1), operator, "HAG", true);
+        all.insert(
+            1,
+            json!({"algoname": "edit_attribute", "attribute": "HAG", "value": held}),
+        );
+        let catalog = json!({"chunk": 50, "buffer": 1000});
+        left(&over(&tiles(), &catalog, all), "HAG", 4)
+    };
+    for held in [0.0, 5.0, -70_001.0] {
+        let kept = of(held, "=");
+        assert_eq!(kept.warnings, [""; 0]);
+        assert!(
+            kept.points
+                .iter()
+                .all(|(_, value)| (value - held).abs() < 1e-6)
+        );
+    }
+    let kept = of(2e9, "=");
+    assert!(kept.points.iter().all(|(_, value)| *value < 1e9));
+    let [warning] = &kept.warnings[..] else {
+        panic!("{:?}", kept.warnings)
+    };
+    let expected = format!("the value that {} points without one", kept.points.len());
+    assert!(warning.contains(&expected), "{warning}");
+    // Those that are deleted have none to lose.
+    let gone = of(2e9, "-");
+    assert!(
+        gone.points.is_empty() && gone.warnings.len() == 1,
+        "{:?}",
+        gone.warnings
+    );
+}
+
 /// The operators, by hand.
 #[test]
 fn what_the_operators_do() {

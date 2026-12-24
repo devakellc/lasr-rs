@@ -933,9 +933,11 @@ it.
 
 With a raster, the attribute must be there, such as from an
 [`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
-scale is 1 takes the scale of Z, so that it holds more than whole metres. Of a
-raster with several bands the first counts. A raster that `rasterize` made before
-a matrix moved the points is an error: it lies where they were.
+scale is 1 takes the scale of Z, so that it holds more than whole metres. The
+points that `=` leaves keep their values, but for one too large for that scale,
+of which a warning tells. Of a raster with several bands the first counts. A
+raster that `rasterize` made before a matrix moved the points is an error: it
+lies where they were.
 
 A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
@@ -1076,6 +1078,8 @@ It needs a reader before it.
   a warning.
 - Sources with GPS times of both encodings do not go into one file: that is an
   error, which says what to do.
+- Colours stay as they are. Files with colours of 8 bits and files with colours
+  of 16 that go into one file keep their numbers, up to 255 and up to 65,535.
 - Each chunk of the run is compressed by itself. One LAZ file of many very small
   chunks is therefore larger, by a quarter for chunks of 2,800 points.
 

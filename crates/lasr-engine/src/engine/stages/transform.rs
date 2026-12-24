@@ -19,6 +19,7 @@ use rayon::prelude::*;
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Operation, Operator};
 use crate::plan;
+use crate::printable;
 use crate::reads::{self, ReadPlan};
 use crate::result::StageResult;
 use crate::runner::Error;
@@ -142,7 +143,7 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
     /// Gives the points of a block their new numbers, which are the old ones at first.
     fn block<T: Stored>(
         &self,
-        values: &dyn Values,
+        (values, before): (&dyn Values, Option<&Before>),
         cloud: &PointCloud,
         scaling: Scaling,
         first: usize,
@@ -161,6 +162,8 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
                 if self.operator != Operator::Set {
                     block.removed.push(at);
                     block.removed_core += u64::from(is_core);
+                } else if let Some(before) = before.filter(|_| is_core) {
+                    block.changed += u64::from(before.differs(at, to.value(scaling)));
                 }
                 continue;
             };
@@ -178,7 +181,7 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
     fn all<T: Stored>(
         &self,
         chunk: &StageChunk<'_>,
-        values: &dyn Values,
+        values: (&dyn Values, Option<&Before>),
         cloud: &PointCloud,
         scaling: Scaling,
         old: &[T],
@@ -198,6 +201,23 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
 trait Stored: Copy + Send + Sync {
     /// Rounded and clamped to the type (ST-4).
     fn of(value: f64, scaling: Scaling) -> Self;
+
+    fn value(self, scaling: Scaling) -> f64;
+}
+
+/// The numbers of an attribute before it took the scale of Z.
+struct Before {
+    numbers: Vec<i32>,
+    scaling: Scaling,
+}
+
+impl Before {
+    /// Whether the value of a point is another now, by more than the rounding of a
+    /// product: beyond what the type holds in the new scale, or between two steps of it.
+    fn differs(&self, at: usize, now: f64) -> bool {
+        let was = self.numbers[at].value(self.scaling);
+        (was - now).abs() > 1e-9 * was.abs().max(self.scaling.offset().abs())
+    }
 }
 
 impl Stored for i32 {
@@ -205,11 +225,19 @@ impl Stored for i32 {
         // The conversion clamps.
         ((value - scaling.offset()) / scaling.scale()).round() as i32
     }
+
+    fn value(self, scaling: Scaling) -> f64 {
+        f64::from(self) * scaling.scale() + scaling.offset()
+    }
 }
 
 impl Stored for f64 {
     fn of(value: f64, scaling: Scaling) -> Self {
         ((value - scaling.offset()) / scaling.scale()).clamp(f64::MIN, f64::MAX)
+    }
+
+    fn value(self, scaling: Scaling) -> f64 {
+        self * scaling.scale() + scaling.offset()
     }
 }
 
@@ -222,6 +250,8 @@ struct Block {
     removed_core: u64,
     /// The own points whose value, or the lack of one, is not sure.
     unsure: u64,
+    /// The own points without a value, whose number the new scale does not hold.
+    changed: u64,
 }
 
 /// What became of the points of a chunk that are its own.
@@ -229,6 +259,7 @@ struct Block {
 pub(super) struct Counted {
     removed: u64,
     unsure: u64,
+    changed: u64,
     /// Whether there was no value for any point.
     has_nothing: bool,
 }
@@ -238,6 +269,7 @@ pub(super) struct Counted {
 pub(super) struct Total {
     removed: u64,
     unsure: u64,
+    changed: u64,
     /// The points deleted in the chunks without any value, how many these are, and the
     /// names of the first.
     of_empty: (u64, u64, Vec<String>),
@@ -263,6 +295,20 @@ impl Execute for Transform<'_, '_> {
         let pipeline = self.plan.pipeline();
         let change = reads::change(pipeline, self.stage, cloud.schema(), Descriptors::AllRead);
         let change = change.map_err(of_stage)?;
+        // Only an `i32` takes the scale of Z.
+        let column = match cloud.schema().find(self.store_in) {
+            Some(AttributeId::Column(at)) if self.operator == Operator::Set => Some(at),
+            _ => None,
+        };
+        let before = column.filter(|_| change.scaled.is_some()).and_then(|at| {
+            let lasr_core::Values::I32(numbers) = cloud.columns()[at].values() else {
+                return None;
+            };
+            Some(Before {
+                numbers: numbers.to_vec(),
+                scaling: cloud.schema().attributes()[at].scaling(),
+            })
+        });
         change
             .apply(cloud)
             .map_err(|error| Error::Stage(Box::new(error)))?;
@@ -274,7 +320,8 @@ impl Execute for Transform<'_, '_> {
         let has_nothing = values.is_empty();
         let blocks = match cloud.columns()[to].values() {
             lasr_core::Values::I32(old) => {
-                let (new, blocks) = self.all(chunk, &*values, cloud, scaling, old)?;
+                let (new, blocks) =
+                    self.all(chunk, (&*values, before.as_ref()), cloud, scaling, old)?;
                 drop(values);
                 if let ValuesMut::I32(column) = cloud.values_mut(to) {
                     column.copy_from_slice(&new);
@@ -282,7 +329,8 @@ impl Execute for Transform<'_, '_> {
                 blocks
             }
             lasr_core::Values::F64(old) => {
-                let (new, blocks) = self.all(chunk, &*values, cloud, scaling, old)?;
+                let (new, blocks) =
+                    self.all(chunk, (&*values, before.as_ref()), cloud, scaling, old)?;
                 drop(values);
                 if let ValuesMut::F64(column) = cloud.values_mut(to) {
                     column.copy_from_slice(&new);
@@ -300,6 +348,7 @@ impl Execute for Transform<'_, '_> {
         for block in blocks {
             counted.removed += block.removed_core;
             counted.unsure += block.unsure;
+            counted.changed += block.changed;
             is_whole &= block.removed.is_empty();
             block.removed.iter().for_each(|&at| flags[at] |= REMOVED);
         }
@@ -328,6 +377,7 @@ impl Execute for Transform<'_, '_> {
     ) -> Result<(), Error> {
         let counted = output.unwrap_or_default();
         sum.unsure += counted.unsure;
+        sum.changed += counted.changed;
         if !counted.has_nothing {
             sum.removed += counted.removed;
         } else if counted.removed > 0 {
@@ -364,6 +414,15 @@ impl Execute for Transform<'_, '_> {
                 names.join(", "),
                 self.source.nothing(),
                 are(*points)
+            ));
+        }
+        if sum.changed > 0 {
+            run.warn(format!(
+                "{name}: '{}' took the scale of Z, in which it cannot hold the value that {} \
+                 without one from the raster had before: the nearest that it can hold is \
+                 stored; an attribute of type `double` keeps them",
+                printable(self.store_in),
+                Points(sum.changed),
             ));
         }
         if sum.unsure > 0 {
