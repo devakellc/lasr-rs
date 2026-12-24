@@ -916,6 +916,57 @@ fn a_point_on_the_rim_of_a_disc_is_read_and_owned() {
 
 /// The box for the names of outputs and for `outside_bbox`: that of the core
 /// region, and the query's own when the core region is empty.
+/// D403: a point goes to the first query that owns it, among those that made a chunk,
+/// whether few or many of them meet that of the chunk.
+#[test]
+fn a_query_knows_the_earlier_ones_that_it_meets() {
+    let of = |queries: &[Query], buffer: f64| {
+        let cutting = Cutting {
+            queries,
+            buffer: asked(buffer),
+            ..Cutting::default()
+        };
+        Chunks::new(sources(&[[0.0, 0.0, 10.0, 10.0]]), &cutting).unwrap()
+    };
+    let rectangle = |b: Edges| Query::Rectangle(bounds(b));
+    // The first is beside the box of the source. The last meets the second in a line.
+    let queries = [
+        rectangle([11.0, 0.0, 14.0, 10.0]),
+        rectangle([0.0, 0.0, 2.0, 10.0]),
+        rectangle([5.0, 0.0, 14.0, 10.0]),
+        rectangle([2.0, 0.0, 4.0, 10.0]),
+    ];
+    let chunks = of(&queries, 0.0);
+    let earlier: Vec<Earlier> = chunks.iter().map(|chunk| chunks.earlier(&chunk)).collect();
+    let empty: Vec<bool> = earlier.iter().map(Earlier::is_empty).collect();
+    assert_eq!(empty, [true, true, false]);
+    assert!(earlier[2].own(2.0, 5.0) && !earlier[2].own(2.01, 5.0));
+    // With a buffer the first reads too, and owns what the header does not tell of.
+    let chunks = of(&queries, 2.0);
+    let third = chunks.iter().find(|chunk| chunk.index() == 2).unwrap();
+    assert!(chunks.earlier(&third).own(12.0, 5.0));
+    // Many: a circle in each square, and one query over all.
+    let circle = |i: u32| Query::Circle {
+        x: f64::from(i % 5) * 2.0 + 1.0,
+        y: f64::from(i / 5) * 2.0 + 1.0,
+        radius: 1.0,
+    };
+    let mut queries: Vec<Query> = (0..25).map(circle).collect();
+    queries.push(rectangle([0.0, 0.0, 10.0, 10.0]));
+    queries.push(circle(0));
+    let chunks = of(&queries, 0.0);
+    let chunk = chunks.iter().find(|chunk| chunk.index() == 25).unwrap();
+    let earlier = chunks.earlier(&chunk);
+    for at in 0..1600 {
+        let [x, y] = [at % 40, at / 40].map(|v| f64::from(v) * 0.25);
+        let holds = |i| {
+            let [a, b] = [f64::from(i % 5), f64::from(i / 5)].map(|v| v * 2.0 + 1.0);
+            (x - a).powi(2) + (y - b).powi(2) <= 1.0
+        };
+        assert_eq!(earlier.own(x, y), (0..25).any(holds), "{x} {y}");
+    }
+}
+
 #[test]
 fn the_frame_of_an_empty_core_is_the_box_of_the_query() {
     let queries = [

@@ -9,7 +9,7 @@ use lasr_io::las::Region;
 use super::complete::Complete;
 
 use crate::pipeline::{Matrix, Query};
-use crate::plan::{Buffer, Chunk, Chunks, Core, Share};
+use crate::plan::{Buffer, Chunk, Chunks, Core, Earlier, Share};
 
 /// How far beyond an outer edge of a raster, in cells, a point is still on it:
 /// what `snap` allows at every other line (DM-29, V287).
@@ -278,7 +278,7 @@ impl MergedCells {
         }
         let taken = match self.takes_buffer() {
             true => Taken::Read(chunk.share()),
-            false => Taken::Core,
+            false => Taken::Core(Earlier::default()),
         };
         Ok(ChunkCells {
             place: chunk.place(),
@@ -648,8 +648,8 @@ enum Edge {
 /// Which points a metric that streams takes, and in which cells.
 #[derive(Clone, Debug)]
 enum Taken {
-    /// Those of the core, in every cell (DM-32).
-    Core,
+    /// Those of the core that none of these queries owns, in every cell (DM-32).
+    Core(Earlier),
     /// All that the chunk read, in every cell: a file of the chunk (DM-33), or the window
     /// for later stages.
     All,
@@ -692,6 +692,19 @@ pub struct ChunkCells {
 }
 
 impl ChunkCells {
+    /// The same, for a metric that streams, where a point that several queries own counts
+    /// for the first of them alone (D403): `chunks` are those of the run. It changes
+    /// nothing where only one query gives a cell its value ([`query_of`](Self::query_of)).
+    /// Behind a matrix, where a point no longer lies in the query that owns it, a run has
+    /// one chunk (D251).
+    #[must_use]
+    pub fn counted_once(mut self, chunks: &Chunks, chunk: &Chunk) -> Self {
+        if let Taken::Core(earlier) = &mut self.taken {
+            *earlier = chunks.earlier(chunk);
+        }
+        self
+    }
+
     /// The grid of the raster: the whole one, or that of the file of the chunk.
     pub fn grid(&self) -> &Grid {
         &self.grid
@@ -733,23 +746,24 @@ impl ChunkCells {
     pub fn query_of(&self, cell: Cell) -> Option<usize> {
         let is_written = match &self.taken {
             Taken::Read(_) => self.parts.contain(cell),
-            Taken::Core | Taken::All => true,
+            Taken::Core(_) | Taken::All => true,
         };
         (is_written && !self.is_blank(cell)).then_some(self.query_index)
     }
 
     /// Whether a metric that streams takes the points of the buffer.
     pub(super) fn takes_buffer(&self) -> bool {
-        !self.of_core && !matches!(self.taken, Taken::Core)
+        !self.of_core && !matches!(self.taken, Taken::Core(_))
     }
 
-    /// Whether a metric that streams takes this point of the buffer, by the coordinates
-    /// that its source gives, where it takes [any](Self::takes_buffer).
+    /// Whether a metric that streams takes a point, by the coordinates that its source
+    /// gives; one of the buffer only where it takes [any](Self::takes_buffer).
     #[inline]
-    pub(super) fn takes(&self, x: f64, y: f64) -> bool {
+    pub(super) fn takes(&self, is_buffered: bool, x: f64, y: f64) -> bool {
         match &self.taken {
-            Taken::Read(share) => share.is_none_or(|share| share.holds(x, y)),
-            Taken::Core | Taken::All => true,
+            Taken::Read(Some(share)) => !is_buffered || share.holds(x, y),
+            Taken::Core(earlier) => earlier.is_empty() || !earlier.own(x, y),
+            Taken::Read(None) | Taken::All => true,
         }
     }
 

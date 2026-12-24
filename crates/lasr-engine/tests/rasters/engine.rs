@@ -13,6 +13,7 @@ use lasr_core::{
     TILE_SIZE, Tile,
 };
 use lasr_engine::output::{Claims, OutputFiles, OutputName, ScratchFile};
+use lasr_engine::pipeline::Query;
 use lasr_engine::plan::{Buffer, Chunk, Chunks, Need, Place};
 use lasr_engine::raster::{
     ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Patch, Store,
@@ -157,6 +158,20 @@ fn read<'a>(chunk: &Chunk, sources: &'a [Source]) -> Vec<Kept<'a>> {
     kept
 }
 
+/// Whether a point lies in a query.
+fn holds(query: &Query, x: f64, y: f64) -> bool {
+    match *query {
+        Query::Circle {
+            x: cx,
+            y: cy,
+            radius,
+        } => (cx - x).powi(2) + (cy - y).powi(2) <= radius * radius,
+        Query::Rectangle(b) => {
+            (b.xmin()..=b.xmax()).contains(&x) && (b.ymin()..=b.ymax()).contains(&y)
+        }
+    }
+}
+
 /// Whether a metric that streams takes a point of the buffer (DM-32): with queries, and of
 /// those around the pieces of one, the piece in which the nearest place of the query lies.
 fn takes(chunk: &Chunk, chunks: &Chunks, point: &Kept<'_>) -> bool {
@@ -197,8 +212,15 @@ pub fn merged(chunks: &Chunks, sources: &[Source], raster: &Raster, how: &How) -
                         break;
                     };
                     let mut points = read(&chunk, sources);
-                    let cells = cells.of(&chunk).unwrap();
-                    if raster.streams() && !how.product {
+                    let mut cells = cells.of(&chunk).unwrap();
+                    if raster.streams() && how.product {
+                        cells = cells.counted_once(chunks, &chunk);
+                    } else if raster.streams() && chunks.buffer().width() == 0.0 {
+                        let mut before = chunks.iter().filter(|c| c.index() < chunk.index());
+                        let earlier: Vec<Query> =
+                            before.by_ref().filter_map(|c| c.query()).collect();
+                        points.retain(|p| p.core && !earlier.iter().any(|q| holds(q, p.x, p.y)));
+                    } else if raster.streams() {
                         points.retain(|point| point.core || takes(&chunk, chunks, point));
                     }
                     if how.product {

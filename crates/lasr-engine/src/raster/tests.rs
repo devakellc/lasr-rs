@@ -86,6 +86,42 @@ fn any_order_gives_the_cells_of_the_first_query() {
     in_any_order(true);
 }
 
+/// DM-30: behind a matrix the metrics that stream keep to the points of the core, whatever
+/// the buffer of the queries, and their values are put together.
+#[test]
+fn behind_a_matrix_no_buffer_is_taken() {
+    let queries = [[0.0, 0.0, 9.0, 9.0], [5.0, 5.0, 20.0, 20.0]]
+        .map(|[a, b, c, d]| Query::Rectangle(BoundingBox::new(a, b, c, d).unwrap()));
+    let all = Source {
+        stem: "f".into(),
+        bounds: BoundingBox::new(0.0, 0.0, 30.0, 30.0).unwrap(),
+    };
+    let cutting = Cutting {
+        queries: &queries,
+        buffer: Buffer::new(3.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(vec![all], &cutting).unwrap();
+    let same = [
+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ];
+    let matrix = crate::pipeline::Matrix::new(same).unwrap();
+    for is_moved in [false, true] {
+        let moved = is_moved.then(|| Moved::new(matrix, [0.0; 2], 0.0));
+        let merged = MergedCells::behind(&chunks, moved, 1.0, 1.0, false).unwrap();
+        assert_eq!(merged.tells_queries(), !is_moved);
+        for (index, chunk) in chunks.iter().enumerate() {
+            let cells = merged.of(&chunk).unwrap();
+            assert_eq!(cells.takes_buffer(), !is_moved);
+            // The cell of a point of the buffer that is no cell of the query.
+            let beside = cells.cell(11.5, 11.5).filter(|_| index == 0);
+            if let Some(cell) = beside {
+                assert_eq!(cells.query_of(cell), is_moved.then_some(0));
+            }
+        }
+    }
+}
+
 fn in_any_order(of_queries: bool) {
     let boxes: Vec<[f64; 4]> = (0..6)
         .map(|i| {

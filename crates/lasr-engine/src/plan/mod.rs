@@ -152,6 +152,11 @@ enum Cut {
     },
 }
 
+/// The boxes of queries, made when they are first asked for.
+fn boxes_of<'b>(queries: &[Query], boxes: &'b OnceLock<Boxes>) -> &'b Boxes {
+    boxes.get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))))
+}
+
 /// A chunk, or a piece of one.
 #[derive(Clone, Copy, Debug)]
 struct Entry {
@@ -166,6 +171,41 @@ struct Entry {
 struct PieceOf {
     number: u32,
     cell: Cell,
+}
+
+/// Queries that a chunk comes after ([`Chunks::earlier`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Earlier {
+    queries: Vec<Query>,
+    /// Where there are many.
+    boxes: Option<Boxes>,
+}
+
+impl Earlier {
+    /// The most queries that are each asked for a point.
+    const FEW: usize = 8;
+
+    fn new(queries: Vec<Query>) -> Self {
+        let is_many = queries.len() > Self::FEW;
+        let boxes = is_many.then(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
+        Self { queries, boxes }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queries.is_empty()
+    }
+
+    /// Whether one of them owns a point, as far as its place says it: one outside the
+    /// declared box of its source, which that query did not read, is not told apart
+    /// (DM-24).
+    #[inline]
+    pub(crate) fn own(&self, x: f64, y: f64) -> bool {
+        let holds = |query: &Query| chunk::shape_of(query).contains(x, y);
+        match &self.boxes {
+            None => self.queries.iter().any(holds),
+            Some(boxes) => boxes.any([x, y, x, y], |i| holds(&self.queries[i as usize])),
+        }
+    }
 }
 
 /// Whether the chunks of a run own a point ([`Chunks::standing`]).
@@ -335,8 +375,7 @@ impl Chunks {
                 }
             }
             Cut::Query { queries, boxes } => {
-                let boxes = boxes
-                    .get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
+                let boxes = boxes_of(queries, boxes);
                 let mut asked = false;
                 let owned = boxes.any([x, y, x, y], |index| {
                     let query = &queries[index as usize];
@@ -351,6 +390,22 @@ impl Chunks {
                 }
             }
         }
+    }
+
+    /// The queries before that of a chunk which its own meets, and which made a chunk too:
+    /// what tells the core points of the chunk that one of them owns already (DM-32). None
+    /// for chunks that are not of queries.
+    pub(crate) fn earlier(&self, chunk: &Chunk) -> Earlier {
+        let (Cut::Query { queries, boxes }, Some(query)) = (&self.cut, chunk.query()) else {
+            return Earlier::default();
+        };
+        let boxes = boxes_of(queries, boxes);
+        let meeting = boxes.all(chunk::reach_of(&query, 0.0)).into_iter();
+        let earlier = meeting.map(|index| index as usize);
+        let earlier = earlier.take_while(|&index| index < chunk.index());
+        let around = |index: &usize| chunk::reach_of(&queries[*index], self.buffer.width());
+        let made_one = earlier.filter(|index| self.boxes.any(around(index), |_| true));
+        Earlier::new(made_one.map(|index| queries[index]).collect())
     }
 
     /// Whether the chunk of a query reads a source of this box.

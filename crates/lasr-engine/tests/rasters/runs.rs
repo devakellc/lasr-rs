@@ -397,6 +397,50 @@ fn metrics_of_queries(numbers: &[usize], ways: &[Way], targets: &[Option<u64>]) 
     assert!(pieces[0] == 0 && pieces[1] > 3, "{pieces:?}");
 }
 
+/// DM-32: rectangles that touch or overlap give the counts of the one that they make up
+/// together, in runs of every kind; a file for each keeps all points of its own.
+#[test]
+fn rectangles_that_meet_count_each_point_once() {
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    let of = |ends: [&[f64]; 2], name: &str, way: Way, target: Option<u64>, loads: bool| {
+        let dir = Dir::new();
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [file.clone()]},
+            {"algoname": "reader", "xmin": ends[0], "xmax": ends[1],
+                "ymin": vec![4_400_003.0; ends[0].len()], "ymax": vec![4_400_027.0; ends[0].len()]},
+            {"algoname": "nothing", "loop": loads},
+            {"algoname": "rasterize", "res": 5, "window": 5, "method": ["count", "max"],
+                "output": dir.text(name)},
+        ]});
+        split_or_not(&text.to_string(), &dir, way, target)
+    };
+    let (west, east) = (500_018.0, 500_043.0);
+    let one: [&[f64]; 2] = [&[west], &[east]];
+    let (made, _) = of(one, "a.tif", WAYS[0], None, false);
+    let expected = made.image("a.tif");
+    for ends in [
+        [&[west, 500_031.5][..], &[500_031.5, east][..]],
+        [&[500_024.0, west], &[east, 500_037.0]],
+    ] {
+        let (made, _) = of(ends, "a.tif", WAYS[0], None, false);
+        assert!(made.image("a.tif") == expected, "{ends:?}");
+        let (made, pieces) = of(ends, "a.tif", WAYS[2], Some(200), true);
+        assert!(made.image("a.tif") == expected && pieces > 3, "{ends:?}");
+        let (made, _) = of(ends, "{XMIN}.tif", WAYS[2], None, false);
+        for (number, name) in made.files.keys().enumerate() {
+            let west: f64 = name.trim_end_matches(".tif").parse().unwrap();
+            let at = ends[0]
+                .iter()
+                .position(|&x| (x - west).abs() < 1.0)
+                .unwrap();
+            let own: [&[f64]; 2] = [&ends[0][at..=at], &ends[1][at..=at]];
+            let (alone, _) = of(own, "{XMIN}.tif", WAYS[0], None, false);
+            assert!(alone.files[name] == made.files[name], "{number} {name}");
+        }
+        assert_eq!(made.files.len(), 2);
+    }
+}
+
 /// The document of a pipeline over the two sources whose scales differ.
 fn over_scales(catalog: Value, stages: Value) -> String {
     over(["coarse.las", "fine.las"], catalog, stages)

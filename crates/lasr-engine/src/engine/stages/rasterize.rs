@@ -273,7 +273,14 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     fn cells(&self, chunk: &plan::Chunk) -> Result<Option<ChunkCells>, Error> {
         match &self.to {
             To::Nothing => Ok(None),
-            To::Run(merged) => merged.cells.of(chunk).map(Some),
+            To::Run(merged) => {
+                let Makes::Metrics(metrics, _) = &self.makes;
+                let once = |cells: ChunkCells| match metrics.streams() {
+                    true => cells.counted_once(self.plan.chunks(), chunk),
+                    false => cells,
+                };
+                merged.cells.of(chunk).map(|cells| Some(once(cells)))
+            }
             To::Chunks { cells, .. } => cells.of(chunk),
         }
         .map_err(of_grid)
@@ -1103,15 +1110,26 @@ mod tests {
     /// Calls `check` with the plan of a pipeline over the two tiles that share an edge,
     /// with these stages behind its reader.
     fn planned(stages: &serde_json::Value, check: impl FnOnce(&ReadPlan<'_>)) {
+        planned_by(&serde_json::json!({}), 0.0, stages, check);
+    }
+
+    /// The same with these queries of the reader and this buffer.
+    fn planned_by(
+        queries: &serde_json::Value,
+        buffer: f64,
+        stages: &serde_json::Value,
+        check: impl FnOnce(&ReadPlan<'_>),
+    ) {
         use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
         use serde_json::json;
 
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
         let files = ["west", "east"].map(|name| format!("{root}/edges/tiles/{name}.las"));
         let mut all = vec![
-            json!({"algoname": "build_catalog", "files": files}),
-            json!({"algoname": "reader"}),
+            json!({"algoname": "build_catalog", "files": files, "buffer": buffer}),
+            queries.clone(),
         ];
+        all[1]["algoname"] = json!("reader");
         all.extend(stages.as_array().unwrap().iter().cloned());
         let text = json!({ "pipeline": all }).to_string();
         let read = crate::pipeline::read(text.as_bytes()).unwrap();
@@ -1254,6 +1272,37 @@ mod tests {
             let old = |name: &str| (name.to_owned(), "old".to_owned());
             assert_eq!(directory.files(), [old("1.tif"), old("a.vrt")]);
             assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 2);
+        }
+    }
+
+    /// DM-32: the store of a raster of queries with a buffer has room for who wrote each
+    /// cell, in memory and in a scratch file, and that of other rasters takes none.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn the_store_of_queries_knows_that_it_is_one() {
+        let output = std::env::temp_dir().join("a.tif");
+        let mut catalog = None;
+        planned(&raster("max", &output), |plan| {
+            catalog = Some(*plan.chunks().catalog());
+        });
+        let b = catalog.unwrap();
+        let [x, y] = [(b.xmin() + b.xmax()) / 2.0, (b.ymin() + b.ymax()) / 2.0];
+        let two = serde_json::json!({"xmin": [b.xmin(), x], "xmax": [x, b.xmax()],
+            "ymin": [b.ymin(), y], "ymax": [y, b.ymax()]});
+        let one = serde_json::json!({"xmin": [b.xmin()], "xmax": [x],
+            "ymin": [b.ymin()], "ymax": [y]});
+        for (queries, buffer, columns) in [(&two, 5.0, 2), (&two, 0.0, 1), (&one, 5.0, 1)] {
+            planned_by(queries, buffer, &raster("max", &output), |plan| {
+                let setup = Setup::new(plan, 1);
+                let stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let To::Run(merged) = &stage.to else {
+                    panic!("a raster of the run");
+                };
+                let layout =
+                    Layout::new(*merged.layout.grid(), [("max", crate::raster::Merge::Max)]);
+                let plain = layout.unwrap().bytes();
+                assert_eq!(merged.layout.bytes(), columns * plain, "{queries} {buffer}");
+            });
         }
     }
 

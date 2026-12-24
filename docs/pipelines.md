@@ -779,9 +779,12 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
 
-With queries and a buffer, the cells at the rim of a query take the points of the
-buffer too, for every metric. A cell that two queries reach has the value of the
-earlier one.
+Where queries meet, a point counts once. Without a buffer `max`, `min` and `count`
+are put together over the queries, and the counts add up. With a buffer the cells
+at the rim of a query take the points of the buffer too, for every metric, and a
+cell that several queries reach has the value of the earliest that has one. A
+metric such as `z_mean`, or a larger `window`, brings a buffer of its own: the
+`count` of the cells at a rim can be higher with one beside it than alone.
 
 The name of `output` says how many files there are:
 

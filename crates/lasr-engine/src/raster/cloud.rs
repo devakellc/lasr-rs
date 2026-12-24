@@ -224,7 +224,7 @@ impl Cloud<'_> {
             if !counts(i) {
                 return;
             }
-            if self.points.is_buffered(i) && !self.cells.takes(x, y) {
+            if !self.cells.takes(self.points.is_buffered(i), x, y) {
                 return;
             }
             let cell = self.cells.cell(x, y);
