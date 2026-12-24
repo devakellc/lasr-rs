@@ -73,6 +73,9 @@ pub struct How<'a> {
     /// The memory for the pieces that wait, beside the file for others.
     pub waiting: u64,
     pub before: Before<'a>,
+    /// The chunk and the batch before which, after `before`, the chunk waits until the
+    /// runner has stopped it, which looks for a signal now and then.
+    pub until_stopped: Option<(usize, usize)>,
     /// What becomes of a batch before the first stage.
     pub change: &'a (dyn Fn(PointCloud) -> PointCloud + Sync),
     pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
@@ -86,6 +89,7 @@ impl Default for How<'_> {
             keep_going: false,
             waiting: WAITING_MEMORY,
             before: &|_, _| Ok(()),
+            until_stopped: None,
             change: &|cloud| cloud,
             interrupted: &|| None,
         }
@@ -287,6 +291,10 @@ fn of_chunk(
         let mut number = 0;
         batches(pipeline, reads, planned, how.batch, &mut |mut cloud| {
             (how.before)(chunk.place(), number)?;
+            while how.until_stopped == Some((chunk.place(), number)) {
+                chunk.check()?;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             number += 1;
             cloud = (how.change)(cloud);
             let times = cloud.header().gps_encoding();

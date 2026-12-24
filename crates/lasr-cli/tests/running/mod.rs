@@ -125,6 +125,23 @@ impl Drop for Running {
     }
 }
 
+/// Tries what goes wrong when a program has not come far enough, which nothing tells:
+/// with a pause for it, and twice as long a one while `test` says that it was too short.
+pub fn patiently(mut test: impl FnMut(Duration) -> bool) {
+    let enough = (0..7).any(|doubled| test(Duration::from_millis(200 << doubled)));
+    assert!(enough, "not even after a pause of 12.8 s");
+}
+
+/// These arguments, and for a plan or a run a budget when they have none: the default is
+/// a part of the memory that is free, which a machine may have none of, and the plan
+/// then warns of every chunk.
+pub fn with_memory<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
+    let plans = arguments.iter().any(|a| ["plan", "run"].contains(a));
+    let given = arguments.iter().any(|a| a.starts_with("--memory"));
+    let own = (plans && !given).then_some("--memory=4G");
+    arguments.iter().copied().chain(own).collect()
+}
+
 /// Runs a command whose streams are set, to its end.
 pub fn output(command: &mut Command) -> Output {
     Running::of(command.spawn().expect("the program does not start")).end()

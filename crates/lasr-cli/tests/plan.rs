@@ -114,6 +114,7 @@ impl Drop for Scratch {
 
 fn lasr(directory: &Path, arguments: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    let arguments = running::with_memory(arguments);
     command.args(arguments).current_dir(directory);
     piped(&mut command)
 }
@@ -385,7 +386,7 @@ fn a_plan_over_more_files_than_may_be_open() {
         .replace(r#""files""#, r#""independent_files": true, "files""#);
     let file = scratch.write("p.json", text);
     let limited = format!(
-        "ulimit -n 200 && exec '{}' plan '{file}' --json",
+        "ulimit -n 200 && exec '{}' plan '{file}' --memory=4G --json",
         env!("CARGO_BIN_EXE_lasr")
     );
     let mut command = Command::new("sh");
@@ -575,7 +576,7 @@ fn a_pipeline_from_a_pipe() {
     drop(writer);
     let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
     command
-        .args(["plan", "/dev/stdin"])
+        .args(running::with_memory(&["plan", "/dev/stdin"]))
         .current_dir(data())
         .stdin(reader)
         .stdout(Stdio::piped())
@@ -596,7 +597,7 @@ fn a_closed_standard_output() {
         drop(reader);
         let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
         command
-            .args(["plan", &file])
+            .args(running::with_memory(&["plan", &file]))
             .args(form)
             .current_dir(data())
             .stdout(writer)
