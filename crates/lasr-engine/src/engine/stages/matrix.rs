@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lasr_algo::Matrix;
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, RasterView};
 
 use crate::engine::{Connectable, Execute, Points, StageChunk, StageRun};
 use crate::pipeline::ProductKind;
@@ -18,6 +18,10 @@ impl Connectable for Matrix {
 
     fn held(&self) -> usize {
         size_of::<Self>()
+    }
+
+    fn raster(&self) -> Option<&dyn RasterView> {
+        None
     }
 }
 

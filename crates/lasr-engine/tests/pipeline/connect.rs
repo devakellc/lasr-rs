@@ -180,3 +180,13 @@ fn a_matrix_that_cannot_be_is_refused() {
         "{message}"
     );
 }
+
+/// What a stage that takes a raster has to know before the run.
+#[test]
+fn the_bands_of_a_raster_have_the_names_of_its_metrics() {
+    let raster = json!({"algoname": "rasterize", "res": 1, "method": ["z_max", "count"]});
+    let piped = piped(&[raster, matrix("m"), transform("m")]);
+    let bands = |index| piped.bands(index);
+    assert_eq!(bands(1), ["z_max", "count"]);
+    assert!([0, 2, 3].map(bands).iter().all(Vec::is_empty));
+}

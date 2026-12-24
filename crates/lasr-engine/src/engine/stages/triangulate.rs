@@ -6,7 +6,7 @@ use std::sync::Arc;
 use lasr_algo::delaunay::{self, Delaunay, HullSides, Locator};
 use lasr_algo::plane::{Plane, Site};
 use lasr_algo::{Mask, Matrix};
-use lasr_core::{PointCloud, Scaling};
+use lasr_core::{PointCloud, RasterView, Scaling};
 use rayon::prelude::*;
 
 use crate::engine::{Connectable, Execute, Setup, StageChunk, StageRun};
@@ -282,6 +282,10 @@ fn on_a_line(
 impl Connectable for Triangulation {
     fn kind(&self) -> ProductKind {
         ProductKind::Triangulation
+    }
+
+    fn raster(&self) -> Option<&dyn RasterView> {
+        None
     }
 
     fn held(&self) -> usize {

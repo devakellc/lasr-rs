@@ -65,13 +65,22 @@ fn written_alike(ids: &[String]) -> usize {
         let files = case.files.clone();
         for file in files.iter().filter_map(|f| f.strip_suffix(".tif.json")) {
             let file = format!("{file}.tif");
+            // The cells of a large raster are not kept, and its summary says so.
+            if case.summary(&file)["cells"].is_null() {
+                continue;
+            }
             let raster = raster(&case, &file);
             let bytes = write(&raster, None);
             assert_holds(&bytes, &raster, &format!("{id}/{file}"));
             let names = raster.bands().iter().map(|b| b.name());
             read(&bytes, |tiff| {
                 for name in names {
-                    assert!(tiff.text(42112).contains(&format!(">{name}</Item>")));
+                    // That of a triangulation has no name.
+                    if name.is_empty() {
+                        assert!(!tiff.tags.contains_key(&42112), "{id}/{file}");
+                    } else {
+                        assert!(tiff.text(42112).contains(&format!(">{name}</Item>")));
+                    }
                 }
             });
             count += 1;

@@ -56,10 +56,14 @@ impl Connectable for Made {
     fn held(&self) -> usize {
         self.held
     }
+
+    fn raster(&self) -> Option<&dyn RasterView> {
+        (self.kind == ProductKind::Raster).then_some(&Other(1))
+    }
 }
 
-/// Another type.
-struct Other;
+/// Another type, with so many bands, and none for what is no raster at all.
+struct Other(usize);
 
 impl Connectable for Other {
     fn kind(&self) -> ProductKind {
@@ -71,17 +75,22 @@ impl Connectable for Other {
     }
 
     fn raster(&self) -> Option<&dyn RasterView> {
-        Some(self)
+        (self.0 > 0).then_some(self)
     }
 }
 
 /// One cell, with 7 in it.
 impl RasterView for Other {
+    fn bands(&self) -> usize {
+        self.0
+    }
+
     fn cell(&self, _: f64, _: f64) -> Option<Cell> {
         Some(Cell { row: 0, col: 0 })
     }
 
-    fn value(&self, cell: Cell) -> Option<f32> {
+    fn value(&self, band: usize, cell: Cell) -> Option<f32> {
+        assert!(band < self.0);
         (cell == Cell { row: 0, col: 0 }).then_some(7.0)
     }
 
@@ -99,6 +108,10 @@ impl RasterView for Other {
 
     fn cols(&self) -> Range<u32> {
         0..1
+    }
+
+    fn complete(&self) -> [Range<u32>; 2] {
+        [0..1, 0..1]
     }
 }
 
@@ -337,7 +350,7 @@ fn a_maker_that_does_wrong_is_told() {
             ("end", Wrong::Kind) => {
                 chunk.give(Made::new("", ProductKind::Triangulation, 0, &alive))
             }
-            ("end", Wrong::Type) => chunk.give(Other),
+            ("end", Wrong::Type) => chunk.give(Other(1)),
             ("end", Wrong::Twice) => {
                 chunk.give(raster())?;
                 chunk.give(raster())
@@ -444,37 +457,38 @@ fn a_product_beyond_the_estimate_counts_in_the_need_of_its_chunk() {
     }
 }
 
-/// A raster is asked for by what every raster can do, whatever the type of its maker; a
-/// type that is none is a defect, and so is a product of a chunk from a stage that makes
-/// one for the run.
+/// A raster is asked for by what every raster can do, whatever the type of its maker. The
+/// maker is told when it gives none, or other bands than the plan says; and so is a stage
+/// that makes a product for the run and gives one of a chunk.
 #[test]
 fn a_raster_is_taken_whoever_made_it() {
     let input = Input::new(&tiles(), &json!({}), &of_chunk());
+    assert_eq!(input.pipeline.bands(1).len(), 1);
     let alive = Alive::default();
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
         let raster = chunk.connected_raster()?;
-        assert_eq!(raster.value(Cell { row: 0, col: 0 }), Some(7.0));
+        assert_eq!(raster.value(0, Cell { row: 0, col: 0 }), Some(7.0));
         Ok(())
     };
-    for is_raster in [true, false] {
-        let maker = |call: &'static str, chunk: &StageChunk<'_>| match (call, is_raster) {
-            ("end", true) => chunk.give(Other),
-            ("end", false) => chunk.give(Made::new("", ProductKind::Raster, 0, &alive)),
+    for (bands, expected) in [
+        (1, ""),
+        (0, "a stage gives a raster that cannot be read as one"),
+        (
+            2,
+            "a stage gives a raster with another number of bands than it makes",
+        ),
+    ] {
+        let maker = |call: &'static str, chunk: &StageChunk<'_>| match call {
+            "end" => chunk.give(Other(bands)),
             _ => Ok(()),
         };
-        let ended = ran(&input, 2, None, &maker, &taker, PLENTY);
-        let told = ended.message.unwrap_or_default();
-        let expected = match is_raster {
-            true => "",
-            false => {
-                "'transform_with': internal error, a defect of lasr-rs to be reported: a \
-                      stage takes a product that is no raster as one"
-            }
-        };
+        let told = ran(&input, 2, None, &maker, &taker, PLENTY).message;
+        let told = told.unwrap_or_default();
         assert!(
-            told.contains(expected) && told.is_empty() == is_raster,
+            told.ends_with(expected) && told.is_empty() == (bands == 1),
             "{told}"
         );
+        assert!(bands == 1 || told.contains("'rasterize'"), "{told}");
     }
 
     let input = Input::new(&tiles(), &json!({}), &of_run());
