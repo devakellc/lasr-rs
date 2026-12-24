@@ -41,6 +41,9 @@
 #                                             tests/golden/geotiff_read: GeoTIFF
 #                                             files of GDAL and what it reads
 #                                             from them
+#   tools/reference/run.sh geojson [--check]  tests/golden/geojson: what GDAL
+#                                             reads from the vectors that
+#                                             lasr-rs wrote
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -56,6 +59,7 @@
 # tests/golden/info for info,
 # tests/golden/written for written, tests/golden/voxels for voxels,
 # tests/golden/geotiff for geotiff, tests/golden/geotiff_read for geotiff_read,
+# tests/golden/geojson for geojson,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data
 # directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
 # the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
@@ -72,7 +76,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,47p' "$0" >&2
+    sed -n '2,50p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -99,6 +103,7 @@ case $step in
     voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
     geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
+    geojson) cmd="python3 tools/reference/geojson.py"; writable=tests/golden/geojson ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     shell) cmd="bash" ;;

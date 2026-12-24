@@ -343,6 +343,13 @@ pub enum Error {
         /// Why.
         reason: String,
     },
+    /// A vector file that cannot be written as it is asked for (IO-61, IO-62).
+    VectorNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
     /// A value of a point that its field of a LAS or LAZ file cannot hold
     /// (IO-25, V39, V55).
     PointValue {
@@ -833,6 +840,7 @@ impl Error {
             | Self::PointRange { .. }
             | Self::LasNotWritten { .. }
             | Self::RasterNotWritten { .. }
+            | Self::VectorNotWritten { .. }
             | Self::InvalidRaster { .. }
             | Self::UnsupportedRaster { .. }
             | Self::PointValue { .. }
@@ -1065,7 +1073,8 @@ impl fmt::Display for Error {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::LasNotWritten { location, reason }
-            | Self::RasterNotWritten { location, reason } => {
+            | Self::RasterNotWritten { location, reason }
+            | Self::VectorNotWritten { location, reason } => {
                 write!(f, "cannot write {location}: {reason}")
             }
             Self::PointValue {
