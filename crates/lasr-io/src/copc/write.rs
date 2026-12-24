@@ -226,7 +226,7 @@ pub struct CopcWriter<W> {
     plan: CopcPlan,
     out: LasWriter<W>,
     nodes: BTreeMap<VoxelKey, WrittenNode>,
-    /// The smallest and largest GPS time that is not 0.
+    /// The smallest and largest GPS time.
     gps_time: Option<(f64, f64)>,
 }
 

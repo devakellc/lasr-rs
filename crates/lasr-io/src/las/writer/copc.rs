@@ -170,8 +170,7 @@ impl ChunkEncoder {
             let mut time = [0; 8];
             time.copy_from_slice(&r[GPS_TIME]);
             let t = f64::from_le_bytes(time);
-            // 0 is a point without a time.
-            if !t.is_nan() && t != 0.0 {
+            if !t.is_nan() {
                 let range = self.gps_time.get_or_insert((t, t));
                 *range = (range.0.min(t), range.1.max(t));
             }
@@ -218,9 +217,7 @@ pub(crate) struct EncodedChunk {
     stats: Stats,
     /// The smallest and largest stored X, Y and Z.
     pub(crate) extent: [(i32, i32); 3],
-    /// The smallest and largest GPS time that is a number and not 0, as lasR
-    /// gives them (`COPCwriter.h`): some points without a time do not make a
-    /// range begin in 1980.
+    /// The smallest and largest GPS time that is a number, 0 too (D392).
     pub(crate) gps_time: Option<(f64, f64)>,
     bytes: Vec<u8>,
 }

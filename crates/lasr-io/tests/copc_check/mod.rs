@@ -4,8 +4,8 @@
 //! COPC 1.0 and of the LASzip record, and `laz` alone decodes the chunk table
 //! and the chunks.
 //!
-//! A file whose hierarchy or chunks lie gives faults, not a panic, as long as
-//! `laz` does not: it is for files of writers, not for hostile ones.
+//! A file that lies gives faults, not a panic, and asks for no more memory than
+//! its chunk table and its bytes can account for.
 //!
 //! Tests of other crates take it in with `#[path]`.
 
@@ -13,15 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Cursor;
 
-use laz::laszip::{ChunkTable, LazItemType};
+use laz::LazVlr;
+use laz::laszip::ChunkTable;
 use laz::record::{LayeredPointRecordDecompressor, RecordDecompressor};
-use laz::{LazItem, LazVlr};
 
 const HEADER: usize = 375;
 const VLR: usize = 54;
 const EVLR: usize = 60;
 const ENTRY: usize = 32;
 const MOST_ENTRIES: usize = 4096;
+/// More points than a byte of a chunk holds, as the reader of lasr-rs has it.
+const MOST_PER_BYTE: u64 = 4096;
 
 /// The number of an assertion of the list in the plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,6 +41,8 @@ pub enum Rule {
     Points = 11,
     Ranges = 12,
     Order = 13,
+    Entries = 14,
+    Spacing = 15,
 }
 
 /// A key: depth, X, Y, Z.
@@ -63,6 +67,12 @@ pub struct Report {
     /// The records of each node that holds points, uncompressed.
     pub records: BTreeMap<Key, Vec<u8>>,
     pub record_length: usize,
+    /// Whether the header says that GPS times are adjusted standard ones, not
+    /// seconds of a week: the file alone does not show which is true.
+    pub adjusted_times: bool,
+    /// The side of the cube over the spacing, the key `density` of
+    /// `write_las`.
+    pub density: f64,
 }
 
 impl fmt::Debug for Report {
@@ -130,6 +140,13 @@ impl Bytes<'_> {
         let name: [u8; 16] = self.at(at + 2);
         name.split(|&b| b == 0).next() == Some(user.as_bytes()) && self.u16(at + 18) == id
     }
+    /// Whether the reserved field of the record at `at` is 0, and its user ID
+    /// filled up with 0.
+    fn is_clean(&self, at: usize) -> bool {
+        let name: [u8; 16] = self.at(at + 2);
+        let end = name.iter().position(|&b| b == 0).unwrap_or(16);
+        self.u16(at) == 0 && name[end..].iter().all(|&b| b == 0)
+    }
 }
 
 /// Checks a file against every assertion. When the header, the info record or
@@ -163,10 +180,20 @@ pub fn check(data: &[u8]) -> Report {
     r.check(Rule::Header, b.at::<24>(107) == [0; 24], || {
         "legacy counts".into()
     });
-    r.check(Rule::Header, b.u16(6) & 0x10 != 0, || {
-        "the bit of WKT is not set".into()
+    // Beside it those of the GPS time and of synthetic return numbers. The
+    // others are of waveforms, which these files do not hold, or reserved.
+    let encoding = b.u16(6);
+    r.adjusted_times = encoding & 1 != 0;
+    r.check(Rule::Header, encoding & !0b1001 == 0x10, || {
+        format!("a global encoding of {encoding:#x}")
     });
-    if r.broken().contains(&Rule::Header) && (base == 0 || length < HEADER) {
+    r.check(Rule::Header, b.u64(227) == 0, || {
+        format!("waveforms at {}", b.u64(227))
+    });
+    r.check(Rule::Header, length >= HEADER, || {
+        format!("a file of {length} bytes")
+    });
+    if base == 0 || record_length < base || length < HEADER {
         return report;
     }
     let point_data = b.u32(96) as usize;
@@ -183,7 +210,7 @@ pub fn check(data: &[u8]) -> Report {
     let mut at = HEADER;
     for i in 0..b.u32(100) {
         let size = usize::from(b.u16(at + 20));
-        if at + VLR + size > point_data {
+        if at + VLR + size > point_data.min(length) {
             r.check(Rule::Layout, false, || {
                 format!("the record {i} runs into the points")
             });
@@ -201,6 +228,9 @@ pub fn check(data: &[u8]) -> Report {
             r.check(Rule::Laszip, laszip.is_none(), || {
                 "two LASzip records".into()
             });
+            r.check(Rule::Laszip, b.is_clean(at), || {
+                "the header of the LASzip record".into()
+            });
             laszip = Some(at + VLR..at + VLR + size);
         }
         at += VLR + size;
@@ -210,6 +240,9 @@ pub fn check(data: &[u8]) -> Report {
     });
     let info = HEADER + VLR;
     let is_info = b.is(HEADER, "copc", 1) && b.u16(HEADER + 20) == 160;
+    r.check(Rule::Info, b.is_clean(HEADER), || {
+        "the header of the info record".into()
+    });
     r.check(Rule::Info, is_info, || {
         "the first record is no info record of 160 bytes".into()
     });
@@ -218,57 +251,70 @@ pub fn check(data: &[u8]) -> Report {
     });
 
     // 3. The LASzip record.
-    let vlr = laszip.and_then(|at| {
-        let p = Bytes(&data[at.clone()]);
-        r.check(Rule::Laszip, (p.u16(0), p.u16(2)) == (3, 0), || {
-            format!("compressor {}, coder {}", p.u16(0), p.u16(2))
-        });
-        r.check(Rule::Laszip, p.u32(12) == u32::MAX, || {
-            format!("chunks of {} points", p.u32(12))
-        });
-        LazVlr::read_from(&data[at]).ok()
-    });
-    let Some(vlr) = vlr.filter(|_| is_info) else {
+    let Some(at) = laszip.filter(|_| is_info) else {
         r.check(Rule::Laszip, !is_info, || "no LASzip record".into());
         return report;
     };
-    let item = |item_type, size| (item_type, size as u16);
-    let mut wanted = vec![item(LazItemType::Point14, 30)];
+    let p = Bytes(&data[at.clone()]);
+    // Compressor, coder, options, points of a chunk, special records.
+    for (what, found, wanted) in [
+        ("compressor", u64::from(p.u16(0)), 3),
+        ("coder", p.u16(2).into(), 0),
+        ("options", p.u32(8).into(), 0),
+        ("chunk size", p.u32(12).into(), u32::MAX.into()),
+        ("special records", p.u64(16), u64::MAX),
+        ("place of special records", p.u64(24), u64::MAX),
+    ] {
+        r.check(Rule::Laszip, found == wanted, || {
+            format!("{what}: {found}, not {wanted}")
+        });
+    }
+    // The type and the size of each item.
+    let mut wanted = vec![(10u16, 30u16)];
     match base {
-        36 => wanted.push(item(LazItemType::RGB14, 6)),
-        38 => wanted.push(item(LazItemType::RGBNIR14, 8)),
+        36 => wanted.push((11, 6)),
+        38 => wanted.push((12, 8)),
         _ => {}
     }
     let extra = record_length - base;
     if extra > 0 {
-        wanted.push(item(LazItemType::Byte14(extra as u16), extra));
+        wanted.push((14, extra as u16));
     }
-    let items: Vec<(LazItemType, u16)> = vlr
-        .items()
-        .iter()
-        .map(|i| (i.item_type(), i.size()))
+    let items: Vec<(u16, u16)> = (0..usize::from(p.u16(32)))
+        .map(|i| (p.u16(34 + 6 * i), p.u16(36 + 6 * i)))
         .collect();
-    r.check(Rule::Laszip, items == wanted, || {
-        format!("items {items:?}, not {wanted:?}")
+    let versions = (0..wanted.len()).map(|i| p.u16(38 + 6 * i));
+    let sound = items == wanted
+        && at.len() == 34 + 6 * wanted.len()
+        && versions.clone().all(|v| matches!(v, 3 | 4));
+    r.check(Rule::Laszip, sound, || {
+        let versions: Vec<u16> = versions.collect();
+        format!(
+            "items {items:?} of the versions {versions:?} in {} bytes, not {wanted:?}",
+            at.len()
+        )
     });
-    let version = |i: &LazItem| i.version();
-    r.check(
-        Rule::Laszip,
-        vlr.items().iter().all(|i| matches!(version(i), 3 | 4)),
-        || "items that are not of version 3 or 4".into(),
-    );
-    if items != wanted {
+    let vlr = LazVlr::read_from(&data[at]).ok().filter(|_| sound);
+    let Some(vlr) = vlr else {
         return report;
-    }
+    };
 
     // 4. The cube.
     let center: [f64; 3] = b.f64s(info);
     let [halfsize, spacing] = b.f64s(info + 24);
-    let sound = |v: f64| v.is_finite() && v > 0.0;
+    let positive = |v: f64| v.is_finite() && v > 0.0;
     r.check(
         Rule::Cube,
-        center.iter().all(|c| c.is_finite()) && sound(halfsize) && sound(spacing),
+        center.iter().all(|c| c.is_finite()) && positive(halfsize) && positive(spacing),
         || format!("centre {center:?}, half size {halfsize}, spacing {spacing}"),
+    );
+    // One of the densities of `write_las` (IO-64), all powers of 2.
+    let density = 2.0 * halfsize / spacing;
+    r.density = density;
+    r.check(
+        Rule::Spacing,
+        [64.0, 128.0, 256.0, 512.0].contains(&density),
+        || format!("the cube is {density} times the spacing"),
     );
     // The rounding of the edges.
     let slack = |axis: usize| 8.0 * f64::EPSILON * (f64::abs(center[axis]) + halfsize);
@@ -296,6 +342,9 @@ pub fn check(data: &[u8]) -> Report {
             break;
         };
         if b.is(at, "copc", 1000) {
+            r.check(Rule::Info, b.is_clean(at), || {
+                "the header of the hierarchy".into()
+            });
             r.check(Rule::Info, hierarchy.is_none(), || "two hierarchies".into());
             hierarchy.get_or_insert(at + EVLR..end);
         }
@@ -339,6 +388,7 @@ pub fn check(data: &[u8]) -> Report {
         }
         r.pages.push(bytes / ENTRY);
         let mut own = false;
+        let mut last: Option<Key> = None;
         for at in (from..from + bytes / ENTRY * ENTRY).step_by(ENTRY) {
             let key: Key = std::array::from_fn(|i| b.i32(at + 4 * i));
             let node = Node {
@@ -354,6 +404,10 @@ pub fn check(data: &[u8]) -> Report {
             if !valid {
                 continue;
             }
+            r.check(Rule::Entries, last.is_none_or(|l| l < key), || {
+                format!("{key:?} comes after {last:?} in the page of {of:?}")
+            });
+            last = Some(key);
             let up = key[0] - of[0];
             let below = up >= 0 && (1..4).all(|i| i64::from(key[i]) >> up == i64::from(of[i]));
             r.check(Rule::Pages, below, || {
@@ -411,6 +465,18 @@ pub fn check(data: &[u8]) -> Report {
         return report;
     }
     let mut ends = None;
+    r.check(Rule::Chunks, b.u32(table_at as usize) == 0, || {
+        "the version of the chunk table".into()
+    });
+    // Before what lies is read for its length.
+    let named = u64::from(b.u32(table_at as usize + 4));
+    let with_points = nodes.values().filter(|n| n.points > 0).count() as u64;
+    r.check(Rule::Chunks, named == with_points, || {
+        format!("{named} chunks of {with_points} nodes with points")
+    });
+    if named > length as u64 / 34 {
+        return report;
+    }
     let mut cursor = Cursor::new(&data[table_at as usize..first_evlr]);
     match ChunkTable::read(&mut cursor, true) {
         Ok(table) => {
@@ -431,6 +497,7 @@ pub fn check(data: &[u8]) -> Report {
     r.check(Rule::Layout, at == table_at, || {
         format!("the chunks end at {at}, their table is at {table_at}")
     });
+    let mut sound = BTreeSet::new();
     for (key, n) in &nodes {
         if n.points == 0 {
             r.check(Rule::Chunks, (n.start, n.size) == (0, 0), || {
@@ -440,6 +507,13 @@ pub fn check(data: &[u8]) -> Report {
         }
         let chunk = chunks.remove(&n.start);
         let same = chunk.is_some_and(|c| c == (n.size as u64, n.points as u64));
+        let held = n.points as i64 as u64 <= (n.size as i64 as u64).saturating_mul(MOST_PER_BYTE);
+        r.check(Rule::Chunks, held, || {
+            format!("{} points in the {} bytes of {key:?}", n.points, n.size)
+        });
+        if same && held {
+            sound.insert(*key);
+        }
         r.check(Rule::Chunks, same, || {
             format!("{key:?} is {n:?}, and the chunk there {chunk:?}")
         });
@@ -454,6 +528,10 @@ pub fn check(data: &[u8]) -> Report {
     let mut times = (f64::INFINITY, f64::NEG_INFINITY);
     for (key, n) in nodes.iter().filter(|(_, n)| n.points > 0) {
         count += n.points as u64;
+        // What the chunk table does not confirm is not decoded.
+        if !sound.contains(key) {
+            continue;
+        }
         let chunk = usize::try_from(n.start)
             .ok()
             .and_then(|s| data.get(s..s.checked_add(usize::try_from(n.size).ok()?)?));
@@ -506,7 +584,7 @@ pub fn check(data: &[u8]) -> Report {
             let [returned, flags] = p.at::<2>(14);
             returns[usize::from(returned & 15)] += 1;
             let time = p.f64(22);
-            if time != 0.0 && !time.is_nan() {
+            if !time.is_nan() {
                 times = (times.0.min(time), times.1.max(time));
             }
             let place = (time, flags >> 4 & 3, returned & 15);
@@ -526,7 +604,7 @@ pub fn check(data: &[u8]) -> Report {
     r.check(Rule::Counts, count == points, || {
         format!("the nodes count {count} points, the header {points}")
     });
-    if !r.broken().contains(&Rule::Points) {
+    if !r.broken().contains(&Rule::Points) && r.records.len() as u64 == with_points {
         // No place in the header for the return number 0.
         r.check(Rule::Counts, returns[1..] == by_return, || {
             format!("points by return {returns:?}, in the header {by_return:?}")
