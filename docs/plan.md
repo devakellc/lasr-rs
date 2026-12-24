@@ -940,8 +940,8 @@ What P1-10 leaves to the packages that build on it:
   several queries select the same chunk (IO-50), it is decoded once with
   `LasFile::decode` and checked for each with `LasFile::check_candidates`.
   An index that is not used costs a warning and a whole read (D55). One found
-  wrong during a read is dropped for the run, and the chunks that finished
-  through it are read again, or the run fails (D191). lasR ignores the `.lax`
+  wrong during a read ends the run (D191): `Error::concerns_run` becomes true for
+  `Error::IndexMismatch`, and its text says what to do. lasR ignores the `.lax`
   file of a COPC file, whose hierarchy it uses.
 - P2a-4, the sequential cursor of D44. A file without a usable chunk table is
   one read for a query, which holds its compressed points and all its
@@ -1061,26 +1061,28 @@ tests, so the pin stays at `c16f7aa9`.
 | P2a-8 | `lasr run` and `lasr plan` | CL-1, CL-2, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
 
 The packages P2a-3 to P2a-6 are built in parts, so that those that need nothing
-of each other go side by side. Each part is a pull request with its own review;
-a row above is done when all its parts are, and its "Done when" holds for them
-together. The first seven parts need only what phase 1 left.
+of each other go side by side. Each part has its own review; a row above is done
+when all its parts are, and its "Done when" holds for them together. The first
+seven parts need only what phase 1 left.
 
 | Part | Work | Waits for |
 |---|---|---|
-| P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing | |
-| P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40) | |
-| P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-43, EN-45, AR-5), with a test stage and a test sink | |
-| P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and what is asked for whole on the word of a table (EN-42) | |
-| P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), and a file opened from the header that the catalog has read (the second step of D74) | |
+| P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing | |
+| P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public | |
+| P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink | |
+| P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the chunks and nodes that are asked for whole on the word of a table (EN-42) | |
+| P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), its length bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74) | |
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49) | |
-| P2a-6a | What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, EN-21, EN-29) | |
-| P2a-3b | Read plans: the units of a chunk for each kind of source, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, DM-24, D137) | P2a-3a |
-| P2a-4e | The replay of the remote benchmark query, and QR-4 on it | P2a-4c |
-| P2a-4f | Loaded and streaming runs: units decoded, tested, converted and handed to stages (EN-26, EN-27, EN-40, QR-7) | P2a-3b, P2a-4a to P2a-4d |
-| P2a-5b | The stage contract on real stages, `--keep-going`, chunks that are stopped or empty, the report filled (EN-29, EN-31, EN-44, EN-46, EN-47) | P2a-4f, P2a-5a |
-| P2a-6b | The point stages in the engine, and `info` | P2a-5b, P2a-6a |
+| P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage) | |
+| P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | P2a-3a, P2a-6a |
+| P2a-4e | The replay of the remote benchmark query, and QR-4 on the reads alone | P2a-4c |
+| P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
+| P2a-5b | The stage contract with `summarise` as its first stage, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
+| P2a-6b | The other point stages in the engine, with `stop_if`, `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
 
-P2a-7 waits for P2a-5b, and P2a-8 for both P2a-6b and P2a-7.
+P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
+`write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
+the source that a raster needs after a conversion (DM-29) are for P2b-1.
 
 What P2a-1 leaves to the packages that build on it:
 
