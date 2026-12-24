@@ -3728,8 +3728,10 @@ Before reading any point the planner decides what to read and how.
     that needs it; `bytes_once`, with each byte once; `largest_memory`,
     of a chunk; and `chunks_over_memory`, the number of those that need more
     than there is for chunks, of which it warns.
-    `points_kept`, here and of a chunk, is an upper estimate (EN-13), and points
-    of buffers count for each chunk: it can be more than the points there are;
+    `points_kept`, here and of a chunk, is an estimate by area (EN-13): too low
+    where points are dense, and too high elsewhere, also more than the points
+    there are, since those of buffers count for each chunk. The memory of a chunk
+    in loaded mode follows from it and errs with it;
   - `requested`: the `requests` made of servers for the plan and the `bytes` that
     came, for headers, tables of chunks and hierarchies (EN-14); 0 for local
     sources, whose hierarchies cost no request. A run asks for them again.
@@ -4518,7 +4520,7 @@ Options common to `run` and `plan`:
 | Option | Meaning |
 |---|---|
 | `--threads N` | Size of the computation pool. Default: the thread count of EN-6, which is one thread when the pipeline has no `ncores`. As there, 0 is every thread available, and no more than these are used, here with a warning (OQ-205) |
-| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB; `1M` at least, and with a warning when it is more than the memory of the machine (OQ-208). Default: EN-22 |
+| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB; `1M` at least, and with a warning when it is more than the memory of the machine (OQ-208), which does not look at the limit of a control group. Default: EN-22 |
 | `--io-concurrency N` | Ceiling of the requests in flight (IO-6), 1 to 1,024 (OQ-208). Default: 64 |
 | `--temp-dir DIR` | Directory for spill and scratch files instead of beside the outputs |
 | `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |

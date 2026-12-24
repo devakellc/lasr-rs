@@ -65,6 +65,7 @@ const TEXTS: &[&str] = &[
     "summarise_l_shape_chunks",
     "write_las_ept_query",
     "stop_if_outside",
+    "stop_if_chunk_id_below",
 ];
 
 const MACHINE: [&str; 2] = ["--threads=1", "--memory=4G"];

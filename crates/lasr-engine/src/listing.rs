@@ -318,7 +318,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let totals = &self.totals;
         writeln!(out, "estimate")?;
         writeln!(out, "  decoded    {} points", totals.decoded)?;
-        writeln!(out, "  kept       up to {} points", points(totals.kept))?;
+        writeln!(out, "  kept       about {} points", points(totals.kept))?;
         writeln!(out, "  read       {}", size(totals.bytes))?;
         if totals.bytes_once != totals.bytes {
             let once = size(totals.bytes_once);
@@ -331,7 +331,7 @@ impl<'p, 'c> Listing<'p, 'c> {
             let bytes = size(bytes);
             writeln!(
                 out,
-                "  planning   {bytes} in {requests} requests, for headers and hierarchies"
+                "  planning   {bytes} in {requests} requests, for headers, tables and hierarchies"
             )?;
         }
         if let Some((bytes, place)) = totals.largest {
@@ -380,7 +380,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         } else if let Some(estimate) = &self.estimates[chunk.place()] {
             let kept = points(estimate.reads.kept);
             let memory = size(estimate.memory);
-            writeln!(out, "  points     up to {kept}, in {memory} of memory")
+            writeln!(out, "  points     about {kept}, in {memory} of memory")
         } else {
             writeln!(out, "  points     none is read")
         }
@@ -507,7 +507,7 @@ fn why_kept(why: KeepsChunks) -> &'static str {
 }
 
 /// A number of bytes in the unit that suits it.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     for (unit, name) in [(1u64 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")] {
         if bytes >= unit {
             return format!("{:.1} {name}", bytes as f64 / unit as f64);

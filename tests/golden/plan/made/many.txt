@@ -9,7 +9,7 @@ attributes   X, Y, Z
 left out     Intensity, ReturnNumber, NumberOfReturns, Classification, UserData, PointSourceID, ScanAngle, gpstime, EdgeOfFlightline, ScanDirectionFlag, Synthetic, Keypoint, Withheld
 estimate
   decoded    5625 points
-  kept       up to 1093 points
+  kept       about 1093 points
   read       153.8 KiB
   once       6.2 KiB, with what chunks share counted once
   memory     6.5 KiB at most for a chunk, west_17
@@ -17,100 +17,100 @@ chunk 0, west_0
   x          1000 to 1020
   y          2100 to 2100
   sources    0, and 1 for the buffer
-  points     up to 7, in 4.8 KiB of memory
+  points     about 7, in 4.8 KiB of memory
 chunk 1, west_1
   x          1020 to 1050
   y          2100 to 2100
   sources    0, and 1 for the buffer
-  points     up to 11, in 4.9 KiB of memory
+  points     about 11, in 4.9 KiB of memory
 chunk 2, west_2
   x          1050 to 1080
   y          2100 to 2100
   sources    0, and 1 for the buffer
-  points     up to 11, in 4.9 KiB of memory
+  points     about 11, in 4.9 KiB of memory
 chunk 3, west_3
   x          1080 to 1110
   y          2100 to 2100
   sources    0, and 2 for the buffer
-  points     up to 11, in 4.9 KiB of memory
+  points     about 11, in 4.9 KiB of memory
 chunk 4, west_4
   x          1110 to 1140
   y          2100 to 2100
   sources    0, and 2 for the buffer
-  points     up to 11, in 4.9 KiB of memory
+  points     about 11, in 4.9 KiB of memory
 chunk 5, east_5
   x          1140 to 1170
   y          2100 to 2100
   sources    0, and 1 for the buffer
-  points     up to 11, in 4.9 KiB of memory
+  points     about 11, in 4.9 KiB of memory
 chunk 6, east_6
   x          1170 to 1200
   y          2100 to 2100
   sources    0, and 1 for the buffer
-  points     up to 8, in 4.8 KiB of memory
+  points     about 8, in 4.8 KiB of memory
 chunk 7, east_7
   x          1200 to 1200
   y          2100 to 2100
   sources    0, and 1 for the buffer
-  points     up to 2, in 4.6 KiB of memory
+  points     about 2, in 4.6 KiB of memory
 chunk 8, west_8
   x          1000 to 1020
   y          2070 to 2100
   sources    1
-  points     up to 23, in 5.5 KiB of memory
+  points     about 23, in 5.5 KiB of memory
 chunk 9, west_9
   x          1020 to 1050
   y          2070 to 2100
   sources    1
-  points     up to 38, in 6.1 KiB of memory
+  points     about 38, in 6.1 KiB of memory
 chunk 10, west_10
   x          1050 to 1080
   y          2070 to 2100
   sources    1
-  points     up to 38, in 6.1 KiB of memory
+  points     about 38, in 6.1 KiB of memory
 chunk 11, west_11
   x          1080 to 1110
   y          2070 to 2100
   sources    2
-  points     up to 38, in 6.1 KiB of memory
+  points     about 38, in 6.1 KiB of memory
 chunk 12, east_12
   x          1110 to 1140
   y          2070 to 2100
   sources    1, and 1 for the buffer
-  points     up to 38, in 6.1 KiB of memory
+  points     about 38, in 6.1 KiB of memory
 chunk 13, east_13
   x          1140 to 1170
   y          2070 to 2100
   sources    1
-  points     up to 38, in 6.1 KiB of memory
+  points     about 38, in 6.1 KiB of memory
 chunk 14, east_14
   x          1170 to 1200
   y          2070 to 2100
   sources    1
-  points     up to 30, in 5.8 KiB of memory
+  points     about 30, in 5.8 KiB of memory
 chunk 15, east_15
   x          1200 to 1200
   y          2070 to 2100
   sources    1
-  points     up to 8, in 4.8 KiB of memory
+  points     about 8, in 4.8 KiB of memory
 chunk 16, west_16
   x          1000 to 1020
   y          2040 to 2070
   sources    1
-  points     up to 29, in 5.7 KiB of memory
+  points     about 29, in 5.7 KiB of memory
 chunk 17, west_17
   x          1020 to 1050
   y          2040 to 2070
   sources    1
-  points     up to 49, in 6.5 KiB of memory
+  points     about 49, in 6.5 KiB of memory
 chunk 18, west_18
   x          1050 to 1080
   y          2040 to 2070
   sources    1
-  points     up to 49, in 6.5 KiB of memory
+  points     about 49, in 6.5 KiB of memory
 chunk 19, west_19
   x          1080 to 1110
   y          2040 to 2070
   sources    2
-  points     up to 49, in 6.5 KiB of memory
+  points     about 49, in 6.5 KiB of memory
 and 20 more chunks, which `--json` lists

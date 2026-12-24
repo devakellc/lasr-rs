@@ -9,7 +9,7 @@ attributes   X, Y, Z
 left out     Intensity, ReturnNumber, NumberOfReturns, Classification, UserData, PointSourceID, ScanAngle, gpstime, EdgeOfFlightline, ScanDirectionFlag, Synthetic, Keypoint, Withheld
 estimate
   decoded    113 points
-  kept       up to 42 points
+  kept       about 42 points
   read       3.1 KiB
   memory     6.3 KiB at most for a chunk, west_0
 chunk 0, west_0
@@ -17,4 +17,4 @@ chunk 0, west_0
   y          2030 to 2070
   circle     20 around 1050 2050
   sources    1
-  points     up to 42, in 6.3 KiB of memory
+  points     about 42, in 6.3 KiB of memory

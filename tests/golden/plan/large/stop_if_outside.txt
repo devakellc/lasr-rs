@@ -9,7 +9,7 @@ attributes   X, Y, Z, Intensity, ReturnNumber, NumberOfReturns, Classification, 
 left out     UserData, PointSourceID, ScanAngle, gpstime, EdgeOfFlightline, ScanDirectionFlag, Keypoint
 estimate
   decoded    823945 points
-  kept       up to 823945 points
+  kept       about 823945 points
   read       3.5 MiB
   memory     27.8 MiB at most for a chunk, bcts_2
 chunk 0, bcts_1
@@ -22,7 +22,7 @@ chunk 1, bcts_2
   x          885024.09 to 885217.09
   y          629400 to 629699.99
   sources    1
-  points     up to 823945, in 27.8 MiB of memory
+  points     about 823945, in 27.8 MiB of memory
 chunk 2, bcts_3
   x          885026.3 to 885223.96
   y          629700 to 629999.99

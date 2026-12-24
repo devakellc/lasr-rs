@@ -9,11 +9,11 @@ attributes   X, Y, Z
 left out     Intensity, ReturnNumber, NumberOfReturns, Classification, UserData, PointSourceID, ScanAngle, ScannerChannel, gpstime, EdgeOfFlightline, ScanDirectionFlag, Synthetic, Keypoint, Withheld, Overlap
 estimate
   decoded    3002 points
-  kept       up to 3002 points
+  kept       about 3002 points
   read       222.5 KiB
   memory     182.3 KiB at most for a chunk, ept
 chunk 0, ept
   x          500016 to 500047.99
   y          4400000.02 to 4400031.99
   sources    1
-  points     up to 3002, in 182.3 KiB of memory
+  points     about 3002, in 182.3 KiB of memory

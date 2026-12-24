@@ -27,6 +27,7 @@ use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings, Location};
 
 use crate::describe::{Files, Product};
+use crate::listing::size;
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{self, Document, Pipeline, PipelineError};
 use crate::platform;
@@ -130,8 +131,10 @@ impl Settings {
             && asked > total
         {
             warnings.push(format!(
-                "`--memory` gives {asked} bytes, more than the {total} of this machine: the run may \
-                 use more than there is"
+                "`--memory` gives {}, more than the {} of this machine: the run may use more than \
+                 there is",
+                size(asked),
+                size(total)
             ));
         }
         let mut http = HttpSettings::default();

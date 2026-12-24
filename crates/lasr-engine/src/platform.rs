@@ -640,7 +640,6 @@ mod system {
     use super::ProcessMemory;
     pub(super) use super::signal::Handler;
 
-    /// The free, inactive and purgeable pages.
     pub(super) fn total() -> Option<u64> {
         // SAFETY: these take a number and give one, -1 when it is not known.
         let (pages, size) = unsafe {
@@ -654,6 +653,7 @@ mod system {
             .checked_mul(u64::try_from(size).ok()?)
     }
 
+    /// The free, inactive and purgeable pages.
     pub(super) fn available() -> Option<u64> {
         // The call gives a right to the port each time, which counts: it is
         // asked for once.
