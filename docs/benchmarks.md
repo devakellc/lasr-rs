@@ -3989,7 +3989,7 @@ one before, by Y and then X. "X, then Y" is the order that D308 replaced.
 The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
 cells, as the most that the resident set held less the columns: 156 bytes for each
 point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 said 284
-at most, and says 268 since the squares and cells are counted by the area.
+at most, and says 272 since the squares and cells are counted by the area.
 
 `Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
 more than 1 mm and 1 m apart, and that have data in one only:

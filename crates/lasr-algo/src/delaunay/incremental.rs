@@ -300,11 +300,12 @@ impl Incremental {
 
     fn memory_with(points: u64, cells: u64) -> u64 {
         let of = |count: u64, size: usize| count * size as u64;
-        // A star of many triangles makes `open` longer, but by less than eight
-        // bytes for each of its vertices.
+        // One point can turn a side for each vertex there is, and all these wait in
+        // `open`: up to eight bytes each in a list that doubles, and four in the shorter
+        // one from which it is copied.
         of(points + 4, size_of::<Corner>())
             + of(2 * points + 2, size_of::<Face>())
-            + of(points + 4, 2 * size_of::<u32>())
+            + of(points + 4, 3 * size_of::<u32>())
             + cells
     }
 

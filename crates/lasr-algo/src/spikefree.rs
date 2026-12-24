@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!(said(u64::MAX), u64::MAX);
         // Far apart and close together.
         let each = |sides| Surface::memory(1_000_000, sides, &parameters(0.0, 0.5)) / 1_000_000;
-        assert_eq!([each([1e6, 1e6]), each([100.0, 100.0])], [268, 116]);
+        assert_eq!([each([1e6, 1e6]), each([100.0, 100.0])], [272, 120]);
     }
 
     #[test]
