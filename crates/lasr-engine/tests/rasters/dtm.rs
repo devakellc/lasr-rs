@@ -115,6 +115,8 @@ fn large_fixtures_the_cells_are_those_of_lasr() {
     ] {
         is_case(id, &FAR);
     }
+    // One cell has two right values, and only this one can say so.
+    is_in_ranges("dtm_half_metre", "dtm_half_metre.tif", &FAR);
     is_in_ranges("chm_tin_first", "chm.tif", &FAR);
     is_in_ranges("chm_tin_first", "chm_filled.tif", &FAR);
     let made = in_ways(&FAR, &|dir| document("dtm_chunks", dir));

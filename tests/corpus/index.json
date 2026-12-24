@@ -1645,7 +1645,10 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [],
+      "runs": 20,
+      "two_values": true,
+      "runs_why": "V296: four ground points at the corners of a rectangle, and lasR's noise chooses its diagonal anew"
     },
     {
       "id": "dtm_lattice",

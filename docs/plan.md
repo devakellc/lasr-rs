@@ -1351,6 +1351,8 @@ itself on more (V296, V299, V300). The clouds are `Topography.las`,
 of lasR differ, at most, of a DTM of 1 m 4 of 40,000 cells, by 18 mm; of normalised
 heights 9 of 1,601,917 points, by 2 steps; of PTD with 8 threads 25 of 73,403
 points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-0).
+On strips cut from a dense tile the shares of `spikefree` and of the DTM can be
+higher than the lines below: there each cell is judged by its cause (D418).
 
 - DTM of 0.5 and 1 m: at most 1 cell in 5,000 differs by more than 1 mm or has
   data in one only, and none by more than 0.1 m. With the highest point of each

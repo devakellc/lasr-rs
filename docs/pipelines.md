@@ -1457,7 +1457,8 @@ from the heights.
 Unlike lasR: values that points outside the buffer could change are counted in a
 warning, nothing is made when no later stage takes the triangles, and later
 changes of the points do not change their values. In lasR a terrain model that is
-made after the heights were normalised is 0 everywhere.
+made after the heights were normalised is 0 everywhere; a pipeline that for this
+reason makes it before gives the same here.
 
 ### `write_las`
 
