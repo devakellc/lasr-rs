@@ -27,6 +27,7 @@ tests/golden/
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   delaunay/triangles.txt   triangulations, from lasR's delaunator
+  delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
@@ -332,6 +333,15 @@ of lasR moves the points at random first.
 The tier 1 test is `crates/lasr-algo/tests/delaunay_golden.rs`: every triangle
 with no fourth point on its circle must be in both triangulations, and the
 circle of every other triangle of lasR's must be empty too.
+
+`delaunay/frozen.txt` is made by the same step with lasR's incremental code, by
+the rule with which `spikefree` freezes triangles: 800 points of
+`Topography.las`, 500 generated ones, and 8 that show what lasR does with a
+point on the side of a frozen triangle (V321), with 1,918 triangles. The format
+and the rule are at the head of
+[frozen_cases.cpp](../../tools/reference/frozen_cases.cpp). The tier 1 test is
+`crates/lasr-algo/tests/frozen_golden.rs`: every triangle and which are frozen
+must be the same, but for the 8 points.
 
 ## Filters of rasters
 
