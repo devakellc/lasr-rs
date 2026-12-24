@@ -97,18 +97,25 @@ fn a_signal_at_the_end_of_a_chunk_comes_before_its_commit() {
 /// its name; once the first has, all get theirs.
 #[test]
 fn a_signal_after_the_last_chunk_leaves_all_files_of_the_run_or_none() {
-    for (at, results) in [("finish", 0), ("result", 2)] {
+    // The call that the signal comes with, and how often `finish` and `result` are
+    // called.
+    for (at, calls) in [
+        (("finish", 1), [1, 0]),
+        (("finish", 2), [2, 0]),
+        (("result", 1), [2, 2]),
+    ] {
         let two = json!([
             {"algoname": "filter"}, {"algoname": "filter"}, {"algoname": "summarise"},
         ]);
         let input = Input::new(&tiles(), &json!({}), &two);
         let plan = input.plan();
-        let (signal, called) = (AtomicBool::new(false), AtomicUsize::new(0));
+        let signal = AtomicBool::new(false);
+        let called = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let call = |call: &str, _: Option<&StageChunk<'_>>| {
-            if call == "result" {
-                called.fetch_add(1, SeqCst);
-            }
-            if call == at {
+            let of = ["finish", "result"].iter().position(|of| *of == call);
+            if let Some(of) = of
+                && (call, called[of].fetch_add(1, SeqCst) + 1) == at
+            {
                 signal.store(true, SeqCst);
             }
             Ok(())
@@ -117,9 +124,9 @@ fn a_signal_after_the_last_chunk_leaves_all_files_of_the_run_or_none() {
         let (pool, files) = (pool(2), no_files());
         let engine = hooked(&plan, Needs::default(), &call);
         let ended = run(engine, &pool, &files, |s| s.interrupted = &interrupted);
-        assert_eq!(called.load(SeqCst), results, "{at}");
-        assert_eq!(ended.error.is_none(), results > 0, "{at}");
-        assert_eq!(ended.results.len(), results / 2, "{at}");
+        assert_eq!(called.map(AtomicUsize::into_inner), calls, "{at:?}");
+        assert_eq!(ended.error.is_none(), calls[1] > 0, "{at:?}");
+        assert_eq!(ended.results.len(), calls[1] / 2, "{at:?}");
     }
 }
 
