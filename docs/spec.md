@@ -3836,7 +3836,9 @@ Before reading any point the planner decides what to read and how.
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order. As
-  many units are in work at once as the memory for chunks allows, one at least.
+  many units are in work at once as the memory for chunks allows, one at least;
+  of a chunk that is beyond it with one (EN-25), as many as take an eighth of
+  what the rest of the chunk does.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a

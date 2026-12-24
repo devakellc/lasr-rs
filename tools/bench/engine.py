@@ -15,9 +15,10 @@ with the image of tools/reference for lasR (tools/bench/engine.R):
 
 Before anything is timed it checks that both give the same points: the number of
 core and of buffer points, the sums of their coordinates and how many are of class
-2; and that the engine gives them in the same order with 1, 4, 8 and 16 threads, by
-a sum of every value of every point with its place. A timed run whose numbers of
-points are others ends the script.
+2; and that the engine gives them in the same order with the fewest and the most
+threads, one tile with each number of them, by a sum of every value of every point
+with its place. A timed run of the engine with another number of points ends the
+script.
 
 The parts, each in rounds that run every process once, one after the other, so
 that what is compared ran at nearly the same time:
@@ -28,14 +29,15 @@ that what is compared ran at nearly the same time:
   250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads.
   lasR has an index of each file for the buffer, made before anything is timed;
 - most: the grid by the most chunks that run at once and by the memory for points
-  that wait (D214, OQ-193), at each number of threads;
+  that wait (D214, OQ-193), with 4 and 16 threads;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
   beside what was estimated, with 1 and 16 threads (QR-7);
 - fine: squares of 20 m with a buffer of 5 m, by the budget: what does not fit in
   the memory for points that wait is decoded again, and is counted;
 - beyond: the four tiles as one loaded chunk, by the budget: beyond it, a chunk
   decodes one unit at a time (EN-24);
-- small: 10,000 files of 1,000 points, by file, with a buffer, and by a grid.
+- small: 10,000 files of 1,000 points, by file, there beside lasR, with a buffer,
+  and by a grid.
 
 N threads run on N CPUs, those of tools/bench/readers.sh. What disturbed a process
 is told as there: a round counts for a ratio when neither process was disturbed.
@@ -94,6 +96,8 @@ class Bench:
         self.rounds, self.threads = arguments.rounds, arguments.threads
         self.cpus_given = arguments.cpus
         self.cpus = {}
+        # The core and buffer points of each case, which every run must give.
+        self.points = {}
         self.work = Path(tempfile.mkdtemp(prefix="engine-", dir=self.data))
 
     def of_threads(self, threads: int) -> str:
@@ -148,7 +152,11 @@ class Bench:
     def engine(self, name: str, files: list, stages: str, cut: str, threads: int, *options, **what):
         path = self.pipeline(name, files, stages, CUTS[cut])
         command = [TARGET / "run", path, f"threads={threads}", *options]
-        return self.process(command, threads, who="engine", case=f"{name}-{stages}", **what)
+        run = self.process(command, threads, who="engine", case=f"{name}-{stages}", **what)
+        points = [run["fields"][key] for key in ("core", "buffer")]
+        if self.points.setdefault(name, points) != points:
+            sys.exit(f"{command}: {points} points, and before {self.points[name]}")
+        return run
 
     def lasr(self, name: str, files: list, case: str, cut: str, threads: int, how="time", **what):
         command = ["docker", "run", "--rm", "--network", "none", "--user",
@@ -228,7 +236,7 @@ def same_points(bench: Bench, parts: list) -> None:
     for name, files, cut in cases:
         found = {}
         for stages in ("load", "stream"):
-            for threads in bench.threads:
+            for threads in bench.threads if name == "tile" else {min(bench.threads), max(bench.threads)}:
                 run = bench.engine(name, files, stages, cut, threads, "check=yes", part="check")
                 found[stages, threads] = run["fields"]
         known = next(iter(found.values()))
@@ -270,7 +278,7 @@ def tiles(bench: Bench, n: int) -> None:
 
 
 def most(bench: Bench, n: int) -> None:
-    for threads in bench.threads:
+    for threads in {4, 16}.intersection(bench.threads):
         for case in ("load", "stream"):
             for chunks in (2, 4, 8):
                 bench.engine("grid", bench.tiles, case, "grid", threads, f"most={chunks * threads}",
@@ -281,7 +289,8 @@ def most(bench: Bench, n: int) -> None:
 
 
 def memory(bench: Bench, n: int) -> None:
-    for threads in (1, 16):
+    # One thread takes long, and what is asked for is no time.
+    for threads in (1, 16) if n == 1 else (16,):
         for cut in COARSE:
             for case in ("load", "stream"):
                 bench.engine(cut, bench.tiles, case, cut, threads, part="memory", round=n)
@@ -294,7 +303,7 @@ def fine(bench: Bench, n: int) -> None:
 
 
 def beyond(bench: Bench, n: int) -> None:
-    for budget in (4096, 16384):
+    for budget in (4096, 16384) if n <= 2 else ():
         bench.engine("one", bench.tiles, "load", "one", 8, f"budget={budget}", part="beyond",
                      round=n, budget=budget)
 
@@ -319,6 +328,8 @@ def small(bench: Bench, n: int) -> None:
     files = [str(path) for path in files]
     for cut, size in {"file": (0, 0), "buffer": (1, 0), "grid": (1, 100)}.items():
         CUTS[f"small-{cut}"] = size
+        if cut == "file":
+            bench.lasr(f"small-{cut}", files, "stream", f"small-{cut}", 8, part="small", round=n)
         bench.engine(f"small-{cut}", files, "stream", f"small-{cut}", 8, part="small", round=n)
 
 

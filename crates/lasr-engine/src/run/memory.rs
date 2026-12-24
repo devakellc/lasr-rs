@@ -78,7 +78,9 @@ impl Admission {
 
     /// Of a chunk that reads `units`, when `batches` can be in work at once and
     /// chunks have so much memory: as many as fit, so that a chunk is not said to be
-    /// too large for work that can wait, and one at least.
+    /// too large for work that can wait, and one at least. A chunk that is too large
+    /// whatever its work has units in work up to an eighth of the rest: it holds its
+    /// points all the same, and one unit after the other would only take long.
     pub(super) fn of(
         estimate: &ChunkEstimate,
         mode: Mode,
@@ -108,7 +110,11 @@ impl Admission {
             ),
         };
         let each = each.saturating_add(records).saturating_add(DECODER);
-        let fit = memory.saturating_sub(rest) / each;
+        let fit = if rest.saturating_add(each) > memory {
+            rest / 8 / each
+        } else {
+            (memory - rest) / each
+        };
         let most = usize::try_from(fit).unwrap_or(usize::MAX);
         let most = most.min(units).min(batches).max(1);
         Self {
@@ -190,6 +196,14 @@ mod tests {
         assert_eq!(of(Mode::Loaded, 4, 1000), loaded(4));
         assert_eq!(of(Mode::Loaded, 50, 120), loaded(3));
         assert_eq!(of(Mode::Loaded, 50, 10), loaded(1));
+        // Too large with one: up to an eighth of 97, or of 1,000, on top.
+        assert_eq!(of(Mode::Loaded, 50, 104), loaded(1));
+        let large = ChunkEstimate {
+            memory: 1003 * MIB,
+            ..estimate
+        };
+        let most = |memory| Admission::of(&large, Mode::Loaded, 50, 9, memory * MIB).most;
+        assert_eq!([100, 1007, 1008, 1015, 1100].map(most), [9, 9, 1, 2, 9]);
         // 90 for the cells and 14.5 for each batch.
         let batches = |most: u64| (90 * MIB + most * 29 * MIB / 2, most as usize);
         assert_eq!(of(Mode::Streaming, 50, 1000), batches(9));
