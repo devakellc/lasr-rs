@@ -73,7 +73,7 @@ fn the_work_takes_the_memory_that_it_says() {
 
         // The outline of a triangulation, for borders of every kind.
         let columns = [&c[0][..], &c[1], &c[2]];
-        let d = Delaunay::new(columns, [Scaling::IDENTITY; 3], None);
+        let d = Delaunay::new(columns, [Scaling::IDENTITY; 3], None, &|| false);
         let d = d.unwrap().unwrap();
         let outline = |what: &str, is_kept: &dyn Fn(u32) -> bool| {
             let sides = d.border(is_kept).count() as u64;
@@ -107,6 +107,26 @@ fn the_work_takes_the_memory_that_it_says() {
             }
             outline(what, &|t| is_kept[t as usize]);
         }
+        // All sides in one ring, and lists that have just grown: a bowl, whose points are
+        // all on the hull. No other border took more a side.
+        let mut most = 0;
+        for points in 880..920 {
+            let x: Vec<i32> = (-points / 2..points - points / 2).collect();
+            let y: Vec<i32> = x.iter().map(|x| x * x).collect();
+            let columns = [&x[..], &y, &vec![0; x.len()]];
+            let d = Delaunay::new(columns, [Scaling::IDENTITY; 3], None, &|| false);
+            let d = d.unwrap().unwrap();
+            let sides = d.border(|_| true).count() as u64;
+            assert_eq!(sides, x.len() as u64);
+            let before = ALLOCATOR.current_usage();
+            ALLOCATOR.reset_peak_usage();
+            drop(black_box(d.outline(|_| true)));
+            let taken = (ALLOCATOR.peak_usage() - before) as u64;
+            assert!(taken <= Delaunay::outline_bytes(sides), "{points}: {taken}");
+            most = most.max(taken / sides);
+        }
+        println!("outline, a bowl: {most} bytes a side");
+        assert!(most >= Delaunay::outline_bytes(1) / 10 * 7, "{most}");
 
         // Few points that count, in a large cloud: the results of all are there.
         let few = 1500;

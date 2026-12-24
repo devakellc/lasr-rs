@@ -40,7 +40,7 @@ fn random(state: &mut u64) -> u64 {
 fn made(name: String, [x, y]: [&[i32]; 2], keep: impl Fn(&Delaunay, u32) -> bool) -> Made {
     // Coordinates as large as those of a survey.
     let scaling = [273_000.0, 5_274_000.0, 0.0].map(|o| Scaling::new(SCALE, o).unwrap());
-    let d = Delaunay::new([x, y, &vec![0; x.len()]], scaling, None);
+    let d = Delaunay::new([x, y, &vec![0; x.len()]], scaling, None, &|| false);
     let d = d.unwrap().unwrap();
     let polygons = d.outline(|t| keep(&d, t));
     let ring = |points: &[u32]| {

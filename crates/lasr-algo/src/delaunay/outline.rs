@@ -5,8 +5,13 @@
 //! hang together by their sides. A border followed so is that of one set of such
 //! triangles, never of two that touch in a point, and a closed curve moved a
 //! little into the set neither crosses nor touches itself. So where a border
-//! comes to a point again, cutting it there gives rings that touch in that point
-//! alone, whatever the order in which the points are cut.
+//! comes to a point again, cutting it there gives rings that do not cross,
+//! whatever the order in which the points are cut.
+//!
+//! Two rings have no more than one point in common. Those of one border that had
+//! two, p and q, would come to them in turns, p q p q, and a closed curve that
+//! does so crosses itself. Those of different borders of a set have none: gaps
+//! that touch in a point have one border around them all.
 //!
 //! A set has one border that goes around it, and one for each group of holes in
 //! it that touch each other. Which set the second kind belongs to is told by the
