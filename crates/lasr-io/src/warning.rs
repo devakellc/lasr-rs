@@ -1015,6 +1015,11 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
+            WarningKind::IndexNotUsed { index, reason } if *index == self.location => write!(
+                f,
+                "the spatial index inside the file is not used: {reason}; without it a query \
+                 decodes the whole file"
+            ),
             WarningKind::IndexNotUsed { index, reason } => write!(
                 f,
                 "the spatial index {index} is not used: {reason}; without it a query decodes the \

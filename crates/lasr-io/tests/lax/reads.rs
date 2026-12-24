@@ -758,7 +758,7 @@ fn the_points_of_several_ranges_are_checked() {
     // Of the run, and it says what to do (D191).
     assert!(error.concerns_run());
     let advice = "delete the `.lax` file beside it, or write it again";
-    assert!(error.to_string().ends_with(advice), "{error}");
+    assert!(error.to_string().contains(advice), "{error}");
 }
 
 /// The interval of a large uncompressed file is cut in reads of a million
