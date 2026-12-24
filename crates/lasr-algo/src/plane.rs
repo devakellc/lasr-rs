@@ -144,6 +144,11 @@ impl Plane {
         })
     }
 
+    /// How X and Y are stored.
+    pub fn scalings(&self) -> [Scaling; 2] {
+        self.axes
+    }
+
     /// The site of a point with these stored numbers. Along an axis with a
     /// negative scale the numbers are mirrored, so that sites grow with the
     /// coordinates.

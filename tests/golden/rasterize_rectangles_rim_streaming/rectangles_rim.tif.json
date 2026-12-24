@@ -1,0 +1,69 @@
+{
+  "source": "rectangles_rim.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 21,
+  "height": 20,
+  "bands": [
+    {
+      "name": "max",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 337,
+      "min": 0.7900000214576721,
+      "max": 26.6200008392334,
+      "sum": 5843.480001747608,
+      "sha256": "361fad71581c6aea4a3813f3f395fd19f248288778023926a8bbc58ed929ea04"
+    },
+    {
+      "name": "min",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 337,
+      "min": 0.7799999713897705,
+      "max": 26.610000610351562,
+      "sum": 5502.249996483326,
+      "sha256": "02ee6a9187ec3cc0a0b3826d3201816771bd120f1b7b86fa835c7e60faba8656"
+    },
+    {
+      "name": "count",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 337,
+      "min": 1.0,
+      "max": 3.0,
+      "sum": 463.0,
+      "sha256": "d846e88c189fa641b26de6fc978cfe4bbfbf3e81d64635f711ed11a2e6efe0c1"
+    }
+  ],
+  "origin": [
+    684850.0,
+    5017920.0
+  ],
+  "resolution": [
+    1.0,
+    1.0
+  ],
+  "geotransform": [
+    684850.0,
+    1.0,
+    0.0,
+    5017920.0,
+    0.0,
+    -1.0
+  ],
+  "extent": [
+    684850.0,
+    5017900.0,
+    684871.0,
+    5017920.0
+  ],
+  "crs": {
+    "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]",
+    "epsg": 26917,
+    "horizontal_epsg": 26917,
+    "vertical_epsg": null
+  },
+  "cells": "rectangles_rim.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

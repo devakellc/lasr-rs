@@ -22,12 +22,12 @@ use std::time::Instant;
 use running::Running;
 use serde_json::Value;
 
-/// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+/// No phase before the third has the stage.
+const NOT_YET: &str = "is planned for phase 3";
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (153, 23);
-const LEAST_LARGE: (usize, usize) = (125, 24);
+const LEAST: (usize, usize) = (162, 39);
+const LEAST_LARGE: (usize, usize) = (135, 28);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -274,7 +274,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if NOT_YET.iter().any(|text| error.contains(text)) {
+        if error.contains(NOT_YET) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return None;
         }
@@ -367,6 +367,7 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
+    println!("{done:?}");
     assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
@@ -375,6 +376,7 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
+    println!("{done:?}");
     assert!(
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
@@ -472,6 +474,22 @@ fn a_cloth_finds_the_ground() {
         assert_eq!((status, printed.as_str()), (Some(2), ""), "{error}");
         let expected = "'classify_with_csf': `time_step` must be a number above 0";
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// A COPC file of few points needs little memory, however many threads there are, and
+/// the run does not say that it had too little (IO-66).
+#[test]
+fn a_small_copc_file_has_enough_memory() {
+    let scratch = Scratch::new();
+    let output = in_json(Path::new(&scratch.at("a.copc.laz")));
+    let stages = format!(r#", {{"algoname": "write_las", "output": {output}}}"#);
+    let file = scratch.pipeline(&[&data("synthetic/pdrf6/dataset.las")], &stages);
+    let few = ["--threads", "8", "--memory", "100M"];
+    for options in [few, ["--threads", "36", "--memory", "512M"]] {
+        let (status, _, error) = run(&[&["run", &file, "--no-progress"], &options[..]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        assert!(!error.contains("more than there was"), "{error}");
     }
 }
 
@@ -1062,6 +1080,10 @@ fn a_disk_that_is_full_during_a_run() {
             r#", {"algoname": "write_las", "output": OUTPUT}"#,
         ),
         (
+            "*_x.copc.laz",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
             "*_x.tif",
             r#", {"algoname": "rasterize", "res": 1, "method": "max", "output": OUTPUT}"#,
         ),
@@ -1112,6 +1134,58 @@ fn a_disk_that_is_full_during_a_run() {
         }
         let others = ["a.las", "b.las", "c.las", "p.json", &refused].map(String::from);
         assert_eq!(names, BTreeSet::from(others), "{told}");
+    }
+}
+
+/// The same limit in the files of a run, a COPC file and a COG, and in the scratch files
+/// that they need: nothing is left, but what had the name before (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_at_the_end_of_a_run() {
+    let copc = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let cog = r#", {"algoname": "rasterize", "res": 1, "method": "max", "uid": "r"},
+        {"algoname": "write_cog", "connect": "r", "output": OUTPUT}"#;
+    // With the smaller budget the points wait on the disk.
+    for (name, stages, points, memory, refused) in [
+        ("x.copc.laz", copc, 20_000, "4G", "x.copc.laz: "),
+        ("x.copc.laz", copc, 600_000, "1M", "a scratch file in "),
+        ("x.tif", cog, 20_000, "4G", "x.tif: "),
+    ] {
+        let scratch = Scratch::new();
+        let (source, output) = (scratch.0.join("a.las"), scratch.0.join(name));
+        let waiting = scratch.0.join("waiting");
+        fs::create_dir(&waiting).unwrap();
+        fs::write(&source, many_points(points)).unwrap();
+        fs::write(&output, "of before").unwrap();
+        let file = scratch.pipeline(&[&source], &stages.replace("OUTPUT", &in_json(&output)));
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let (memory, directory) = (format!("--memory={memory}"), waiting.to_str().unwrap());
+        let mut shell = Command::new("sh");
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let options = [
+            "run",
+            &file,
+            "--threads=1",
+            &memory,
+            "--temp-dir",
+            directory,
+        ];
+        set(
+            &mut shell,
+            &[&["-c", script, program], &options[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        assert!(
+            told.contains(refused) && told.contains("os error"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");
+        assert_eq!(fs::read_dir(&waiting).unwrap().count(), 0, "{error}");
+        let names = ["a.las", "p.json", "waiting", name].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{error}");
     }
 }
 

@@ -1,0 +1,63 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 10.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Megaplot.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "45f7b4bf3e2c"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "radius": [
+        10.0
+      ],
+      "uid": "00ef141dc692",
+      "xcenter": [
+        684850.0
+      ],
+      "ycenter": [
+        5017900.0
+      ]
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max",
+        "min",
+        "count"
+      ],
+      "output": "@OUT@/circle_rim.tif",
+      "res": 1.0,
+      "uid": "9d258fb292eb",
+      "window": 1.0
+    }
+  ],
+  "processing": {
+    "buffer": 10.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

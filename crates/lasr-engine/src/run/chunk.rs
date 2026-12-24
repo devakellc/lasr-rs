@@ -5,14 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use lasr_algo::Mask;
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, Schema};
 use lasr_io::ChunkSchema;
 use lasr_io::copc::CopcFile;
 use lasr_io::las::{Selected, Unit};
 
 use super::damage;
 use super::decode::{self, DecodedBatch, Raw, Read, Source, Taken, keep};
-use super::join::join;
+use super::join::Joined;
 use super::memory::Admission;
 use super::seen::Glance;
 use super::shared::{Claim, Part};
@@ -485,8 +485,18 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         schema: &ChunkSchema,
         state: &mut S::State,
     ) -> Result<PointCloud, Error> {
-        let mut parts = Vec::new();
         let estimate = &listed.estimate;
+        // A chunk by file reads its own file first: where the points are to be in the
+        // order of the catalog, those of each source come together by themselves.
+        let of_chunk = running.plan.sources();
+        let by_source =
+            self.plan.goes_by_neighbours() && !of_chunk.is_sorted_by_key(|source| source.index);
+        let mut parts: Vec<Joined> = if by_source {
+            let kept = |source: usize| listed.kept.get(source).map_or(0.0, |kept| kept.points);
+            (0..sources.len()).map(|s| Joined::new(kept(s))).collect()
+        } else {
+            vec![Joined::new(estimate.reads.kept)]
+        };
         let (mut all, mut of_source) = (0.0, vec![0.0; sources.len()]);
         let take = |source: usize, (read, points, part): (usize, PointCloud, Option<S::Part>)| {
             // What the box of a source says is of its points, and not of what the
@@ -504,10 +514,9 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let memory = admission.estimate.saturating_add(more.ceil() as u64);
                 running.runner.needs(memory);
             }
-            // An empty one would change nothing but the memory: it may hold what its points
-            // took.
-            if !points.is_empty() {
-                parts.push((source, points));
+            let of_part = if by_source { source } else { 0 };
+            if parts[of_part].push(points) {
+                running.runner.compute(|| parts[of_part].gather())?;
             }
             match part {
                 Some(part) => self.stages.take(running, state, part),
@@ -520,17 +529,26 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             Ok((read, points, part))
         };
         self.batches(running, supply, sources, admission.most, then, take)?;
-        if self.plan.goes_by_neighbours() {
-            // A chunk by file reads its own file first.
-            let of_chunk = running.plan.sources();
-            parts.sort_by_key(|&(source, _)| of_chunk[source].index);
-        }
-        let parts: Vec<PointCloud> = parts.into_iter().map(|(_, points)| points).collect();
-        // With the attributes that the stages added, and without those they removed.
-        let left = parts.first().map(|part| part.schema().clone());
-        let schema = left.as_ref().unwrap_or(schema.schema());
-        let joined = running.runner.compute(|| join(schema, parts))?;
-        joined.map_err(of_cloud)
+        let joined = running.runner.compute(|| {
+            let mut clouds = parts.into_iter().map(Joined::into_cloud);
+            if !by_source {
+                return clouds.next().transpose().map(Option::flatten);
+            }
+            let clouds: Vec<_> = clouds.collect::<Result<_, _>>()?;
+            let mut clouds: Vec<_> = of_chunk.iter().zip(clouds).collect();
+            clouds.sort_by_key(|(source, _)| source.index);
+            let mut joined = Joined::new(all);
+            for (_, cloud) in clouds {
+                if let Some(cloud) = cloud
+                    && joined.push(cloud)
+                {
+                    joined.gather();
+                }
+            }
+            joined.into_cloud()
+        })?;
+        let joined = joined.map_err(of_cloud)?;
+        Ok(joined.unwrap_or_else(|| PointCloud::new(Schema::clone(schema.schema()), 0)))
     }
 }
 

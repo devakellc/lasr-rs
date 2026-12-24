@@ -10269,7 +10269,20 @@
     "normalize_add": {
       "description": "transform_with() a triangulation with the operator +: the height of the ground is added to that of each point.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "added.laz#records",
+            "added.laz#header:global_encoding",
+            "added.laz#header:number_of_vlrs",
+            "added.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "added.laz.json",
@@ -10281,7 +10294,42 @@
     "normalize_attribute": {
       "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another. HAG, an integer of scale 1, takes the scale of Z, 0.00025 (ST-13).",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "the last digits of the heights of the ground, by less than 10^-9 m but for one point, 0.09 mm beside a triangle whose plane lasR takes, by 5 * 10^-6 m",
+          "fields": [
+            "hag.laz#attribute:ground",
+            "hag.laz#extra_bytes",
+            "hag.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "hag.laz#records",
+            "hag.laz#header:global_encoding",
+            "hag.laz#header:number_of_vlrs",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "hag.laz#header:version",
+            "hag.laz#header:header_size",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "hag.laz.json",
@@ -10293,7 +10341,30 @@
     "normalize_bcts_chunks": {
       "description": "normalize() on the four bcts tiles by file, a strip of 1.05 m across the edges between them written to one file.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "one height that lies halfway between two steps of the file",
+          "fields": [
+            "strip.laz#attribute:Z",
+            "strip.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "strip.laz.json",
@@ -10305,7 +10376,18 @@
     "normalize_collinear": {
       "description": "Heights above 30 ground points on one line, which make no triangle: lasR keeps all points, each above the ground point nearest to it.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "line.las#header:guid",
+            "line.las#header:file_source_id"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "line.las.json",
@@ -10317,7 +10399,20 @@
     "normalize_max_edge": {
       "description": "Heights above a triangulation without the triangles whose longest edge is 12 m or more: the points in its holes are deleted, those outside its hull not.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_max_edge.laz#records",
+            "normalized_max_edge.laz#header:global_encoding",
+            "normalized_max_edge.laz#header:number_of_vlrs",
+            "normalized_max_edge.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "normalized_max_edge.laz.json",
@@ -10329,7 +10424,31 @@
     "normalize_no_ground": {
       "description": "transform_with() a triangulation of no point: = changes nothing, and - deletes every point.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "kept.las#records",
+            "kept.las#header:global_encoding",
+            "kept.las#header:number_of_vlrs",
+            "kept.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "kept.las#header:version",
+            "kept.las#header:header_size",
+            "kept.las#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "kept.las.json",
@@ -10472,7 +10591,20 @@
     "normalize_topography": {
       "description": "normalize(): heights above the triangulation of ground and water, on 100 by 100 m of Topography.las.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized.laz#records",
+            "normalized.laz#header:global_encoding",
+            "normalized.laz#header:number_of_vlrs",
+            "normalized.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "normalized.laz.json",
@@ -20286,6 +20418,32 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_circle_rim": {
+      "description": "max, min, count and z_mean at 1 m on a circle of Megaplot.las with a buffer of 10 m, in two rasters.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "circle_rim.tif.json",
+        "circle_rim.tif.f32",
+        "circle_rim_mean.tif.json",
+        "circle_rim_mean.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_circle_rim_streaming": {
+      "description": "max, min and count at 1 m on a circle of Megaplot.las with a buffer of 10 m, with nothing that needs the points loaded.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "circle_rim.tif.json",
+        "circle_rim.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_circles_buffer": {
       "description": "rasterize z_mean at 1 m on two circles of Megaplot.las with a buffer of 10 m, merged.",
       "handwritten": false,
@@ -24703,6 +24861,96 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_rectangles_rim": {
+      "description": "max, min, count and z_mean at 1 m on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m, in two rasters.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose points on the south edge y = 5017900 are lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:min",
+            "rectangles_rim.tif#band:count",
+            "rectangles_rim_mean.tif#band:z_mean"
+          ],
+          "cells": {
+            "rectangles_rim.tif#band:max": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:min": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:count": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim_mean.tif#band:z_mean": [
+              [
+                19,
+                1
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "rectangles_rim.tif.json",
+        "rectangles_rim.tif.f32",
+        "rectangles_rim_mean.tif.json",
+        "rectangles_rim_mean.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_rectangles_rim_streaming": {
+      "description": "max, min and count at 1 m, of first returns alone, on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose point on the south edge y = 5017900 is lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:count"
+          ],
+          "cells": {
+            "rectangles_rim.tif#band:max": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:count": [
+              [
+                19,
+                1
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "rectangles_rim.tif.json",
+        "rectangles_rim.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_scales_chunks": {
       "description": "rasterize the count at 2 m on two overlapping files of other scales, cut into 10 m chunks.",
       "handwritten": false,
@@ -25757,6 +26005,28 @@
         "result.json",
         "spikefree.tif.json",
         "spikefree.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "spikefree_megaplot": {
+      "description": "spikefree() of 3 m on Megaplot.las, with the options of a test of lasR's own (test-spikefree.R). The outline of the points runs through the centres of 401 cells of the first row, and most points share their height with another.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V341"
+          ],
+          "touches": "8 of the 401 cells on the north side of the outline, to which lasR gives a value",
+          "fields": [
+            "megaplot_spikefree.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "megaplot_spikefree.tif.json",
+        "megaplot_spikefree.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -26995,7 +27265,19 @@
     "user_plots": {
       "description": "Plots of an inventory: circles of 11.28 m, each written as it is and normalised, with metrics of its heights. The second lies on both tiles.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V404"
+          ],
+          "touches": "the area of the circles, by 6 * 10^-9 of 1,199 square metres, and the densities by it",
+          "fields": [
+            "/1/summary/area",
+            "/1/summary/density",
+            "/1/summary/pulse_density"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "plot_east_2.las.json",
@@ -27017,7 +27299,17 @@
     "user_products": {
       "description": "All products in one run, as in lasR's benchmark, without the trees: normalised points, terrain and canopy model.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V403"
+          ],
+          "touches": "the terrain model, made after the normalisation, is 0 everywhere in lasR, which takes the heights that the points have by then, and the terrain in lasr-rs",
+          "fields": [
+            "dtm.tif"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "chm.tif.json",

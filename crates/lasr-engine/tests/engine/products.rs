@@ -459,6 +459,54 @@ fn a_product_beyond_the_estimate_counts_in_the_need_of_its_chunk() {
     }
 }
 
+/// EN-24, EN-26: what a stage may hold for each point goes by those that the stages which
+/// lead left, and not by those that were read.
+#[test]
+fn a_product_of_deleted_points_is_beyond_the_estimate() {
+    let maker = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"});
+    let taker = json!({"algoname": "transform_with", "connect": "t"});
+    let delete = json!({"algoname": "filter", "filter": ["Intensity > 200"]});
+    let whole = json!({"algoname": "nothing", "loop": true});
+    // The bytes for the 141 points of each chunk, of which some or none are deleted.
+    const ALL: u64 = 141 * 70;
+    for (before, leading) in [(whole, 0), (delete, 1)] {
+        let stages = json!([before, maker, taker]);
+        let input = Input::new(&tiles(), &json!({}), &stages);
+        let plan = input.plan();
+        assert_eq!(plan.in_batches().len(), leading);
+        let (alive, ends) = (Alive::default(), AtomicUsize::new(0));
+        let give = |call: &'static str, chunk: &StageChunk<'_>| {
+            if call == "end" {
+                let before = chunk.runner().counted();
+                chunk.give(Made::new(
+                    "",
+                    ProductKind::Triangulation,
+                    ALL as usize,
+                    &alive,
+                ))?;
+                let more = chunk.runner().counted() - before;
+                let some = more > 0 && more < ALL && more.is_multiple_of(70);
+                assert!(if leading == 0 { more == 0 } else { some }, "{more}");
+                ends.fetch_add(1, SeqCst);
+            }
+            Ok(())
+        };
+        let engine = Engine::with(&plan, |setup| {
+            let call: Call<'_> = match setup.index() {
+                2 => &give,
+                3 => &|_, _| Ok(()),
+                _ => return None,
+            };
+            let product = None;
+            Some(Own::new(Stage { call, product }))
+        });
+        let (pool, files) = (pool(2), no_files());
+        let ended = run(engine.unwrap(), &pool, &files, |_| {});
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ends.load(SeqCst), 2);
+    }
+}
+
 /// A raster is asked for by what every raster can do, whatever the type of its maker. The
 /// maker is told when it gives none, or other bands than the plan says; and so is a stage
 /// that makes a product for the run and gives one of a chunk.

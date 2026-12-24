@@ -13,17 +13,18 @@ use std::path::PathBuf;
 use lasr_algo::{focal, pit_fill, ptd, quote};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
+use lasr_io::geotiff::Resampling;
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
-use lasr_algo::csf;
+use lasr_algo::{csf, octree};
 
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
-    CatalogOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator, Options,
-    Pipeline, PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName, StopCondition,
-    UNUSED_FILTER, as_single, single,
+    CatalogOptions, CopcOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator,
+    Options, Pipeline, PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName,
+    StopCondition, UNUSED_FILTER, as_single, single,
 };
 
 /// What a document holds.
@@ -573,6 +574,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             }
         }
         "write_las" => {
+            let copc = copc(object)?;
             let mut small = |key| -> Result<Option<u8>, String> {
                 // What does not fit is out of the range of both keys too.
                 let value = object.integer(key)?;
@@ -582,6 +584,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 version: small("version")?,
                 pdrf: small("pdrf")?,
                 keep_buffer: object.boolean("keep_buffer")?.unwrap_or(false),
+                copc,
                 gps_time_type: match object.text("gps_time_type")?.as_deref() {
                     None => None,
                     Some("week") => Some(GpsTimeType::Week),
@@ -596,6 +599,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "write_cog" => Operation::WriteCog {
+            resampling: match object.text("resampling")? {
+                Some(name) => super::resampling(&name)?,
+                None => Resampling::default(),
+            },
+        },
         "sampling_voxel" => {
             // lasR has one method here, and reads none.
             pixel_method(object, &["random"])?;
@@ -731,6 +740,45 @@ fn class(object: &mut Object<'_>, default: u8) -> Result<u8, Fault> {
     let class = object.integer("class")?;
     let class = class.map_or(Ok(default), u8::try_from);
     Ok(class.map_err(|_| "`class` must be a class from 0 to 255")?)
+}
+
+/// The keys of `write_las` for a COPC file (IO-64); `None` when it writes none, and
+/// they are keys that it does not know.
+fn copc(object: &mut Object<'_>) -> Result<Option<Box<CopcOptions>>, Fault> {
+    let output = object.members.get("output").and_then(|raw| text(raw.get()));
+    if !output.is_some_and(|output| super::is_copc(&output)) {
+        return Ok(None);
+    }
+    let of = octree::Options::default();
+    // -1 is what lasR writes for a value that was not given. What does not fit is out
+    // of the range of every key.
+    let mut whole = |key| -> Result<Option<Option<u32>>, String> {
+        let value = object.integer(key)?;
+        Ok(value.map(|v| (v != -1).then(|| u32::try_from(v).unwrap_or(u32::MAX))))
+    };
+    let options =
+        CopcOptions {
+            octree: octree::Options {
+                density: match whole("density")? {
+                    Some(density) => density.unwrap_or(0),
+                    None => of.density,
+                },
+                max_depth: whole("max_depth")?.flatten(),
+                max_extra_depth: whole("max_extra_depth")?.unwrap_or(of.max_extra_depth),
+                max_points: whole("max_points_per_chunk")?
+                    .flatten()
+                    .unwrap_or(of.max_points),
+            },
+            bbox: match object.list("bbox", NUMBERS, number)?.as_deref() {
+                None => None,
+                Some(edges) => Some(edges.try_into().map_err(|_| {
+                    format!("`bbox` must hold 6 numbers, and holds {}", edges.len())
+                })?),
+            },
+        };
+    // lasR has two writers, and asks which.
+    object.boolean("experimental_writer")?;
+    Ok(Some(Box::new(options)))
 }
 
 /// The queries of a reader, circles first (DM-19).

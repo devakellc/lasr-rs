@@ -233,7 +233,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         });
         member(out, "estimate", &estimate)?;
         member(out, "kept_whole_by", &json!(self.kept_by()))?;
-        let memory = json!({ "budget": settings.memory, "chunks": self.outlook.chunk_memory });
+        let ending = self.outlook.ending;
+        let memory = json!({
+            "budget": settings.memory,
+            "chunks": self.outlook.chunk_memory,
+            "ending": ending.memory,
+            "scratch": ending.scratch,
+        });
         member(out, "memory", &memory)?;
         member(out, "mode", &json!(mode(reads.mode()).0))?;
         let (requests, bytes) = self.requested;
@@ -299,6 +305,21 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        let ending = self.outlook.ending;
+        if ending.memory > 0 {
+            let most = size(ending.memory);
+            writeln!(
+                out,
+                "             {most} to write rasters, after the last chunk"
+            )?;
+        }
+        if ending.scratch > 0 {
+            writeln!(
+                out,
+                "scratch      {} on the disk at most",
+                size(ending.scratch)
+            )?;
+        }
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
         let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),
@@ -582,7 +603,11 @@ mod tests {
         let prepared = prepared.unwrap();
         let catalog = prepared.catalog().unwrap();
         let planned = prepared.plan(&catalog).unwrap();
-        let outlook = Outlook::new(&planned.reads, 1 << 30, 1).unwrap();
+        let run = crate::engine::RunKind {
+            budget: 1 << 30,
+            keep_going: false,
+        };
+        let outlook = Outlook::new(&planned.reads, run, 1).unwrap();
         let mut listing = Listing::new(&planned, &outlook).unwrap();
         let failed = FailedChunk {
             index: 0,

@@ -3988,8 +3988,8 @@ one before, by Y and then X. "X, then Y" is the order that D308 replaced.
 
 The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
 cells, as the most that the resident set held less the columns: 156 bytes for each
-point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 says 284
-at most.
+point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 said 284
+at most, and says 272 since the squares and cells are counted by the area.
 
 `Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
 more than 1 mm and 1 m apart, and that have data in one only:
@@ -4412,6 +4412,61 @@ a row, with and without the store:
   in C. Nothing was profiled. That is seconds for 100 million cells, and no
   reason for another dependency now; P2b-4 measures a whole run.
 
+## P5a-1: where the time of a COPC file goes
+
+2026-12-24, the machine of 36 processors, while much other work ran on it, on a
+disk that others wrote to as well. The seconds are therefore of no use beside
+those of another day; the shares are what this is for. A third of the tile 503379
+(1,000 m by 333 m, a LAZ file of 71 MB) was written as one COPC file with
+`--memory=600M`, by a build with timers at 34045ddf. Seconds of wall time, one run
+for each column.
+
+| | 1 thread | 8 threads | 8 threads, scratch file in memory | 8 threads | 8 threads, scratch file in memory | 8 threads |
+|---|---|---|---|---|---|---|
+| Load before the run | 164 | 193 | 127 | 120 | 114 | 116 |
+| The whole run | 44.9 | 23.9 | 18.1 | 18.2 | 16.5 | 16.9 |
+| CPU | 33.7 | 34.2 | 34.1 | 33.6 | 33.9 | 33.8 |
+| Taking the points in, on one thread | 6.9 | 10.8 | 4.4 | 6.5 | 4.9 | 6.1 |
+| of it, writing the scratch file | 3.3 | 7.1 | 0.4 | 2.6 | 0.4 | 2.6 |
+| Reading the scratch file | 0.5 | 0.8 | 0.6 | 1.4 | 0.5 | 0.4 |
+| Sampling subtrees, on all threads | 3.1 | 1.1 | 1.2 | 0.9 | 1.1 | 1.3 |
+| Sorting and encoding nodes, on all threads | 17.2 | 5.7 | 6.5 | 4.6 | 5.6 | 5.3 |
+| Writing the COPC file | 0.7 | 0.4 | 0.4 | 0.4 | 0.2 | 0.2 |
+
+- What is left of the run is mostly reading and decoding the source.
+- With 8 threads the input is 24 to 45 % of the wall time. Its own work, without
+  the scratch file, is 3.5 to 4.5 s, which no second thread shares.
+- With the scratch file in memory the wait for it is gone, and the run is hardly
+  shorter. A thread that writes the scratch file is then not enough: the first
+  pass over the points has to be shared too.
+- COPC takes about three times the time of LAZ. The same third of the tile with
+  32 threads and `--memory=2G`, one run each at a load of 196 to 234, by the
+  same build: 8.9 s as one COPC file, 11.2 s as one in chunks of 100 m, 11.9 s
+  as a COPC file for each such chunk, and 3.3 s as a LAZ file for each. P5a-1c
+  is to bring this down.
+
+The most memory of a run, resident, looked at every 50 ms: 12 million random
+points that fill a cube of 1,000 m, a LAS file of 360 MB, as one COPC file, by
+the code of 39e136c5. One run each, at a load of 230 to 480:
+
+| Input | Threads | `--memory` | Peak, MiB | Warned |
+|---|---|---|---|---|
+| Chunks of 250 m | 8 | 1 GiB | 873 | The nodes had 29 MiB too little |
+| Chunks of 250 m | 32 | 1 GiB | 1,346 | The nodes and the chunks had too little |
+| One chunk | 8 | 1 GiB | 741 | No |
+| Chunks of 250 m | 8 | 512 MiB | 830 | The nodes and the chunks had too little |
+| Chunks of 250 m | 8 | 2 GiB | 1,172 | No |
+
+- The five files have the same bytes.
+- Two runs passed their budget, and both warned of it. One warned and stayed
+  under: what encoding takes is counted on the safe side.
+- 32 threads were not run with 2 GiB on the cube. A whole tile of 45 million
+  points took 1,187 MiB so, at 34045ddf, the code before the last change of the
+  memory.
+- An earlier state of the change took 1,075 MiB in the first run, and 521 MiB
+  with one arena of the allocator (`MALLOC_ARENA_MAX=1`): about half of that peak
+  was memory that threads had given back and the process kept.
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
@@ -4503,12 +4558,70 @@ third two runs of the commit with D376 on the same day, one at a time.
 The third row is 2 to 4 % above the one run without stages that lead, though
 nothing leads there: single runs differ by as much.
 
+A stage that leads and removes nothing cost memory all the same: up to 9 % more
+than none. The batches of a chunk were joined when the last was decoded, and
+what they had taken stayed with glibc beside the chunk. They are joined as they
+are decoded now, in groups of a million points. The same tile as one chunk, 8
+threads, a budget of 12 GiB, `summarise` with `z_p95` at the end, on 2026-12-24;
+highest memory in MiB, one run before and two after. "Before" is the merge of
+P3c-4, commit 8223bdfa.
+
+| Pipeline | Estimate | Before | After |
+|---|---|---|---|
+| no other stage | 1,468 | 1,934 | 1,527, 1,526 |
+| `delete_points` that removes nothing | 1,468 | 1,847 | 1,527, 1,535 |
+| four `double` added and set | 2,849 | 3,348 | 2,912, 2,912 |
+| `delete_points` of all but ground | 1,468 | 779 | 560, 558 |
+| `sort` | 2,763 | 1,989 | 1,532, 1,535 |
+| `write_las` | 2,100 | 2,925 | 2,160, 2,159 |
+
+- What is still above the estimate is 58 to 67 MiB. The estimate of `lasr plan`
+  is that of the chunk alone, with one unit at a time and without the decoders
+  and the program itself.
+- The CPU time of a `nothing` that has its chunk loaded did not grow, five runs
+  of each in turn: 2.5 to 3.4 s before and 2.2 to 2.7 after from LAS with 8
+  threads, 21.9 to 22.0 and 21.3 to 21.6 from LAZ with 32. The wall times
+  differed more from run to run than between the two, since other jobs ran.
+
+### What a surface and a search for the ground are planned with
+
+`lasr plan` counted the cells of the triangulation of `spikefree` and
+`classify_with_ptd` by the points, as if each lay far from the others. It counts
+them by the area since 2026-12-24, and so the squares of the density and the seeds.
+One chunk, 1 thread, `reader`, the stage and `summarise`, one run each; "tile" is
+8,103,641 points of a benchmark tile, "lattice" 1,000,000 points 0.15 m apart on
+flat ground, where almost every point becomes a vertex. MB. "Hard" is `res` 0.1,
+`freeze_distance` 3 and `height_buffer` 0.1, and `res` 5, `spacing` 0.05,
+`distance` 3 and `angle` 60. "Taken" is all that the process holds.
+
+| Stage | Points | Plan before | Plan | Taken |
+|---|---|---|---|---|
+| `spikefree` | tile | 2,602 | 1,244 | 804 |
+| `spikefree`, hard | tile | 2,731 | 1,373 | 534 |
+| `classify_with_ptd` | tile | 1,196 | 924 | 603 |
+| `classify_with_ptd`, hard | tile | 2,701 | 1,968 | 978 |
+| `spikefree` | lattice | | 195 | 137 |
+| `spikefree`, hard | lattice | | 215 | 146 |
+| `classify_with_ptd` | lattice | | 224 | 99 |
+| `classify_with_ptd`, hard | lattice | | 285 | 228 |
+
+- The plan counts every point as a vertex, or every candidate. That cloud is
+  real: on noisy flat ground the surface alone took 93 % of what its kernel
+  says, counted by the allocator (`crates/lasr-algo/tests/spikefree_memory.rs`),
+  and the search for the ground 88 % (`ptd_memory.rs`). Which cloud it is only
+  the points can tell.
+- The plan of a chunk does not have the raster that all chunks write to, which is
+  taken off the budget before them (EN-23) and is in what `lasr plan` leaves for
+  chunks. It counts where a raster is long and narrow: a strip of 1 m by 10 km at
+  0.1 m has 196 tiles of 1 MiB open, and `rasterize` took 227 MB on it, where the
+  same points and as many cells on 100 by 100 m took 43.
+
 ## P3-2: the exit of phase 3 beside lasR
 
 `tools/bench/terrain.sh` runs each line of the exit but the time on both
 programs, lasR on one thread in the reference image, and prints this table. "The
 square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
-the machine of P3-0, with 034f55c0, in 4 minutes:
+the machine of P3-0, with 0e73403d, in 4 minutes:
 
 ```sh
 sg docker -c 'tools/bench/terrain.sh OUT'
@@ -4519,9 +4632,12 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | DTM of 1 m | Topography.las | 81,653 | 0, and 0 with data in one only | 6.1e-05 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 0.5 m | Topography.las | 326,151 | 0, and 1 with data in one only | 0.000549 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 1 m | MixedConifer.las | 8,085 | 0, and 0 with data in one only | 6.57e-06 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 0.5 m | MixedConifer.las | 32,270 | 1, and 0 with data in one only | 0.00635 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 1 m | The square | 40,000 | 2, and 0 with data in one only | 0.005 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 0.5 m | The square | 159,995 | 5, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | MixedConifer.las | 32,270 | 0, and 0 with data in one only | 2.41e-05 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | The square | 40,000 | 3, and 0 with data in one only | 0.00696 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | The square | 159,995 | 7, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| Normalised heights | Topography.las | 73,403 | 0 by more than a step | 0.00025 m | 1 in 10,000, 0.1 m | yes |
+| Normalised heights | MixedConifer.las | 37,657 | 0 by more than a step | 0.01 m | 1 in 10,000, 0.1 m | yes |
+| Normalised heights | The square | 1,601,917 | 1 by more than a step; 1 by more than 0.1 m, 1 of them explained (**) | 0.16 m | 1 in 10,000, 0.1 m | yes |
 | `max`, 2 m | Topography.las | 17,182 | 0, and 0 with data in one only | 0 m | none | yes |
 | `max`, `pit_fill`, 2 m | Topography.las | 15,717 | 0, and 0 with data in one only | 0 m | none | yes |
 | `max`, 0.5 m | MixedConifer.las | 23,156 | 0, and 0 with data in one only | 0 m | none | yes |
@@ -4536,8 +4652,8 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | First returns, `pit_fill` | Topography.las | 323,972 | 4 outside; of a further run of lasR 0 | 0.00232 m | 1 in 1,000 (*) | yes |
 | First returns | MixedConifer.las | 32,375 | 2 outside; of a further run of lasR 0 | 0.448 m | 1 in 1,000 (*) | yes |
 | First returns, `pit_fill` | MixedConifer.las | 31,375 | 0 outside; of a further run of lasR 0 | 0.00034 m | 1 in 1,000 (*) | yes |
-| First returns | The square | 160,000 | 11 outside; of a further run of lasR 1 | 9.67 m | 1 in 1,000 (*) | yes |
-| First returns, `pit_fill` | The square | 157,265 | 23 outside; of a further run of lasR 5 | 1.58 m | 1 in 1,000 (*) | yes |
+| First returns | The square | 160,000 | 12 outside; of a further run of lasR 0 | 9.67 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | The square | 157,265 | 17 outside; of a further run of lasR 0 | 1.56 m | 1 in 1,000 (*) | yes |
 | `classify_with_csf` | Topography.las | 73,403 | 0; ground 0, outliers 0 |  | none | yes |
 | `classify_with_csf` | MixedConifer.las | 37,657 | 0; ground 0, outliers 0 |  | none | yes |
 | `classify_with_csf` | The square | 1,601,917 | 0; ground 0, outliers 0 |  | none | yes |
@@ -4548,8 +4664,21 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 (*) Outside the range of 20 runs of lasR, widened by 1 mm. These are evidence:
 the ten runs in the golden files of `chm_tin_first` decide that line (D413).
 
-- Normalised heights are not in the table: `transform_with` a triangulation was
-  not there yet (P3b-5).
+(**) 0.07 mm outside the hull of the ground points, where lasR takes up to 0.14
+mm for inside, with the height above the nearest ground point (D429). Any other
+point beyond 0.1 m fails the line.
+
+- Of the normalised heights 1 point of 1,601,917 on the square is 0.16 m from
+  that of lasR, 0.07 mm outside the hull of the ground points. It lies at the
+  eastern edge, beside a side of 5.9 m. lasR counts what lies up to 0.14 mm
+  beside a triangle as inside (V329) and gives it the height between the two
+  ends of that side, 1647.22 m; lasr-rs gives it that of the nearest ground
+  point, as every point beyond the hull has in both (D250), 1647.06 m. lasR gave
+  the same in 12 further runs. Of the 146 points beyond the hull no other
+  differs. The other point that differed by more than a step, by 2 in 6 of the
+  12 runs, is in a rectangle of four ground points, where lasR does not repeat
+  itself (V296). The script shows the cause of the first by exact arithmetic, so
+  that it counts as explained (D429).
 - `max` and `pit_fill` are two runs of lasR, the second on the file of the
   first. In one pipeline lasR gives the points a buffer, and those on the
   southern edge of the square, which is a line between cells, are then in no

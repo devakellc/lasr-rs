@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 
 use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{self, Operation, Pipeline, Stage};
+use lasr_engine::pipeline::{self, CopcOptions, Operation, Pipeline, Stage};
 use lasr_io::Location;
 use serde_json::{Value, json};
 
@@ -1115,5 +1115,64 @@ fn messages_quote_no_secret() {
     assert_eq!(
         message,
         format!("stage 2, '{expected}' is not a stage of lasR")
+    );
+}
+
+/// What a COPC file is (IO-64): the keys count for a `.copc.laz` output alone.
+#[test]
+fn the_keys_of_copc_files() {
+    let with = |output: &str, keys: Value| {
+        let mut stage = json!({"algoname": "write_las", "output": output});
+        let keys = keys.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(keys);
+        after_reader(stage)
+    };
+    let options = |keys: Value| {
+        let made = pipeline(&with("a.copc.laz", keys));
+        match made.stages()[1].operation() {
+            Operation::WriteLas { copc, .. } => **copc.as_ref().unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let defaults = CopcOptions::default();
+    let octree = defaults.octree;
+    assert_eq!((octree.density, octree.max_points), (128, 100_000));
+    assert_eq!((octree.max_depth, octree.max_extra_depth), (None, Some(1)));
+    assert_eq!(options(json!({})), defaults);
+    // What lasR writes for what its user did not give.
+    let unset = json!({"max_depth": -1, "max_points_per_chunk": -1, "version": 4});
+    assert_eq!(options(unset), defaults);
+
+    let given = options(json!({
+        "density": 256, "max_depth": 0, "max_extra_depth": -1, "max_points_per_chunk": 5000,
+        "bbox": [0, 1, 2, 3, 4, 5], "experimental_writer": true,
+    }));
+    let octree = given.octree;
+    assert_eq!((octree.density, octree.max_points), (256, 5000));
+    assert_eq!((octree.max_depth, octree.max_extra_depth), (Some(0), None));
+    assert_eq!(given.bbox, Some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]));
+
+    for (key, value) in [
+        ("density", json!(100)),
+        ("density", json!(-1)),
+        ("density", json!("normal")),
+        ("max_depth", json!(17)),
+        ("max_depth", json!(-2)),
+        ("max_extra_depth", json!(17)),
+        ("max_points_per_chunk", json!(99)),
+        ("max_points_per_chunk", json!(2_147_483_648_u32)),
+        ("bbox", json!([0, 1, 2, 3, 4])),
+        ("bbox", json!([0, 1, 2, 3, 0, 5])),
+        ("version", json!(2)),
+    ] {
+        let message = refusal(&with("a.copc.laz", json!({ (key): value })));
+        assert!(message.contains(&format!("`{key}`")), "{message}");
+    }
+
+    let of_laz = with("a.laz", json!({"density": 7}));
+    let told = warnings(&of_laz);
+    assert!(
+        told.len() == 1 && told[0].contains("the key 'density' is unknown"),
+        "{told:?}"
     );
 }

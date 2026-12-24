@@ -468,7 +468,7 @@ fn every_option_is_taken_and_nothing_is_written() {
     // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
     // I/O layer, which local files do not use (EN-23). The rest is for what waits at
     // the file.
-    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920}"#;
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"scratch":0}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
@@ -720,6 +720,48 @@ fn a_run_takes_the_memory_that_its_plan_says() {
     assert!(found[1].0 > found[0].0, "{found:?}");
     assert!(found[2].1 < found[0].1, "{found:?}");
     assert!(found[3].0 > found[0].0, "{found:?}");
+}
+
+/// EN-17, EN-23: what the run takes when the chunks are gone, to write its rasters, and
+/// what they take on the disk are in the plan, and both follow the budget.
+#[test]
+fn a_plan_tells_what_the_rasters_take_at_the_end() {
+    let scratch = Scratch::new();
+    let raster = |res: f64, output: &str| {
+        format!(
+            r#", {{"algoname": "rasterize", "uid": "r", "res": {res}, "window": {res},
+            "method": ["max"], "output": "{output}"}}"#
+        )
+    };
+    let cog = r#", {"algoname": "write_cog", "connect": "r", "output": "never-made/c.tif"}"#;
+    let plan = |stages: &str, more: &[&str]| {
+        let file = scratch.write("p.json", pipeline(WEST, stages));
+        let budget = ["--memory", "100M", "--threads", "1"];
+        let (status, out, error) = run(&[&["plan", &file], &budget[..], more].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        out
+    };
+    for (stages, ends, spills) in [
+        (raster(1.0, "never-made/*_a.tif"), false, false),
+        (raster(1.0, "never-made/a.tif"), true, false),
+        (raster(1.0, "") + cog, true, false),
+        (raster(0.005, "never-made/a.tif"), true, true),
+        (raster(0.005, "") + cog, true, true),
+    ] {
+        let found: serde_json::Value = serde_json::from_str(&plan(&stages, &["--json"])).unwrap();
+        let memory = |name: &str| found["memory"][name].as_u64().unwrap();
+        assert_eq!(memory("ending") > 0, ends, "{stages}");
+        assert_eq!(memory("scratch") > 0, spills, "{stages}");
+        assert!(memory("ending") <= memory("chunks"), "{stages}");
+        let text = plan(&stages, &[]);
+        let told = |what: &str| text.contains(what);
+        assert_eq!(
+            told(" to write rasters, after the last chunk\n"),
+            ends,
+            "{text}"
+        );
+        assert_eq!(told(" on the disk at most\n"), spills, "{text}");
+    }
 }
 
 /// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
@@ -987,26 +1029,6 @@ fn a_closed_standard_output() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }
-}
-
-/// `lasr run` refuses a stage that is not built, and a plan of it is of use.
-#[test]
-fn a_stage_that_is_not_built_is_a_warning() {
-    let scratch = Scratch::new();
-    let west = data().join("synthetic/edges/tiles/west.las");
-    fs::copy(west, scratch.0.join("west.las")).unwrap();
-    let text = r#"{"pipeline": [
-        {"algoname": "build_catalog", "files": ["west.las"]},
-        {"algoname": "reader"},
-        {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
-        {"algoname": "transform_with", "connect": "t"}]}"#;
-    let file = scratch.write("pipeline.json", text);
-    let output = lasr(&scratch.0, &["plan", &file]);
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{error}");
-    assert!(error.contains("stage 4, 'transform_with': "), "{error}");
-    assert!(error.contains("does not run this stage yet"), "{error}");
-    assert_eq!(error.lines().count(), 1, "{error}");
 }
 
 /// What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
