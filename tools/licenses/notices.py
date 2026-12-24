@@ -41,7 +41,7 @@ CODE = {".rs", ".c", ".h", ".py", ".go", ".sh", ".toml", ".pl", ".html"}
 
 def cargo(*arguments):
     done = subprocess.run(
-        ["cargo", *arguments], cwd=ROOT, check=True, stdout=subprocess.PIPE
+        ["cargo", "--color", "never", *arguments], cwd=ROOT, check=True, stdout=subprocess.PIPE
     )
     return done.stdout.decode()
 
