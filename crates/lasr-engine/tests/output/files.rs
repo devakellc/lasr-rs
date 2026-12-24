@@ -28,7 +28,7 @@ fn a_file_has_its_name_once_it_is_complete() {
     let dir = Dir::new();
     dir.write("a.las", "before");
     let output = dir.output("a.las");
-    let files = OutputFiles::new(false, None);
+    let files = OutputFiles::new(false, None).unwrap();
     let mut file = files.create(&output).unwrap();
     file.write_all(b"0fter").unwrap();
     file.seek(SeekFrom::Start(0)).unwrap();
@@ -52,7 +52,7 @@ fn a_file_has_its_name_once_it_is_complete() {
 fn what_is_not_committed_is_removed_with_the_directories_made_for_it() {
     let dir = Dir::new();
     std::fs::create_dir(dir.path("there")).unwrap();
-    let files = OutputFiles::new(false, None);
+    let files = OutputFiles::new(false, None).unwrap();
     write(&files, &dir.output("new/done/a.las"), "a");
     let open = files.create(&dir.output("new/other/b.las")).unwrap();
     drop(files.create(&dir.output("new/other/c.las")).unwrap());
@@ -80,7 +80,7 @@ fn a_panic_removes_too() {
     let dir = Dir::new();
     let output = dir.output("new/a.las");
     let run = std::panic::AssertUnwindSafe(|| {
-        let files = OutputFiles::new(false, None);
+        let files = OutputFiles::new(false, None).unwrap();
         let _file = files.create(&output).unwrap();
         std::panic::resume_unwind(Box::new("a defect"));
     });
@@ -91,7 +91,7 @@ fn a_panic_removes_too() {
 #[test]
 fn partial_outputs_are_kept_when_asked() {
     let dir = Dir::new();
-    let files = OutputFiles::new(true, None);
+    let files = OutputFiles::new(true, None).unwrap();
     write(&files, &dir.output("a.las"), "a");
     let mut file = files.create(&dir.output("new/b.las")).unwrap();
     file.write_all(b"part").unwrap();
@@ -112,7 +112,7 @@ fn partial_outputs_are_kept_when_asked() {
 fn scratch_files_have_no_name_left() {
     let dir = Dir::new();
     for (keep, place) in [(true, Some(dir.path("tmp/deep"))), (false, None)] {
-        let files = OutputFiles::new(keep, place);
+        let files = OutputFiles::new(keep, place).unwrap();
         let mut file = files.scratch(&dir.output("new/a.las")).unwrap();
         file.write_all(b"pieces").unwrap();
         file.seek(SeekFrom::Start(3)).unwrap();
@@ -131,7 +131,10 @@ fn scratch_files_have_no_name_left() {
 fn two_runs_do_not_share_a_file() {
     let dir = Dir::new();
     let output = dir.output("a.las");
-    let (one, two) = (OutputFiles::new(false, None), OutputFiles::new(false, None));
+    let (one, two) = (
+        OutputFiles::new(false, None).unwrap(),
+        OutputFiles::new(false, None).unwrap(),
+    );
     let (mut a, mut b) = (one.create(&output).unwrap(), two.create(&output).unwrap());
     assert_eq!(dir.list().len(), 2);
     a.write_all(b"one").unwrap();
@@ -162,7 +165,7 @@ fn the_end_of_a_run_stops_every_thread() {
             claims.claim(&name, Some(&chunk)).unwrap()
         })
         .collect();
-    let files = OutputFiles::new(false, None);
+    let files = OutputFiles::new(false, None).unwrap();
     let done = std::sync::atomic::AtomicUsize::new(0);
     let (files_of, done_of) = (&files, &done);
     let listed = std::thread::scope(|scope| {
@@ -200,14 +203,14 @@ fn a_long_name_has_a_temporary_one() {
     // 251 bytes, of which a character stands where the name is cut.
     let name = format!("{}.las", "aé".repeat(82) + "b");
     let output = dir.output(&name);
-    write(&OutputFiles::new(false, None), &output, "a");
+    write(&OutputFiles::new(false, None).unwrap(), &output, "a");
     assert_eq!(dir.read(&name), "a");
 }
 
 #[test]
 fn what_cannot_be_done_names_the_file() {
     let dir = Dir::new();
-    let files = OutputFiles::new(false, None);
+    let files = OutputFiles::new(false, None).unwrap();
     // Something took the names after they were claimed.
     let (first, second) = (dir.output("new/a.las"), dir.output("b.las"));
     dir.write("new", "a file");
@@ -235,6 +238,53 @@ fn a_text_is_written_whole() {
     assert_eq!(dir.list(), ["new/", "new/report.json"]);
 }
 
+/// Runs that start together make one directory, several levels deep.
+#[test]
+fn runs_that_make_one_directory_do_not_hinder_each_other() {
+    let dir = Dir::new();
+    for round in 0..200 {
+        let output = dir.output(&format!("{round}/a/b/c/x.las"));
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let files = OutputFiles::new(false, None).unwrap();
+                    start.wait();
+                    // One may remove what it made while the other needs it.
+                    drop(files.create(&output).unwrap());
+                });
+            }
+            start.wait();
+        });
+    }
+    assert!(dir.list().iter().all(|name| name.ends_with('/')));
+}
+
+#[test]
+fn a_directory_for_scratch_files_is_one_of_this_machine() {
+    let dir = Dir::new();
+    dir.write("file", "text");
+    for place in [
+        "",
+        "https://h/t?sig=SECRET",
+        "https:/h/t?sig=SECRET",
+        "s3://bucket/t",
+        "/vsimem/t",
+        &dir.text("file"),
+    ] {
+        let error = OutputFiles::new(false, Some(place.into())).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.starts_with("--temp-dir: ") && !error.contains("SECRET"),
+            "{error}"
+        );
+    }
+    for place in [dir.text(""), dir.text("new/"), ".".into(), "..".into()] {
+        OutputFiles::new(false, Some(place.into())).unwrap();
+    }
+    assert_eq!(dir.list(), ["file"]);
+}
+
 const KILLED: &str = "LASR_TEST_KILLED_IN";
 
 /// The process that the next test kills; nothing by itself.
@@ -248,7 +298,7 @@ fn killed_process() {
         let name = lasr_engine::output::OutputName::new("w", &text).unwrap();
         Claims::new([]).unwrap().claim(&name, None).unwrap()
     };
-    let files = OutputFiles::new(false, None);
+    let files = OutputFiles::new(false, None).unwrap();
     write(&files, &name("done.las"), "done");
     let mut open = files.create(&name("open.las")).unwrap();
     open.write_all(b"half").unwrap();
@@ -308,7 +358,7 @@ mod unix {
         std::fs::create_dir(dir.path("disk")).unwrap();
         symlink("disk/a.las", dir.path("a.las")).unwrap();
         let output = dir.output("a.las");
-        write(&OutputFiles::new(false, None), &output, "points");
+        write(&OutputFiles::new(false, None).unwrap(), &output, "points");
         assert!(dir.path("a.las").symlink_metadata().unwrap().is_symlink());
         assert_eq!(dir.read("disk/a.las"), "points");
         assert_eq!(output.name(), dir.text("a.las"));
@@ -320,12 +370,89 @@ mod unix {
         dir.write("a.las", "before");
         std::fs::set_permissions(dir.path("a.las"), Permissions::from_mode(0o660)).unwrap();
         write(
-            &OutputFiles::new(false, None),
+            &OutputFiles::new(false, None).unwrap(),
             &dir.output("a.las"),
             "after",
         );
         let mode = dir.path("a.las").metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o660);
+    }
+
+    /// Also while it is written, and when the process is killed.
+    #[test]
+    fn what_replaces_a_private_file_is_private() {
+        let dir = Dir::new();
+        dir.write("a.las", "before");
+        for mode in [0o600, 0o644] {
+            std::fs::set_permissions(dir.path("a.las"), Permissions::from_mode(mode)).unwrap();
+            let files = OutputFiles::new(false, None).unwrap();
+            let file = files.create(&dir.output("a.las")).unwrap();
+            let part = dir.path(&dir.list()[1]);
+            let of = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(of(&part), 0o600);
+            file.commit().unwrap();
+            assert_eq!(of(&dir.path("a.las")), mode);
+        }
+    }
+
+    const SAYS: &str = "LASR_TEST_SAYS_TO";
+
+    /// The process that the next test starts; nothing by itself.
+    #[test]
+    fn saying_process() {
+        let Ok(place) = std::env::var(SAYS) else {
+            return;
+        };
+        let mut claims = Claims::new([]).unwrap();
+        let output = claims.claim_text("log_file", place.as_ref()).unwrap();
+        for text in ["one\n", "two\n"] {
+            write_text(&output, text).unwrap();
+        }
+        // The process says something itself, after them.
+        std::io::stderr().write_all(b"three\n").unwrap();
+    }
+
+    /// `2> file` and `2>> file` of a shell.
+    #[test]
+    fn a_text_for_standard_error_overwrites_nothing() {
+        for place in ["/dev/stderr", "/dev/fd/2"] {
+            for before in ["", "history\n"] {
+                let dir = Dir::new();
+                dir.write("log", before);
+                let mut log = std::fs::File::options()
+                    .write(true)
+                    .append(!before.is_empty())
+                    .open(dir.path("log"))
+                    .unwrap();
+                log.flush().unwrap();
+                let status = Command::new(std::env::current_exe().unwrap())
+                    .args(["files::unix::saying_process", "--exact", "--nocapture"])
+                    .env(SAYS, place)
+                    .stdout(Stdio::null())
+                    .stderr(log)
+                    .status();
+                assert!(status.unwrap().success());
+                assert_eq!(dir.read("log"), format!("{before}one\ntwo\nthree\n"));
+            }
+        }
+    }
+
+    /// Another open file, which is opened anew.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_text_for_an_open_file_is_added_to_it() {
+        let dir = Dir::new();
+        dir.write("log", "history\n");
+        let open = std::fs::File::options()
+            .append(true)
+            .open(dir.path("log"))
+            .unwrap();
+        let number = std::os::fd::AsRawFd::as_raw_fd(&open);
+        let place = format!("/dev/fd/{number}");
+        let mut claims = Claims::new([]).unwrap();
+        let output = claims.claim_text("log_file", place.as_ref()).unwrap();
+        write_text(&output, "one\n").unwrap();
+        assert_eq!(dir.read("log"), "history\none\n");
     }
 
     #[test]
@@ -338,7 +465,7 @@ mod unix {
             std::fs::remove_file(dir.path("closed/probe")).unwrap();
             return;
         }
-        let files = OutputFiles::new(false, Some(dir.path("closed/tmp")));
+        let files = OutputFiles::new(false, Some(dir.path("closed/tmp"))).unwrap();
         for name in ["closed/a.las", "closed/new/a.las"] {
             let error = files.create(&dir.output(name)).unwrap_err().to_string();
             assert!(
@@ -358,17 +485,17 @@ mod unix {
     fn a_file_that_cannot_be_removed_is_named() {
         let dir = Dir::new();
         std::fs::create_dir(dir.path("d")).unwrap();
-        let files = OutputFiles::new(false, None);
-        let file = files.create(&dir.output("d/a.las")).unwrap();
-        std::fs::set_permissions(dir.path("d"), Permissions::from_mode(0o555)).unwrap();
-        if std::fs::write(dir.path("d/probe"), "").is_ok() {
+        let files = OutputFiles::new(false, None).unwrap();
+        let file = files.create(&dir.output("d/new/a.las")).unwrap();
+        std::fs::set_permissions(dir.path("d/new"), Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(dir.path("d/new/probe"), "").is_ok() {
             return;
         }
         drop(file);
         let left = files.end().not_removed;
         assert_eq!(left.len(), 1);
         assert!(left[0].to_string().contains(".part"), "{}", left[0]);
-        std::fs::set_permissions(dir.path("d"), Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir.path("d/new"), Permissions::from_mode(0o755)).unwrap();
         assert!(files.end().not_removed.is_empty());
         assert_eq!(dir.list(), ["d/"]);
     }

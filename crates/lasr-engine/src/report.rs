@@ -353,30 +353,93 @@ fn counts(host: &HostCounts) -> Value {
     })
 }
 
-/// A message with the query string and the user information cut from every
-/// `http` URL in it (IO-4). The messages of lasr-io hold neither: this is for
-/// one that is made elsewhere, or by mistake.
+/// A message without the query string and the user information of the URLs in
+/// it, whatever their scheme (IO-4). The messages of lasr-io hold neither: this
+/// is for one that is made elsewhere, or by mistake, so that it rather cuts too
+/// much. A space may be part of a query string: where one, or a user, is cut,
+/// the rest of the line goes too.
 pub(crate) fn without_secrets(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains("http://") && !lower.contains("https://") {
+    if !text.contains("://") && !text.contains('?') {
         return text.to_owned();
     }
-    let word = |word: &str| {
-        let lower = word.to_ascii_lowercase();
-        let is_url = lower.contains("http://") || lower.contains("https://");
-        if !is_url || !word.contains(['?', '#', '@']) {
-            return word.to_owned();
-        }
-        let (text, end) = match word.char_indices().next_back() {
-            Some((at, c)) if c.is_whitespace() => word.split_at(at),
-            _ => (word, ""),
-        };
-        let shown = Location::Local(PathBuf::from(text)).shown_if_absent();
-        format!("{shown}...{end}")
-    };
-    text.split_inclusive(char::is_whitespace)
-        .map(word)
+    text.split_inclusive('\n')
+        .map(line_without_secrets)
         .collect()
+}
+
+fn line_without_secrets(line: &str) -> String {
+    let (line, end) = match line.strip_suffix('\n') {
+        Some(line) => (line, "\n"),
+        None => (line, ""),
+    };
+    let redacted = |text: &str| Location::Local(PathBuf::from(text)).shown_if_absent();
+    let cut = |mut shown: String, more: &str| {
+        shown += more;
+        if !shown.ends_with("...") {
+            shown += "...";
+        }
+        shown + end
+    };
+    let mut shown = String::new();
+    let mut at = 0;
+    for word in line.split_inclusive(char::is_whitespace) {
+        let rest = &line[at..];
+        at += word.len();
+        let Some((_, after)) = word.split_once("://") else {
+            // The query string of a URL that lost its scheme, not a question.
+            if let Some((name, query)) = word.split_once('?')
+                && !query.trim_end().is_empty()
+                && rest[name.len()..].contains('=')
+            {
+                return cut(shown, name);
+            }
+            shown += word;
+            continue;
+        };
+        // An `@` further on ends a user or a password that holds a space, unless
+        // it is of the next URL.
+        let next = line[at..].split(char::is_whitespace);
+        let is_user = next
+            .take_while(|w| !w.contains("://"))
+            .any(|w| w.contains('@'));
+        // Marks after the URL are of the sentence.
+        let url = word.trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ':' | ',' | ';' | '.' | ')' | '\'' | '"')
+        });
+        // In the key of an object of S3 a `#` is a character like any.
+        let is_s3 = word.to_ascii_lowercase().contains("s3://");
+        let plain = if is_s3 {
+            url.replace('#', "_")
+        } else {
+            url.into()
+        };
+        let is_whole = redacted(&plain) == plain;
+        if is_user || url.contains(['?', '@']) || (url.contains('#') && !is_s3) {
+            // Of a user with a space, what is before it says nothing.
+            let part = if is_user { rest } else { url };
+            return cut(shown, first_url(&redacted(part)));
+        }
+        if after.contains("://") {
+            return cut(shown, first_url(&redacted(url)));
+        }
+        if is_whole {
+            shown += word;
+        } else {
+            // A user without its `@`: what follows the word is no part of it.
+            shown += &redacted(url);
+            shown += &word[url.len()..];
+        }
+    }
+    shown + end
+}
+
+/// The text up to the scheme of its second URL, which hides what the first hid.
+fn first_url(text: &str) -> &str {
+    let first = text.find("://").map_or(text.len(), |at| at + 3);
+    match text[first..].find("://") {
+        Some(at) => &text[..first + at],
+        None => text,
+    }
 }
 
 #[cfg(test)]
@@ -393,9 +456,42 @@ mod tests {
             ),
             (
                 "of HTTPS://u:SECRET@h/a.las?sig=SECRET, and\n  'http://h/b#SECRET' too",
-                "of HTTPS://h/a.las... and\n  'http://h/b... too",
+                "of HTTPS://h/a.las...\n  'http://h/b...",
             ),
             ("/vsicurl/https://h/x?SECRET", "/vsicurl/https://h/x..."),
+            // A user without its `@`, or with it written `%40`.
+            (
+                "read https://u:SECRET/x failed",
+                "read https://u:.../x failed",
+            ),
+            ("read https://jane%40SECRET/x: no", "read https://...: no"),
+            // Every scheme.
+            ("ftp://u:SECRET@h/a", "ftp://h/a..."),
+            ("s3://b/k?X-Amz-Signature=SECRET", "s3://b/k..."),
+            ("s3://b/k#1.las: 404", "s3://b/k#1.las: 404"),
+            // Spaces in the query string and in the user.
+            (
+                "url https://h/a.las?name=a b&sig=SECRET c SECRET",
+                "url https://h/a.las...",
+            ),
+            (
+                "of https://u:1 SECRET@h/a failed",
+                "of https://h/a failed...",
+            ),
+            // Two URLs, apart and in one word.
+            (
+                "https://h:80: no, \"https://u:SECRET@h/a\"",
+                "https://h:80: no, \"https://h/a...",
+            ),
+            ("https://h/a,https://u:SECRET/x", "https://h/a,https..."),
+            (
+                "x HTTPS://h/a;s?SECRET,https://u:SECRET@h/",
+                "x HTTPS://...",
+            ),
+            // Without a scheme, or with half of one.
+            ("no host/a.las?sig=SECRET", "no host/a.las..."),
+            ("GET https:/h/a?n=a b&sig=SECRET", "GET https:/h/a..."),
+            ("is x=1? yes", "is x=1? yes"),
         ] {
             assert_eq!(without_secrets(text), shown);
         }

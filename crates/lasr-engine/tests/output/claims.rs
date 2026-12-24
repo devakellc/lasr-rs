@@ -196,6 +196,85 @@ mod unix {
         assert!(clash("x", "new/../in"));
     }
 
+    /// One file under two paths, neither of which is a symbolic link.
+    #[test]
+    fn a_hard_link_to_an_input_is_the_input() {
+        let dir = Dir::new();
+        let input = dir.write("in.las", "points");
+        std::fs::hard_link(dir.path("in.las"), dir.path("log.txt")).unwrap();
+        let mut claims = Claims::new([&input]).unwrap();
+        for error in [
+            claims.claim_text("log_file", &dir.path("log.txt")),
+            claims.claim(&dir.name("log.txt"), None),
+        ] {
+            let error = error.unwrap_err().to_string();
+            assert!(
+                error.ends_with("an input of the run, under another name"),
+                "{error}"
+            );
+        }
+        // Of two outputs too.
+        dir.write("a.las", "before");
+        std::fs::hard_link(dir.path("a.las"), dir.path("b.las")).unwrap();
+        let error = last_of(&[], &[&dir.text("a.las"), &dir.text("b.las")]).unwrap();
+        assert!(
+            error.ends_with("the output of first, under another name"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_tiles_of_a_dataset_are_found_behind_links() {
+        let dir = Dir::new();
+        for made in ["set", "big/ept-data", "work/ept-data"] {
+            std::fs::create_dir_all(dir.path(made)).unwrap();
+        }
+        dir.write("big/ept-data/0-0-0-0.laz", "tile");
+        let set = dir.write("set/ept.json", "{}");
+        symlink("../big/ept-data", dir.path("set/ept-data")).unwrap();
+        // Where the hierarchy leads is not there.
+        symlink("../gone", dir.path("set/ept-hierarchy")).unwrap();
+        symlink("../set/ept.json", dir.path("work/ept.json")).unwrap();
+        symlink("big/ept-data/0-0-0-0.laz", dir.path("tile.laz")).unwrap();
+        let work = Location::Local(dir.path("work/ept.json"));
+        let of_set = [
+            "set/ept-data/0-0-0-0.laz",
+            "big/ept-data/new.laz",
+            "gone/new.json",
+            "tile.laz",
+        ];
+        for output in of_set {
+            for input in [&set, &work] {
+                let error = last_of(std::slice::from_ref(input), &[&dir.text(output)]);
+                assert!(error.unwrap().contains("of an EPT dataset"), "{output}");
+            }
+        }
+        let beside = dir.text("work/ept-data/0-0-0-0.laz");
+        assert!(last_of(&[work], &[&beside]).is_some());
+        assert_eq!(last_of(&[set], &[&beside]), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_behind_proc_is_a_file() {
+        let dir = Dir::new();
+        let input = dir.write("in.las", "points");
+        let mut claims = Claims::new([&input]).unwrap();
+        let behind = format!("/proc/self/root{}", dir.text("in.las"));
+        let error = claims.claim_text("log_file", Path::new(&behind));
+        assert!(
+            error
+                .unwrap_err()
+                .to_string()
+                .contains("an input of the run")
+        );
+        // An open file, as a shell gives one, may be an input as well.
+        let open = std::fs::File::open(dir.path("in.las")).unwrap();
+        let number = std::os::fd::AsRawFd::as_raw_fd(&open);
+        let behind = format!("/proc/self/fd/{number}");
+        assert!(claims.claim_text("log_file", Path::new(&behind)).is_err());
+    }
+
     #[test]
     fn links_without_end_are_an_error() {
         let dir = Dir::new();

@@ -26,6 +26,18 @@ lasr-algo = { path = "../lasr-algo" }
 # numbers of a pipeline decide chunks and cells.
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
+# QR-12, AR-5: the bindings of `platform`, without native code. Of Unix only
+# macOS needs them so far.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.192"
+
+# The version that the TLS of lasr-io brings, so that there is one.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
+
 [dev-dependencies]
 # The JSON of the corpus and of the golden files, read by the conformance
 # tests (tests/golden).

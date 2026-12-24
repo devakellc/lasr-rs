@@ -9,6 +9,7 @@ use lasr_io::Location;
 
 use super::name::System;
 use super::{ChunkTags, OutputError, OutputName, shown};
+use crate::platform::{FileId, file_id};
 use crate::printable;
 
 /// A file that a run writes, given by [`Claims`].
@@ -44,6 +45,31 @@ impl OutputPath {
     }
 }
 
+/// An output that is asked for, for the errors about it.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    owner: &'a str,
+    path: &'a Path,
+}
+
+impl Asked<'_> {
+    fn refused(self, reason: String) -> OutputError {
+        OutputError::Name {
+            owner: self.owner.to_owned(),
+            name: shown(self.path),
+            reason,
+        }
+    }
+
+    fn collides(self, holder: String) -> OutputError {
+        OutputError::Collision {
+            owner: self.owner.to_owned(),
+            name: shown(self.path),
+            holder,
+        }
+    }
+}
+
 /// What has a file.
 #[derive(Clone, Copy, Debug)]
 enum Holder {
@@ -63,24 +89,30 @@ struct Folder {
     of_input: bool,
 }
 
-/// The files that a run reads and those that it will write, each a path
-/// without links, so that two spellings of one file are found (EN-35).
+/// The files that a run reads and those that it will write (EN-35). Two of them
+/// are one file when their paths without links are the same, or when both are
+/// there and the disk says so (`platform::file_id`): two hard links, two mounts of one
+/// directory, two names on a disk that ignores the case of letters.
 ///
-/// On macOS and Windows two names that differ only in the case of their letters
-/// are taken for one file, whatever the disk does. Elsewhere they are two, also
-/// on a disk that takes them for one, such as a USB stick or a share, which
-/// nothing here finds out. Two hard links are two files: replacing one leaves
-/// the other.
+/// Of files that are not there yet only the paths are compared. On macOS and
+/// Windows two names that differ only in the case of their letters are taken for
+/// one file, whatever the disk does. What is not found: elsewhere, two new
+/// outputs whose names differ in case, on a disk that takes them for one, such
+/// as a USB stick or a share; two new outputs in one directory that is mounted
+/// twice; and a disk that gives its files no identity.
 #[derive(Debug)]
 pub struct Claims {
     system: System,
     owners: Vec<String>,
     /// Every file, by its path with the case folded where the system folds it.
     files: HashMap<PathBuf, Holder>,
+    /// The files among them that are there.
+    ids: HashMap<FileId, Holder>,
     /// Every directory above an output, and the first output below it.
     above: HashMap<PathBuf, Holder>,
     /// The tiles and the hierarchy of the EPT datasets of the input.
     datasets: HashSet<PathBuf>,
+    dataset_ids: HashSet<FileId>,
     /// The directories of the outputs, by the name they were given with.
     folders: HashMap<PathBuf, Folder>,
 }
@@ -105,25 +137,39 @@ impl Claims {
             system,
             owners: Vec::new(),
             files: HashMap::new(),
+            ids: HashMap::new(),
             above: HashMap::new(),
             datasets: HashSet::new(),
+            dataset_ids: HashSet::new(),
             folders: HashMap::new(),
         };
         for input in inputs {
             let Location::Local(path) = input else {
                 continue;
             };
-            let target = resolve(path).map_err(|error| OutputError::File {
-                doing: "look at the input",
-                name: shown(path),
-                error,
-            })?;
-            // An EPT dataset is a directory, named by one of its files.
-            if target.file_name() == Some(OsStr::new("ept.json")) {
-                for part in ["ept-data", "ept-hierarchy"] {
-                    let part = target.with_file_name(part);
-                    claims.datasets.insert(claims.key(&part));
+            let resolved = |path: &Path| {
+                resolve(path).map_err(|error| OutputError::File {
+                    doing: "look at the input",
+                    name: shown(path),
+                    error,
+                })
+            };
+            let target = resolved(path)?;
+            // An EPT dataset is a directory, named by one of its files. Its
+            // tiles are read beside the name that was given; those beside the
+            // file that a link leads to are its tiles as well.
+            for info in [path, &target] {
+                if info.file_name() != Some(OsStr::new("ept.json")) {
+                    continue;
                 }
+                for part in ["ept-data", "ept-hierarchy"] {
+                    let part = resolved(&info.with_file_name(part))?;
+                    claims.datasets.insert(claims.key(&part));
+                    claims.dataset_ids.extend(file_id(&part));
+                }
+            }
+            if let Some(id) = file_id(&target) {
+                claims.ids.insert(id, Holder::Input);
             }
             claims.files.insert(claims.key(&target), Holder::Input);
         }
@@ -157,17 +203,20 @@ impl Claims {
     ///
     /// Those of [`claim`](Self::claim) and of [`OutputName::new`].
     pub fn claim_text(&mut self, owner: &str, path: &Path) -> Result<OutputPath, OutputError> {
-        if is_device(path) {
+        if is_device(path, self.system) {
+            // Such as standard output that the shell sends to a file.
+            let held = file_id(path).and_then(|id| self.ids.get(&id));
+            if let Some(&held) = held {
+                let what = self.describe(held, Holder::Input);
+                return Err(Asked { owner, path }.collides(format!("{what}, under another name")));
+            }
             return Ok(OutputPath {
                 name: path.to_string_lossy().into_owned(),
                 target: path.to_owned(),
                 in_place: true,
             });
         }
-        if let Some(text) = path.to_str() {
-            // Its tags are no tags here, but its other rules hold.
-            OutputName::new(owner, text)?;
-        }
+        OutputName::check_text(owner, path, self.system)?;
         self.add(owner, path, None)
     }
 
@@ -177,16 +226,8 @@ impl Claims {
         path: &Path,
         chunk: Option<usize>,
     ) -> Result<OutputPath, OutputError> {
-        let refused = |reason: String| OutputError::Name {
-            owner: owner.to_owned(),
-            name: shown(path),
-            reason,
-        };
-        let collides = |holder: String| OutputError::Collision {
-            owner: owner.to_owned(),
-            name: shown(path),
-            holder,
-        };
+        let asked = Asked { owner, path };
+        let refused = |reason: String| asked.refused(reason);
         let Some(file_name) = path.file_name() else {
             return Err(refused("it is the name of a directory".into()));
         };
@@ -202,38 +243,12 @@ impl Claims {
             chunk,
         };
         let given = path.parent().unwrap_or(Path::new(""));
-        if !self.folders.contains_key(given) {
-            let resolved = resolve(given).map_err(|e| refused(e.to_string()))?;
-            if resolved.metadata().is_ok_and(|m| !m.is_dir()) {
-                return Err(refused("its directory is a file".into()));
-            }
-            let mut of_input = false;
-            for folder in resolved.ancestors() {
-                let key = self.key(folder);
-                if let Some(held @ Holder::Output { .. }) = self.files.get(&key) {
-                    let what = self.describe(*held, holder);
-                    return Err(collides(format!("in a directory of the name of {what}")));
-                }
-                of_input |= self.datasets.contains(&key);
-                self.above.entry(key).or_insert(holder);
-            }
-            let folder = Folder {
-                path: resolved,
-                of_input,
-            };
-            self.folders.insert(given.to_owned(), folder);
-        }
-        let folder = &self.folders[given];
-        if folder.of_input {
-            return Err(collides(
-                "among the files of an EPT dataset that the run reads".into(),
-            ));
-        }
-
-        let mut target = folder.path.join(file_name);
-        // The parent has no link left: only the file itself can be one.
+        let mut target = self.folder(asked, given, holder)?.join(file_name);
+        // The parent has no link left: only the file itself can be one, and
+        // leads to another directory.
         if target.symlink_metadata().is_ok() {
             target = resolve(&target).map_err(|e| refused(e.to_string()))?;
+            self.folder(asked, target.parent().unwrap_or(Path::new("")), holder)?;
         }
         match target.metadata() {
             Ok(found) if found.is_dir() => return Err(refused("it is a directory".into())),
@@ -251,11 +266,18 @@ impl Claims {
         }
         let key = self.key(&target);
         if let Some(&held) = self.files.get(&key) {
-            return Err(collides(self.describe(held, holder)));
+            return Err(asked.collides(self.describe(held, holder)));
         }
         if let Some(&held) = self.above.get(&key) {
             let what = self.describe(held, holder);
-            return Err(collides(format!("the directory of {what}")));
+            return Err(asked.collides(format!("the directory of {what}")));
+        }
+        if let Some(id) = file_id(&target) {
+            if let Some(&held) = self.ids.get(&id) {
+                let what = self.describe(held, holder);
+                return Err(asked.collides(format!("{what}, under another name")));
+            }
+            self.ids.insert(id, holder);
         }
         self.files.insert(key, holder);
         Ok(OutputPath {
@@ -263,6 +285,45 @@ impl Claims {
             target,
             in_place: false,
         })
+    }
+
+    /// The directory of an output, without links, once it is known that the
+    /// output may be in it.
+    fn folder(
+        &mut self,
+        asked: Asked<'_>,
+        given: &Path,
+        holder: Holder,
+    ) -> Result<PathBuf, OutputError> {
+        if !self.folders.contains_key(given) {
+            let resolved = resolve(given).map_err(|e| asked.refused(e.to_string()))?;
+            if resolved.metadata().is_ok_and(|m| !m.is_dir()) {
+                return Err(asked.refused("its directory is a file".into()));
+            }
+            let mut of_input = false;
+            for folder in resolved.ancestors() {
+                let key = self.key(folder);
+                if let Some(held @ Holder::Output { .. }) = self.files.get(&key) {
+                    let what = self.describe(*held, holder);
+                    return Err(asked.collides(format!("in a directory of the name of {what}")));
+                }
+                of_input |= self.datasets.contains(&key)
+                    || (!self.dataset_ids.is_empty()
+                        && file_id(folder).is_some_and(|id| self.dataset_ids.contains(&id)));
+                self.above.entry(key).or_insert(holder);
+            }
+            let folder = Folder {
+                path: resolved,
+                of_input,
+            };
+            self.folders.insert(given.to_owned(), folder);
+        }
+        let folder = &self.folders[given];
+        if folder.of_input {
+            let of = "among the files of an EPT dataset that the run reads";
+            return Err(asked.collides(of.into()));
+        }
+        Ok(folder.path.clone())
     }
 
     /// What has a file, for the message about another output.
@@ -310,16 +371,37 @@ fn folded(text: &str) -> String {
 }
 
 /// Whether a text goes to what is no file: a terminal, a pipe, a device. The
-/// names of the open files of the process count, since those lead to a pipe as
-/// to a file, and never may be renamed over.
-fn is_device(path: &Path) -> bool {
-    if cfg!(windows) {
-        let nul = path.to_str().is_some_and(|p| p.eq_ignore_ascii_case("nul"));
-        return nul || path.starts_with(r"\\.\");
+/// open files of a process count, by their numbers, since those lead to a pipe
+/// as to a file, and never may be renamed over.
+fn is_device(path: &Path, system: System) -> bool {
+    if system.windows {
+        return path.to_str().is_some_and(is_device_of_windows);
     }
-    let of_the_process = ["/dev/stdout", "/dev/stderr", "/dev/fd", "/proc"];
-    of_the_process.iter().any(|start| path.starts_with(start))
-        || path.metadata().is_ok_and(|m| !m.is_file() && !m.is_dir())
+    is_open_file(path) || path.metadata().is_ok_and(|m| !m.is_file() && !m.is_dir())
+}
+
+/// The names of an open file: `/dev/stdout`, `/dev/fd/3`, `/proc/self/fd/3`. No
+/// other name of `/proc` is one: `/proc/self/cwd/a.las` is a file like any.
+fn is_open_file(path: &Path) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let parts: Option<Vec<&str>> = path.to_str().map(|p| p.split('/').collect());
+    match parts.as_deref() {
+        Some(["", "dev", "stdout" | "stderr"]) => true,
+        Some(["", "dev", "fd", number]) => is_number(number),
+        Some(["", "proc", process, "fd", number]) => {
+            (matches!(*process, "self" | "thread-self") || is_number(process)) && is_number(number)
+        }
+        _ => false,
+    }
+}
+
+/// `NUL` and the pipes of Windows. `\\.\` alone says nothing: `\\.\C:\a.las` is a
+/// file.
+fn is_device_of_windows(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let pipe = name.strip_prefix(r"\\.\pipe\");
+    matches!(name.as_str(), "nul" | r"\\.\nul")
+        || pipe.is_some_and(|p| !matches!(p, "" | "." | "..") && !p.contains(['\\', '/']))
 }
 
 /// The path without links, `.` and `..`, also when its last parts are not there
@@ -378,6 +460,54 @@ mod tests {
         assert_ne!(folded("a"), folded("b"));
         // Characters whose other case is several.
         assert_eq!(folded("ŉİ"), folded("ŉİ"));
+    }
+
+    #[test]
+    fn only_what_is_no_file_is_a_device() {
+        for (name, device) in [
+            ("/dev/stdout", true),
+            ("/dev/fd/12", true),
+            ("/proc/self/fd/3", true),
+            ("/proc/12/fd/3", true),
+            ("/proc/self/cwd/in.las", false),
+            ("/proc/self/root/in.las", false),
+            ("/dev/fd/../in.las", false),
+            ("/dev/fd/3/in.las", false),
+            ("/dev/stdout/..", false),
+            ("/proc/self/fd/", false),
+        ] {
+            assert_eq!(is_open_file(Path::new(name)), device, "{name}");
+        }
+        for (name, device) in [
+            ("nul", true),
+            (r"\\.\NUL", true),
+            (r"\\.\pipe\log", true),
+            (r"\\.\C:\in.las", false),
+            (r"\\.\pipe\..\C:\in.las", false),
+            (r"\\.\pipe\..", false),
+            ("NUL.txt", false),
+        ] {
+            assert_eq!(is_device_of_windows(name), device, "{name}");
+        }
+    }
+
+    /// The names of texts have the rules of Windows there too.
+    #[test]
+    fn a_text_has_a_name_that_windows_has() {
+        let windows = System {
+            folds_case: true,
+            windows: true,
+        };
+        let mut claims = Claims::on(windows, []).unwrap();
+        for name in ["log.txt:x", "a.", "NUL.txt", r"\\.\C:\in.las", "d/con/a"] {
+            assert!(
+                claims.claim_text("log_file", Path::new(name)).is_err(),
+                "{name}"
+            );
+        }
+        claims
+            .claim_text("log_file", Path::new("lasr-never.txt"))
+            .unwrap();
     }
 
     /// The rule of macOS and Windows, on every system.

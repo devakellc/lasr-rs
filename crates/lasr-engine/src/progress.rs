@@ -119,9 +119,11 @@ impl Progress {
         writeln!(screen.out, "{text}").is_ok()
     }
 
-    /// Ends the progress of a run that succeeded, once its files have their
-    /// names: 100 is written here alone, so that whoever waits for it finds
-    /// them.
+    /// Ends the progress of a run that went through its chunks, once its files
+    /// have their names: 100 is written here alone, so that whoever waits for it
+    /// finds them. Chunks that failed (`--keep-going`) are no reason to leave it
+    /// out, or that wait has no end; a run that an error ended or that was
+    /// interrupted does not call this.
     ///
     /// # Errors
     ///

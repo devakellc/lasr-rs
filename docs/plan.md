@@ -1102,10 +1102,14 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
   `LasWriter` does.
 - P2a-5b. `Progress`, `LogFile` and `ProfileFile` give their first error once,
   to be warned of, and then write nothing. `Progress::finish` is called after
-  the last commit. `RunReport` takes the units left out and the points outside
-  the box of a source once for each source. The locations in it are printed
-  without their query strings, and URLs in texts are cut.
-- P2a-8. `write_text` writes the report and the result, after `end`.
+  the last commit, also when chunks failed (`--keep-going`), and not when an
+  error or an interrupt ends the run. `RunReport` takes the units left out and
+  the points outside the box of a source once for each source. The locations in
+  it are printed without their query strings, and URLs in texts are cut.
+- P2a-8. `write_text` writes the report and the result, after `end`. The
+  pipeline file counts as an input for `Claims::new`, so that `--report
+  pipeline.json` is refused. `OutputFiles::new` checks `--temp-dir`, and is
+  called before anything is read.
 - P2b-1 and P2b-2. The tiles of a VRT, `*_<stem>.tif` beside it (IO-58), are an
   `OutputName` of their own, claimed beside the VRT.
 

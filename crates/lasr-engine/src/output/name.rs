@@ -138,19 +138,49 @@ impl OutputName {
         if text.is_empty() {
             return Err(name.refused(text, "it is empty"));
         }
-        // Of an empty text after its spaces are cut, only the name is wrong.
-        if !text.trim().is_empty() && !matches!(Location::parse(text), Ok(Location::Local(_))) {
-            // Shown up to its scheme and host at most: it may be malformed.
-            return Err(name.refused(
-                text,
-                "an output is a file of this machine, and this is a URL or a name for GDAL",
-            ));
-        }
+        name.check_local()?;
         let last = text.rsplit(|c| System::HERE.is_separator(c)).next();
         if matches!(last, None | Some("" | "." | "..")) {
             return Err(name.refused(text, "it is the name of a directory"));
         }
         Ok(name)
+    }
+
+    /// Refuses a URL and a name for GDAL.
+    fn check_local(&self) -> Result<(), OutputError> {
+        // Of an empty text after its spaces are cut, only the name is wrong.
+        let text = &self.text;
+        if text.trim().is_empty() || matches!(Location::parse(text), Ok(Location::Local(_))) {
+            return Ok(());
+        }
+        // Shown up to its scheme and host at most: it may be malformed.
+        Err(self.refused(
+            text,
+            "an output is a file of this machine, and this is a URL or a name for GDAL",
+        ))
+    }
+
+    /// Checks the file of a text that an option names, whose tags are no tags.
+    pub(super) fn check_text(owner: &str, path: &Path, system: System) -> Result<(), OutputError> {
+        let text = path.to_string_lossy();
+        Self::new(owner, &text)?.check_parts(&text, &[], system)
+    }
+
+    /// Checks a directory that an option names.
+    pub(super) fn check_dir(owner: &str, dir: &Path, system: System) -> Result<(), OutputError> {
+        let name = Self {
+            owner: owner.to_owned(),
+            text: dir.to_string_lossy().into_owned(),
+        };
+        if name.text.is_empty() {
+            return Err(name.refused("", "it is empty"));
+        }
+        name.check_local()?;
+        name.check_parts(&name.text, &[], system)?;
+        if dir.metadata().is_ok_and(|m| !m.is_dir()) {
+            return Err(name.refused(&name.text, "it is a file, and no directory"));
+        }
+        Ok(())
     }
 
     /// The name of an output of `write_las`: `a.copc.las` stands for `a.las`,
@@ -227,7 +257,18 @@ impl OutputName {
             }
         }
         name.push_str(rest);
+        self.check_parts(&name, &named, system)?;
+        Ok(name)
+    }
 
+    /// Checks the directories and the file of an expanded name, in which the
+    /// name of the chunk stands at the places `named`.
+    fn check_parts(
+        &self,
+        name: &str,
+        named: &[Range<usize>],
+        system: System,
+    ) -> Result<(), OutputError> {
         // `\\?\` before a path of Windows, which is no part of it.
         let verbatim = system.windows && self.text.starts_with(r"\\?\");
         let first = if verbatim { 4 } else { 0 };
@@ -244,14 +285,14 @@ impl OutputName {
             let of_chunk = named.iter().any(|n| n.start < end && start < n.end);
             if of_chunk && matches!(alone, "." | "..") {
                 let reason = "the name of a chunk would put it in another directory";
-                return Err(self.refused(&name, reason));
+                return Err(self.refused(name, reason));
             }
             if let Some(reason) = system.refusal(alone) {
-                return Err(self.refused(&name, reason));
+                return Err(self.refused(name, reason));
             }
             start = end + 1;
         }
-        Ok(name)
+        Ok(())
     }
 
     /// The error that refuses a name.

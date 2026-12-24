@@ -12,7 +12,7 @@ use lasr_engine::progress::{
     ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime,
 };
 use lasr_engine::report::{MAX_LISTED, Outcome, RunReport, StageReport};
-use lasr_io::copc::MissingPages;
+use lasr_io::copc::{MissingPage, MissingPages, VoxelKey};
 use lasr_io::ept::{EptKey, EptUnit, SkippedUnit, SkippedUnits};
 use lasr_io::{HostCounts, IoCounts};
 use serde_json::Value;
@@ -178,7 +178,7 @@ fn the_log_has_the_options_and_a_line_for_each_chunk() {
          Chunk 2/4 (b): 12 points, 1.25 s, completed\n\
          Chunk 1/4 (a\\n\\u{1b}[31m): 0 points, 0.00 s, completed without points\n\
          Chunk 3/4 (c): 0 points, 0.00 s, stopped\n\
-         Chunk 4/4 (d): 0 points, 0.00 s, ERROR: cannot read https://host/a.las... no\\nanswer\n\
+         Chunk 4/4 (d): 0 points, 0.00 s, ERROR: cannot read https://host/a.las...\\nanswer\n\
          warning of https://host/a.las...\n"
     );
 }
@@ -279,7 +279,7 @@ fn the_report_holds_what_en_49_asks_for() {
     assert_eq!(failed["listed"][1]["index"], 2);
     assert_eq!(
         failed["listed"][1]["error"],
-        "reading https://host/a.las... failed"
+        "reading https://host/a.las..."
     );
     assert_eq!(
         made["outside_bounds"]["listed"][0]["location"],
@@ -295,6 +295,44 @@ fn the_report_holds_what_en_49_asks_for() {
     assert_eq!(json(&report)["error"], "no https://host/a.las...");
     report.outcome = Outcome::Interrupted;
     assert_eq!(json(&report)["outcome"], "interrupted");
+}
+
+/// The reasons of what was left out come from errors, as the others do.
+#[test]
+fn the_reasons_of_units_left_out_hold_no_secret() {
+    let key = EptKey::new(0, 0, 0, 0).unwrap();
+    let host = Location::parse("https://host/ept.json").unwrap();
+    let mut report = RunReport::default();
+    report.skipped_units(&SkippedUnits {
+        named: vec![SkippedUnit {
+            location: host.clone(),
+            unit: EptUnit::Tile,
+            key,
+            points: None,
+            reason: format!("no {SIGNED}"),
+        }],
+        other_pages: 0,
+        other_tiles: 0,
+        other_tile_points: 0,
+    });
+    let page = MissingPage {
+        key: VoxelKey::ROOT,
+        bytes: 0..1,
+        error: lasr_io::Error::InvalidLocation {
+            location: SIGNED.into(),
+            reason: "no",
+        },
+    };
+    let missing = MissingPages {
+        named: vec![std::sync::Arc::new(page)],
+        others: 0,
+    };
+    report.missing_pages(&host, &missing);
+    let made = json(&report);
+    let page = &made["skipped_units"]["pages"]["listed"][0];
+    assert_eq!(page["reason"], "invalid location 'https://host/a.las...");
+    let tile = &made["skipped_units"]["tiles"]["listed"][0];
+    assert_eq!(tile["reason"], "no https://host/a.las...");
 }
 
 /// Every list has an end, and the report says what it leaves out: the first

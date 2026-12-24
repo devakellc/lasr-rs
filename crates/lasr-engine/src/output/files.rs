@@ -8,7 +8,8 @@ use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::{OutputError, OutputPath};
+use super::name::System;
+use super::{OutputError, OutputName, OutputPath, shown};
 use crate::printable;
 
 /// The output files of one run: it creates them, and removes whatever is not
@@ -65,13 +66,22 @@ impl OutputFiles {
     /// The files of a run. `keep` leaves incomplete outputs under their
     /// temporary names (`--keep-partial`); `scratch` is the directory of the
     /// scratch files (`--temp-dir`), created when it is needed, or `None` to
-    /// put each beside its output.
-    pub fn new(keep: bool, scratch: Option<PathBuf>) -> Self {
-        Self(Arc::new(Shared {
+    /// put each beside its output. Nothing is created yet: this is called before
+    /// anything is read.
+    ///
+    /// # Errors
+    ///
+    /// A `scratch` that is a URL, a name for GDAL, one that Windows does not have
+    /// there, or that of a file.
+    pub fn new(keep: bool, scratch: Option<PathBuf>) -> Result<Self, OutputError> {
+        if let Some(dir) = &scratch {
+            OutputName::check_dir("--temp-dir", dir, System::HERE)?;
+        }
+        Ok(Self(Arc::new(Shared {
             keep,
             scratch,
             state: Mutex::default(),
-        }))
+        })))
     }
 
     /// Creates an output under a temporary name beside its final one, with the
@@ -93,7 +103,18 @@ impl OutputFiles {
             name: output.shown(),
             error,
         };
-        let (file, path) = create_new(output.target(), false, &mut state.made).map_err(failed)?;
+        #[allow(unused_mut, reason = "only Unix changes it")]
+        let mut options = OpenOptions::new();
+        // What replaces a file that others may not read is not theirs to read
+        // while it is written, nor when the process is killed: `commit` gives it
+        // the permissions of the old one.
+        #[cfg(unix)]
+        if let Ok(replaced) = fs::metadata(output.target()) {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(replaced.permissions().mode() & 0o700);
+        }
+        let created = create_new(output.target(), &options, &mut state.made, random);
+        let (file, path) = created.map_err(failed)?;
         let id = state.next;
         state.next += 1;
         state.open.insert(id, path.clone());
@@ -127,8 +148,22 @@ impl OutputFiles {
             _ => output.target().to_owned(),
         };
         let dir = beside.parent().unwrap_or(Path::new(""));
-        let dir = printable(&dir.to_string_lossy()).into_owned();
-        let created = create_new(&beside, true, &mut state.made);
+        let dir = shown(dir);
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_DELETE_ON_CLOSE.
+            options.custom_flags(0x0400_0000);
+        }
+        let created = create_new(&beside, &options, &mut state.made, random);
+        #[cfg(not(windows))]
+        let created = created.and_then(|(file, path)| {
+            fs::remove_file(&path)?;
+            Ok((file, path))
+        });
         match created {
             Ok((file, _)) => Ok(ScratchFile { file, dir }),
             Err(error) => Err(OutputError::File {
@@ -161,10 +196,16 @@ impl OutputFiles {
                 }
             });
         }
-        // The system removes none that holds something.
+        // The system removes none that holds something. Those of files that could
+        // not be removed are for the next call.
+        let mut stay = Vec::new();
         while let Some(dir) = state.made.pop() {
-            let _ = fs::remove_dir(dir);
+            if fs::remove_dir(&dir).is_err() && !state.open.is_empty() {
+                stay.push(dir);
+            }
         }
+        stay.reverse();
+        state.made = stay;
         left
     }
 }
@@ -205,8 +246,8 @@ impl OutputFile {
     }
 
     /// Ends the file: what was written goes to the disk, and the file takes its
-    /// name, in the place of a file that has it already, whose permissions it
-    /// takes. Waits for the disk: not for a thread of the pool (EN-19).
+    /// name, in the place of a file that has it already, whose mode it takes on
+    /// Unix, though not its owner nor its access lists. Waits for the disk: not for a thread of the pool (EN-19).
     ///
     /// # Errors
     ///
@@ -244,13 +285,7 @@ impl OutputFile {
                     state.open.remove(&self.id);
                     return Ok(());
                 }
-                // A program that looks at every new file, as those against
-                // viruses, holds it for a moment.
-                Err(error)
-                    if cfg!(windows)
-                        && error.kind() == ErrorKind::PermissionDenied
-                        && wait.as_millis() < 1000 =>
-                {
+                Err(error) if cfg!(windows) && is_held(&error) && wait.as_millis() < 1000 => {
                     drop(state);
                     std::thread::sleep(wait);
                     wait *= 2;
@@ -347,87 +382,136 @@ impl Seek for ScratchFile {
 }
 
 /// Creates a file beside `target` that no other has: `create_new` fails on a
-/// name that is there, on every machine that shares the disk, and the digits
-/// make that rare.
-///
-/// One that is `gone_when_closed` loses its name at once, or, on Windows, when
-/// it is closed.
+/// name that is there, on every machine that shares the disk, and the `digits`,
+/// new for each try, make that rare.
 fn create_new(
     target: &Path,
-    gone_when_closed: bool,
+    options: &OpenOptions,
     made: &mut Vec<PathBuf>,
+    mut digits: impl FnMut() -> u64,
 ) -> io::Result<(File, PathBuf)> {
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     // Room for the digits in the 255 bytes that a name may have.
     let name = &name[..name.floor_char_boundary(200)];
-    let mut options = OpenOptions::new();
+    let mut options = options.clone();
     options.read(true).write(true).create_new(true);
-    #[cfg(windows)]
-    if gone_when_closed {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_DELETE_ON_CLOSE.
-        options.custom_flags(0x0400_0000);
-    }
     let mut error = io::Error::from(ErrorKind::AlreadyExists);
-    for _ in 0..100 {
-        // Keys of the system's random numbers, new for each.
-        let digits = RandomState::new().hash_one(std::process::id());
-        let path = target.with_file_name(format!("{name}.{digits:016x}.part"));
-        match options.open(&path) {
-            Ok(file) => {
-                #[cfg(not(windows))]
-                if gone_when_closed {
-                    fs::remove_file(&path)?;
-                }
-                return Ok((file, path));
-            }
+    for _ in 0..TRIES {
+        let path = target.with_file_name(format!("{name}.{:016x}.part", digits()));
+        match open_in_dir(&path, &options, made) {
+            Ok(file) => return Ok((file, path)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => error = e,
-            // Also when another run removed the directory it had made.
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                error = e;
-                make_dir(target.parent().unwrap_or(Path::new("")), made)?;
-            }
             Err(e) => return Err(e),
         }
     }
     Err(error)
 }
 
-/// Creates a directory and those above it that are missing, and lists those it
-/// created.
-fn make_dir(dir: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
-    match fs::create_dir(dir) {
-        Ok(()) => {
-            made.push(dir.to_owned());
-            Ok(())
+/// Digits for a temporary name, from the random numbers of the system.
+fn random() -> u64 {
+    RandomState::new().hash_one(std::process::id())
+}
+
+/// How often what another run undid is done again: far more than it takes.
+const TRIES: u32 = 100;
+
+/// Opens a file, and creates its directory when that is missing: again when
+/// another run, which had made it, removes it before the file is there.
+fn open_in_dir(path: &Path, options: &OpenOptions, made: &mut Vec<PathBuf>) -> io::Result<File> {
+    let mut opened = options.open(path);
+    for _ in 0..TRIES {
+        match &opened {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => break,
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            let above = dir.parent().ok_or(e)?;
-            make_dir(above, made)?;
-            fs::create_dir(dir)?;
-            made.push(dir.to_owned());
-            Ok(())
-        }
-        // Another thread or run was faster.
-        Err(_) if dir.is_dir() => Ok(()),
-        Err(e) => Err(e),
+        make_dir(path.parent().unwrap_or(Path::new("")), made)?;
+        opened = options.open(path);
     }
+    opened
+}
+
+/// Creates a directory and those above it that are missing, and lists those it
+/// created. One that another thread or run creates meanwhile is there, and one
+/// that it removes is created again.
+fn make_dir(dir: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut error = io::Error::from(ErrorKind::NotFound);
+    for _ in 0..TRIES {
+        match fs::create_dir(dir) {
+            Ok(()) => {
+                made.push(dir.to_owned());
+                return Ok(());
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let Some(above) = dir.parent() else {
+                    return Err(e);
+                };
+                make_dir(above, made)?;
+                error = e;
+            }
+            Err(_) if dir.is_dir() => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && !is_there(dir) => error = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(error)
+}
+
+/// Whether something has this name, be it a link that leads nowhere.
+fn is_there(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
 }
 
 /// Sends a file to the disk, where the disk has a way to do so.
 fn synced(file: &File) -> io::Result<()> {
-    match file.sync_all() {
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::Unsupported | ErrorKind::InvalidInput
-            ) || (cfg!(target_os = "macos")
-                && matches!(error.raw_os_error(), Some(25 | 45))) =>
-        {
-            Ok(())
-        }
+    let has_none = |error: &io::Error| {
+        matches!(
+            error.kind(),
+            ErrorKind::Unsupported | ErrorKind::InvalidInput
+        ) || (cfg!(target_os = "macos") && matches!(error.raw_os_error(), Some(25 | 45)))
+    };
+    let done = file.sync_all();
+    // There the standard library asks for `F_FULLFSYNC` alone, which shares may
+    // refuse while they have the weaker `fsync`.
+    #[cfg(target_os = "macos")]
+    let done = match done {
+        Err(error) if has_none(&error) => crate::platform::fsync(file),
+        done => done,
+    };
+    match done {
+        Err(error) if has_none(&error) => Ok(()),
         done => done,
     }
+}
+
+/// Whether Windows refuses to rename a file since another program holds it for a
+/// moment, as those against viruses do with every new file: access denied, a
+/// sharing violation (32) or a lock (33), which have no kind of their own.
+fn is_held(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Opens a terminal, a pipe or a device to add to it. Standard output and error
+/// may lead to a file, in which the process writes too: they are taken as they
+/// are open, so that both write behind each other. Any other is opened anew, to
+/// write at the end of what it leads to.
+fn open_in_place(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        let open = match path.to_str() {
+            Some("/dev/stdout" | "/dev/fd/1" | "/proc/self/fd/1") => {
+                Some(io::stdout().as_fd().try_clone_to_owned()?)
+            }
+            Some("/dev/stderr" | "/dev/fd/2" | "/proc/self/fd/2") => {
+                Some(io::stderr().as_fd().try_clone_to_owned()?)
+            }
+            _ => None,
+        };
+        if let Some(open) = open {
+            return Ok(open.into());
+        }
+    }
+    OpenOptions::new().append(true).open(path)
 }
 
 /// Writes a whole text, such as the report or the result of a run, that is there
@@ -443,13 +527,10 @@ pub fn write_text(output: &OutputPath, text: &str) -> Result<(), OutputError> {
         error,
     };
     if output.in_place() {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .open(output.target())
-            .map_err(failed)?;
+        let mut file = open_in_place(output.target()).map_err(failed)?;
         return file.write_all(text.as_bytes()).map_err(failed);
     }
-    let files = OutputFiles::new(false, None);
+    let files = OutputFiles::new(false, None)?;
     let mut file = files.create(output)?;
     file.write_all(text.as_bytes()).map_err(failed)?;
     file.commit()
@@ -472,14 +553,14 @@ impl LineFile {
             name: output.shown(),
             error,
         };
-        let mut options = OpenOptions::new();
-        options.write(true);
-        if !output.in_place() {
-            let dir = output.target().parent().unwrap_or(Path::new(""));
-            make_dir_all(dir).map_err(failed)?;
-            options.create(true).truncate(true);
-        }
-        let file = options.open(output.target()).map_err(failed)?;
+        let file = if output.in_place() {
+            open_in_place(output.target())
+        } else {
+            let mut options = OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            open_in_dir(output.target(), &options, &mut Vec::new())
+        };
+        let file = file.map_err(failed)?;
         Ok(Self {
             output: output.clone(),
             file: Mutex::new(Some(file)),
@@ -503,18 +584,42 @@ impl LineFile {
     }
 }
 
-fn make_dir_all(dir: &Path) -> io::Result<()> {
-    if dir.is_dir() {
-        return Ok(());
-    }
-    make_dir(dir, &mut Vec::new())
-}
-
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A temporary name that another run has is not taken.
+    #[test]
+    fn a_file_of_another_run_is_not_opened() {
+        let dir = std::env::temp_dir().join(format!("lasr-part-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let other = dir.join("a.las.0000000000000001.part");
+        fs::write(&other, "of another").unwrap();
+        let mut digits = [1, 1, 2].into_iter();
+        let created = create_new(
+            &dir.join("a.las"),
+            &OpenOptions::new(),
+            &mut Vec::new(),
+            || digits.next().unwrap(),
+        );
+        let (mut file, path) = created.unwrap();
+        file.write_all(b"mine").unwrap();
+        assert_eq!(path, dir.join("a.las.0000000000000002.part"));
+        assert_eq!(fs::read_to_string(&other).unwrap(), "of another");
+        drop(file);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_windows_holds_for_a_moment_is_known() {
+        for (code, held) in [(32, true), (33, true), (112, false)] {
+            assert_eq!(is_held(&io::Error::from_raw_os_error(code)), held);
+        }
+        assert!(is_held(&ErrorKind::PermissionDenied.into()));
+    }
+
     /// A full disk, as `/dev/full` plays one.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_full_disk_is_an_error_and_leaves_what_was_there() {
         use crate::output::{Claims, OutputName};
@@ -526,7 +631,7 @@ mod tests {
         let name = OutputName::new("w", target.to_str().unwrap()).unwrap();
         let output = claims.claim(&name, None).unwrap();
 
-        let files = OutputFiles::new(false, None);
+        let files = OutputFiles::new(false, None).unwrap();
         let mut file = files.create(&output).unwrap();
         file.file = Some(OpenOptions::new().write(true).open("/dev/full").unwrap());
         let error = file.write_all(b"after").unwrap_err();
