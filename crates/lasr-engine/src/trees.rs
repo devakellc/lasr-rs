@@ -2,6 +2,7 @@
 //! the trees of a run (ST-30).
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -9,6 +10,7 @@ use lasr_core::{Cell, RasterView};
 
 use crate::engine::Connectable;
 use crate::pipeline::ProductKind;
+use crate::reads::ReadPlan;
 use crate::runner::Error;
 
 /// What tells a tree from all others of the stage that found it, the same in every chunk
@@ -54,7 +56,8 @@ pub struct Tree {
     /// The value by which it is a top: its Z, or that of another attribute.
     pub height: f64,
     /// Whether the chunk owns it: of all chunks that see a tree one does, whose features
-    /// it is among.
+    /// it is among. Where queries overlap or files are run alone several can
+    /// ([`Features`]).
     pub is_owned: bool,
 }
 
@@ -134,6 +137,133 @@ impl Connectable for Trees {
     }
 }
 
+/// Which chunks can own the same tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Owners {
+    /// None: each tree has one owner.
+    #[default]
+    One,
+    /// Those of queries, which overlap. It is one tree (D408).
+    Queries,
+    /// Those of files that are run alone. Each has its own.
+    Files,
+}
+
+impl Owners {
+    pub(crate) fn of(plan: &ReadPlan<'_>) -> Self {
+        if plan.pipeline().catalog().independent_files {
+            return Self::Files;
+        }
+        let first = plan.chunks().iter().next();
+        match first.is_some_and(|chunk| chunk.query().is_some()) {
+            true => Self::Queries,
+            false => Self::One,
+        }
+    }
+}
+
+/// The numbers of the features of trees, for the output that writes them in the order of
+/// the chunks: the places among the features of the run, from 0, the same that
+/// [`Numbers`] has in the end.
+///
+/// Where queries overlap, several chunks have a feature of one tree. It has the first
+/// number in all of them, and a file of the run leaves out every one but the first (D408).
+///
+/// The chunks come in their order, and of each the trees that it owns in that of its
+/// product, then its [end](Self::end_chunk).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Features {
+    /// The numbers of the trees that were there, in a run of queries.
+    known: Option<HashMap<TreeKey, u64>>,
+    /// The new ones of the chunk whose turn it is, in a run of queries.
+    of_chunk: Vec<TreeKey>,
+    /// The number of the next new one, and of the first of the chunk.
+    next: u64,
+    before: u64,
+}
+
+/// The number of a feature of a tree ([`Features::number`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeatureNumber {
+    /// The place of the tree among the features of the run, from 0.
+    pub number: u64,
+    /// Whether a chunk before has a feature of this tree.
+    pub is_repeat: bool,
+}
+
+impl Features {
+    /// Those of a run, before its first chunk.
+    pub fn new(plan: &ReadPlan<'_>) -> Self {
+        Self::with(Owners::of(plan))
+    }
+
+    fn with(owners: Owners) -> Self {
+        Self {
+            known: (owners == Owners::Queries).then(HashMap::new),
+            of_chunk: Vec::new(),
+            next: 0,
+            before: 0,
+        }
+    }
+
+    /// Whether features can repeat. When none can, their numbers follow each other and
+    /// their keys are not looked at.
+    pub fn can_repeat(&self) -> bool {
+        self.known.is_some()
+    }
+
+    /// The number of the next feature of the chunk whose turn it is.
+    pub fn number(&mut self, key: TreeKey) -> FeatureNumber {
+        let number = self.next;
+        if let Some(known) = &mut self.known {
+            match known.entry(key) {
+                Entry::Occupied(entry) => {
+                    return FeatureNumber {
+                        number: *entry.get(),
+                        is_repeat: true,
+                    };
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(number);
+                    self.of_chunk.push(key);
+                }
+            }
+        }
+        self.next += 1;
+        FeatureNumber {
+            number,
+            is_repeat: false,
+        }
+    }
+
+    /// The chunk whose turn it is has no more. One that is not `complete` failed, and its
+    /// features count for nothing: the first is one of a later chunk.
+    pub fn end_chunk(&mut self, complete: bool) {
+        let of_chunk = self.of_chunk.drain(..);
+        if complete {
+            self.before = self.next;
+        } else {
+            self.next = self.before;
+            if let Some(known) = &mut self.known {
+                for key in of_chunk {
+                    known.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// The features of the chunks so far, each tree once.
+    pub fn count(&self) -> u64 {
+        self.next
+    }
+
+    /// The bytes that it holds, for [`Execute::grown`](crate::engine::Execute::grown).
+    pub fn held(&self) -> u64 {
+        let of_chunk = self.of_chunk.capacity() * size_of::<TreeKey>();
+        self.known.as_ref().map_or(0, of_map) + of_chunk as u64
+    }
+}
+
 /// The most trees that crowns can tell apart: cells hold their numbers as `f32`, which is
 /// exact so far (ST-32).
 pub const MOST_TREES: u32 = 1 << 24;
@@ -173,10 +303,10 @@ fn too_many() -> Error {
 /// places. The engine counts the features itself, chunk after chunk, those of the chunks
 /// that did not fail.
 ///
-/// Several chunks can own one tree: queries overlap, and files that are run alone do too
-/// ([`independent_files`](crate::pipeline::CatalogOptions::independent_files)). Each has a
-/// feature of it then, with a number of its own. In the chunk that has one the tree has the
-/// number of that, and in any other that of the first.
+/// A tree that several queries own is one tree with one number, the first, in every chunk
+/// (D408). Of files that are run alone
+/// ([`independent_files`](crate::pipeline::CatalogOptions::independent_files)) each has
+/// trees of its own: a tree has in each the number of the feature there.
 ///
 /// [`Execute::numbers`]: crate::engine::Execute::numbers
 #[derive(Debug, Default)]
@@ -185,13 +315,14 @@ pub struct Numbers(Mutex<Table>);
 #[derive(Debug, Default)]
 struct Table {
     trees: HashMap<TreeKey, Known>,
-    /// The trees in the chunks that own them, by the places of these, in a run whose chunks
-    /// can own the same; else `None`, and all are in `trees`.
+    /// The trees in the chunks that own them, by the places of these, in a run whose files
+    /// are run alone; else `None`, and all are in `trees`.
     by_owner: Option<HashMap<(TreeKey, usize), Known>>,
     /// Whether a chunk that ended well shows it, by the provisional number.
     shown: Vec<bool>,
-    /// How many features there are so far.
+    /// How many features there are so far, a tree of several queries being one.
     features: u32,
+    owners: Owners,
 }
 
 /// The numbers of a tree, [`NONE`] where it has none.
@@ -221,10 +352,10 @@ impl Known {
 }
 
 impl Numbers {
-    /// Of a run in which several chunks `can_share` a tree, or in which each has one owner.
-    pub(crate) fn new(can_share: bool) -> Self {
+    pub(crate) fn new(owners: Owners) -> Self {
         Self(Mutex::new(Table {
-            by_owner: can_share.then(HashMap::new),
+            by_owner: (owners == Owners::Files).then(HashMap::new),
+            owners,
             ..Table::default()
         }))
     }
@@ -290,13 +421,17 @@ impl Numbers {
             trees,
             by_owner,
             features,
+            owners,
             ..
         } = &mut *table;
         for &key in owned {
+            let known = trees.entry(key).or_insert(UNKNOWN);
+            if *owners == Owners::Queries && known.feature != NONE {
+                continue;
+            }
             if *features >= MOST_TREES {
                 return Err(too_many());
             }
-            let known = trees.entry(key).or_insert(UNKNOWN);
             // The first, should there be several.
             if known.feature == NONE {
                 known.feature = *features;
@@ -444,7 +579,7 @@ mod tests {
         };
         let mut expected = None;
         for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
-            let numbers = Numbers::new(false);
+            let numbers = Numbers::new(Owners::One);
             let mut shown = [const { Vec::new() }; 3];
             for chunk in order {
                 let trees: &[_] = match chunk {
@@ -474,31 +609,79 @@ mod tests {
         }
     }
 
-    /// Queries that overlap.
+    /// D408: one tree of two queries has one number, the first, and the features after it
+    /// follow without a gap. Files that are run alone have each their own.
     #[test]
-    fn a_tree_of_several_chunks_has_the_number_of_its_own_feature() {
-        let numbers = Numbers::new(true);
-        let of = |chunk, own| numbers.provisional(chunk, &[tree(1, own)]).unwrap()[0];
-        let provisional = [of(1, true), of(0, true), of(2, false)];
-        numbers.show(&provisional);
-        for chunk in [0, 1] {
-            numbers.join(chunk, &[tree(1, true).key]).unwrap();
+    fn a_tree_of_several_chunks_has_one_number_or_that_of_each_file() {
+        for (owners, expected) in [
+            (Owners::One, [0, 0, 2]),
+            (Owners::Queries, [0, 0, 1]),
+            (Owners::Files, [1, 0, 2]),
+        ] {
+            let numbers = Numbers::new(owners);
+            let of = |chunk, x| numbers.provisional(chunk, &[tree(x, true)]).unwrap()[0];
+            let provisional = [of(1, 1), of(0, 1), of(1, 2)];
+            numbers.show(&provisional);
+            numbers.join(0, &[tree(1, true).key]).unwrap();
+            let both = [tree(1, true).key, tree(2, true).key];
+            numbers.join(1, &both).unwrap();
+            // One that sees it and does not own it has the first.
+            let beside = numbers.provisional(2, &[tree(1, false)]).unwrap();
+            numbers.show(&beside);
+            let finals = numbers.finals().unwrap();
+            let all = provisional.map(|n| finals.of(n));
+            assert_eq!(all, expected.map(Some), "{owners:?}");
+            assert_eq!(finals.of(beside[0]), Some(0));
         }
-        let finals = numbers.finals().unwrap();
-        assert_eq!(provisional.map(|n| finals.of(n)), [1, 0, 0].map(Some));
-        // Elsewhere the first counts too, and the features after it keep their places.
-        let numbers = Numbers::new(false);
-        let provisional = numbers.provisional(0, &[tree(1, true), tree(2, true)]);
-        numbers.join(0, &[tree(1, true).key]).unwrap();
-        let both = [tree(1, true).key, tree(2, true).key];
-        numbers.join(1, &both).unwrap();
-        let finals = numbers.finals().unwrap();
-        let of: Vec<_> = provisional
-            .unwrap()
-            .into_iter()
-            .map(|n| finals.of(n))
-            .collect();
-        assert_eq!(of, [Some(0), Some(2)]);
+    }
+
+    /// D408: a file has the numbers of the crowns, the chunk that failed leaving none.
+    #[test]
+    fn features_have_the_numbers_of_the_trees() {
+        let chunks: [&[u32]; 5] = [&[7, 3], &[3, 9, 8], &[], &[9, 7, 4, 8], &[4, 5]];
+        for owners in [Owners::One, Owners::Queries, Owners::Files] {
+            for failed in [None, Some(0), Some(1), Some(3)] {
+                let numbers = Numbers::new(owners);
+                let mut features = Features::with(owners);
+                assert_eq!(features.can_repeat(), owners == Owners::Queries);
+                let mut written = Vec::new();
+                let mut in_file = 0;
+                for (place, trees) in chunks.iter().enumerate() {
+                    let keys: Vec<_> = trees.iter().map(|&x| tree(x, true).key).collect();
+                    let is_whole = failed != Some(place);
+                    let of: Vec<_> = keys.iter().map(|&key| features.number(key)).collect();
+                    features.end_chunk(is_whole);
+                    if !is_whole {
+                        continue;
+                    }
+                    numbers.join(place, &keys).unwrap();
+                    for (&x, of) in trees.iter().zip(of) {
+                        // What a file of the run holds has its place as its number.
+                        if !of.is_repeat {
+                            assert_eq!(of.number, in_file);
+                            in_file += 1;
+                        }
+                        let seen = numbers.provisional(place, &[tree(x, true)]).unwrap()[0];
+                        written.push((x, of, seen));
+                    }
+                    assert_eq!(features.count(), in_file);
+                }
+                let finals = numbers.finals().unwrap();
+                for (x, of, seen) in written {
+                    // Without queries no tree has two owners but in files of their own.
+                    if owners != Owners::One {
+                        let number = finals.of(seen).map(u64::from);
+                        assert_eq!(number, Some(of.number), "{owners:?} {failed:?} {x}");
+                    }
+                }
+            }
+        }
+        let mut features = Features::with(Owners::Queries);
+        for x in 0..1000 {
+            features.number(tree(x, true).key);
+        }
+        let with_chunk = features.held();
+        assert!((1000 * (25 + 16)..=1000 * (57 + 33)).contains(&with_chunk));
     }
 
     /// Without the trees themselves, which would take long.
@@ -513,7 +696,7 @@ mod tests {
             );
         };
         assert_eq!((MOST_TREES - 1) as f32 as u32, MOST_TREES - 1);
-        let numbers = Numbers::new(false);
+        let numbers = Numbers::new(Owners::One);
         numbers.table().features = MOST_TREES - 1;
         numbers.join(0, &[tree(1, true).key]).unwrap();
         refused(numbers.join(1, &[tree(2, true).key]));
@@ -529,14 +712,17 @@ mod tests {
 
     #[test]
     fn the_table_says_what_it_holds() {
-        for can_share in [false, true] {
-            let numbers = Numbers::new(can_share);
+        for owners in [Owners::One, Owners::Queries, Owners::Files] {
+            let numbers = Numbers::new(owners);
             assert_eq!(numbers.held(), 0);
             let keys: Vec<TreeKey> = (0..1000).map(|x| tree(x, true).key).collect();
             numbers.join(0, &keys).unwrap();
             let each = numbers.held() / 1000;
             // 24 bytes a tree, and what a map leaves free.
-            let (least, most) = if can_share { (25 + 33, 140) } else { (25, 57) };
+            let (least, most) = match owners {
+                Owners::Files => (25 + 33, 140),
+                _ => (25, 57),
+            };
             assert!((least..=most).contains(&each), "{each}");
         }
     }

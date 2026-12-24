@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use lasr_core::{PointCloud, RasterView, flags};
 use lasr_engine::engine::{Connectable, Ended, Engine, Execute, Needs, Own, StageChunk, StageRun};
+use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{ConnectKey, ProductKind};
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
@@ -40,6 +41,8 @@ enum Wrong {
     Unasked,
     /// They are asked for by the key of the raster.
     Raster,
+    /// Nothing, but it says that it holds a lot for the run.
+    Grown,
 }
 
 fn trees_of(points: &PointCloud) -> Vec<Tree> {
@@ -154,6 +157,13 @@ impl Execute for Grower<'_> {
     type Output = Cells;
     type Sum = Vec<(usize, Cells)>;
 
+    fn grown(&self) -> u64 {
+        match self.wrong {
+            Wrong::Grown => 1 << 30,
+            _ => 0,
+        }
+    }
+
     fn numbers(&self) -> Option<ConnectKey> {
         match self.wrong {
             Wrong::Unasked => None,
@@ -250,23 +260,32 @@ fn stages() -> Value {
 /// Runs them on, whatever chunk fails.
 fn ran(input: &Input, threads: usize, seen: &Seen, wrong: Wrong, then: Then<'_>) -> Ended {
     let plan = input.plan();
+    // Behind the raster, which takes one stage or two.
+    let of_trees = plan.pipeline().stages().len() - 2;
     let engine = Engine::with(&plan, |setup| match setup.index() {
-        2 if wrong == Wrong::Type => Some(Own::new(Hooked {
+        at if at < of_trees => None,
+        at if at == of_trees && wrong == Wrong::Type => Some(Own::new(Hooked {
             needs: Needs::default(),
             call: &|call, chunk| match call {
                 "end" => chunk.unwrap().give(Others),
                 _ => Ok(()),
             },
         })),
-        2 => {
-            assert!(setup.is_taken() && setup.connection(ConnectKey::Connect).is_none());
+        at if at == of_trees => {
+            assert!(setup.is_taken());
             Some(Own::new(Finder(seen)))
         }
-        3 => {
+        _ => {
             let from = |key| setup.connection(key).map(|from| (from.stage, from.kind));
             assert_eq!(from(ConnectKey::Connect), None);
-            assert_eq!(from(ConnectKey::Connect1), Some((1, ProductKind::Raster)));
-            assert_eq!(from(ConnectKey::Connect2), Some((2, ProductKind::Trees)));
+            assert_eq!(
+                from(ConnectKey::Connect1),
+                Some((of_trees - 1, ProductKind::Raster))
+            );
+            assert_eq!(
+                from(ConnectKey::Connect2),
+                Some((of_trees, ProductKind::Trees))
+            );
             Some(Own::new(Grower {
                 seen,
                 wrong,
@@ -274,7 +293,6 @@ fn ran(input: &Input, threads: usize, seen: &Seen, wrong: Wrong, then: Then<'_>)
                 then,
             }))
         }
-        _ => None,
     });
     let (pool, files) = (pool(threads), no_files());
     run(engine.unwrap(), &pool, &files, |s| s.keep_going = true)
@@ -397,42 +415,141 @@ fn circles(circles: &[[f64; 3]]) -> Input {
     Input::of(document.to_string().as_bytes())
 }
 
-/// Queries overlap: a tree that two chunks own is a feature of both, and has in each the
-/// number of the feature there. In a third, which sees it in its buffer, it has that of
-/// the first.
+/// D408: queries overlap, and a tree that two chunks own is one tree with one number, the
+/// first, in each chunk that sees it. Without the first chunk it is one of the second.
 #[test]
-fn a_tree_of_two_queries_has_two_numbers() {
+fn a_tree_of_two_queries_has_one_number() {
     let input = circles(&[
         [1050.0, 2050.0, 30.0],
         [1060.0, 2050.0, 30.0],
         [1050.0, 2090.0, 12.0],
     ]);
-    let mut first = None;
-    for threads in [1, 2, 8] {
+    for failed in [None, Some(0)] {
+        let mut first = None;
+        for threads in [1, 2, 8] {
+            let seen = Seen::default();
+            let then = |call: &'static str, place: usize| match call == "commit" {
+                true if Some(place) == failed => Err(Error::Stage("it fails".into())),
+                _ => Ok(()),
+            };
+            let ended = ran(&input, threads, &seen, Wrong::Nothing, &then);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            let owned = seen.owned.into_inner().unwrap();
+            let numbers = seen.numbers.into_inner().unwrap();
+            let mut firsts = BTreeMap::new();
+            let mut repeats = 0;
+            for (place, keys) in &owned {
+                for key in keys.iter().filter(|_| Some(*place) != failed) {
+                    let next = firsts.len() as u32;
+                    repeats += usize::from(firsts.contains_key(key));
+                    let number = *firsts.entry(*key).or_insert(next);
+                    assert_eq!(numbers[&(*place, *key)], (true, number));
+                }
+            }
+            assert_eq!(repeats > 0, failed.is_none(), "none is in two circles");
+            let mut others = 0;
+            for ((_, key), (is_owned, number)) in &numbers {
+                match firsts.get(key) {
+                    Some(first) => {
+                        assert_eq!(number, first);
+                        others += usize::from(!is_owned);
+                    }
+                    None => assert!(*number as usize >= firsts.len()),
+                }
+            }
+            assert!(others > 0 || failed.is_some(), "none is in another buffer");
+            assert_eq!(*first.get_or_insert(numbers.clone()), numbers, "{threads}");
+        }
+    }
+}
+
+/// D408: files that are run alone have trees of their own, also of the same points.
+#[test]
+fn a_tree_of_two_files_alone_has_two_numbers() {
+    let dir = Dir::new();
+    let copy = dir.text("copy.las");
+    std::fs::copy(&tiles()[0], &copy).unwrap();
+    let files = [tiles()[0].clone(), copy];
+    let input = Input::new(&files, &json!({"independent_files": true}), &stages());
+    for threads in [1, 2] {
         let seen = Seen::default();
         let ended = ran(&input, threads, &seen, Wrong::Nothing, &|_, _| Ok(()));
         assert!(ended.error.is_none(), "{:?}", ended.message);
         let owned = seen.owned.into_inner().unwrap();
         let numbers = seen.numbers.into_inner().unwrap();
-        let mut next = 0;
-        let mut firsts = BTreeMap::new();
-        for (place, keys) in &owned {
-            for key in keys {
-                assert_eq!(numbers[&(*place, *key)], (true, next));
-                firsts.entry(*key).or_insert(next);
-                next += 1;
+        assert!(!owned[&0].is_empty() && owned[&0] == owned[&1]);
+        let all = owned
+            .iter()
+            .flat_map(|(place, keys)| keys.iter().map(|key| (*place, *key)));
+        for (next, of) in all.enumerate() {
+            assert_eq!(numbers[&of], (true, next as u32));
+        }
+    }
+}
+
+/// A copy of a LAS file whose points lie so far to the east.
+fn moved(dir: &Dir, from: &str, name: &str, east: f64) -> String {
+    let mut bytes = std::fs::read(from).unwrap();
+    // The offset of X, and its largest and smallest value.
+    for at in [155, 179, 187] {
+        let old = f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        bytes[at..at + 8].copy_from_slice(&(old + east).to_le_bytes());
+    }
+    let path = dir.text(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// D385: the keys of trees are the places in the sources, whatever makes the raster beside
+/// them: a chunk whose first file has another offset rounds the points of the second, and
+/// knows their trees by the same keys.
+#[test]
+fn keys_are_the_same_where_files_have_two_offsets() {
+    let dir = Dir::new();
+    let east = moved(&dir, &tiles()[1], "east.las", 0.004);
+    let files = [tiles()[0].clone(), east];
+    let raster = dir.text("max.tif");
+    let written = Input::new(
+        &files,
+        &json!({}),
+        &json!([{"algoname": "rasterize", "res": 2, "method": "max", "output": raster}]),
+    );
+    let plan = written.plan();
+    let made = OutputFiles::new(false, None).unwrap();
+    let ended = run(Engine::new(&plan).unwrap(), &pool(2), &made, |_| ());
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let mesh = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "m"});
+    for before in [
+        json!([{"algoname": "rasterize", "res": 2, "method": "max", "uid": "r"}]),
+        json!([mesh, {"algoname": "rasterize", "res": 2, "connect": "m", "uid": "r"}]),
+        json!([{"algoname": "load_raster", "file": raster, "uid": "r"}]),
+    ] {
+        for tops in [
+            json!({"algoname": "local_maximum", "ws": 1, "uid": "t"}),
+            json!({"algoname": "local_maximum", "ws": 1, "uid": "t", "connect": "r"}),
+        ] {
+            let mut stages = before.as_array().unwrap().clone();
+            stages.push(tops);
+            stages.push(
+                json!({"algoname": "region_growing", "connect1": "r", "connect2": "t",
+                "max_cr": 10}),
+            );
+            for catalog in [json!({}), json!({"chunk": 20})] {
+                let input = Input::new(&files, &catalog, &json!(stages));
+                let seen = Seen::default();
+                let ended = ran(&input, 4, &seen, Wrong::Nothing, &|_, _| Ok(()));
+                assert!(ended.error.is_none(), "{:?}", ended.message);
+                let of_run = expected(&seen, None);
+                let owned: usize = seen.owned.lock().unwrap().values().map(Vec::len).sum();
+                // A ghost would be a tree that no chunk owns.
+                assert_eq!(of_run.len(), owned, "{catalog} {stages:?}");
+                let numbers = seen.numbers.into_inner().unwrap();
+                assert!(numbers.values().any(|(is_owned, _)| !is_owned));
+                for ((_, key), (_, number)) in &numbers {
+                    assert_eq!(*number, of_run[key]);
+                }
             }
         }
-        assert!(firsts.len() < next as usize, "none is in two circles");
-        let mut others = 0;
-        for ((_, key), (is_owned, number)) in &numbers {
-            if let (false, Some(first)) = (is_owned, firsts.get(key)) {
-                assert_eq!(number, first);
-                others += 1;
-            }
-        }
-        assert!(others > 0, "none is in the buffer of another");
-        assert_eq!(*first.get_or_insert(numbers.clone()), numbers, "{threads}");
     }
 }
 
@@ -483,7 +600,12 @@ fn the_numbers_hold_chunks_back() {
     // More than the first that start at once.
     let from = 10;
     assert!(plan.chunks().len() > 2 * from);
-    for (more, is_alone) in [(0, false), (400_000, true)] {
+    // A stage can hold as much itself.
+    for (more, wrong, is_alone) in [
+        (0, Wrong::Nothing, false),
+        (400_000, Wrong::Nothing, true),
+        (0, Wrong::Grown, true),
+    ] {
         let seen = Seen::default();
         let filled = AtomicBool::new(false);
         let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
@@ -515,7 +637,7 @@ fn the_numbers_hold_chunks_back() {
             2 => Some(Own::new(Finder(&seen))),
             3 => Some(Own::new(Grower {
                 seen: &seen,
-                wrong: Wrong::Nothing,
+                wrong,
                 more,
                 then: &then,
             })),

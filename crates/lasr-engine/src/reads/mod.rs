@@ -45,7 +45,9 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 
 use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe_with};
 use crate::output::Claims;
-use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
+use crate::pipeline::{
+    Matrix, Operation, Pipeline, ProductKind, Query, Stage, StageName, StopCondition,
+};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use share::{Density, edges};
@@ -1131,20 +1133,17 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep the X and Y that their sources give
     /// ([`PointCloud::source_places`](lasr_core::PointCloud::source_places)): a
-    /// stage puts them in cells (DM-29), and a source has another scale or offset
-    /// than the chunk, whose schema this is.
+    /// stage puts them in cells (DM-29) or makes trees, which are known by them (D385), and
+    /// a source has another scale or offset than the chunk, whose schema this is.
     pub fn keeps_places(&self, chunk: &Chunk, of_chunk: &SchemaOfChunk) -> bool {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        // Tops of points are known by them (ST-30).
-        let keeps = |stage: &Stage| match stage.operation() {
-            Operation::Rasterize { .. } => true,
-            Operation::LocalMaximum { .. } => stage.connect().is_none(),
-            _ => false,
-        };
-        before.any(keeps)
-            && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
+        before.any(|stage| {
+            let operation = stage.operation();
+            matches!(operation, Operation::Rasterize { .. })
+                || operation.links().makes == Some(ProductKind::Trees)
+        }) && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
     /// Whether a stage writes the points of the run to one file.
