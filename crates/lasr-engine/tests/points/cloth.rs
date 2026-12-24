@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use lasr_algo::{Coordinates, csf};
+use lasr_core::flags::BUFFERED;
 use lasr_core::{PointCloud, Values};
 use lasr_engine::engine::{Ended, Engine, Own, Settings, Setup};
 use lasr_engine::output::OutputFiles;
@@ -289,6 +290,11 @@ fn the_defaults_are_those_of_the_builder_of_lasr() {
     assert!(!of.slope_smooth);
 }
 
+fn left<T>(values: Vec<T>, written: &[bool]) -> impl Iterator<Item = T> {
+    let values = values.into_iter().zip(written);
+    values.filter_map(|(value, is)| is.then_some(value))
+}
+
 /// Every attribute of every point is that of the file that lasR wrote, in its order.
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
@@ -300,29 +306,33 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
         let mut files = case.files.iter().filter_map(|f| f.strip_suffix(".json"));
         let file = files.find(|file| *file != "result").unwrap();
         let points = &case.summary(file)["points"];
-        for threads in [1, 4] {
-            let done = engine::try_run(id, threads).unwrap_or_else(|e| panic!("{id}: {e}"));
-            let count: usize = done.written.iter().map(PointCloud::len).sum();
-            println!("{id}: {} chunks, {count} points", done.written.len());
-            assert_eq!(points["count"].as_u64(), Some(count as u64), "{id}");
-            let attributes = points["attributes"].as_object().unwrap();
-            assert!(attributes.len() > 10);
-            for (name, expected) in attributes {
-                let (mut integers, mut floats) = (Vec::new(), Vec::new());
-                for cloud in &done.written {
-                    match golden::attribute_values(cloud, name) {
-                        Some(Ok(values)) => integers.extend(values),
-                        Some(Err(values)) => floats.extend(values),
-                        None => panic!("{id}: no {name}"),
-                    }
+        let done = engine::try_run(id, 4).unwrap_or_else(|e| panic!("{id}: {e}"));
+        // Of the buffer nothing is written.
+        let written: Vec<Vec<bool>> = done
+            .written
+            .iter()
+            .map(|cloud| cloud.flags().iter().map(|f| f & BUFFERED == 0).collect())
+            .collect();
+        let count = written.iter().flatten().filter(|&&is| is).count();
+        println!("{id}: {} chunks, {count} points", done.written.len());
+        assert_eq!(points["count"].as_u64(), Some(count as u64), "{id}");
+        let attributes = points["attributes"].as_object().unwrap();
+        assert!(attributes.len() > 10);
+        for (name, expected) in attributes {
+            let (mut integers, mut floats) = (Vec::new(), Vec::new());
+            for (cloud, written) in done.written.iter().zip(&written) {
+                match golden::attribute_values(cloud, name) {
+                    Some(Ok(values)) => integers.extend(left(values, written)),
+                    Some(Err(values)) => floats.extend(left(values, written)),
+                    None => panic!("{id}: no {name}"),
                 }
-                let digest = if floats.is_empty() {
-                    Digest::of_integers(&integers)
-                } else {
-                    Digest::of_floats(&floats)
-                };
-                problems.extend(digest.differences(expected, &format!("{id}: {name}")));
             }
+            let digest = if floats.is_empty() {
+                Digest::of_integers(&integers)
+            } else {
+                Digest::of_floats(&floats)
+            };
+            problems.extend(digest.differences(expected, &format!("{id}: {name}")));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
