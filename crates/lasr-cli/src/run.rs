@@ -370,8 +370,9 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
         let ending = ending(&ran);
         let status = ended(&ending);
         if ending.has_result() && texts.result.is_none() {
-            // A signal that came as the run ended changes nothing (EN-45).
-            let _watch = signal().is_none().then(|| Watch::over(interrupt.clone()));
+            // One that came as the run ended counts too, or a reader that never
+            // reads would hold the program (EN-45).
+            let _watch = Watch::over(interrupt.clone());
             let result = to_json(&ran.results);
             print_with(|out| out.write_all(result.as_bytes()))?;
         }

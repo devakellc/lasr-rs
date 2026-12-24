@@ -13,6 +13,8 @@
 //!
 //! writes them again, to be read in the diff before they are committed.
 
+mod running;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -111,12 +113,15 @@ impl Drop for Scratch {
 }
 
 fn lasr(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_lasr"))
-        .args(arguments)
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .output()
-        .expect("lasr does not start")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.args(arguments).current_dir(directory);
+    piped(&mut command)
+}
+
+/// Runs a command without an input, and reads what it writes.
+fn piped(command: &mut Command) -> Output {
+    command.stdin(Stdio::null());
+    running::output(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
 }
 
 /// Copies a directory of files and of directories of files.
@@ -383,11 +388,8 @@ fn a_plan_over_more_files_than_may_be_open() {
         "ulimit -n 200 && exec '{}' plan '{file}' --json",
         env!("CARGO_BIN_EXE_lasr")
     );
-    let output = Command::new("sh")
-        .args(["-c", &limited])
-        .current_dir(&scratch.0)
-        .output()
-        .unwrap();
+    let mut command = Command::new("sh");
+    let output = piped(command.args(["-c", &limited]).current_dir(&scratch.0));
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
     let out = String::from_utf8(output.stdout).unwrap();
@@ -570,12 +572,14 @@ fn a_pipeline_from_a_pipe() {
     let (reader, mut writer) = std::io::pipe().unwrap();
     std::io::Write::write_all(&mut writer, pipeline(WEST, SUMMARISE).as_bytes()).unwrap();
     drop(writer);
-    let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command
         .args(["plan", "/dev/stdin"])
         .current_dir(data())
         .stdin(reader)
-        .output()
-        .unwrap();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = running::output(&mut command);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
 }
@@ -589,14 +593,14 @@ fn a_closed_standard_output() {
     for form in [&[][..], &["--json"]] {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);
-        let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        command
             .args(["plan", &file])
             .args(form)
             .current_dir(data())
             .stdout(writer)
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
+            .stderr(Stdio::piped());
+        let output = running::output(&mut command);
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }

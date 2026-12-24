@@ -5,12 +5,15 @@
 //! A case with a stage that this version does not have yet is refused with a
 //! message that says so, and is left out here; it joins once the stage is there.
 
+mod running;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+use running::Running;
 use serde_json::Value;
 
 const NOT_YET: &str = "does not run this stage yet";
@@ -84,8 +87,14 @@ const SUMMARISE: &str = r#", {"algoname": "summarise"}"#;
 
 fn lasr(arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
-    command.args(arguments).stdin(Stdio::null());
+    set(&mut command, arguments);
     command
+}
+
+/// Gives a command its arguments, no input, and pipes for what it writes.
+fn set(command: &mut Command, arguments: &[&str]) {
+    command.args(arguments).stdin(Stdio::null());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
 }
 
 /// The status, standard output and standard error of a command.
@@ -94,7 +103,7 @@ fn ran(command: &mut Command) -> (Option<i32>, String, String) {
         status,
         stdout,
         stderr,
-    } = command.output().unwrap();
+    } = running::output(command);
     let text = |bytes| String::from_utf8(bytes).unwrap();
     (status.code(), text(stdout), text(stderr))
 }
@@ -355,15 +364,13 @@ fn streams_that_take_nothing() {
 
     // A pipe whose reader is gone, on either stream.
     for closed in ["1", "2"] {
-        let mut child = lasr(&["run", &damaged]);
-        child.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = child.spawn().unwrap();
+        let mut child = lasr(&["run", &damaged]).spawn().unwrap();
         if closed == "1" {
             drop(child.stdout.take());
         } else {
             drop(child.stderr.take());
         }
-        let output = child.wait_with_output().unwrap();
+        let output = Running::of(child).end();
         let error = String::from_utf8(output.stderr).unwrap();
         let status = if closed == "1" { 1 } else { 0 };
         assert_eq!(output.status.code(), Some(status), "{error}");
@@ -448,85 +455,109 @@ fn every_warning_is_told_once() {
     assert_eq!(error.matches("1000000 threads").count(), 1, "{error}");
 }
 
-/// A signal while the result waits for its reader ends the program, with nothing
-/// left to clean up.
+/// A signal while the result waits for its reader ends the program, with nothing left
+/// to clean up.
 #[cfg(unix)]
 #[test]
 fn a_signal_while_nobody_reads_the_result() {
-    use std::io::Read;
-
+    let Some(mut command) = running::heeding("TERM", env!("CARGO_BIN_EXE_lasr")) else {
+        return;
+    };
     let scratch = Scratch::new();
-    // More than a pipe holds.
     let source = data("synthetic/edges/tiles/west.las");
+    // More than a pipe holds.
     let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
-    let mut child = lasr(&["run", &file, "--threads=1"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut out = child.stdout.take().unwrap();
-    // Once the first byte is there, the run is over.
-    out.read_exact(&mut [0]).unwrap();
-    let kill = format!("kill -TERM {}", child.id());
-    let sent = Command::new("sh").args(["-c", &kill]).status().unwrap();
-    assert!(sent.success());
-    assert_eq!(child.wait().unwrap().code(), Some(143));
+    set(&mut command, &["run", &file, "--threads=1"]);
+    let mut child = command.spawn().unwrap();
+    let unread = child.stdout.take();
+    let mut child = Running::of(child);
+    child.says("100 %");
+    child.kill("TERM");
+    assert_eq!(child.status().code(), Some(143), "{}", child.error());
+    drop(unread);
 }
 
-/// A run that is stuck where nothing looks for a signal, here at a pipe that nobody
-/// reads: the second Ctrl-C ends it, half a second or more after the first (EN-45).
-/// The program was started with a low limit of open files, which it raised (D230).
+/// A run that is stuck where nothing looks for a signal, at a pipe that nobody reads.
+#[cfg(unix)]
+struct Stuck {
+    scratch: Scratch,
+    child: Running,
+}
+
+#[cfg(unix)]
+impl Stuck {
+    /// The shell script runs before the program, which has its place as `$0`.
+    fn new(mut shell: Command, script: &str) -> Self {
+        let scratch = Scratch::new();
+        let source = data("synthetic/edges/tiles/west.las");
+        let file = scratch.pipeline(&[&source], SUMMARISE);
+        let pipe = scratch.at("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let script = format!(r#"{script}; exec "$0" "$@""#);
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let arguments = ["-c", &script, program, "run", &file, "--report", &pipe];
+        set(&mut shell, &arguments);
+        let mut child = Running::of(shell.spawn().unwrap());
+        // The progress starts with the run, and a plan is not interrupted any more.
+        child.says(" %, chunk ");
+        Self { scratch, child }
+    }
+
+    /// Two that are not one: half a second or more lies between them.
+    fn interrupt_twice(&self) {
+        self.child.kill("INT");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        self.child.kill("INT");
+    }
+}
+
+/// The second Ctrl-C ends a run that is stuck, half a second or more after the first
+/// (EN-45). The program was started with a low limit of open files, which it raised
+/// (D230).
 #[cfg(unix)]
 #[test]
 fn a_second_interrupt_ends_a_run_that_is_stuck() {
-    use std::io::{BufRead, BufReader};
     use std::os::unix::process::ExitStatusExt;
-    use std::time::Duration;
 
-    let scratch = Scratch::new();
-    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
-    let pipe = scratch.at("pipe");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&pipe)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let lowered = r#"ulimit -S -n 64; exec "$0" "$@""#;
-    let program = env!("CARGO_BIN_EXE_lasr");
-    let mut child = Command::new("sh")
-        .args(["-c", lowered, program, "run", &file, "--report", &pipe])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The progress starts with the run, and a plan is not interrupted any more.
-    let mut error = BufReader::new(child.stderr.take().unwrap());
-    let mut line = String::new();
-    error.read_line(&mut line).unwrap();
-    assert!(line.contains(" %, chunk "), "{line}");
+    let Some(shell) = running::heeding("INT", "sh") else {
+        return;
+    };
+    let mut stuck = Stuck::new(shell, "ulimit -S -n 64");
     if cfg!(target_os = "linux") {
-        let limits = fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap();
+        let limits = fs::read_to_string(format!("/proc/{}/limits", stuck.child.id())).unwrap();
         let of_files = limits.lines().find(|l| l.starts_with("Max open files"));
         let numbers: Vec<&str> = of_files.unwrap().split_whitespace().skip(3).collect();
         assert_eq!(numbers[0], numbers[1], "{limits}");
     }
-    let interrupt = || {
-        let kill = format!("kill -INT {}", child.id());
-        let sent = Command::new("sh").args(["-c", &kill]).status().unwrap();
-        assert!(sent.success());
-    };
-    interrupt();
-    std::thread::sleep(Duration::from_millis(700));
-    interrupt();
-    let status = child.wait().unwrap();
-    // As if nobody listened, or, started with the signal ignored, not at all.
-    assert!(
-        status.signal() == Some(2) || status.code() == Some(130),
-        "{status}"
-    );
+    stuck.interrupt_twice();
+    // As if nobody listened.
+    let status = stuck.child.status();
+    assert_eq!(status.signal(), Some(2), "{status}");
     let names = ["p.json", "pipe"].map(String::from);
-    assert_eq!(scratch.names(), BTreeSet::from(names));
+    assert_eq!(stuck.scratch.names(), BTreeSet::from(names));
+}
+
+/// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when
+/// what it waits for comes (EN-45).
+#[cfg(unix)]
+#[test]
+fn an_interrupt_that_is_ignored() {
+    let mut stuck = Stuck::new(Command::new("sh"), "trap '' INT");
+    stuck.interrupt_twice();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(stuck.child.runs(), "{}", stuck.child.error());
+    // `cat` ends with the program, which `Running` limits.
+    let mut reader = Command::new("cat");
+    set(&mut reader, &[&stuck.scratch.at("pipe")]);
+    let report = running::output(&mut reader).stdout;
+    assert!(serde_json::from_slice::<Value>(&report).is_ok());
+    let output = stuck.child.end();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(serde_json::from_slice::<Value>(&output.stdout).is_ok());
 }

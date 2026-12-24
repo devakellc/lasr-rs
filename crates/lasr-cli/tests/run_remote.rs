@@ -7,13 +7,17 @@
 #[path = "../../lasr-io/tests/test_server/mod.rs"]
 mod test_server;
 
+mod running;
+
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use running::{Running, heeding};
 use test_server::{Fault, TestServer};
 
+const LASR: &str = env!("CARGO_BIN_EXE_lasr");
 const LAZ: &str = "../../tests/data/synthetic/pdrf6/dataset.laz";
 
 /// A directory of a test, removed when it is dropped.
@@ -44,8 +48,8 @@ impl Drop for Scratch {
     }
 }
 
-/// The program over `a.laz` of the server.
-fn lasr(server: &TestServer, scratch: &Scratch, options: &[&str]) -> Child {
+/// The program, which `command` starts, over `a.laz` of the server.
+fn lasr(mut command: Command, server: &TestServer, scratch: &Scratch, options: &[&str]) -> Running {
     let text = format!(
         r#"{{"pipeline": [{{"algoname": "build_catalog", "files": ["{}"]}},
         {{"algoname": "reader"}}, {{"algoname": "summarise"}}]}}"#,
@@ -53,7 +57,6 @@ fn lasr(server: &TestServer, scratch: &Scratch, options: &[&str]) -> Child {
     );
     let pipeline = scratch.0.join("p.json");
     std::fs::write(&pipeline, text).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()
@@ -63,7 +66,7 @@ fn lasr(server: &TestServer, scratch: &Scratch, options: &[&str]) -> Child {
             command.env_remove(&name);
         }
     }
-    command
+    let child = command
         .arg("run")
         .arg(&pipeline)
         .arg("--no-progress")
@@ -71,22 +74,12 @@ fn lasr(server: &TestServer, scratch: &Scratch, options: &[&str]) -> Child {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .spawn();
+    Running::of(child.unwrap())
 }
 
-fn kill(child: &Child, signal: &str) {
-    let kill = format!("kill -{signal} {}", child.id());
-    let sent = Command::new("sh").args(["-c", &kill]).status().unwrap();
-    assert!(sent.success());
-}
-
-/// Whether this process was started to ignore a signal, as by `nohup`, which a
-/// child keeps.
-fn ignores(signal: &str) -> bool {
-    let kill = format!("kill -{signal} $$; exit 0");
-    let status = Command::new("sh").args(["-c", &kill]).status().unwrap();
-    status.code() == Some(0)
+fn program() -> Command {
+    Command::new(LASR)
 }
 
 /// Waits until the server was asked for this many things.
@@ -102,7 +95,7 @@ fn asked(server: &TestServer, times: usize) {
 fn of_plan() -> usize {
     let (server, scratch) = (TestServer::start(), Scratch::new());
     server.put("/a.laz", std::fs::read(Path::new(LAZ)).unwrap());
-    let run = lasr(&server, &scratch, &[]).wait_with_output().unwrap();
+    let run = lasr(program(), &server, &scratch, &[]).end();
     assert_eq!(run.status.code(), Some(0));
     let all = server.seen().len();
     assert!(all > 1, "{all}");
@@ -121,10 +114,9 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
         ("TERM", 143, "--keep-going", "was told to terminate"),
         ("HUP", 129, "--allow-missing", "was stopped"),
     ] {
-        if ignores(signal) {
-            eprintln!("SIG{signal} is ignored here: not tested");
+        let Some(program) = heeding(signal, LASR) else {
             continue;
-        }
+        };
         let (server, scratch) = (TestServer::start(), Scratch::new());
         server.put("/a.laz", std::fs::read(Path::new(LAZ)).unwrap());
         let mut faults = vec![Fault::Pass; before];
@@ -134,11 +126,11 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
         let report = scratch.0.join("report.json");
         let files = [&result, &report].map(|path| path.to_str().unwrap());
         let options = ["--result", files[0], "--report", files[1], option];
-        let child = lasr(&server, &scratch, &options);
+        let child = lasr(program, &server, &scratch, &options);
         asked(&server, before + 1);
         let start = Instant::now();
-        kill(&child, signal);
-        let output = child.wait_with_output().unwrap();
+        child.kill(signal);
+        let output = child.end();
         let took = start.elapsed();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(status), "{error}");
@@ -162,7 +154,7 @@ fn a_file_that_goes_away_during_a_run() {
     let mut faults = vec![Fault::Pass; before];
     faults.push(Fault::Status(404));
     server.faults("/a.laz", faults);
-    let output = lasr(&server, &scratch, &[]).wait_with_output().unwrap();
+    let output = lasr(program(), &server, &scratch, &[]).end();
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert_eq!(output.stdout, b"");
