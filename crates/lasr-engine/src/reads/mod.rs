@@ -53,7 +53,7 @@ use crate::output::Claims;
 use crate::pipeline::{
     ConnectKey, Matrix, Operation, Pipeline, ProductKind, Query, Stage, StageName, StopCondition,
 };
-use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Owners, Source, Split, add_up};
 use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use crate::runner::at_once;
@@ -634,6 +634,7 @@ impl<'c> ReadPlan<'c> {
             }
             checks::after_matrix(&plan)?;
             checks::crowns(&plan)?;
+            checks::triangles(&plan)?;
             // Before what reads as 0 because of such a name.
             checks::names(&plan, &mut warnings);
             checks::chunks(&plan, &mut warnings)?;
@@ -1277,23 +1278,39 @@ impl<'c> ReadPlan<'c> {
         }) && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
+    /// The stages that write the triangles that a chunk owns (ST-33, ST-34).
+    pub(crate) fn writers_of_triangles(&self) -> impl Iterator<Item = usize> + '_ {
+        let writes = |(index, stage): (usize, &Stage)| {
+            let writes = match stage.operation() {
+                Operation::Triangulate { .. } => stage.output().is_some(),
+                Operation::Hulls => {
+                    let of = self.pipeline.connection(index, ConnectKey::Connect);
+                    of.is_some()
+                }
+                _ => false,
+            };
+            writes.then_some(index)
+        };
+        self.pipeline.stages().iter().enumerate().filter_map(writes)
+    }
+
     /// Whether the points of a chunk keep which chunk owns them
     /// ([`PointCloud::owners`](lasr_core::PointCloud::owners)): a stage writes the
-    /// triangles that the chunk owns (ST-33, ST-34), and it is one of several.
+    /// triangles that the chunk owns, and it is one of several.
     pub fn keeps_owners(&self, chunk: &Chunk) -> bool {
-        let stages = self.pipeline.stages();
         let to = self.stopped_at(chunk).unwrap_or(usize::MAX);
-        let writes = |(index, stage): (usize, &Stage)| match stage.operation() {
-            Operation::Triangulate { .. } => stage.output().is_some(),
-            Operation::Hulls => self
-                .pipeline
-                .connection(index, ConnectKey::Connect)
-                .is_some(),
-            _ => false,
-        };
         self.chunks().len() > 1
             && !self.pipeline.catalog().independent_files
-            && stages.iter().enumerate().take(to).any(writes)
+            && self.writers_of_triangles().any(|writer| writer < to)
+    }
+
+    /// Who owns the points that a chunk reads, when they keep it: of the chunks that get to
+    /// the stages that write triangles (D424), which are the same for all of them.
+    pub(crate) fn owners(&self, chunk: &Chunk) -> Option<Owners<'_>> {
+        let writer = self.writers_of_triangles().next()?;
+        let counts = |place| self.gets_to(place, writer);
+        self.keeps_owners(chunk)
+            .then(|| Owners::new(self.chunks(), chunk, counts))
     }
 
     /// Whether a stage writes the points of the run to one file.

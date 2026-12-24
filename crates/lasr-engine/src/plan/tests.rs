@@ -296,6 +296,18 @@ impl Points {
 /// have it (D423). Gives how many points were of nobody, later, own and earlier in the run,
 /// and of how many the query says another thing.
 fn agree_on_owners(chunks: &Chunks, points: &[Points]) -> [usize; 5] {
+    // Some are stopped, whole queries and pieces of them (D424).
+    owners_without(chunks, points, |place| place % 3 != 0);
+    owners_without(chunks, points, |place| place % 2 != 0);
+    owners_without(chunks, points, |_| true)
+}
+
+/// The same where the chunks of some places are stopped: of these a query owns no points.
+fn owners_without(
+    chunks: &Chunks,
+    points: &[Points],
+    goes_on: impl Fn(usize) -> bool,
+) -> [usize; 5] {
     let mut counts = [0; 5];
     for (source, points) in points.iter().enumerate() {
         let read = chunks.iter().filter(|c| {
@@ -304,11 +316,20 @@ fn agree_on_owners(chunks: &Chunks, points: &[Points]) -> [usize; 5] {
         });
         let read: Vec<_> = read.collect();
         let places: Vec<_> = read.iter().map(|c| points.places(c, source)).collect();
-        let owners: Vec<_> = read.iter().map(|c| Owners::new(chunks, c)).collect();
+        let owners: Vec<_> = read
+            .iter()
+            .map(|c| Owners::new(chunks, c, &goes_on))
+            .collect();
         for i in 0..points.x.len() {
             let [x, y] = points.at(i);
-            let is_core = |at: &usize| places[*at][i] == Place::Core;
+            let is_core = |at: &usize| {
+                let counts = read[*at].query().is_none() || goes_on(read[*at].place());
+                counts && places[*at][i] == Place::Core
+            };
             for (at, chunk) in read.iter().enumerate() {
+                if !goes_on(chunk.place()) {
+                    continue;
+                }
                 let found = match places[at][i] {
                     Place::Dropped => continue,
                     Place::Core => owners[at].of_core(source, x, y),
