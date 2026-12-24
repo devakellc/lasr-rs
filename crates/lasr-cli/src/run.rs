@@ -140,12 +140,21 @@ impl Watch {
         Self { interrupt, run }
     }
 
-    /// From now on this run says when there is nothing to clean up. Without one there is
-    /// nothing, and a signal that came before ends the program here.
-    fn of(&self, run: Option<&Run>) {
+    /// Starts a run, which from then on says when there is nothing to clean up. No signal
+    /// ends the program between the two.
+    fn over(&self, start: impl FnOnce() -> Run) -> Run {
         let mut watched = lock(&self.run);
-        *watched = run.map(Rest::of);
-        if let (Some(interrupt), None) = (&self.interrupt, &*watched) {
+        let run = start();
+        *watched = Some(Rest::of(&run));
+        run
+    }
+
+    /// The run has ended, and what is printed now is no part of it. A signal that came
+    /// before ends the program here.
+    fn after(&self) {
+        let mut watched = lock(&self.run);
+        *watched = None;
+        if let Some(interrupt) = &self.interrupt {
             end_by_signal(interrupt, &watched);
         }
     }
@@ -190,8 +199,8 @@ fn done(
     };
     let shows_progress = progress.unwrap_or_else(|| pipeline.asks_for_progress());
     let mut screen = Screen::new(shows_progress);
-    let run = start(is_plan, pipeline, options, watch.interrupt.clone());
-    watch.of(Some(&run));
+    let interrupt = watch.interrupt.clone();
+    let run = watch.over(|| start(is_plan, pipeline, options, interrupt));
     let outcome = run.wait_with(|event| screen.show(&event));
     Ok((watch, outcome))
 }
@@ -212,7 +221,7 @@ pub(crate) fn plan(
 ) -> Result<(), Failure> {
     let (watch, outcome) = done(true, pipeline, options, progress)?;
     if let Some(plan) = outcome.plan() {
-        watch.of(None);
+        watch.after();
         print_with(|out| match json {
             true => out.write_all(plan.to_json().as_bytes()),
             false => write!(out, "{plan}"),
@@ -233,8 +242,60 @@ pub(crate) fn run(
     let is_printed = options.result.is_none();
     let (watch, outcome) = done(false, pipeline, options, progress)?;
     if let Some(result) = outcome.result().filter(|_| is_printed) {
-        watch.of(None);
+        watch.after();
         print_with(|out| out.write_all(result.as_bytes()))?;
     }
     status(&outcome)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    const PIPELINE: &str = r#"{"pipeline": [{"algoname": "build_catalog",
+        "files": ["../../tests/data/synthetic/edges/tiles/west.las"]},
+        {"algoname": "reader"}, {"algoname": "summarise"}]}"#;
+
+    /// What the test below runs in a process of its own.
+    #[test]
+    #[ignore = "it is run by another test, in a process of its own"]
+    fn a_signal_in_the_middle_of_a_start() {
+        let watch = Watch::start();
+        let interrupt = watch.interrupt.clone().unwrap();
+        let run = watch.over(|| {
+            let id = process::id().to_string();
+            let sent = process::Command::new("kill").args(["-INT", &id]).status();
+            assert!(sent.unwrap().success());
+            while interrupt.signal().is_none() {
+                thread::yield_now();
+            }
+            // The watch cannot look, and the program not end, before it knows the run.
+            assert!(watch.run.try_lock().is_err());
+            say("held");
+            let pipeline = Pipeline::from_text(PIPELINE).unwrap();
+            start(false, pipeline, Options::default(), Some(interrupt.clone()))
+        });
+        assert!(lock(&watch.run).is_some());
+        let mut screen = Screen::new(false);
+        let outcome = run.wait_with(|event| screen.show(&event));
+        process::exit(outcome.exit_status().into());
+    }
+
+    /// A signal that comes while a run is started waits for the run, which either has
+    /// nothing to clean up or cleans up itself.
+    #[test]
+    fn a_signal_does_not_come_between_a_run_and_its_watch() {
+        let name = "run::tests::a_signal_in_the_middle_of_a_start";
+        let output = process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(130), "{error}");
+        assert!(error.contains("held\n"), "{error}");
+        assert!(
+            error.ends_with("error: the run was interrupted\n"),
+            "{error}"
+        );
+    }
 }
