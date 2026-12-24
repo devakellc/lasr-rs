@@ -23,6 +23,7 @@
 //! turns sides, needs up to `n (n - 1) / 2` turns for sets made to that end
 //! (`plane` has the proof that it ends).
 
+pub mod incremental;
 mod locate;
 mod sweep;
 

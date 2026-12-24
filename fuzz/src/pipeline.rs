@@ -57,6 +57,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "load_matrix_check",
             "transform_matrix_rotate",
             "transform_matrix_translate",
+            "transform_matrix_unchecked",
         ],
     ),
     (
@@ -79,6 +80,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
     (
         "`transform_with` a raster or a triangulation (P3b-5)",
         &[
+            "normalize_add",
             "normalize_attribute",
             "normalize_bcts_chunks",
             "normalize_collinear",
@@ -86,6 +88,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "normalize_no_ground",
             "normalize_one_point",
             "normalize_raster",
+            "normalize_raster_chunks",
             "normalize_raster_nearest",
             "normalize_topography",
             "normalize_two_points",
@@ -99,15 +102,23 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "focal_window",
             "pit_fill_chm",
             "pit_fill_chunks",
+            "pit_fill_parameters",
             "pit_fill_topography",
             "spikefree_adaptive",
             "spikefree_distinct",
+            "spikefree_filter",
+            "spikefree_height_buffer",
             "spikefree_mixed",
         ],
     ),
     (
         "`classify_with_sor` and `classify_with_ipf` (P3c-2)",
-        &["classify_ipf", "classify_sor", "hw_classify_ipf_filter"],
+        &[
+            "classify_ipf",
+            "classify_sor",
+            "hw_classify_ipf_filter",
+            "hw_classify_sor_filter",
+        ],
     ),
     (
         "`classify_with_csf` and `classify_with_ptd` (P3c-3c)",
@@ -117,6 +128,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "classify_csf_smooth",
             "classify_ptd",
             "classify_ptd_filter",
+            "classify_ptd_parameters",
         ],
     ),
 ];

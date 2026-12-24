@@ -6,6 +6,7 @@ mod cells;
 mod delete;
 mod info;
 mod summarise;
+mod write_las;
 
 use std::fmt;
 
@@ -58,8 +59,32 @@ fn some<'p>(stage: impl Execute + 'p) -> Slot<'p> {
     Some(Box::new(stage))
 }
 
+/// What the stages of a run have in common while they are made.
+#[derive(Default)]
+pub(super) struct Making<'c> {
+    files: write_las::Planned<'c>,
+    /// What the user should know before the run, each thing once.
+    pub(super) warnings: Vec<String>,
+    /// Whether the stages are made to look at the run alone: then one that is not
+    /// built is a warning.
+    looks: bool,
+}
+
+impl Making<'_> {
+    /// For a look at the run without one.
+    pub(super) fn to_look() -> Self {
+        Self {
+            looks: true,
+            ..Self::default()
+        }
+    }
+}
+
 /// Makes the stage of a run. It creates nothing.
-pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
+pub(super) fn made<'p, 'c: 'p>(
+    setup: &Setup<'p, 'c>,
+    making: &mut Making<'c>,
+) -> Result<Slot<'p>, Refused> {
     let operation = setup.stage().operation();
     Ok(match operation {
         // Done by the reading, by the plan and by `StageRun::crs`. A `nothing` has the
@@ -71,6 +96,12 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
+        Operation::WriteLas { .. } => {
+            let Making {
+                files, warnings, ..
+            } = making;
+            some(write_las::WriteLas::new(setup, files, warnings)?)
+        }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))
         }
@@ -89,11 +120,16 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         Operation::ClassifyWithIvf { res, n, class } => {
             some(cells::isolated(setup, *res, *n, *class))
         }
-        Operation::Rasterize { .. } | Operation::WriteLas { .. } => {
-            return Err(Refused {
+        Operation::Rasterize { .. } => {
+            let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),
-            });
+            };
+            if !making.looks {
+                return Err(refused);
+            }
+            making.warnings.push(refused.to_string());
+            None
         }
     })
 }

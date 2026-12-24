@@ -10,6 +10,7 @@ use lasr_algo::removal::{compact, mark_removed};
 use lasr_algo::sampling::{self, Choice, Order};
 use lasr_algo::{Coordinates, Descriptors, Mask, sorting};
 use lasr_core::PointCloud;
+use lasr_core::flags::BUFFERED;
 use lasr_engine::engine::{Engine, Own, Settings, Setup};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Extreme, Operation, PixelMethod, Stage};
@@ -704,7 +705,7 @@ fn a_filter_that_no_point_matches() {
 }
 
 /// FX-18 to FX-22: the points are those of the files that lasR wrote, in its order; of
-/// its random order their number, and one in each voxel.
+/// its random order their number, for `sampling_poisson` nearly, and one in each voxel.
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_the_points_are_those_of_lasr() {
@@ -715,6 +716,11 @@ fn large_fixtures_the_points_are_those_of_lasr() {
         let [cloud] = &done.written[..] else {
             panic!("{id}: one chunk")
         };
+        let mut core = cloud.clone();
+        let buffer = Mask::from_fn(cloud.len(), |i| cloud.flags()[i] & BUFFERED != 0);
+        mark_removed(&mut core, &buffer);
+        compact(&mut core).unwrap();
+        let cloud = &core;
         let mut files = case
             .files
             .iter()
@@ -733,6 +739,13 @@ fn large_fixtures_the_points_are_those_of_lasr() {
             assert!(found == lasr, "{id}: {} {}", found.len(), lasr.len());
             found.dedup();
             assert_eq!(found.len(), cloud.len(), "{id}: one in each voxel");
+            continue;
+        }
+        if id == "sampling_poisson_random" {
+            // FX-20: some tenths of a percent.
+            let lasr = read(case.dir.join(file)).len() as f64;
+            let off = cloud.len() as f64 / lasr - 1.0;
+            assert!(off.abs() < 0.01, "{id}: {} {lasr}", cloud.len());
             continue;
         }
         assert!(case.deviations.is_empty(), "{id}");

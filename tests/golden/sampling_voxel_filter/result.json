@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/voxels_ground.laz"
+    ]
+  }
+]
