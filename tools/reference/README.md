@@ -21,6 +21,7 @@ without any tool (spec VF-1, VF-2).
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
+| [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
