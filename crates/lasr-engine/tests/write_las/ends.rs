@@ -224,11 +224,10 @@ fn an_interrupted_run_leaves_no_merged_file() {
         before: &|chunk, batch| {
             if (chunk, batch) == (1, 1) {
                 asked.store(true, Ordering::SeqCst);
-                // Until the runner has seen it, which looks now and then.
-                std::thread::sleep(std::time::Duration::from_millis(200));
             }
             Ok(())
         },
+        until_stopped: Some((1, 1)),
         interrupted: &|| asked.load(Ordering::SeqCst).then_some(Signal::Interrupt),
         threads: 1,
         batch: Some(BATCH),

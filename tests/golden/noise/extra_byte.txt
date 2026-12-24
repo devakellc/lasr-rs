@@ -1,0 +1,6 @@
+# What lasR classifies as noise, made by tools/reference/noise.py.
+sor 2 1 all 0032080800008020
+sor 8 0 all 0eb3180800a09630
+sor 8 1 all 0032080800808420
+ipf 1.5 1 all 0832080800a08420
+ipf 3.0 4 all 0833080800809420

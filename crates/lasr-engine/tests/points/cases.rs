@@ -290,13 +290,23 @@ fn compare_value<'a>(
     }
 }
 
+/// The cases of the stages that classify noise, which `noise` compares.
+pub const NOISE: [&str; 4] = [
+    "classify_ipf",
+    "classify_sor",
+    "hw_classify_ipf_filter",
+    "hw_classify_sor_filter",
+];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 17] = [
+    const STAGES: [&str; 19] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
+        "classify_with_ipf",
+        "classify_with_sor",
         "delete_points",
         "edit_attribute",
         "filter",
@@ -317,6 +327,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(ENGINE.iter().chain(&ENGINE_LARGE).map(|(id, _)| id));
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
+    named.extend(NOISE);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);

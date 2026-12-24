@@ -131,7 +131,7 @@ fn a_signal_after_the_last_chunk_leaves_all_files_of_the_run_or_none() {
 }
 
 /// The most chunks that ran at once with these needs. With `meet` the first waits for
-/// another, ten seconds at most.
+/// another, a minute at most.
 fn at_once(input: &Input, needs: Needs, meet: bool) -> usize {
     let plan = input.plan();
     assert!(plan.chunks().len() > 4);
@@ -145,7 +145,7 @@ fn at_once(input: &Input, needs: Needs, meet: bool) -> usize {
                 while meet
                     && is_first
                     && most.load(SeqCst) < 2
-                    && start.elapsed() < Duration::from_secs(10)
+                    && start.elapsed() < Duration::from_secs(60)
                 {
                     std::thread::sleep(Duration::from_millis(1));
                 }

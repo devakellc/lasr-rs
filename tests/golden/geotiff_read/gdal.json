@@ -1,0 +1,2433 @@
+{
+ "comment": "Written by tools/reference/geotiff_read.py. Do not edit.",
+ "tools": {
+  "gdal": "3.8.4"
+ },
+ "files": {
+  "f32_none_strips_pixel.tif": {
+   "options": [
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_none_strips_band.tif": {
+   "options": [
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_none_tiles_pixel.tif": {
+   "options": [
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_none_tiles_band.tif": {
+   "options": [
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate1_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=1",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate1_strips_band.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=1",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate1_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=1",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate1_tiles_band.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=1",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate2_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=2",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate2_strips_band.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=2",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate2_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=2",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate2_tiles_band.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=2",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate3_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=3",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_deflate3_strips_band.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=3",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_deflate3_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_deflate3_tiles_band.tif": {
+   "options": [
+    "COMPRESS=DEFLATE",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_lzw1_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=1",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw1_strips_band.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=1",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw1_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=1",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw1_tiles_band.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=1",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw2_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=2",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw2_strips_band.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=2",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw2_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=2",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw2_tiles_band.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=2",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw3_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=3",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_lzw3_strips_band.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=3",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_lzw3_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_lzw3_tiles_band.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_zstd1_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=1",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd1_strips_band.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=1",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd1_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=1",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd1_tiles_band.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=1",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd2_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=2",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd2_strips_band.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=2",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd2_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=2",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd2_tiles_band.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=2",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd3_strips_pixel.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=3",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_zstd3_strips_band.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=3",
+    "BLOCKYSIZE=5",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=NO"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "f32_zstd3_tiles_pixel.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "ENDIANNESS=LITTLE",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985",
+    "1e2e5bf0e5cd1a23b5e3d51a569e1b3d20d33aefbd253aeed7b648b41e518a56"
+   ]
+  },
+  "f32_zstd3_tiles_band.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+    "BIGTIFF=YES"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f05f7d0bbf83bf5cfe3d1b93a6ff7209fc3a44b361df6d22ab5a2a82118af523",
+    "75735d919eac032315510cb6c6857fdd7918938d01c363eeb0f80317d46d6ad2",
+    "c58808b465dbc008d760002346b9f45032efd30ef3d75d9dc4f297e494313c7d"
+   ]
+  },
+  "u8_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "24bc8270f0bc267da5dd175c091a8a54af977a0cf400ade27cc8d153ae4cbb8d",
+    "f3d7ba156ba01c2ecc3526676888bb17720664d563b41ba38c772822c42d7eb9"
+   ]
+  },
+  "u8_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "aa88597c6629fd028e445a4125ede55e8dff2dc5241f7a717a5cc58d82c8a191",
+    "77cd7747fc899f7cbff5c7e6fd497131e1f3ed4614b43802973baa7d0d1a83fe"
+   ]
+  },
+  "u8_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "24bc8270f0bc267da5dd175c091a8a54af977a0cf400ade27cc8d153ae4cbb8d",
+    "f3d7ba156ba01c2ecc3526676888bb17720664d563b41ba38c772822c42d7eb9"
+   ]
+  },
+  "u8_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "aa88597c6629fd028e445a4125ede55e8dff2dc5241f7a717a5cc58d82c8a191",
+    "77cd7747fc899f7cbff5c7e6fd497131e1f3ed4614b43802973baa7d0d1a83fe"
+   ]
+  },
+  "i8_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "2e2e2a391a46ec2713abe4cba6a34663b8a2a2dd817960dff8e377689adcecfd",
+    "8b8b6f29ed9d2f5ec719c15bea48ff6842b84a5c09ba8afb120fb07f3c40af82"
+   ]
+  },
+  "i8_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "4627f8855f86fcc4b7a004dbd53bfe13d66259cf7adc5e20c7bcaf83b16bdc5c",
+    "f9203165e3dc293ac2b6a19a013873b0eaaf262df8b8c6ce60a0b0a9064646bc"
+   ]
+  },
+  "i8_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "2e2e2a391a46ec2713abe4cba6a34663b8a2a2dd817960dff8e377689adcecfd",
+    "8b8b6f29ed9d2f5ec719c15bea48ff6842b84a5c09ba8afb120fb07f3c40af82"
+   ]
+  },
+  "i8_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "4627f8855f86fcc4b7a004dbd53bfe13d66259cf7adc5e20c7bcaf83b16bdc5c",
+    "f9203165e3dc293ac2b6a19a013873b0eaaf262df8b8c6ce60a0b0a9064646bc"
+   ]
+  },
+  "u16_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "34cd76f3f09e7bb09bbdf020536cbb5a99c2e4cdc8a79c8b6a5248de7ee558a8",
+    "64ab58e9495344ce53d65b0c3a776b4cd8bc637055e9361f7d2b7b94e8d17395"
+   ]
+  },
+  "u16_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "c3fd766ecb8013fa566bb1763efcec68644733bc88ed6f9eb143fa435418aedb",
+    "d80ece52a0be996e7a9fbf479c7474f4f9bfb8d7695ac227bf31cca47b68fa65"
+   ]
+  },
+  "u16_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "34cd76f3f09e7bb09bbdf020536cbb5a99c2e4cdc8a79c8b6a5248de7ee558a8",
+    "64ab58e9495344ce53d65b0c3a776b4cd8bc637055e9361f7d2b7b94e8d17395"
+   ]
+  },
+  "u16_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "c3fd766ecb8013fa566bb1763efcec68644733bc88ed6f9eb143fa435418aedb",
+    "d80ece52a0be996e7a9fbf479c7474f4f9bfb8d7695ac227bf31cca47b68fa65"
+   ]
+  },
+  "i16_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "52b8d172426ac93f3acaf51b58035f61b986c64d909e7b39b7b072e2ccb7aed1",
+    "163fec57bab9b558e707649cdadb9ef8e042025179eb8844e17a5c9bfb0e194d"
+   ]
+  },
+  "i16_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f70f10ce5a0454e16c2f43352ebc7c11a32e96ef21a2f797dc6a536deb11be15",
+    "262bc999bcf3e72e6dfaf29c1b51d28bba60ff682397f692592bbd771a6c55b4"
+   ]
+  },
+  "i16_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "52b8d172426ac93f3acaf51b58035f61b986c64d909e7b39b7b072e2ccb7aed1",
+    "163fec57bab9b558e707649cdadb9ef8e042025179eb8844e17a5c9bfb0e194d"
+   ]
+  },
+  "i16_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "f70f10ce5a0454e16c2f43352ebc7c11a32e96ef21a2f797dc6a536deb11be15",
+    "262bc999bcf3e72e6dfaf29c1b51d28bba60ff682397f692592bbd771a6c55b4"
+   ]
+  },
+  "u32_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e403dc53331d1d6e197bc0b744510b1aa2833ba63c1f03a54861184cb4a05abe",
+    "7441461b62b8e06141154240c3f910e2966a9b8ad456289b450c86c7e0cf3557"
+   ]
+  },
+  "u32_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "ef9c26e1310d5106b1a3cee7142dcad34fbb24494f76a2d82fd88e850ce40a42",
+    "aaf23dfe3bc0c4607505f7d0beebc0f94438dc40d8e70ce10e26392bd2a361b2"
+   ]
+  },
+  "u32_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e403dc53331d1d6e197bc0b744510b1aa2833ba63c1f03a54861184cb4a05abe",
+    "7441461b62b8e06141154240c3f910e2966a9b8ad456289b450c86c7e0cf3557"
+   ]
+  },
+  "u32_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "ef9c26e1310d5106b1a3cee7142dcad34fbb24494f76a2d82fd88e850ce40a42",
+    "aaf23dfe3bc0c4607505f7d0beebc0f94438dc40d8e70ce10e26392bd2a361b2"
+   ]
+  },
+  "i32_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e1207b1308d82424b8789817c10b36243c94b4bb984c7bcd3b6118ea3e7cf5a7",
+    "207806a7eba4d854a70d297e3e23efdd96c5cf54c7ebadba1d320bcb8d6d9bc2"
+   ]
+  },
+  "i32_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "693f33e07c294016cb582232f4fd3fbccb3ddc5e909b50d5328d8024ac01a2af",
+    "abac02fbbd3e5504f277901c776ff805a59b8349b6dc56740975511e1e153f54"
+   ]
+  },
+  "i32_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e1207b1308d82424b8789817c10b36243c94b4bb984c7bcd3b6118ea3e7cf5a7",
+    "207806a7eba4d854a70d297e3e23efdd96c5cf54c7ebadba1d320bcb8d6d9bc2"
+   ]
+  },
+  "i32_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "693f33e07c294016cb582232f4fd3fbccb3ddc5e909b50d5328d8024ac01a2af",
+    "abac02fbbd3e5504f277901c776ff805a59b8349b6dc56740975511e1e153f54"
+   ]
+  },
+  "u64_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "d09f120d856f8bf1813f669f0ba016ea6fa8e1feb99f3b176e53ac0046b24812",
+    "72f657021ef36097cf3dc289c160ea2d2ca405e57fb3d3b7a232ea47d3ccd6db"
+   ]
+  },
+  "u64_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "ec607cd5de764479d379f9119c419d8d7fc37574d473f8e13bde32be07270906",
+    "3ada3efdcb4040eca0ad7c4d711692fd122b071be12fa98e8177d3cc6f9ae39c"
+   ]
+  },
+  "u64_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "d09f120d856f8bf1813f669f0ba016ea6fa8e1feb99f3b176e53ac0046b24812",
+    "72f657021ef36097cf3dc289c160ea2d2ca405e57fb3d3b7a232ea47d3ccd6db"
+   ]
+  },
+  "u64_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "ec607cd5de764479d379f9119c419d8d7fc37574d473f8e13bde32be07270906",
+    "3ada3efdcb4040eca0ad7c4d711692fd122b071be12fa98e8177d3cc6f9ae39c"
+   ]
+  },
+  "i64_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "1814b5a2860d352547f4a65057ff75bfe8879c58b8272e43fe8463d520eee2f6",
+    "8c97e1c31a1cf65168c1fcbd6331c0e95561ccdae43570f5d6cbd0d843221a18"
+   ]
+  },
+  "i64_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "9ba59f1403e814c1aeddfef2c2f92da606e868e542a63a0676e94b0a4ca5e92f",
+    "0ead057f48abc25660041696da6de2e29564ca0dfc97e546bbe00b7ab9c41df8"
+   ]
+  },
+  "i64_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "1814b5a2860d352547f4a65057ff75bfe8879c58b8272e43fe8463d520eee2f6",
+    "8c97e1c31a1cf65168c1fcbd6331c0e95561ccdae43570f5d6cbd0d843221a18"
+   ]
+  },
+  "i64_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "9ba59f1403e814c1aeddfef2c2f92da606e868e542a63a0676e94b0a4ca5e92f",
+    "0ead057f48abc25660041696da6de2e29564ca0dfc97e546bbe00b7ab9c41df8"
+   ]
+  },
+  "f32_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985"
+   ]
+  },
+  "f32_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85",
+    "1061f815cb103e7477ac087f06d846af67ebd9375cdc315b4be3825ad5f62d7b"
+   ]
+  },
+  "f32_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea",
+    "c5972c6d45cf1c598c39c3526cf6f8da3ea9d8874960361f8ca0bbc40c62d985"
+   ]
+  },
+  "f32_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85",
+    "1061f815cb103e7477ac087f06d846af67ebd9375cdc315b4be3825ad5f62d7b"
+   ]
+  },
+  "f64_little.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "90c6bab9b9d5ade8c14eb93fd0d1f9674b5114af3c97f5e0d07e0f857dbab309",
+    "46697c112e3397e7fa8cf1493064e31064e67e27ee52ca0ffb1c97eafca8a633"
+   ]
+  },
+  "f64_little_predictor.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "23218beca1a8fd35507ac27478b1310d9110ff117ed98886fefeb9f22ff9b977",
+    "2f0810467b0a6164781e5783b55a7f8bf03a554e591f82b1621fac64a7d4ae49"
+   ]
+  },
+  "f64_big.tif": {
+   "options": [
+    "ENDIANNESS=BIG"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "90c6bab9b9d5ade8c14eb93fd0d1f9674b5114af3c97f5e0d07e0f857dbab309",
+    "46697c112e3397e7fa8cf1493064e31064e67e27ee52ca0ffb1c97eafca8a633"
+   ]
+  },
+  "f64_big_predictor.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=DEFLATE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=2"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "23218beca1a8fd35507ac27478b1310d9110ff117ed98886fefeb9f22ff9b977",
+    "2f0810467b0a6164781e5783b55a7f8bf03a554e591f82b1621fac64a7d4ae49"
+   ]
+  },
+  "f64_little_floating.tif": {
+   "options": [
+    "ENDIANNESS=LITTLE",
+    "COMPRESS=ZSTD",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=3"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "23218beca1a8fd35507ac27478b1310d9110ff117ed98886fefeb9f22ff9b977",
+    "2f0810467b0a6164781e5783b55a7f8bf03a554e591f82b1621fac64a7d4ae49"
+   ]
+  },
+  "f64_big_floating.tif": {
+   "options": [
+    "ENDIANNESS=BIG",
+    "COMPRESS=ZSTD",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "INTERLEAVE=PIXEL",
+    "PREDICTOR=3"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "136c64d58ac26e2f87163d9db51835846e693b26325d2373353d407e065d2dad",
+    "65c2fcc37211ddee4f8cda57d3974921649125f4ca8edea8de465eaefbd5b83c"
+   ]
+  },
+  "lasr.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "PREDICTOR=3",
+    "TILED=YES",
+    "BIGTIFF=IF_SAFER"
+   ],
+   "width": 260,
+   "height": 30,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "6347bc2c2f733ce4f22c9fce5b1f950e25ce1c3793c44aa1b46600286c11f9dc",
+    "d6877fa8ade6681fd2c790fadbcc7c86ace803ea456653eed46466a1c551f1d3"
+   ]
+  },
+  "zstd_22.tif": {
+   "options": [
+    "COMPRESS=ZSTD",
+    "ZSTD_LEVEL=22",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
+   ]
+  },
+  "no_data_nan.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "cc9a9f4f1cabbe64e14340330170de82e47eb6b72dc5ba9045ea04e1f9fdcb09"
+   ]
+  },
+  "no_data_lowest.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "a02845d20ec3bdb7ce31d5fc1a236a72ba5739d774efc1fe971153cf33d639ea"
+   ]
+  },
+  "no_data_lowest_f64.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "90c6bab9b9d5ade8c14eb93fd0d1f9674b5114af3c97f5e0d07e0f857dbab309"
+   ]
+  },
+  "no_data_infinite.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "2a220b578f318971bf3152f1ab652ab3236589b64d5fa46b9ab137a7fd0549c2"
+   ]
+  },
+  "no_data_of_no_cell.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "8928ad8e98ac1cc7d45ef389a65ada4abb7f036d45c147401454c0d0cb46a5c4"
+   ]
+  },
+  "sparse.tif": {
+   "options": [
+    "SPARSE_OK=TRUE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "18e7cb8c5b6fcc32c2037bc807afac11391b8d53cb6e3c7f3249398c1c24cfb7",
+    "18e7cb8c5b6fcc32c2037bc807afac11391b8d53cb6e3c7f3249398c1c24cfb7",
+    "18e7cb8c5b6fcc32c2037bc807afac11391b8d53cb6e3c7f3249398c1c24cfb7"
+   ]
+  },
+  "sparse_but_one.tif": {
+   "options": [
+    "SPARSE_OK=TRUE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16",
+    "COMPRESS=DEFLATE",
+    "INTERLEAVE=BAND"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "18e7cb8c5b6fcc32c2037bc807afac11391b8d53cb6e3c7f3249398c1c24cfb7",
+    "ab18c5765e369c02b06a22fb4a86cdb10f4ba5ecc90871822e58eb5801548ea1",
+    "18e7cb8c5b6fcc32c2037bc807afac11391b8d53cb6e3c7f3249398c1c24cfb7"
+   ]
+  },
+  "sparse_without_no_data.tif": {
+   "options": [
+    "SPARSE_OK=TRUE",
+    "TILED=YES",
+    "BLOCKXSIZE=16",
+    "BLOCKYSIZE=16"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "9fa62f69e6368e5226fd2ba038c0ad6c4a4871485291585f60a63ddaed342ac5"
+   ]
+  },
+  "oblong.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    0.25,
+    0.1,
+    0.0,
+    -7.3,
+    0.0,
+    -0.3
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
+   ]
+  },
+  "point.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
+   ]
+  },
+  "geographic.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    -80.0,
+    0.0002777777777777778,
+    0.0,
+    45.0,
+    0.0,
+    -0.0002777777777777778
+   ],
+   "epsg": 4326,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
+   ]
+  },
+  "no_crs.tif": {
+   "options": [],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": null,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
+   ]
+  },
+  "one_cell.tif": {
+   "options": [
+    "BLOCKYSIZE=1"
+   ],
+   "width": 37,
+   "height": 29,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
+   ]
+  },
+  "cog.tif": {
+   "options": [
+    "COMPRESS=LZW",
+    "BLOCKSIZE=128",
+    "PREDICTOR=YES",
+    "OVERVIEW_COUNT=1"
+   ],
+   "width": 140,
+   "height": 130,
+   "geotransform": [
+    500000.0,
+    2.0,
+    0.0,
+    4000000.0,
+    0.0,
+    -2.0
+   ],
+   "epsg": 26917,
+   "sha256": [
+    "656d99e551893eafb0e5f8c34475a480ee12e3741b3deb67aecac39ddcb53d5a",
+    "3891b79698d6f322cd22d0347076aec8155e98f152663c6da59d0a7ea26c6967"
+   ]
+  },
+  "refused_jpeg.tif": {
+   "refused": "JPEG (7)",
+   "options": [
+    "COMPRESS=JPEG"
+   ]
+  },
+  "refused_packbits.tif": {
+   "refused": "PackBits (32773)",
+   "options": [
+    "COMPRESS=PACKBITS"
+   ]
+  },
+  "refused_lzma.tif": {
+   "refused": "LZMA (34925)",
+   "options": [
+    "COMPRESS=LZMA"
+   ]
+  },
+  "refused_lerc.tif": {
+   "refused": "LERC (34887)",
+   "options": [
+    "COMPRESS=LERC"
+   ]
+  },
+  "refused_webp.tif": {
+   "refused": "WebP (50001)",
+   "options": [
+    "COMPRESS=WEBP"
+   ]
+  },
+  "refused_f16.tif": {
+   "refused": "floating-point numbers of 16 bits",
+   "options": [
+    "NBITS=16"
+   ]
+  },
+  "refused_bits_1.tif": {
+   "refused": "integers of 1 bits",
+   "options": [
+    "NBITS=1"
+   ]
+  },
+  "refused_bits_12.tif": {
+   "refused": "integers of 12 bits",
+   "options": [
+    "NBITS=12"
+   ]
+  },
+  "refused_complex.tif": {
+   "refused": "complex numbers of 64 bits",
+   "options": []
+  },
+  "refused_rotated.tif": {
+   "refused": "rotated or sheared",
+   "options": []
+  },
+  "refused_south_up.tif": {
+   "refused": "rows do not run from the north to the south",
+   "options": []
+  },
+  "refused_nowhere.tif": {
+   "refused": "does not say where its cells lie",
+   "options": []
+  },
+  "refused_control_points.tif": {
+   "refused": "ground control points",
+   "options": []
+  }
+ }
+}

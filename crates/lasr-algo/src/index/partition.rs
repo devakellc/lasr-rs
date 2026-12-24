@@ -11,6 +11,7 @@ use std::ops::ControlFlow;
 use lasr_core::Scaling;
 use rayon::prelude::*;
 
+use super::tree::InTurn;
 use super::{At, Item, KdTree, Points, Space};
 
 /// The points of a cell on average, were they spread evenly.
@@ -53,7 +54,7 @@ impl Partition {
         let items = points.items();
         let cells = match Grid::new(&space, &items) {
             Some(grid) => Cells::Grid(grid),
-            None => Cells::Tree(KdTree::of_items(space, items)),
+            None => Cells::Tree(KdTree::of_items(space, items, InTurn::SLANTED)),
         };
         Self { space, cells }
     }
@@ -89,7 +90,8 @@ impl Partition {
         self.len() == 0
     }
 
-    /// The position of some coordinates.
+    /// The position of some coordinates, as [`KdTree::at`] gives it: for a point
+    /// of the cloud there is [`at_stored`](Self::at_stored).
     pub fn at(&self, position: [f64; 2]) -> At<2> {
         self.space.at(position)
     }

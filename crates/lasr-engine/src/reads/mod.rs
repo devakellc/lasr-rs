@@ -42,7 +42,7 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Product, describe};
+use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
@@ -230,8 +230,9 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
     found.unwrap_or_default()
 }
 
-/// The buffer that each stage needs, with that of the stages that it reads from
-/// (EN-15, ST-10).
+/// The buffer that each stage needs, with that of the stages that it reads from, and of
+/// the earlier ones that change points by what is around them: these leave the others
+/// right only where they had all that they need (EN-15, ST-10).
 /// `latitude` is that farthest from the equator, should the coordinates be angles.
 fn needs(
     pipeline: &Pipeline,
@@ -257,8 +258,10 @@ fn needs(
             };
             // The buffer lies along the axes of what is read. A cell of the points that
             // a matrix turned lies across them, and its corners are farther away
-            // (D323).
-            let is_turned = need.cell > 0.0 && pipeline.moved_before(index).is_some_and(is_turned);
+            // (D323). Around a point there is no axis.
+            let is_turned = need.cell > 0.0
+                && description.loads != Some(Loads::Neighbours)
+                && pipeline.moved_before(index).is_some_and(is_turned);
             let grown = if is_turned { SQRT_2 } else { 1.0 };
             Need {
                 distance: grown * distance + need.metres / factor,
@@ -266,7 +269,8 @@ fn needs(
             }
         }));
     }
-    add_up(&own, |stage| pipeline.connection(stage))
+    let changes = |stage: usize| descriptions[stage].product == Product::None;
+    add_up(&own, |stage| pipeline.connection(stage), changes)
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -371,6 +375,7 @@ impl<'c> ReadPlan<'c> {
     ) -> Result<Self, ReadError> {
         let mut warnings = Vec::new();
         checks::crs(pipeline, &mut warnings)?;
+        warnings.extend(checks::radius(pipeline));
         let mut of_points = pipeline.stages().iter().zip(&descriptions);
         let needs_points = of_points
             .any(|(stage, d)| d.reads_points && !matches!(stage.operation(), Operation::Reader(_)));
@@ -515,6 +520,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
             | Operation::RemoveRgb
+            | Operation::ClassifyWithSor { .. }
+            | Operation::ClassifyWithIpf { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. } => false,
         })

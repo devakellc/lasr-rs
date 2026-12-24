@@ -1223,7 +1223,7 @@ written beside it:
 
 ```sh
 . ~/.cargo/env
-export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
+export LASR_RS_DATA=$PWD/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
 cargo build --release -p lasr-io --example readers
 D=/dev/shm/lasr-rs-bench
@@ -3940,3 +3940,69 @@ runs:
   and lasR draws the side between them by its noise.
 - On `Topography.las` no two points share a place and no four lie on one circle,
   and lasR repeats itself. The cells that differ there are those of V329.
+
+## P3c-2: the points of noise
+
+Measured on 2026-12-24 on 200 by 200 m of the first benchmark tile, 1,832,772
+points in an uncompressed file, with 4 threads on the same 4 logical CPUs, twice
+each, one side after the other, on the machine of P3a-1 at a load of 77 to 86.
+For lasR: the time of a pipeline of the reader and the stage, less that of
+one of the reader alone (0.11 s). Seconds.
+
+| | lasr-rs | lasR |
+|---|---|---|
+| `classify_with_sor`, `k` 8, `m` 6 | 0.94, 1.19 | 3.13, 3.33 |
+| `classify_with_ipf`, `radius` 1, `n` 6 | 0.57, 0.40 | 4.88, 5.20 |
+
+- Both find 2,788 points with `classify_with_sor`. With `classify_with_ipf`
+  lasr-rs finds 30,925 and lasR 30,924. The one more has 6 neighbours within the
+  radius and a seventh at 1 m to the step of the scale, which is outside here
+  (D290) and inside for lasR's `f64`.
+- At most 30 bytes a point for `sor` and 19 for `ipf`, the index included.
+- A loop over all points takes 26 ms for one of them, or 13 hours for all.
+
+```sh
+RAYON_NUM_THREADS=4 cargo run --release -p lasr-algo --example noise_speed -- t.las
+```
+
+## P3a-3: reading GeoTIFF files
+
+2026-12-24, the machine of 36 processors, while other work ran on it: a load of
+70 to 120. The figures are rough for that, and compare no better than to a half
+or so: three runs of the same case differed by up to a third, and some of ours by
+more. A raster of 10,000 by 10,000 cells, a smooth surface with noise in steps of
+0.01 and an area of no data, was written by GDAL 3.8.4 in tiles of 256 by 256
+cells, or in strips. CPU seconds to read all of it as `f32`, whole, and by windows
+of 1,000 and of 256 cells in the order of rows, one thread, the better of two.
+GDAL reads through `ReadAsArray` in the reference image, with a cache of 64 MiB
+and `GDAL_NUM_THREADS=1`. `GeoTiff` has the store that
+`store_for` gives for a row of windows: 50 and 20 MiB for tiles of `f32`. The two
+columns are of runs one after the other, not side by side.
+
+| File | GDAL: whole, 1,000, 256 | lasr-rs: whole, 1,000, 256 |
+|---|---|---|
+| `f32`, tiles, not compressed | 0.32, 0.29, 0.21 | 0.54, 0.25, 0.22 |
+| `f32`, strips, not compressed | 0.30, 0.26, 0.29 | 0.51, 0.47, 1.13 |
+| `f32`, Deflate | 0.99, 1.26, 1.21 | 3.40, 2.84, 2.86 |
+| `f32`, Deflate, predictor 3 | 2.41, 2.41, 2.36 | 3.55, 2.96, 2.86 |
+| `f32`, LZW | 2.63, 2.57, 2.60 | 5.44, 4.85, 4.76 |
+| `f32`, LZW, predictor 3 | 3.67, 3.61, 3.71 | 7.26, 6.58, 6.44 |
+| `u16`, LZW, predictor 2 | 1.11, 1.35, 1.08 | 2.71, 2.25, 2.24 |
+| `f32`, ZSTD | 1.34, 1.36, 1.27 | 6.02, 4.96, 5.14 |
+| `f32`, ZSTD, predictor 3 | 2.22, 2.11, 2.07 | 4.63, 4.14, 4.08 |
+| `u16`, ZSTD, predictor 2 | 1.08, 1.06, 0.88 | 3.22, 2.74, 2.65 |
+
+Strips of one row with Deflate and predictor 3, which run through every window of
+a row, with and without the store:
+
+| Windows | Threads | Store | CPU, s | Wall, s |
+|---|---|---|---|---|
+| 250 cells, 40 side by side | 1 | none | 102.7 | 118.5 |
+| 250 cells | 1 | 9 MiB | 2.71 | 2.76 |
+| 1,000 cells | 8 | none | 26.2 | 3.58 |
+| 1,000 cells | 8 | 76 MiB, two rows of windows | 3.29 | 0.56 |
+
+- Without the store the time grows with the number of windows side by side.
+- Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
+  in C. Nothing was profiled. That is seconds for 100 million cells, and no
+  reason for another dependency now; P2b-4 measures a whole run.
