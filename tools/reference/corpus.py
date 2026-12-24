@@ -153,12 +153,13 @@ SIDE_EFFECTS = {"V4"}
 
 
 def parse_runs(value: str) -> dict:
-    """`<n>, <why>`: how many runs give the range that golden.py keeps of a
-    result that lasR does not repeat."""
-    m = re.fullmatch(r"(\d+), (.+)", value.strip())
+    """`<n>, <why>` or `<n>, two values, <why>`: how many runs give the range
+    that golden.py keeps of a result that lasR does not repeat, and whether a
+    cell must be at one end of its range."""
+    m = re.fullmatch(r"(\d+), (two values, )?(.+)", value.strip())
     if not m or int(m.group(1)) < 2:
         raise ValueError(f"bad Runs: {value!r}")
-    return {"runs": int(m.group(1)), "runs_why": m.group(2)}
+    return {"runs": int(m.group(1)), "two_values": bool(m.group(2)), "runs_why": m.group(3)}
 
 
 def entry(case_id: str, description: str, flags: dict, handwritten: bool) -> dict:

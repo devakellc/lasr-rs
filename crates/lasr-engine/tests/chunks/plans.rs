@@ -123,8 +123,10 @@ fn every_case_of_the_small_fixtures_is_planned() {
 fn large_fixtures_every_case_is_planned() {
     let refused = planned_cases(true);
     let ids: Vec<&str> = refused.iter().map(|(id, _)| id.as_str()).collect();
-    // Each is refused by the parser, for the forms that it does not take.
+    // One raster is beside the points; the parser refuses the others, for the forms
+    // that it does not take.
     let expected = [
+        "load_raster_outside",
         "processing_independent_files_query",
         "reader_flag_on_stage",
         "reader_head_on_stage",

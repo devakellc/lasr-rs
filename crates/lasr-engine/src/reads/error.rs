@@ -81,7 +81,7 @@ pub enum ReadError {
         /// The stage.
         stage: StageName,
         /// Why.
-        error: Error,
+        error: Box<Error>,
     },
     /// A raster file that meets no chunk (ST-15).
     RasterBeside {
@@ -258,7 +258,7 @@ impl std::error::Error for ReadError {
             Self::Unopened(error) => Some(&**error),
             Self::Attribute { error, .. } => Some(error),
             Self::Stage { error, .. } => Some(error),
-            Self::RasterFile { error, .. } => Some(error),
+            Self::RasterFile { error, .. } => Some(&**error),
             Self::Output(error) => Some(error),
             _ => None,
         }

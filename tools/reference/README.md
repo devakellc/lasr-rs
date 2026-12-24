@@ -118,7 +118,10 @@ tools/reference/run.sh corpus --check    # fail if a JSON would change
 tools/reference/run.sh run               # run every case through lasR
 tools/reference/run.sh run summarise_bcts reader_flags   # some cases
 tools/reference/run.sh run --ranges      # also the further runs of cases that
-                                         # lasR does not repeat (Runs)
+                                         # lasR does not repeat (Runs), of
+                                         # which `golden` writes the ranges
+                                         # anew and `golden --check` holds
+                                         # each against those committed
 tools/reference/run.sh cells             # tests/corpus/cells from the run
 tools/reference/run.sh cells --check     # fail if a cell list would change
 tools/reference/run.sh golden            # tests/golden from the last run
@@ -184,7 +187,10 @@ takes about a minute.
 `$LASR_RS_RUNS/golden-check/differences.txt`. It compares the numbers of
 `result.json` exactly but for `area`, `density` and `pulse_density`, within a
 relative 1e-12, because lasR merges the areas of chunks in the order threads
-finish or files are listed; every other file is compared byte for byte. A
+finish or files are listed; every other file is compared byte for byte,
+but for the cases with a `Runs` line, whose runs must lie within the committed
+ranges and whose files must be those of the manifest
+([tests/golden](../../tests/golden/README.md)). A
 run on one CPU and a run on 30 CPUs both pass it.
 
 `grid` compiles `grid_cases.cpp` against lasR's `src/LASRcore/Grid.cpp` in

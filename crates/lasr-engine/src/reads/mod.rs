@@ -218,7 +218,7 @@ fn open_rasters(
         let file = RasterFile::open(sources, file, *band);
         file.map(Some).map_err(|error| ReadError::RasterFile {
             stage: checks::name(pipeline, index),
-            error,
+            error: Box::new(error),
         })
     });
     all.collect()

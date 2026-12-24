@@ -507,6 +507,19 @@ fn a_matrix_moves_the_points_as_in_lasr() {
     }
 }
 
+/// V358: a coordinate that does not fit in 32 bits is an error, where lasR gives every
+/// point the same Y.
+#[test]
+fn a_matrix_that_moves_points_too_far_is_an_error() {
+    let id = "transform_matrix_unchecked";
+    let case = Manifest::load().case(id);
+    let of_lasr = values(&super::deviating::read(case.dir.join("scaled.las")), "Y").unwrap();
+    assert!(of_lasr.len() == 30 && of_lasr.iter().all(|y| *y == of_lasr[0]));
+    let error = engine::try_run(id, 2).err().unwrap();
+    assert!(error.contains("moves a point to Y 1049600"), "{error}");
+    assert!(error.contains("does not fit in 32 bits"), "{error}");
+}
+
 /// EN-33, ST-15: the value of the cell of each point, as lasR has it, but for the raster
 /// beside the grid (V298), where it is that of the file.
 #[test]
@@ -520,11 +533,15 @@ fn large_fixtures_a_raster_file_gives_each_point_its_cell() {
         let golden = super::deviating::read(case.dir.join(file));
         let run = engine::try_run(id, 2).unwrap();
         let cloud = super::pipeline::joined(run.written).unwrap();
+        // The stages see the points of the buffer too, which no file has.
+        let core = |values: Vec<f64>| -> Vec<f64> {
+            let all = values.into_iter().enumerate();
+            let core = all.filter(|(point, _)| !cloud.is_buffered(*point));
+            core.map(|(_, value)| value).collect()
+        };
         let of = |name: &str| {
-            (
-                values(&cloud, name).unwrap(),
-                values(&golden, name).unwrap(),
-            )
+            let found = core(values(&cloud, name).unwrap());
+            (found, values(&golden, name).unwrap())
         };
         for name in ["X", "Y", "Z"] {
             let (found, lasr) = of(name);

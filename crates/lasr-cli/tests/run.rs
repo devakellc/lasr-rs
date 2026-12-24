@@ -18,21 +18,20 @@ use std::time::Duration;
 use running::Running;
 use serde_json::Value;
 
-const NOT_YET: [&str; 2] = [
-    "does not run this stage yet",
-    "it is planned for phase 3 of lasr-rs",
-];
+/// The engine does not run a stage yet, or no phase before the third has it.
+const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written: that none of them is lost.
 const LEAST: usize = 66;
 const LEAST_LARGE: usize = 53;
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
-const REFUSED: [&str; 7] = [
+const REFUSED: [&str; 8] = [
     "filter_text_after_number",
     "reader_flag_on_stage",
     "reader_head_on_stage",
     "summarise_las15",
     "summarise_metrics_name_tail",
+    "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
