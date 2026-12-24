@@ -322,11 +322,17 @@ struct Run<'r, 'c, S> {
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
 /// outputs that the stages push to.
 ///
-/// [`Runner::release`], [`Runner::cut`] and [`Runner::revise`] are set here; the memory of the runner is
-/// the budget less what [`RunSettings::reserved_bytes`], the I/O layer
+/// [`Runner::release`], [`Runner::cut`] and [`Runner::revise`] are set here. The
+/// memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
+/// the outputs and, when a source is remote, the I/O layer
 /// ([`SchedulerSettings::reserved_bytes`](lasr_io::SchedulerSettings::reserved_bytes))
-/// and the outputs take. The warnings of the plan, of its sources
-/// ([`ReadPlan::warnings_of_sources`]) and of the catalog are the caller's to tell.
+/// take.
+///
+/// The warnings of the plan, of its sources ([`ReadPlan::warnings_of_sources`]), of
+/// the catalog and of the I/O layer ([`ByteSources::warnings`](lasr_io::ByteSources::warnings))
+/// are the caller's to tell, and so are the units of an EPT dataset that were left
+/// out ([`EptDataset::skipped`](lasr_io::ept::EptDataset::skipped)): after the run,
+/// since the last read can add to them.
 ///
 /// The calling thread, none of the pool, waits until the run has ended.
 pub fn run<S: Stages>(
