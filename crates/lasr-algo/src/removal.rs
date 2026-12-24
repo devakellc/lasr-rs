@@ -176,7 +176,7 @@ impl Marks<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use lasr_core::attribute::{Attribute, Scaling, StorageType};
     use lasr_core::flags::{BUFFERED, Flag};
@@ -185,7 +185,7 @@ mod tests {
 
     /// A cloud with a column of every storage type, whose values tell the
     /// points apart.
-    fn cloud(n: usize) -> PointCloud {
+    pub(crate) fn cloud(n: usize) -> PointCloud {
         let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
         let width = NonZeroU16::new(3).unwrap();
         for storage in [
@@ -236,7 +236,7 @@ mod tests {
     }
 
     /// The points `stay` of a cloud, one by one.
-    fn picked(cloud: &PointCloud, stay: &[usize]) -> PointCloud {
+    pub(crate) fn picked(cloud: &PointCloud, stay: &[usize]) -> PointCloud {
         let mut out = cloud.clone();
         let flags = stay.iter().map(|&i| cloud.flags()[i]).collect();
         let pick = |column: Column| -> Column {

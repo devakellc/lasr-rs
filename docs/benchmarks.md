@@ -3308,6 +3308,320 @@ what would be fetched without a shared cache.
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
 
+## P3a-1: the spatial indexes
+
+Measured on 2026-12-24 on the first 10 million points of the first benchmark
+tile, in the order of the file: steps of 0.01, 48 points within 1 m of a point
+on average. `index_speed` is the program of `lasr-algo`; `index_nanoflann.cpp`
+does the same searches with the nanoflann of lasR, its parameters and its way
+to read a coordinate, without the copies of points that lasR makes of each
+result. The machine, an Intel Xeon Platinum 8124M at 3.0 GHz with 18 cores and
+two threads on each, was shared with other builds, at a load of 28 to 69 on 36
+logical CPUs: the programs ran in turns, three times each, on the same 4 or 8
+logical CPUs. Seconds, the best run and the slowest; compare the two sides,
+and take neither for the time on a quiet machine.
+
+| Threads | 4, lasr-rs | 4, nanoflann | 8, lasr-rs | 8, nanoflann |
+|---|---|---|---|---|
+| Building the tree in space | 0.60 to 0.75 | 2.48 to 3.10 (one thread) | 0.35 to 0.66 | 2.48 to 3.39 (one thread) |
+| The 10 nearest of each point | 3.91 to 6.00 | 4.78 to 5.13 | 2.22 to 2.49 | 2.71 to 3.49 |
+| All within 1 m of each point; lasr-rs stops at 7 | 0.71 to 1.00 | 9.90 to 11.02 | 0.49 to 0.73 | 6.01 to 7.49 |
+| Building the partition | 0.29 to 0.42 | | 0.17 to 0.30 | |
+| Circles of 0.5 m around each point | 2.07 to 2.46 | | 1.11 to 1.52 | |
+
+- Memory: 17.7 bytes a point for the tree, coordinates included, against 21.5 of
+  nanoflann beside the points it reads them from.
+- A search for the 10 nearest is about as fast as nanoflann's; the gain is in
+  building the tree and in the searches that stop early. A loop over all points
+  takes 0.14 s for one point, or 16 days for all of them on one thread.
+- The order of the searches does not matter on a file in the order of a scanner.
+  With the points shuffled the 10 nearest take 2.7 s in the order of the tree
+  (`for_each_point`) and 4.8 s in that of the points, with 8 threads.
+- nanoflann finds 5,098 more points within 1 m than there are: points at 1.00 m,
+  which rounding puts inside (V306).
+- `kiddo` 5.3.3, `ImmutableKdTree`, under MIT or Apache-2.0, on 8 threads: 2.4 s
+  to build on one thread, 4.2 s for the 10 nearest. It brings 37 other crates,
+  leaves the order of points at the same distance open and builds on one thread.
+  It is not used.
+
+```sh
+RAYON_NUM_THREADS=8 cargo run --release -p lasr-algo --example index_speed -- xyz.bin
+g++ -O2 -std=c++17 -fopenmp -I <lasR>/src/vendor \
+    tools/bench/index_nanoflann.cpp -o index_nanoflann
+./index_nanoflann xyz.bin 8
+```
+
+`xyz.bin` holds the first 12 bytes of each record, X, Y and Z, of the tile
+decompressed. Without a file the program makes scan lines by a formula.
+
+## P3c-1a: the kernels on voxels and cells
+
+The first 10,000,000 points of the benchmark tile `502378`, whole in memory, on
+2026-12-24, on the development machine (36 logical CPUs) while other builds
+loaded it with 29 to 160 runnable threads: the times are rough, the best of
+three for lasr-rs and one run for lasR, and only large differences mean
+something. Those of lasR are of the stage in its profile, one thread; at eight
+its `filter_grid` and `sampling_poisson` took as long. Those of lasr-rs are of
+the kernel, without marking or moving points. "First" is the order of the cloud,
+a `shuffle_size` of 0. The points kept are equal in number but for
+`sampling_poisson` in a random order.
+
+| Kernel | lasr-rs, 1 thread | 8 threads | lasR | Points kept, lasr-rs | lasR |
+|---|---|---|---|---|---|
+| `sampling_voxel` 0.5 m, random | 1.56 s | 0.60 s | 3.33 s | 3,598,555 | 3,598,555 |
+| the same, first | 1.21 s | 0.30 s | 0.98 s | 3,598,555 | 3,598,555 |
+| `sampling_voxel` 2 m, random | 1.77 s | 0.27 s | 2.52 s | 332,079 | 332,079 |
+| `sampling_pixel` 0.5 m, random | 1.42 s | 0.24 s | 2.65 s | 813,970 | 813,970 |
+| `filter_grid` 0.5 m, `max` | 1.15 s | 0.18 s | 0.75 s | 813,970 | 813,970 |
+| `sampling_poisson` 0.5 m, random | 10.6 s | 2.13 s | 34.1 s | 1,759,126 | 1,759,284 |
+| the same, first | 8.4 s | 2.13 s | 15.0 s | 1,722,851 | 1,722,851 |
+| `sampling_poisson` 2 m, random | 3.2 s | 0.72 s | 7.2 s | 150,972 | 151,107 |
+| the same, first | 2.7 s | 0.80 s | 1.66 s | 167,341 | 167,341 |
+| `classify_with_ivf` 1 m | 1.25 s | 0.28 s | 2.35 s | | |
+| `sort`, the order alone; lasR's moves the points too | 0.63 s | 0.14 s | 2.23 s | | |
+
+- On one thread lasR is faster where it looks at the points in their order and
+  its registry of all voxels of the box fits in memory: `filter_grid`, 0.75
+  against 1.15 s, `sampling_voxel` at 0.5 m, 0.98 against 1.21 s, and
+  `sampling_poisson` at 2 m, 1.66 against 2.7 s.
+- The numbers of lasR's voxels collide in `sampling_poisson` alone, where they are
+  C `int`s: a box of more than 2³¹ voxels wraps, and points far from each other
+  are compared, which costs time and changes nothing. Those of `sampling_voxel`
+  have 64 bits since v0.23, `classify_with_ivf` compares the three numbers, and
+  a grid of more cells than an `int` counts is refused (V63). Here none collide.
+- The table is older than two changes of the same day. `filter_grid` now takes an
+  array of the cells of the box where it has at most four for each point and
+  thread: beside the older kernel, each run in turn with 140 to 190 runnable
+  threads, 0.69 against 1.35 s at 0.5 m and 0.78 against 1.14 s at 2 m on one
+  thread, 0.32 against 0.41 s and 0.19 against 0.40 s on eight. The rank that a
+  conversion without loss keeps (FX-18) costs time: `sampling_voxel` at 0.5 m,
+  random, 3.2 against 2.9 s on one thread and 0.76 against 0.52 s on eight. The
+  points kept in a random order are others, 1,759,461 for `sampling_poisson` at
+  0.5 m.
+- A map of voxels filled one point after the other, the obvious way, took
+  1.44 s for the first point of each voxel of 0.5 m, about as long as the kernel
+  on one thread, and 4.9 s for `sampling_poisson` at 2 m, where the kernel took
+  2.7 s in the same minute.
+
+```sh
+cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
+```
+
+## The triangulation (P3b-1)
+
+`lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
+-O2`, without the noise of the stage), on 2026-12-24, both pinned to one and the
+same CPU and one after the other. The machine was very busy (a load of 60 to 170
+on 36 CPUs), so the seconds are rough, and only those of one line can be
+compared. The memory is what the resident set grew by, without the input.
+
+| Points | lasr-rs, s | MB | lasR, s | MB |
+|---|---|---|---|---|
+| 1,000,000 ground points of a benchmark tile, in file order | 0.74 to 0.82 | 65 | 0.86 to 1.00 | 136 |
+| 10,000,000 at random, one for each square metre | 12.5, 14.0 | 640 | 57.8, 33.2 | 1,360 |
+| 1,000,000 on a square grid | 0.89 to 1.83 | 65 | 1.28 to 2.08 | 136 |
+| 1,000,000 nearly on one circle | 3.7, 4.1 | 58 | 48 to 57 | 121 |
+
+- Three more pairs, measured while the load was highest, are not in the table:
+  2.58 against 3.48 s and 1.41 against 2.22 s for the ground points, and 67.9
+  against 85.8 s for those at random.
+- The points are numbered in the order in which they are added, so that the
+  neighbours of a point are near it in memory. That is most of the difference
+  for points that come at random.
+- The tests on whole numbers against the same code on the predicates of `robust`
+  1.2.0, in `f64`: 1.06 against 1.23 s for 1,000,000 points at random, and 1.41
+  against 2.23 s for a grid, where the circles come out even and `robust` goes
+  through all its stages (the least of eight runs, side by side).
+- Finding the triangle of a place and the value there took 0.4 µs for places in
+  the order of the ground points and 1.2 µs for places at random among 2,000,000
+  triangles, which is the time of the caches. With one point 100 widths away from
+  the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
+  not count for the grid, beside 1.4 without that point. The cells of a raster
+  row by row took 0.6 to 1.0 µs in all of these.
+- Not remedied: points on two lines far apart, where nearly all cells of the grid
+  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+  that jumps from one line to the other. A tree over the triangles in place of the
+  grid took more there, 1.6 ms, and 1.7 times as long for usual points.
+
+```sh
+cargo build --release -p lasr-algo --example delaunay
+RAYON_NUM_THREADS=1 taskset -c 9 target/release/examples/delaunay spread 10000000
+```
+
+## The triangulation with frozen triangles (P3b-2)
+
+`lasr_algo::delaunay::incremental` beside lasR's incremental code
+(`tools/bench/incremental.cpp`, `v0.23`, compiled with `g++ -O2`), on 2026-12-24,
+one thread, both pinned to one and the same CPU and one after the other, three
+rounds. The machine was very busy (a load of 33 to 100 on 36 CPUs), and other
+measurements shared the CPU in some rounds, so the seconds are rough: compare the
+pairs, which stand in the order of the rounds. The memory is what the resident
+set grew by, without the input.
+
+| Points | lasr-rs, s | MB | lasR, s | MB |
+|---|---|---|---|---|
+| 1,000,000 ground points of a benchmark tile, the lowest first | 0.85, 0.90, 2.02 | 82 | 14.6, 12.7, 32.5 | 158 |
+| The same after a ring of points 30 m around them, as `classify_with_ptd` has it | 1.88, 1.96, 2.68 | 83 | 22.1, 21.3, 22.8 | 159 |
+| The first 1,000,000 points of the tile, the highest first, freezing as `spikefree` (2 m, 0.5 m) | 0.65, 1.75, 1.58 | 29 | 5.2, 11.2, 5.8 | 75 |
+| 1,000,000 at random, two for each square metre | 2.9, 6.3, 3.1 | 93 | 9.4, 21.5, 10.3 | 193 |
+
+- The triangles of the ground points are lasR's but for 414 of 1,999,774, all of
+  which have a fourth point on their circle.
+- lasR writes every triangle that it makes or turns into all cells of 1 m that its
+  box meets. Without the first points in each square of 10 m, which both programs
+  insert before all others, it did not end within 60 s on the ground points;
+  lasr-rs took 1.5 s.
+- One point 10,000 km away, among 1,000,000 at random, takes lasr-rs no longer than
+  without it (3.5 against 4.2 s).
+
+```sh
+cargo build --release -p lasr-algo --example incremental
+taskset -c 9 target/release/examples/incremental gen spread 1000000 spread.xyz
+taskset -c 9 target/release/examples/incremental insert spread.xyz
+```
+
+## The densification (P3c-3b)
+
+`lasr_algo::ptd` beside lasR's own code (`tools/reference/ptd_cases.cpp`,
+`v0.23`, compiled with `g++ -O2`), on 2026-12-24, one thread, both pinned to one
+CPU and one after the other, three rounds, on a busy machine (a load of 60 on 36
+CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
+
+| Points | lasr-rs, s | lasR, s |
+|---|---|---|
+| `Topography.las`, 73,403 | 0.25 to 0.29 | 0.69 to 0.86 |
+| The square of P3-0, 1,601,917 | 3.4 to 3.6 | 9.9 to 11.5 |
+
+- The memory that the second took was 67 MB, beside the 483 MB that are told
+  beforehand, which are for points that are all candidates; with cells of 1 cm
+  they nearly were, and took 315 MB. By an allocator that counts, 1,000,000 points
+  that are nearly all vertices take 230 MB of the 302 that are told.
+
+```sh
+cargo build --release -p lasr-algo --example ptd
+RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
+```
+
+How far the classes are from lasR's (D320, V344), by the review of the kernel on
+2026-12-24. The vertices, ground and outliers together, that are so in one only,
+in 1,000 points:
+
+| Points | lasr-rs and lasR | lasR built with GCC 15 and 13 |
+|---|---|---|
+| The three clouds and two dense squares, 3 to 5 sets of parameters each | at most 0.36 | |
+| Coordinates in steps of 10 cm | 0.8 to 2.1 | |
+| In steps of 25 cm | 3.8 to 8.9 | |
+| A grid of 1 m | 58 to 93 | |
+| Straight scan lines | 69 to 159 | 0 to 13 |
+
+- The more regular the points, the more of them lie on a side of a triangle, where
+  lasR's choice follows the order of its lists. Against the true ground, which is
+  known for the points made by a formula, both are equally good.
+- With places 20 times finer, and V322 and V335 corrected in lasR, every point of
+  the three clouds has the same class, with up to 6,009 outliers.
+
+What the other choice of outliers does to the surface through the ground points,
+against lasR's:
+
+| Cloud and parameters | rms | 99th percentile | Most |
+|---|---|---|---|
+| `Topography.las`, the usual | 8 cm | 44 cm | 136 cm |
+| `Megaplot.las`, the usual | 7 to 18 cm | | 400 cm |
+| `distance` 3, `angle` 60, `res` 5 | up to 134 cm | | |
+| Dense squares | | | 0.45 cm |
+
+- Neither surface is higher than the other on average. The two builds of lasR differ
+  as much between them on `Megaplot.las` and `MixedConifer.las`, but not on
+  `Topography.las`.
+
+## `spikefree` (P3b-3b)
+
+`lasr_algo::spikefree` beside lasR (`v0.23`, the reference image, the whole
+pipeline of reading and `spikefree`), on 2026-12-24, with a `freeze_distance` of
+1 and a `height_buffer` of 0.5 where nothing else is said. "Square" is 200 by
+200 m of the tile 502378, 1,601,917 points, as in P3-0.
+
+Cells of 0.5 m that differ by more than 10⁻⁵ relative; none has data in one
+only:
+
+| Cloud | Cells with data | Whole | Distinct heights | X and Y moved too |
+|---|---|---|---|---|
+| `Topography.las`, the first point of each height | 326,920 | 0 | | |
+| `Topography.las` | 326,940 | 0 | 0 | |
+| `MixedConifer.las` | 32,375 | 31 | 18 | 0 |
+| Square | 160,000 | 721 | 337 | 1, 0 |
+
+- "Distinct heights": points of one height are moved apart by less than a step
+  of Z, so that there is one order for both programs. What is left are points on
+  one circle and points on a side. They go when X and Y get random digits below
+  their step: 6 bits, and 12 bits for the 0.
+- lasR given the points of the square in other orders changes up to 458 cells of
+  its own (P3-0).
+- With a `freeze_distance` of 2: 0, 178 (`height_buffer` 0.3) and 865. With one
+  of 0 and cells of 1 m: 15 of 81,776 on `Topography.las` and 39 of 8,099 on
+  `MixedConifer.las`; with distinct heights 0 and 3.
+
+The square takes 2.3 to 2.6 s of CPU time, and lasR's pipeline 16.0 to 16.3,
+three runs of each. The machine had a load of 100 to 240 on 36 CPUs, so that
+times on the clock say little: 2.5 to 3.2 s and 16.3 to 16.6. The peak is 158 MB
+with the file and its columns, about 66 MB, and 286 MB for lasR's process.
+
+- Sorting takes about 0.1 s and the cells 0.15; the rest is finding the
+  triangles of the points and inserting them, on one thread.
+- Finding the triangles of a batch of points on all threads before the first
+  goes in made it slower, 4.3 to 7.0 s on 1 to 8 threads against 3.0 to 4.1 in
+  the same rounds: at 40 points for each square metre most triangles have
+  changed when their point comes. Threads gain where chunks run side by side.
+
+Rasters of 1,000,000 points, seconds on the clock, one run each at a load of
+about 160. "Flat" has one height, and on the slope each point is higher than the
+one before, by Y and then X. "X, then Y" is the order that D308 replaced.
+
+| Step | Flat | Flat, X, then Y | Slope |
+|---|---|---|---|
+| 0.01 m | 3.9 | not run | more than 110 |
+| 0.1 m | 3.8 | more than 25 | 9.6 |
+| 0.16 m | 3.3 | not run | 6.9 |
+| 1 m | 3.6 | 3.0 | 2.5 |
+| 10 m | 4.6 | not run | 10.1 |
+
+- 360,000 points 10 m apart: 1.8 s on the slope, and 21.9 when the highest points
+  of the cells go in by their heights instead of their mixed numbers.
+- On the slope the points within a cell of 10 m still go in side by side, since
+  their heights order them. That is a part of the algorithm. At 0.01 m all points
+  are in one cell; 90,000 of them took 3.7 s.
+- Only a regular grid without noise is that slow. Generated banks, roofs and
+  walls of 1 to 2 million points, 10,000 to 20,000 to the square metre, took 0.7
+  to 5.5 s with some millimetres of noise. A roof on an exact grid of 1 cm took
+  40 to 46 s, and 6.6 with 0.1 mm of noise (measured by the review). lasR did not
+  finish 10 of 12 such clouds of 250,000 points in 60 s. So there is no finer
+  cell for this case and no error.
+
+The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
+cells, as the most that the resident set held less the columns: 156 bytes for each
+point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 says 284
+at most.
+
+`Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
+more than 1 mm and 1 m apart, and that have data in one only:
+
+| Buffer, m | Distance 1 | Distance 0 | Distance 0, cells over the box of each chunk (V339) | Data in one only |
+|---|---|---|---|---|
+| 0 | 28,716, 5,029 | 35,621, 8,895 | 66,672, 23,935 | 2,746 |
+| 2 | 17,814, 866 | 19,748, 1,806 | | 536 |
+| 5 | 10,915, 141 | 10,946, 155 | 46,870, 17,778 | 487 |
+| 10 | 5,436, 129 | 5,436, 129 | 41,988, 17,948 | 344 |
+| 20 | 1,407, 142 | 1,407, 142 | 37,959, 17,961 | 284 |
+| 40 | 229, 100 | 229, 100 | 36,781, 17,919 | 264 |
+| 160 | 0, 0 | 0, 0 | | 0 |
+
+```sh
+cargo build --release -p lasr-algo --example spikefree
+target/release/examples/spikefree square.las 0.5 1 0.5
+target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
+target/release/examples/spikefree flat 1000 10 1
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum

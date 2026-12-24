@@ -42,7 +42,7 @@ pub use crs::{Crs, CrsInfo, CrsKind, CrsSource, LinearUnit};
 pub use error::Error;
 pub use flags::Flag;
 pub use grid::{BoundingBox, Cell, Grid, IntegerGrid, Refusal};
-pub use raster::{Band, NODATA, Raster, RasterView};
+pub use raster::{Band, NODATA, Raster, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
 pub use record::{Payload, Record};
 pub use schema::{AttributeId, Schema};
 

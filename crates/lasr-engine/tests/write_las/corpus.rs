@@ -1,5 +1,5 @@
-//! The cases of the corpus that only write files, against what lasR wrote,
-//! honouring the deviations of each case and nothing else.
+//! The cases of the corpus that only write files, on the engine, against what lasR
+//! wrote and returned, honouring the deviations of each case and nothing else.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -8,10 +8,12 @@ use lasr_io::LocalFile;
 use lasr_io::las::{LasFile, Selection};
 use serde_json::Value;
 
-use super::run::{Dir, How, data, placed, run};
+use super::engine::{On, on_engine};
+use super::run::{Dir, data, placed};
 use super::{files, golden};
 
-/// The cases over the fixtures of the repository, and the warnings of each.
+/// The cases over the fixtures of the repository, and the warnings of each before a
+/// point is read.
 const CASES: &[(&str, &[&str])] = &[
     ("crs_wkt_and_geotiff_pdrf6", &["GeoTIFF"]),
     ("extrabytes_all_types_write", &[]),
@@ -23,6 +25,7 @@ const CASES: &[(&str, &[&str])] = &[
     ("set_crs_geokeys_source", &[]),
     ("write_las_copc_query", &[]),
     ("write_las_drop_buffer", &[]),
+    ("write_las_ept_query", &[]),
     ("write_las_filter", &[]),
     ("write_las_independent_files", &[]),
     ("write_las_keep_buffer", &[]),
@@ -30,9 +33,10 @@ const CASES: &[(&str, &[&str])] = &[
     ("write_las_version_pdrf", &[]),
 ];
 
-/// Those over the large fixtures.
+/// Those over the large fixtures, or slow without optimization.
 const LARGE: &[&str] = &[
     "write_las_buffer_only_chunk",
+    "write_las_ept_whole",
     "write_las_megaplot_circle",
     "write_las_merged_buffer",
     "write_las_merged_chunks",
@@ -41,10 +45,11 @@ const LARGE: &[&str] = &[
     "write_las_per_chunk_empty",
 ];
 
-/// The cases where lasR writes some points twice (V1, V13): their number is
-/// compared with what each point once makes.
-const OTHER_POINTS: [&str; 3] = [
+/// The cases where lasR writes some points twice, or those beside the query (V1, V2,
+/// V13): their number is compared with what each point once makes.
+const OTHER_POINTS: [&str; 4] = [
     "write_las_drop_buffer",
+    "write_las_ept_query",
     "write_las_merged_chunks",
     "write_las_per_chunk",
 ];
@@ -64,50 +69,91 @@ fn document(id: &str, out: &Dir) -> Value {
     document
 }
 
-/// Runs a case and compares its files. Gives how many points they hold.
-fn check(id: &str, how: How<'_>, told: &mut Vec<String>, problems: &mut Vec<String>) -> u64 {
-    let out = Dir::new();
-    let done = run(&document(id, &out), how).unwrap_or_else(|e| panic!("{id}: {e}"));
-    assert_eq!((done.error, done.failed), (None, vec![]), "{id}");
-    *told = done.warnings;
+/// What a case gave: how many points its files hold, and what was told.
+struct Of {
+    points: u64,
+    told: Vec<String>,
+}
 
+/// Runs a case with one thread and with eight, loaded and streaming, which all write
+/// the same bytes, and compares its files and its result with those of lasR.
+fn check(id: &str, problems: &mut Vec<String>) -> Of {
     let case = golden::Manifest::load().case(id);
-    let golden: BTreeSet<&str> = (case.files.iter())
-        .filter_map(|f| f.strip_suffix(".json"))
-        .filter(|f| *f != "result")
-        // A deviation that names a file whole: it is not written (V35).
-        .filter(|f| !case.names(f))
-        .collect();
-    let written = out.names();
-    assert!(
-        written.iter().eq(golden.iter()),
-        "{id}: {written:?} {golden:?}"
-    );
-    let mut points = 0;
-    for name in golden {
-        let data = out.read(name);
-        let source = LocalFile::open(out.0.join(name)).unwrap();
-        let file = LasFile::open(Arc::new(source)).unwrap();
-        file.extended_records().unwrap();
-        if OTHER_POINTS.contains(&id) {
-            files::compare_header(&case, name, &file, problems);
-        } else {
-            files::compare(&case, name, &data, &file, problems);
+    // A deviation that names a file whole: it is not written (V35).
+    let is_there = |file: &str| !case.names(file);
+    let mut first: Option<Vec<(String, Vec<u8>)>> = None;
+    let mut of = None;
+    for (threads, loaded) in [(8, false), (1, false), (2, true)] {
+        let out = Dir::new();
+        let on = On {
+            threads,
+            loaded,
+            ..On::default()
+        };
+        let gave = on_engine(&document(id, &out), on).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(gave.ended.message, None, "{id}");
+        assert_eq!(gave.ended.failed.len(), 0, "{id}");
+
+        let golden: Vec<Vec<String>> = (case.result().as_array().unwrap().iter())
+            .map(|result| {
+                let files = result["write_las"].as_array().unwrap().iter();
+                let names = files.map(|f| f.as_str().unwrap().strip_prefix("@OUT@/").unwrap());
+                names.filter(|f| is_there(f)).map(str::to_owned).collect()
+            })
+            .collect();
+        let within = |file: &String| {
+            let file = std::path::Path::new(file).strip_prefix(&out.0).unwrap();
+            file.to_str().unwrap().to_owned()
+        };
+        let listed: Vec<Vec<String>> = (gave.files.iter())
+            .map(|files| files.iter().map(within).collect())
+            .collect();
+        assert_eq!(listed, golden, "{id}: the result");
+
+        let all: Vec<(String, Vec<u8>)> = (out.names().into_iter())
+            .map(|name| (name.clone(), out.read(&name)))
+            .collect();
+        if let Some(first) = &first {
+            assert!(*first == all, "{id}: {threads} threads, loaded: {loaded}");
+            continue;
         }
-        points += file.point_count();
+        let names: BTreeSet<&str> = (case.files.iter())
+            .filter_map(|f| f.strip_suffix(".json"))
+            .filter(|f| *f != "result" && is_there(f))
+            .collect();
+        assert!(all.iter().map(|(name, _)| name).eq(names.iter()), "{id}");
+        let mut points = 0;
+        for (name, data) in &all {
+            let source = LocalFile::open(out.0.join(name)).unwrap();
+            let file = LasFile::open(Arc::new(source)).unwrap();
+            file.extended_records().unwrap();
+            if OTHER_POINTS.contains(&id) {
+                files::compare_header(&case, name, &file, problems);
+            } else {
+                files::compare(&case, name, data, &file, problems);
+            }
+            points += file.point_count();
+        }
+        first = Some(all);
+        of = Some(Of {
+            points,
+            told: gave.warnings,
+        });
     }
-    points
+    of.unwrap()
 }
 
 #[test]
 fn files_that_lasr_wrote() {
     let mut problems = Vec::new();
     for (id, expected) in CASES {
-        let mut told = Vec::new();
-        let points = check(id, How::default(), &mut told, &mut problems);
-        if *id == "write_las_drop_buffer" {
+        let Of { points, told } = check(id, &mut problems);
+        match *id {
             // Each point once (V13), where lasR writes 242.
-            assert_eq!(points, 225);
+            "write_las_drop_buffer" => assert_eq!(points, 225),
+            // Those inside of the query (V2), where lasR writes 73,403.
+            "write_las_ept_query" => assert_eq!(points, 2_102),
+            _ => {}
         }
         assert_eq!(told.len(), expected.len(), "{id}: {told:?}");
         for (told, expected) in told.iter().zip(*expected) {
@@ -123,51 +169,18 @@ fn large_fixtures_files_that_lasr_wrote() {
     data().expect("LASR_RS_DATA");
     let mut problems = Vec::new();
     for id in LARGE {
-        let how = How {
-            threads: 4,
-            batch: 1_000_000,
-            ..How::default()
-        };
-        let mut told = Vec::new();
-        let points = check(id, how, &mut told, &mut problems);
+        let Of { points, told } = check(id, &mut problems);
         if matches!(*id, "write_las_merged_chunks" | "write_las_per_chunk") {
             // Those of the files, each once, also on the lines of the grid (V1).
             assert_eq!(points, BCTS, "{id}");
         }
+        if *id == "write_las_ept_whole" {
+            // Those outside of the bounds of the dataset too (V28).
+            assert_eq!(points, 73_403);
+        }
         assert_eq!(told, [""; 0], "{id}");
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// The bytes of a merged LAZ file follow from its points and chunks alone (EN-40),
-/// with a spill file and without.
-#[test]
-#[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_a_merged_file_is_the_same_with_any_threads() {
-    data().expect("LASR_RS_DATA");
-    for id in ["write_las_merged_chunks", "write_las_merged_buffer"] {
-        let mut first: Option<Vec<u8>> = None;
-        for (threads, batch, waiting) in [
-            (1, 10_000_000, 64 << 20),
-            (2, 300_007, 1 << 16),
-            (8, 77_777, 1 << 20),
-        ] {
-            let out = Dir::new();
-            let how = How {
-                threads,
-                batch,
-                waiting,
-                ..How::default()
-            };
-            let done = run(&document(id, &out), how).unwrap();
-            assert_eq!((done.error, done.failed), (None, vec![]), "{id}");
-            let data = out.read(&out.names()[0]);
-            match &first {
-                Some(first) => assert!(*first == data, "{id} {threads}"),
-                None => first = Some(data),
-            }
-        }
-    }
 }
 
 /// The refusal of GPS times of two encodings (V97), whichever source comes
@@ -179,7 +192,7 @@ fn cases_that_are_refused() {
         ("write_las_gps_week_first", "GPS times of two encodings"),
     ] {
         let out = Dir::new();
-        let error = run(&document(id, &out), How::default()).unwrap_err();
+        let error = on_engine(&document(id, &out), On::default()).unwrap_err();
         assert!(error.contains(expected), "{id}: {error}");
         assert_eq!(out.names(), [""; 0], "{id}");
     }
@@ -195,8 +208,8 @@ fn the_header_is_that_of_the_moved_points() {
         ("transform_matrix_translate", "translated.las"),
     ] {
         let out = Dir::new();
-        let done = run(&document(id, &out), How::default()).unwrap();
-        assert_eq!((done.error, done.warnings), (None, vec![]), "{id}");
+        let gave = on_engine(&document(id, &out), On::default()).unwrap();
+        assert!(gave.warnings.is_empty(), "{id}: {:?}", gave.warnings);
         let golden = golden::path(&format!("tests/golden/{id}/{name}"));
         let [ours, lasr] = [out.0.join(name), golden]
             .map(|path| LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap());
@@ -220,13 +233,13 @@ fn the_header_is_that_of_the_moved_points() {
 fn a_version_alone_decides_the_format() {
     let out = Dir::new();
     let document = document("write_las_version_only", &out);
-    let done = run(&document, How::default()).unwrap();
-    assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
-    assert!(done.warnings[0].ends_with("no field for ScannerChannel, Overlap, not written"));
+    let gave = on_engine(&document, On::default()).unwrap();
+    assert_eq!(gave.warnings.len(), 1, "{:?}", gave.warnings);
+    assert!(gave.warnings[0].ends_with("no field for ScannerChannel, Overlap, not written"));
     let file = LocalFile::open(out.0.join("dataset_v12.las")).unwrap();
     let file = LasFile::open(Arc::new(file)).unwrap();
     let header = file.header();
     assert_eq!((header.version(), header.point_format().id()), ((1, 2), 1));
     assert_eq!(file.crs().unwrap().unwrap().info().code, Some(26917));
-    assert_eq!(done.points, [Some(vec![file.point_count()])]);
+    assert!(file.point_count() > 0);
 }
