@@ -179,7 +179,7 @@ fn construct(json: &Value) -> Stage {
         }
         "triangulate" => {
             let max_edge = number(take("max_edge"));
-            stages::triangulate(max_edge, &filter, string(take("use_attribute")))
+            stages::triangulate(max_edge, &filter, string(take("use_attribute")), output)
         }
         "load_raster" => {
             let band = take("band").as_u64().unwrap().try_into().unwrap();

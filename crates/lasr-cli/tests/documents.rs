@@ -226,8 +226,22 @@ fn every_stage_has_its_place() {
     for name in names {
         count += 1;
         let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"]});
-        let catalog = json!({"algoname": "build_catalog", "files": "tiles"});
-        let pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        let mut stages = vec![
+            json!({"algoname": "build_catalog", "files": "tiles"}),
+            json!({"algoname": "reader"}),
+        ];
+        // These are read before they run: what they lack would hide that they do not.
+        let top = json!({"algoname": "local_maximum", "uid": "tops", "ws": 5});
+        match name {
+            "local_maximum" => stages.push(top),
+            "region_growing" => stages.extend([
+                json!({"algoname": "rasterize", "uid": "chm", "res": 1, "method": ["max"]}),
+                top,
+                json!({"algoname": name, "connect1": "chm", "connect2": "tops", "output": "o.tif"}),
+            ]),
+            _ => stages.push(stage),
+        }
+        let pipeline = json!({"pipeline": stages});
         fs::write(files.0.join("stage.json"), pipeline.to_string()).unwrap();
         let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.

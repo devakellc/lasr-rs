@@ -286,6 +286,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
+            | Operation::Hulls
             | Operation::RegionGrowing { .. }
     );
     if matches!(
@@ -296,7 +297,10 @@ fn check(stage: &Stage, element: &Value) {
     } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
         assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
         assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
-    } else if matches!(stage.operation(), Operation::LocalMaximum { .. }) {
+    } else if matches!(
+        stage.operation(),
+        Operation::LocalMaximum { .. } | Operation::Hulls
+    ) {
         let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
         assert_eq!(stage.connect(), named);
     } else {

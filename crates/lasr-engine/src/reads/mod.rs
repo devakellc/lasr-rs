@@ -711,6 +711,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::RasterizeTriangulation { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
+            | Operation::Hulls
             | Operation::LocalMaximum { .. }
             | Operation::RegionGrowing { .. }
             | Operation::ClassifyWithCsf { .. }

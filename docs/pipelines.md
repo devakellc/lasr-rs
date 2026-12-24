@@ -609,6 +609,42 @@ Unlike lasR: the result does not depend on the chunks, and an `operator` that is
 neither of the two is an error. The default is that of lasR's pipelines; its R
 function writes `min` unless told otherwise.
 
+### `hulls`
+
+Writes the outline of what each chunk covers, as polygons in a GeoJSON file.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
+| `output` | none | A `.geojson` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+
+Without `connect` a chunk has its box, for a circle the box around it, and no
+point is read for that. With `connect` it has the outline of its triangles, with
+their parts and holes. Give `triangulate` a `max_edge`, or the outline is the
+convex hull of the points.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 15,
+     "use_attribute": "Z"},
+    {"algoname": "hulls", "connect": "mesh", "output": "hulls.geojson"}
+  ]
+}
+```
+
+Each triangle belongs to one chunk, so that the polygons of neighbouring chunks
+do not overlap, but meet along the sides of triangles and not at the edge of the
+chunk. Triangles that points outside the buffer could change are counted in a
+warning. Where the boxes of three files meet and files have the same points, or
+some are `noprocess`, a triangle can be missing or written twice; a `chunk` with
+a size avoids that. Behind a matrix `hulls` needs a `connect`.
+
+Unlike lasR: the polygons are valid, with a hole in the part that has it, and
+leave out the triangles of the buffer; a chunk without a triangle has no polygon.
+
 ### `info`
 
 Prints a description of the source of each chunk to standard error: its extent,
@@ -1199,14 +1235,16 @@ Unlike lasR: coordinates are rounded, not cut off.
 ### `triangulate`
 
 Joins the points of a chunk to triangles (a Delaunay triangulation), between
-whose corners a later stage reads heights or another value. By itself it gives
-nothing: [`rasterize`](#rasterize) with `connect` makes a raster of it.
+whose corners a later stage reads heights or another value:
+[`rasterize`](#rasterize) with `connect` makes a raster of it, and
+[`hulls`](#hulls) its outline. With an `output` it writes the triangles.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
+| `output` | none | A `.geojson` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
 
 It needs a reader before it, and reads by itself a buffer of 20 metres. Of
 several points at one place in x and y the highest counts. A chunk whose points
@@ -1237,8 +1275,14 @@ A gap between files that do not touch stays no-data when each file is a chunk,
 as in lasR. A run in one chunk, such as one with a large `chunk`, can fill it
 with triangles that span it.
 
+The `output` has the triangles as polygons with the heights of their corners,
+whatever `use_attribute` is, up to 50,000 in one feature. Each is of the chunk
+that has its first corner from the west, as for [`hulls`](#hulls).
+
 Unlike lasR: values that points outside the buffer could change are counted in a
-warning, and nothing is made when no later stage takes the triangles.
+warning, and nothing is made when no later stage takes the triangles and there is
+no `output`. A chunk without triangles writes none, where lasR ends with a crash,
+and a triangle at the edge of two chunks is written by one.
 
 ### `write_las`
 
@@ -1380,7 +1424,7 @@ that names the stage.
 |---|---|
 | `transform_with` a raster or a triangulation | planned, phase 3 |
 | `focal`, `pit_fill`, `spikefree` | planned, phase 3 |
-| `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
+| `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |

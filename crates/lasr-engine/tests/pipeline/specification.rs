@@ -32,7 +32,8 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-const OF_LATER: [&str; 17] = [
+const OF_LATER: [&str; 18] = [
+    "hulls",
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",
@@ -169,16 +170,15 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 35,
-        "the stages of phase 2, fifteen of phase 3 and two of phase 4"
+        supported, 36,
+        "the stages of phase 2, fifteen of phase 3 and three of phase 4"
     );
-    assert_eq!(refused.len(), 14, "{refused:?}");
+    assert_eq!(refused.len(), 13, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
         "focal",
-        "hulls",
         "neighborhood_metrics",
         "pit_fill",
         "spikefree",
@@ -215,13 +215,6 @@ fn what_the_messages_of_unsupported_stages_say() {
         assert!(message.contains(&format!("`{key}`")), "{message}");
         assert!(!message.contains("change every point"), "{message}");
     }
-    let mut stage = least("triangulate");
-    stage["output"] = "a.gpkg".into();
-    assert_eq!(
-        refused(stage),
-        "stage 2, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 \
-         of lasr-rs"
-    );
     for output in ["a.copc.laz", "*.COPC.LAZ"] {
         assert_eq!(
             refused(json!({"algoname": "write_las", "output": output})),

@@ -473,6 +473,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                     .map_err(|_| format!("`band` counts from 1, and is {band}"))?,
             }
         }
+        "hulls" => Operation::Hulls,
         "load_matrix" => {
             let numbers =
                 object.required("matrix", |object, key| object.list(key, NUMBERS, number))?;
