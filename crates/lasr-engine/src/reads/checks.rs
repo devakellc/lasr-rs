@@ -171,6 +171,7 @@ fn compared(operation: &Operation) -> Option<Operand> {
             use_attribute,
             ..
         } => Operand::parse(use_attribute),
+        Operation::Triangulate { attribute, .. } => Some(Operand::canonical(attribute)),
         _ => None,
     }
 }
@@ -882,7 +883,7 @@ pub(super) fn outputs(
         let output = stage.output().filter(|_| stage.operation().takes_output());
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
-            let is_raster = matches!(stage.operation(), Operation::Rasterize { .. });
+            let is_raster = stage.operation().makes_raster();
             let is_points = matches!(stage.operation(), Operation::WriteLas { .. });
             let is_vrt = Path::new(output)
                 .extension()

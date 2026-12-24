@@ -3,7 +3,7 @@
 use lasr_core::Crs;
 
 use super::chunk::{Counted, OfChunk, Slot, named};
-use super::contract::{Message, StageRun, name};
+use super::contract::{Message, OfTrees, StageRun, name};
 use super::dynamic::InRun;
 use crate::output::OutputFiles;
 use crate::platform::Signal;
@@ -43,6 +43,7 @@ pub(super) struct OfRun<'e> {
     pub(super) pool: &'e Pool,
     pub(super) files: &'e OutputFiles,
     pub(super) tell: &'e (dyn Fn(Message<'_>) + Sync),
+    pub(super) numbers: &'e OfTrees,
 }
 
 /// The sums of the stages.
@@ -75,6 +76,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            numbers,
         } = self.run;
         StageRun {
             pipeline: self.plan.pipeline(),
@@ -84,6 +86,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            numbers,
         }
     }
 
@@ -137,6 +140,13 @@ impl Commit<OfChunk> for Joined<'_, '_> {
             }
             for warning in &held.warnings {
                 (self.run.tell)(Message::Warning(warning));
+            }
+            // Before the stages, which may ask for numbers.
+            for (stage, keys) in &held.owned {
+                if let Some(numbers) = &self.run.numbers[*stage] {
+                    let joined = numbers.join(place, keys);
+                    joined.map_err(|error| named(error, || self.of(*stage).name()))?;
+                }
             }
             outputs = held.outputs;
         }

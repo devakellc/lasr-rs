@@ -69,7 +69,7 @@ fn triangles_are_those_of_lasr_where_no_circle_has_a_fourth_point() {
     {
         let x: Vec<i32> = sites.iter().map(|s| s[0]).collect();
         let y: Vec<i32> = sites.iter().map(|s| s[1]).collect();
-        let d = Delaunay::new([&x, &y, &vec![0; x.len()]], scaling, None);
+        let d = Delaunay::new([&x, &y, &vec![0; x.len()]], scaling, None, &|| false);
         let d = d.unwrap().unwrap();
         assert_eq!(d.len(), triangles.len(), "{name}");
 

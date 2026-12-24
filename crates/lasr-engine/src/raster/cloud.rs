@@ -199,6 +199,7 @@ impl Cloud<'_> {
     /// raster (DM-32), not those of a file of the chunk (DM-33). No patch is larger
     /// than one of the single cells of its points.
     pub fn streamed(&self, of_core: bool) -> Vec<Patch> {
+        let of_core = of_core || self.cells.of_core();
         let gone = if of_core { BUFFERED | REMOVED } else { REMOVED };
         let passing = self.passing();
         let flags = self.points.flags();
@@ -430,7 +431,9 @@ impl Cloud<'_> {
             let met = lines.iter().flat_map(|&(line, from, to)| &line[from..to]);
             work.points.clear();
             work.points.extend(met.filter(reaches).map(|p| p.point));
-            if !work.points.is_empty() {
+            let is_core = |&point: &u32| !self.points.is_buffered(point as usize);
+            let has_core = || !self.cells.of_core() || work.points.iter().any(is_core);
+            if !work.points.is_empty() && has_core() {
                 // In their order (EN-21).
                 work.points.sort_unstable();
                 cells.push(cell);

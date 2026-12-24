@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use lasr_core::{Cell, PointCloud, RasterView, ValuesMut};
 use lasr_engine::engine::{Ended, Engine, Own, Points, StageChunk};
-use lasr_engine::pipeline::Operation;
+use lasr_engine::pipeline::{ConnectKey, Operation};
 use lasr_engine::raster_file::RasterWindow;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
 use lasr_io::{ByteSources, Environment, HttpSettings};
@@ -36,7 +36,7 @@ fn looked_up(input: &Input, threads: usize, budget: u64) -> (Vec<Found>, u64, En
     assert_eq!(plan.mode(), Mode::Loaded);
     let (all, most) = (Mutex::new(Vec::new()), AtomicU64::new(0));
     let look = |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
-        let window: &RasterWindow = chunk.connected()?;
+        let window: &RasterWindow = chunk.connected(ConnectKey::Connect)?;
         most.fetch_max(size_of_val(window.cells()) as u64, SeqCst);
         let of = |name: &str| {
             let mut values = vec![0.0; cloud.len()];
@@ -57,7 +57,9 @@ fn looked_up(input: &Input, threads: usize, budget: u64) -> (Vec<Found>, u64, En
         Ok(())
     };
     let engine = Engine::with(&plan, |setup| {
-        let of_raster = setup.connection().is_some_and(|c| !c.of_run);
+        let of_raster = setup
+            .connection(ConnectKey::Connect)
+            .is_some_and(|c| !c.of_run);
         of_raster.then(|| Own::new(Points(look)))
     });
     let (pool, files) = (pool(threads), no_files());
@@ -72,7 +74,7 @@ fn looked_up_beside(input: &Input, threads: usize, size: f64, corner: [f64; 2]) 
     let (all, beside) = (AtomicU64::new(0), AtomicU64::new(0));
     let plan = input.plan();
     let look = |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
-        let window = chunk.connected_raster()?;
+        let window = chunk.connected_raster(ConnectKey::Connect)?;
         let of = |name: &str| {
             let mut values = vec![0.0; cloud.len()];
             let id = cloud.schema().find(name).unwrap();
@@ -111,7 +113,9 @@ fn looked_up_beside(input: &Input, threads: usize, size: f64, corner: [f64; 2]) 
         Ok(())
     };
     let engine = Engine::with(&plan, |setup| {
-        let of_raster = setup.connection().is_some_and(|c| !c.of_run);
+        let of_raster = setup
+            .connection(ConnectKey::Connect)
+            .is_some_and(|c| !c.of_run);
         match setup.stage().operation() {
             Operation::DeletePoints => Some(Own::new(Points(raise))),
             _ => of_raster.then(|| Own::new(Points(look))),
@@ -595,7 +599,7 @@ fn a_cell_beyond_the_window_has_no_value() {
         // The estimate knew of the window: the chunk counts with no more than before.
         let before = counted.lock().unwrap()[&chunk.plan().place()];
         assert_eq!(chunk.runner().counted(), before);
-        let window = chunk.connected_raster()?;
+        let window = chunk.connected_raster(ConnectKey::Connect)?;
         let (rows, cols) = (window.rows(), window.cols());
         assert!(rows.len() < 32 || cols.len() < 32);
         for row in 0..33 {

@@ -914,3 +914,34 @@ fn a_closed_standard_output() {
         assert_eq!(output.stderr, b"");
     }
 }
+
+/// `lasr run` refuses a stage that is not built, and a plan of it is of use.
+#[test]
+fn a_stage_that_is_not_built_is_a_warning() {
+    let scratch = Scratch::new();
+    let west = data().join("synthetic/edges/tiles/west.las");
+    fs::copy(west, scratch.0.join("west.las")).unwrap();
+    let text = r#"{"pipeline": [
+        {"algoname": "build_catalog", "files": ["west.las"]},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
+        {"algoname": "transform_with", "connect": "r"}]}"#;
+    let file = scratch.write("pipeline.json", text);
+    let output = lasr(&scratch.0, &["plan", &file]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{error}");
+    assert!(error.contains("stage 4, 'transform_with': "), "{error}");
+    assert!(error.contains("does not run this stage yet"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    // What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.starts_with("mode         loaded"), "{printed}");
+    let taker = ",\n        {\"algoname\": \"transform_with\", \"connect\": \"r\"}";
+    assert!(text.contains(taker));
+    let alone = text
+        .replace(taker, "")
+        .replace("\"res\"", "\"output\": \"a.tif\", \"res\"");
+    let file = scratch.write("alone.json", alone);
+    let printed = String::from_utf8(lasr(&scratch.0, &["plan", &file]).stdout).unwrap();
+    assert!(printed.starts_with("mode         streaming"), "{printed}");
+}

@@ -204,6 +204,9 @@ pub struct ReadPlan<'c> {
     sources: &'c ByteSources,
     settings: ReadSettings,
     descriptions: Vec<Description>,
+    /// Of each stage, how far from the edge of what a chunk reads its points can be
+    /// wrong (D344).
+    judged: Vec<f64>,
     /// The metres in one unit of the coordinates where each stage is.
     units: Vec<f64>,
     /// The metres in one unit of the heights where each stage is.
@@ -262,14 +265,15 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
 
 /// The buffer that each stage needs, with that of the stages that it reads from, and of
 /// the earlier ones that change points by what is around them: these leave the others
-/// right only where they had all that they need (EN-15, ST-10).
+/// right only where they had all that they need (EN-15, ST-10). And how far from the edge
+/// of what a chunk reads the points can be wrong for that that each stage gets (D344).
 /// `latitude` is that farthest from the equator, should the coordinates be angles.
 fn needs(
     pipeline: &Pipeline,
     crs: Option<&Crs>,
     latitude: f64,
     descriptions: &[Description],
-) -> Vec<Need> {
+) -> (Vec<Need>, Vec<f64>) {
     let by_area = queries(pipeline).is_empty();
     let all = crs_of_stages(pipeline, crs).into_iter().zip(descriptions);
     let mut own = Vec::with_capacity(descriptions.len());
@@ -299,7 +303,9 @@ fn needs(
         }));
     }
     let changes = |stage: usize| descriptions[stage].product == Product::None;
-    add_up(&own, |stage| pipeline.connection(stage), changes)
+    let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
+    let (needs, before) = add_up(&own, sources, changes);
+    (needs, before.iter().map(Need::reach).collect())
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -480,11 +486,11 @@ impl<'c> ReadPlan<'c> {
         let units: Vec<f64> = (crs.iter())
             .map(|crs| metres_of_unit(crs.as_ref(), latitude))
             .collect();
-        let buffer = if options.independent_files {
-            Buffer::NONE
+        let (buffer, judged) = if options.independent_files {
+            (Buffer::NONE, Vec::new())
         } else {
-            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
-            Buffer::new(options.buffer, needs)?
+            let (needs, judged) = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            (Buffer::new(options.buffer, needs)?, judged)
         };
         let cutting = Cutting {
             chunk: options.chunk,
@@ -514,6 +520,7 @@ impl<'c> ReadPlan<'c> {
                 .map(|crs| metres_of_height(crs.as_ref()))
                 .collect(),
             descriptions,
+            judged,
             mode,
             chunks,
         };
@@ -701,8 +708,11 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
+            | Operation::LocalMaximum { .. }
+            | Operation::RegionGrowing { .. }
             | Operation::ClassifyWithCsf { .. }
             // Its cells are 50 m in the unit of the CRS.
             | Operation::Sort { spatial: true } => true,
@@ -717,6 +727,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
             | Operation::RemoveRgb
+            | Operation::Triangulate { .. }
             | Operation::SamplingVoxel { .. }
             | Operation::SamplingPixel { .. }
             | Operation::SamplingPoisson { .. }
@@ -734,7 +745,10 @@ impl<'c> ReadPlan<'c> {
     /// The stages that take the product of one.
     fn takers(&self, stage: usize) -> impl Iterator<Item = usize> + '_ {
         let all = 0..self.pipeline.stages().len();
-        all.filter(move |taker| self.pipeline.connection(*taker) == Some(stage))
+        all.filter(move |taker| {
+            let mut taken = self.pipeline.connections(*taker).iter();
+            taken.any(|&(_, from)| from == stage)
+        })
     }
 
     /// Where the points of a chunk, and those less than `reach` beside its core region,
@@ -1027,6 +1041,13 @@ impl<'c> ReadPlan<'c> {
     /// What the stages say of themselves, in order.
     pub fn descriptions(&self) -> &[Description] {
         &self.descriptions
+    }
+
+    /// How far from the edge of what a chunk reads the points that a stage gets can be
+    /// wrong, by the earlier stages that judged them by their neighbours (D344). It is in
+    /// the coordinates that were read.
+    pub(crate) fn judged(&self, stage: usize) -> f64 {
+        self.judged.get(stage).copied().unwrap_or(0.0)
     }
 
     /// The files to write, every one claimed.
@@ -1567,7 +1588,8 @@ mod tests {
             (Some(2229), 60.0, feet),
         ] {
             let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
-            let needs = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            let (needs, judged) = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            assert!(judged.iter().all(|&distance| distance == 0.0));
             assert!(
                 (needs[1].distance - first - 1.0).abs() < 1e-9,
                 "{epsg:?} {needs:?}"
@@ -1575,6 +1597,14 @@ mod tests {
             assert_eq!(needs[3].distance, 21.0);
             assert_eq!(needs[2].distance, 0.0);
         }
+        // When the first of them changes points, those that come later are wrong as far
+        // from the edge as it needs (D344).
+        descriptions[1].product = crate::describe::Product::None;
+        let (needs, judged) = super::needs(&pipeline, None, 0.0, &descriptions);
+        assert_eq!(judged[..2], [0.0; 2]);
+        // With the tolerance of a cell, if it has one.
+        assert_eq!(judged[2..], [needs[1].reach(); 2]);
+        assert_eq!([needs[1].distance, needs[3].distance], [21.0, 42.0]);
     }
 
     /// D342: of heights that a vertical CRS has, those of the coordinates beside it, or
@@ -1771,7 +1801,7 @@ mod tests {
         };
         let of = |matrices: &[(f64, f64)], need| {
             let (pipeline, descriptions) = behind(&["a.las".into()], matrices, need);
-            *needs(&pipeline, None, 0.0, &descriptions).last().unwrap()
+            *needs(&pipeline, None, 0.0, &descriptions).0.last().unwrap()
         };
         let both = BufferNeed {
             metres: 2.0,

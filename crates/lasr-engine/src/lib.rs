@@ -40,6 +40,7 @@ pub mod result;
 pub mod run;
 pub mod runner;
 pub mod summarise;
+pub mod trees;
 pub mod vectors;
 pub mod write_las;
 

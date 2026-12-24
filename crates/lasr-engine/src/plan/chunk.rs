@@ -177,6 +177,12 @@ impl Chunk {
         self.region_within(source, self.reach)
     }
 
+    /// Where every point of the run is that the chunk read: its core region grown by the
+    /// buffer (DM-23). `None` when there is no such region.
+    pub(crate) fn kept(&self) -> Option<Region> {
+        self.kept
+    }
+
     /// Where the points lie that the chunk owns of one of its sources: what
     /// tells the units read for the core region from those read for the buffer
     /// (EN-13). It lies in [`region`](Self::region).
@@ -340,6 +346,16 @@ impl Chunks {
             ]
         });
         around.and_then(boxed).unwrap_or(self.catalog)
+    }
+
+    /// The box of the catalog.
+    pub(crate) fn catalog(&self) -> &BoundingBox {
+        &self.catalog
+    }
+
+    /// Whether the chunks are those of queries.
+    pub(crate) fn by_query(&self) -> bool {
+        matches!(self.cut, Cut::Query { .. })
     }
 
     /// The core region of the chunk of an index, before any split.
