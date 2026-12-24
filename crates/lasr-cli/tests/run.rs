@@ -811,7 +811,7 @@ fn a_reader_that_leaves_during_a_run() {
     for name in ["progress_file", "log_file"] {
         let scratch = Scratch::new();
         let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
-        // Enough chunks that it is not over when the reader leaves.
+        // The log is larger than a pipe, so that no run ends before somebody reads it.
         let text = fs::read_to_string(&file).unwrap();
         fs::write(
             &file,
@@ -819,21 +819,30 @@ fn a_reader_that_leaves_during_a_run() {
         )
         .unwrap();
         let pipe = pipe_at(&scratch, "pipe");
-        with_options(&file, &format!("\"{name}\": \"{pipe}\""));
+        // The progress is a few bytes: there the log is read when its reader is gone.
+        let log = pipe_at(&scratch, "log");
+        let (options, script) = match name {
+            "log_file" => (String::new(), r#"head -c 1 "$0""#),
+            _ => (
+                format!("\"log_file\": \"{log}\", "),
+                r#"exec 3<>"$1"; head -c 1 "$0"; exec 4<"$1" 3>&-; cat <&4 >/dev/null"#,
+            ),
+        };
+        with_options(&file, &format!("{options}\"{name}\": \"{pipe}\""));
         let mut child = Running::of(lasr(&["run", &file, "--no-progress"]).spawn().unwrap());
         // Reads what there is first, one byte, and is gone.
-        let mut reader = Command::new("head");
-        set(&mut reader, &["-c", "1", &pipe]);
+        let mut reader = Command::new("sh");
+        set(&mut reader, &["-c", script, &pipe, &log]);
         assert_eq!(running::output(&mut reader).stdout.len(), 1, "{name}");
         let status = child.status();
         assert_eq!(status.code(), Some(0), "{name}: {}", child.error());
         let output = child.end();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(error.matches("warning: ").count(), 1, "{name}: {error}");
-        assert!(
-            error.contains("the run goes on without it"),
-            "{name}: {error}"
-        );
+        assert!(error.contains(&pipe), "{name}: {error}");
+        // The last write of the progress, when all chunks are through, says no more.
+        let goes_on = error.contains("the run goes on without it");
+        assert!(goes_on || name == "progress_file", "{name}: {error}");
         assert!(
             serde_json::from_slice::<Value>(&output.stdout).is_ok(),
             "{name}"
