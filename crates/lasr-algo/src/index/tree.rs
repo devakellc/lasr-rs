@@ -241,8 +241,8 @@ impl<const D: usize> KdTree<D> {
     ///
     /// The calls go through the points in the order of the tree, where points
     /// near to one another follow each other: their searches read the same
-    /// memory. `find` is given a buffer that it may fill, which its thread keeps
-    /// for the next call.
+    /// memory. `find` is given a buffer that it may fill, which is kept from one
+    /// call to the next for some thousands of points, as rayon cuts the work.
     ///
     /// # Panics
     ///
@@ -313,6 +313,7 @@ impl<const D: usize> KdTree<D> {
             // A leaf has a point, and the first has the lowest number.
             if sink.wants(bound, items[0].id) {
                 for item in items {
+                    looked_at();
                     let squared = self.space.squared(from, &item.at);
                     if sink.wants(squared, item.id) {
                         sink.take(squared, item.id)?;
@@ -343,14 +344,35 @@ impl<const D: usize> KdTree<D> {
     }
 
     /// Calls `f` for the points of a closed box of stored coordinates, until it
-    /// breaks.
+    /// breaks. A part of the box for which `outside` holds is left out: no point
+    /// of it is wanted.
     pub(super) fn visit_box<B>(
         &self,
         min: [i32; D],
         max: [i32; D],
+        outside: &impl Fn([i32; D], [i32; D]) -> bool,
         f: &mut impl FnMut(&Item<D>) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
-        visit_box(&self.nodes, &self.items, min, max, f)
+        let min = std::array::from_fn(|axis| min[axis].max(self.extent.min[axis]));
+        let max = std::array::from_fn(|axis| max[axis].min(self.extent.max[axis]));
+        visit_box(&self.nodes, &self.items, min, max, outside, f)
+    }
+
+    /// Calls `f` for the points whose square of the distance is below `limit`,
+    /// until it breaks.
+    pub(super) fn visit_circle<B>(
+        &self,
+        from: &At<D>,
+        limit: f64,
+        f: impl FnMut(u32) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        let mut visit = Visit {
+            limit,
+            f,
+            end: ControlFlow::Continue(()),
+        };
+        self.search(from, &mut visit);
+        visit.end
     }
 
     /// The memory that is held, in bytes.
@@ -361,15 +383,22 @@ impl<const D: usize> KdTree<D> {
     }
 }
 
+/// Visits the points of a node that are from `min` to `max`, a box that is no
+/// larger than what is known of that of the node.
 fn visit_box<const D: usize, B>(
     nodes: &[Node],
     items: &[Item<D>],
     min: [i32; D],
     max: [i32; D],
+    outside: &impl Fn([i32; D], [i32; D]) -> bool,
     f: &mut impl FnMut(&Item<D>) -> ControlFlow<B>,
 ) -> ControlFlow<B> {
+    if (0..D).any(|axis| min[axis] > max[axis]) || outside(min, max) {
+        return ControlFlow::Continue(());
+    }
     let Some((node, below)) = nodes.split_first() else {
         for item in items {
+            looked_at();
             if (0..D).all(|axis| (min[axis]..=max[axis]).contains(&item.at[axis])) {
                 f(item)?;
             }
@@ -379,13 +408,23 @@ fn visit_box<const D: usize, B>(
     let (left_nodes, right_nodes) = below.split_at(below.len() / 2);
     let (left_items, right_items) = items.split_at(items.len() / 2);
     let axis = node.axis as usize;
-    if min[axis] <= node.left {
-        visit_box(left_nodes, left_items, min, max, f)?;
-    }
-    if max[axis] >= node.right {
-        visit_box(right_nodes, right_items, min, max, f)?;
-    }
-    ControlFlow::Continue(())
+    let (mut left, mut right) = (max, min);
+    left[axis] = left[axis].min(node.left);
+    right[axis] = right[axis].max(node.right);
+    visit_box(left_nodes, left_items, min, left, outside, f)?;
+    visit_box(right_nodes, right_items, right, max, outside, f)
+}
+
+/// Counts the points that a thread looks at, for the tests of how many these are.
+#[inline]
+fn looked_at() {
+    #[cfg(test)]
+    LOOKED_AT.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Puts the points of a node in their order and fills its nodes, itself first.
@@ -399,8 +438,11 @@ fn build<const D: usize>(
         items.sort_unstable_by_key(|item| item.id);
         return extent;
     };
-    let mut axis = 0;
-    let mut widest = -1.0;
+    // Points on one spot are cut along each axis in turn: all but a few of their
+    // nodes then tell the spot, on whichever axis it was reached.
+    let level = (below.len() + 2).trailing_zeros() as usize;
+    let mut axis = level % D;
+    let mut widest = 0.0;
     for a in 0..D {
         let spread = (f64::from(extent.max[a]) - f64::from(extent.min[a])) * weights[a];
         if spread > widest {
@@ -569,6 +611,30 @@ impl Sink for All<'_> {
             distance: squared,
         });
         ControlFlow::Continue(())
+    }
+}
+
+/// All within a radius, until the function that is given them breaks.
+struct Visit<F, B> {
+    limit: f64,
+    f: F,
+    end: ControlFlow<B>,
+}
+
+impl<B, F: FnMut(u32) -> ControlFlow<B>> Sink for Visit<F, B> {
+    #[inline]
+    fn wants(&self, squared: f64, _: u32) -> bool {
+        squared < self.limit
+    }
+
+    #[inline]
+    fn take(&mut self, _: f64, point: u32) -> ControlFlow<()> {
+        self.end = (self.f)(point);
+        if self.end.is_break() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
     }
 }
 

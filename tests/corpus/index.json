@@ -282,6 +282,205 @@
       ]
     },
     {
+      "id": "chm_tin_first",
+      "file": "tests/corpus/chm_tin_first.json",
+      "handwritten": false,
+      "description": "A canopy model of 0.5 m from a triangulation of first returns, and the same after pit_fill(), on 60 by 60 m of MixedConifer.las.",
+      "covers": "triangulate of first returns, pit_fill of a triangulation (ST-11, ST-12)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [],
+      "runs": 10,
+      "two_values": false,
+      "runs_why": "V296: lasR's noise chooses anew among several first returns at one place and among triangles of four points on one circle"
+    },
+    {
+      "id": "classify_csf",
+      "file": "tests/corpus/classify_csf.json",
+      "handwritten": false,
+      "description": "classify_with_csf() with its default parameters.",
+      "covers": "classify_with_csf (ST-18)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "classify_csf_chunks",
+      "file": "tests/corpus/classify_csf_chunks.json",
+      "handwritten": false,
+      "description": "classify_with_csf() in chunks of 100 m, each with a cloth of its own.",
+      "covers": "classify_with_csf in chunks (ST-18)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "classify_csf_smooth",
+      "file": "tests/corpus/classify_csf_smooth.json",
+      "handwritten": false,
+      "description": "classify_with_csf() with slope_smooth, a cloth of 1 m, and the first returns alone.",
+      "covers": "slope_smooth and the filter of classify_with_csf (ST-18)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "classify_ipf",
+      "file": "tests/corpus/classify_ipf.json",
+      "handwritten": false,
+      "description": "classify_with_ipf(): points with 2 others at most within 1.5 m.",
+      "covers": "classify_with_ipf (ST-17)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "classify_ivf",
+      "file": "tests/corpus/classify_ivf.json",
+      "handwritten": false,
+      "description": "classify_with_ivf(): points of voxels of 2 m with few points around.",
+      "covers": "classify_with_ivf (ST-17)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "classify_ivf_filter",
+      "file": "tests/corpus/classify_ivf_filter.json",
+      "handwritten": false,
+      "description": "classify_with_ivf() of the ground points alone, among which it counts too.",
+      "covers": "the filter of classify_with_ivf (EN-29, ST-17)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "classify_ptd",
+      "file": "tests/corpus/classify_ptd.json",
+      "handwritten": false,
+      "description": "classify_with_ptd() with its default parameters on the whole of Topography.las, of which the points west of 273429 are written.",
+      "covers": "classify_with_ptd (ST-19)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V335"
+          ],
+          "touches": "the class of point 2 of the file, at X 273357.17825, which is the first seed: 1 in lasR, 2 or 7 by ST-19",
+          "fields": [
+            "ptd.laz#attribute:Classification",
+            "ptd.laz#points"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classify_ptd_filter",
+      "file": "tests/corpus/classify_ptd_filter.json",
+      "handwritten": false,
+      "description": "classify_with_ptd() on the first returns of Topography.las, of which the points west of 273429 are written, the other returns with them.",
+      "covers": "the filter of classify_with_ptd (ST-19)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V300"
+          ],
+          "touches": "points of class 2 that are no first return lose their class in lasR and keep it by ST-19",
+          "fields": [
+            "ptd_first.laz#attribute:Classification",
+            "ptd_first.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V335"
+          ],
+          "touches": "the class of point 25 of the file, at X 273357.50950, which is the first seed: 1 in lasR, 2 or 7 by ST-19",
+          "fields": [
+            "ptd_first.laz#attribute:Classification"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classify_ptd_parameters",
+      "file": "tests/corpus/classify_ptd_parameters.json",
+      "handwritten": false,
+      "description": "classify_with_ptd() with another value than its default for every parameter: the points of class 2 keep theirs, since ground gets class 8.",
+      "covers": "the parameters of classify_with_ptd (ST-19)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V335"
+          ],
+          "touches": "the class of point 16 of the file, at X 273357.37850, which is the first seed: 2 in lasR, as in the file, 8 or 7 by ST-19",
+          "fields": [
+            "ptd_parameters.laz#attribute:Classification",
+            "ptd_parameters.laz#points"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classify_sor",
+      "file": "tests/corpus/classify_sor.json",
+      "handwritten": false,
+      "description": "classify_with_sor() on 100 by 100 m of Topography.las.",
+      "covers": "classify_with_sor (ST-17)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "crs_geotiff_custom_projection",
       "file": "tests/corpus/crs_geotiff_custom_projection.json",
       "handwritten": false,
@@ -1382,6 +1581,107 @@
       "deviations": []
     },
     {
+      "id": "dtm_attribute",
+      "file": "tests/corpus/dtm_attribute.json",
+      "handwritten": false,
+      "description": "A raster of the intensity between the ground points.",
+      "covers": "use_attribute of triangulate (ST-11)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "dtm_chunks",
+      "file": "tests/corpus/dtm_chunks.json",
+      "handwritten": false,
+      "description": "The raster of dtm_topography in chunks of 100 m with a buffer of 160 m.",
+      "covers": "triangulate and rasterize in chunks (ST-10 to ST-12, EN-15)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "dtm_collinear",
+      "file": "tests/corpus/dtm_collinear.json",
+      "handwritten": false,
+      "description": "A triangulation of a lattice: straight borders, and four points on a circle everywhere.",
+      "covers": "triangulate with points on one line and on one circle (ST-11, QR-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "dtm_lattice",
+      "file": "tests/corpus/dtm_lattice.json",
+      "handwritten": false,
+      "description": "A DTM of 4 m from points on a lattice of 10 m: the four corners of every square lie on one circle, and either diagonal is right.",
+      "covers": "triangulate with points on one circle (ST-11, QR-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [],
+      "runs": 20,
+      "two_values": true,
+      "runs_why": "V296: lasR's noise chooses the diagonal of each square anew"
+    },
+    {
+      "id": "dtm_max_edge",
+      "file": "tests/corpus/dtm_max_edge.json",
+      "handwritten": false,
+      "description": "A triangulation without the triangles whose longest edge is 12 m or more, and one of these alone.",
+      "covers": "max_edge above and below 0 (ST-11)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "dtm_no_ground",
+      "file": "tests/corpus/dtm_no_ground.json",
+      "handwritten": false,
+      "description": "A triangulation of no point: every cell is no data.",
+      "covers": "triangulate with fewer than three places (ST-11, ST-12)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "dtm_topography",
+      "file": "tests/corpus/dtm_topography.json",
+      "handwritten": false,
+      "description": "dtm() at 2 m, from the points of ground and water of Topography.las.",
+      "covers": "triangulate, rasterize a triangulation (ST-11, ST-12)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "edit_attribute",
       "file": "tests/corpus/edit_attribute.json",
       "handwritten": false,
@@ -1609,6 +1909,48 @@
       "handwritten": false,
       "description": "delete_points removes the ground points of Topography.las before summarise.",
       "covers": "the stage filter, algoname \"filter\" (EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "filter_grid_filter",
+      "file": "tests/corpus/filter_grid_filter.json",
+      "handwritten": false,
+      "description": "filter_with_grid() with a filter: the lowest ground point of each cell of 5 m.",
+      "covers": "filter_grid with a filter (EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "filter_grid_max",
+      "file": "tests/corpus/filter_grid_max.json",
+      "handwritten": false,
+      "description": "filter_with_grid(): the highest point of each cell of 5 m.",
+      "covers": "filter_grid (EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "filter_grid_min",
+      "file": "tests/corpus/filter_grid_min.json",
+      "handwritten": false,
+      "description": "filter_with_grid(): the lowest point of each cell of 5 m.",
+      "covers": "filter_grid (EN-29)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -1958,6 +2300,58 @@
       "description": "A reader with several LASlib flags in two filter strings around a condition, on the synthetic format 6 dataset.",
       "covers": "reader flags (FX-5, FX-7): several flags hold together, but the classes of two -keep_class that follow each other add up",
       "shows": "the points of classes 1 and 2, although no point is of both, across the two strings",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "focal_functions",
+      "file": "tests/corpus/focal_functions.json",
+      "handwritten": false,
+      "description": "The five functions of focal() with a window of 5 m on a raster of 1 m.",
+      "covers": "focal (ST-10)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "focal_small_cells",
+      "file": "tests/corpus/focal_small_cells.json",
+      "handwritten": false,
+      "description": "focal() on cells of 0.1 m with a size of 0.3 and of 0.5 m.",
+      "covers": "the window of focal at small resolutions (ST-10)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V295"
+          ],
+          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "fields": [
+            "size_03.tif#band:max"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "focal_window",
+      "file": "tests/corpus/focal_window.json",
+      "handwritten": false,
+      "description": "focal() with windows of several sizes on a raster of 2 m: the raster itself, the four neighbours, eight, and a disc whose circle passes through centres.",
+      "covers": "the window of focal (ST-10)",
+      "shows": "",
       "golden": true,
       "golden_stdout": false,
       "expect": {
@@ -2361,6 +2755,263 @@
       ]
     },
     {
+      "id": "load_matrix_check",
+      "file": "tests/corpus/load_matrix_check.json",
+      "handwritten": false,
+      "description": "load_matrix() of a matrix that scales, which its check refuses.",
+      "covers": "the check of load_matrix (ST-14)",
+      "shows": "",
+      "golden": false,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "error",
+        "message": "the matrix is not orthogonal"
+      },
+      "deviations": []
+    },
+    {
+      "id": "load_raster_band",
+      "file": "tests/corpus/load_raster_band.json",
+      "handwritten": false,
+      "description": "load_raster() of the second band of a file whose origin is 4 m beside a multiple of its resolution: the value of the cell of each point.",
+      "covers": "band and the grid of load_raster (ST-15)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V298"
+          ],
+          "touches": "the value of the cell of the file, where lasR takes the cell 4 m beside it",
+          "fields": [
+            "band.laz#extra_bytes",
+            "band.laz#points"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "load_raster_dtm",
+      "file": "tests/corpus/load_raster_dtm.json",
+      "handwritten": false,
+      "description": "load_raster() of cells of 10 m on multiples of 10 m: the value of the cell of each point, and the value between the centres, in two attributes.",
+      "covers": "load_raster, transform_with a raster and = (ST-13, ST-15)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "load_raster_outside",
+      "file": "tests/corpus/load_raster_outside.json",
+      "handwritten": false,
+      "description": "load_raster() of a file that no point lies on.",
+      "covers": "a raster that meets no chunk (ST-15)",
+      "shows": "",
+      "golden": false,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "error",
+        "message": "non overlaping bounding boxes"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_add",
+      "file": "tests/corpus/normalize_add.json",
+      "handwritten": false,
+      "description": "transform_with() a triangulation with the operator +: the height of the ground is added to that of each point.",
+      "covers": "the operator + of transform_with (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_attribute",
+      "file": "tests/corpus/normalize_attribute.json",
+      "handwritten": false,
+      "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another. HAG, an integer of scale 1, takes the scale of Z, 0.00025 (ST-13).",
+      "covers": "store_in_attribute, the operators - and = (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_bcts_chunks",
+      "file": "tests/corpus/normalize_bcts_chunks.json",
+      "handwritten": false,
+      "description": "normalize() on the four bcts tiles by file, a strip of 1.05 m across the edges between them written to one file.",
+      "covers": "transform_with a triangulation in chunks with a buffer (ST-10, ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_collinear",
+      "file": "tests/corpus/normalize_collinear.json",
+      "handwritten": false,
+      "description": "Heights above 30 ground points on one line, which make no triangle: lasR keeps all points, each above the ground point nearest to it.",
+      "covers": "transform_with a triangulation of fewer than three places or of one line (ST-11, ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_max_edge",
+      "file": "tests/corpus/normalize_max_edge.json",
+      "handwritten": false,
+      "description": "Heights above a triangulation without the triangles whose longest edge is 12 m or more: the points in its holes are deleted, those outside its hull not.",
+      "covers": "transform_with a triangulation with max_edge (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_no_ground",
+      "file": "tests/corpus/normalize_no_ground.json",
+      "handwritten": false,
+      "description": "transform_with() a triangulation of no point: = changes nothing, and - deletes every point.",
+      "covers": "points without a value (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_one_point",
+      "file": "tests/corpus/normalize_one_point.json",
+      "handwritten": false,
+      "description": "Heights above one ground point.",
+      "covers": "transform_with a triangulation of fewer than three places or of one line (ST-11, ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V336"
+          ],
+          "touches": "lasR deletes every point, lasr-rs gives each the height above the nearest ground point: the summary counts 240",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "normalize_raster",
+      "file": "tests/corpus/normalize_raster.json",
+      "handwritten": false,
+      "description": "Heights above a DTM of 2 m, interpolated between the centres of its cells.",
+      "covers": "transform_with a raster, bilinear (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_raster_chunks",
+      "file": "tests/corpus/normalize_raster_chunks.json",
+      "handwritten": false,
+      "description": "Heights above the lowest points of cells of 5 m, between the centres of the cells, on the four bcts tiles by file: a strip of 1.05 m across the edges between them, where the cells of the next tile count. Without the buffer of one cell lasR leaves them out (V330).",
+      "covers": "transform_with a raster in chunks with a buffer (ST-10, ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_raster_nearest",
+      "file": "tests/corpus/normalize_raster_nearest.json",
+      "handwritten": false,
+      "description": "Heights above the lowest point of each cell of 5 m, the value of the cell of a point as it is.",
+      "covers": "transform_with a raster without bilinear (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_topography",
+      "file": "tests/corpus/normalize_topography.json",
+      "handwritten": false,
+      "description": "normalize(): heights above the triangulation of ground and water, on 100 by 100 m of Topography.las.",
+      "covers": "transform_with a triangulation (ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "normalize_two_points",
+      "file": "tests/corpus/normalize_two_points.json",
+      "handwritten": false,
+      "description": "Heights above two ground points.",
+      "covers": "transform_with a triangulation of fewer than three places or of one line (ST-11, ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V336"
+          ],
+          "touches": "lasR deletes every point, lasr-rs gives each the height above the nearest ground point: the summary counts 240",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ]
+    },
+    {
       "id": "nothing_loop",
       "file": "tests/corpus/nothing_loop.json",
       "handwritten": false,
@@ -2394,6 +3045,72 @@
       "handwritten": false,
       "description": "nothing(stream = TRUE) on the four bcts tiles: the points are streamed and nothing is done; then summarise counts them.",
       "covers": "nothing (8.1), streaming mode (EN-16, EN-27)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "pit_fill_chm",
+      "file": "tests/corpus/pit_fill_chm.json",
+      "handwritten": false,
+      "description": "A pit-free canopy model of 1 m from rasterize() with max.",
+      "covers": "pit_fill (ST-10)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "pit_fill_chunks",
+      "file": "tests/corpus/pit_fill_chunks.json",
+      "handwritten": false,
+      "description": "The raster of pit_fill_chm in chunks of 30 m.",
+      "covers": "pit_fill in chunks (ST-10, EN-15)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V311"
+          ],
+          "touches": "cells near the edges of chunks have the value of pit_fill_chm",
+          "fields": [
+            "filled.tif#band:max"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pit_fill_parameters",
+      "file": "tests/corpus/pit_fill_parameters.json",
+      "handwritten": false,
+      "description": "pit_fill() with another value than its default for every parameter, dil_radius among them, so that the cells beside a cavity or a spike are filled too.",
+      "covers": "the parameters of pit_fill (ST-10, ST-22)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "pit_fill_topography",
+      "file": "tests/corpus/pit_fill_topography.json",
+      "handwritten": false,
+      "description": "pit_fill() with its default parameters on the highest points of Topography.las at 2 m: at 0.5 m it leaves 89 cells with data.",
+      "covers": "pit_fill (ST-10)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -3817,6 +4534,124 @@
       ]
     },
     {
+      "id": "sampling_pixel_max",
+      "file": "tests/corpus/sampling_pixel_max.json",
+      "handwritten": false,
+      "description": "sampling_pixel() with max: the point of highest intensity of each cell of 5 m.",
+      "covers": "sampling_pixel with a method and an attribute (EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "sampling_pixel_min",
+      "file": "tests/corpus/sampling_pixel_min.json",
+      "handwritten": false,
+      "description": "sampling_pixel() with min: the point of lowest GPS time, an f64, of each cell of 5 m.",
+      "covers": "sampling_pixel with min and an attribute (EN-29, FX-19)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "sampling_poisson",
+      "file": "tests/corpus/sampling_poisson.json",
+      "handwritten": false,
+      "description": "sampling_poisson() of 5 m, which R's function runs in the order of the file.",
+      "covers": "sampling_poisson (EN-29, EN-41)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "sampling_poisson_random",
+      "file": "tests/corpus/sampling_poisson_random.json",
+      "handwritten": false,
+      "description": "sampling_poisson() of 5 m with lasR's random order.",
+      "covers": "the random order of sampling_poisson (EN-41, FX-20)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "EN-41"
+          ],
+          "touches": "other points, and their number within 1 in 100",
+          "fields": [
+            "poisson_random.laz"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sampling_voxel",
+      "file": "tests/corpus/sampling_voxel.json",
+      "handwritten": false,
+      "description": "sampling_voxel() of 5 m in the order of the file: the first point of each voxel.",
+      "covers": "sampling_voxel (EN-29, EN-41)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "sampling_voxel_filter",
+      "file": "tests/corpus/sampling_voxel_filter.json",
+      "handwritten": false,
+      "description": "sampling_voxel() of 5 m of the ground points alone, in the order of the file: all other points stay.",
+      "covers": "the filter of sampling_voxel (EN-29, FX-18)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "sampling_voxel_random",
+      "file": "tests/corpus/sampling_voxel_random.json",
+      "handwritten": false,
+      "description": "sampling_voxel() of 5 m with lasR's random order: any point of each voxel.",
+      "covers": "the random order of sampling_voxel (EN-41)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "EN-41"
+          ],
+          "touches": "another point of each voxel, while their number is the same",
+          "fields": [
+            "voxels_random.laz"
+          ]
+        }
+      ]
+    },
+    {
       "id": "set_crs_epsg",
       "file": "tests/corpus/set_crs_epsg.json",
       "handwritten": false,
@@ -3886,6 +4721,90 @@
       "handwritten": false,
       "description": "set_crs with a WKT string, then write_las of format 6 and summarise.",
       "covers": "set_crs by WKT (DM-37, DM-38), CRS of a LAS 1.4 file",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "sort_spatial",
+      "file": "tests/corpus/sort_spatial.json",
+      "handwritten": false,
+      "description": "sort_points(): the points by cells of 50 m.",
+      "covers": "sort (ST-20)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "spikefree_adaptive",
+      "file": "tests/corpus/spikefree_adaptive.json",
+      "handwritten": false,
+      "description": "spikefree() at 2 m with a freeze distance of 0, adapted to the density.",
+      "covers": "freeze_distance 0 (ST-16)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "spikefree_distinct",
+      "file": "tests/corpus/spikefree_distinct.json",
+      "handwritten": false,
+      "description": "spikefree() of 2 m with its default distances on the first point of each height of Topography.las, 46,779 points: no two are equal, so that lasR's result does not depend on their order.",
+      "covers": "spikefree (ST-16)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "spikefree_filter",
+      "file": "tests/corpus/spikefree_filter.json",
+      "handwritten": false,
+      "description": "spikefree() of 2 m from the first returns alone, on the cloud of spikefree_distinct, whose heights all differ.",
+      "covers": "the filter of spikefree (EN-29, ST-16)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "spikefree_height_buffer",
+      "file": "tests/corpus/spikefree_height_buffer.json",
+      "handwritten": false,
+      "description": "spikefree() of 2 m with a height_buffer of 4 and a freeze_distance of 3, on the cloud of spikefree_distinct, whose heights all differ.",
+      "covers": "height_buffer and freeze_distance of spikefree (ST-16)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "spikefree_mixed",
+      "file": "tests/corpus/spikefree_mixed.json",
+      "handwritten": false,
+      "description": "spikefree() at 1 m with its default distances. All but 236 of the 37,657 points share their height with another, and lasR leaves their order open: tests/golden/README.md gives the tolerance.",
+      "covers": "spikefree (ST-16)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -5050,6 +5969,76 @@
       "deviations": []
     },
     {
+      "id": "transform_matrix_rotate",
+      "file": "tests/corpus/transform_matrix_rotate.json",
+      "handwritten": false,
+      "description": "transform_with() a matrix that turns by 30 degrees around Z and moves.",
+      "covers": "load_matrix, transform_with a matrix, turned offsets (ST-14)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V297"
+          ],
+          "touches": "coordinates that lasR cuts off are rounded, at most one step apart",
+          "fields": [
+            "rotated.las#attribute:X",
+            "rotated.las#attribute:Y",
+            "rotated.las#attribute:Z",
+            "rotated.las#points",
+            "rotated.las#header:bounds"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transform_matrix_translate",
+      "file": "tests/corpus/transform_matrix_translate.json",
+      "handwritten": false,
+      "description": "transform_with() a matrix that moves the points, on Example.las.",
+      "covers": "load_matrix, transform_with a matrix (ST-14)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V297"
+          ],
+          "touches": "coordinates that lasR cuts off are rounded, at most one step apart",
+          "fields": [
+            "translated.las#attribute:X",
+            "translated.las#attribute:Y",
+            "translated.las#attribute:Z",
+            "translated.las#points",
+            "translated.las#header:bounds"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transform_matrix_unchecked",
+      "file": "tests/corpus/transform_matrix_unchecked.json",
+      "handwritten": false,
+      "description": "load_matrix() with check = FALSE of the matrix of load_matrix_check, which its check refuses: every coordinate is doubled.",
+      "covers": "check false of load_matrix (ST-14)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "write_las_buffer_only_chunk",
       "file": "tests/corpus/write_las_buffer_only_chunk.json",
       "handwritten": false,
@@ -5138,6 +6127,15 @@
           "fields": [
             "copc_circle.las#header:guid",
             "copc_circle.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V283"
+          ],
+          "touches": "the nodes in the order of their keys, where lasR has that of the file",
+          "fields": [
+            "copc_circle.las#order"
           ]
         }
       ]
@@ -5688,6 +6686,56 @@
       "deviations": []
     },
     {
+      "id": "hw_classify_ipf_filter",
+      "file": "tests/corpus/handwritten/hw_classify_ipf_filter.json",
+      "handwritten": true,
+      "description": "classify_with_ipf with the points of class 2 as its filter.",
+      "covers": "ST-17, the filter of classify_with_ipf",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V301"
+          ],
+          "touches": "lasR gives class 18 to points of other classes too, lasr-rs to points of class 2 alone",
+          "fields": [
+            "ipf_ground.laz#attribute:Classification",
+            "ipf_ground.laz#points"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hw_classify_sor_filter",
+      "file": "tests/corpus/handwritten/hw_classify_sor_filter.json",
+      "handwritten": true,
+      "description": "classify_with_sor with the points of class 2 as its filter.",
+      "covers": "ST-17, the filter of classify_with_sor",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V301"
+          ],
+          "touches": "lasR gives class 18 to no point, lasr-rs to those of class 2 beyond the mean",
+          "fields": [
+            "sor_ground.laz#attribute:Classification",
+            "sor_ground.laz#points"
+          ]
+        }
+      ]
+    },
+    {
       "id": "hw_defaults_rasterize",
       "file": "tests/corpus/handwritten/hw_defaults_rasterize.json",
       "handwritten": true,
@@ -5866,6 +6914,20 @@
       "handwritten": true,
       "description": "set_crs with only an epsg key, then summarise.",
       "covers": "EN-4, set_crs defaults (DM-37)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "hw_sort_not_spatial",
+      "file": "tests/corpus/handwritten/hw_sort_not_spatial.json",
+      "handwritten": true,
+      "description": "sort with spatial false: the points stay in the order of the file.",
+      "covers": "ST-20, sort with spatial false",
       "shows": "",
       "golden": true,
       "golden_stdout": false,

@@ -2,14 +2,14 @@
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"],"left_out":[]},
   "buffer": 0.0,
   "chunks": [
-    {"bounds":[885022.37,630000.0,885228.88,630219.48],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2580692,"memory":3729773,"points_decoded":591489,"points_kept":591489},"index":0,"name":"bcts_4_0","piece":null,"sources":[3],"stopped_at":null,"whole":"mode"},
-    {"bounds":[885022.37,629700.0,885228.88,630000.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":5386611,"memory":3743402,"points_decoded":1145626,"points_kept":887254},"index":1,"name":"bcts_3_1","piece":null,"sources":[2,3],"stopped_at":null,"whole":"mode"},
-    {"bounds":[885022.37,629400.0,885228.88,629700.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":5594994,"memory":3737184,"points_decoded":1086876,"points_kept":823945},"index":2,"name":"bcts_2_2","piece":null,"sources":[1,2],"stopped_at":null,"whole":"mode"},
-    {"bounds":[885022.37,629157.18,885228.88,629400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3437360,"memory":3732950,"points_decoded":707721,"points_kept":531662},"index":3,"name":"bcts_1_3","piece":null,"sources":[0,1],"stopped_at":null,"whole":"mode"}
+    {"bounds":[885022.37,630000.0,885228.88,630219.48],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2580692,"memory":9529773,"points_decoded":591489,"points_kept":591489},"index":0,"name":"bcts_4_0","piece":null,"sources":[3],"stopped_at":null,"whole":"mode"},
+    {"bounds":[885022.37,629700.0,885228.88,630000.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":5386611,"memory":9543402,"points_decoded":1145626,"points_kept":887254},"index":1,"name":"bcts_3_1","piece":null,"sources":[2,3],"stopped_at":null,"whole":"mode"},
+    {"bounds":[885022.37,629400.0,885228.88,629700.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":5594994,"memory":9537184,"points_decoded":1086876,"points_kept":823945},"index":2,"name":"bcts_2_2","piece":null,"sources":[1,2],"stopped_at":null,"whole":"mode"},
+    {"bounds":[885022.37,629157.18,885228.88,629400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3437360,"memory":9532950,"points_decoded":707721,"points_kept":531662},"index":3,"name":"bcts_1_3","piece":null,"sources":[0,1],"stopped_at":null,"whole":"mode"}
   ],
-  "estimate": {"bytes":16999657,"bytes_once":12371117,"chunks_over_memory":0,"largest_memory":3743402,"points_decoded":3531712,"points_kept":2834350},
+  "estimate": {"bytes":16999657,"bytes_once":12371117,"chunks_over_memory":0,"largest_memory":9543402,"points_decoded":3531712,"points_kept":2834350},
   "kept_whole_by": null,
-  "memory": {"budget":4294967296,"chunks":2684354560},
+  "memory": {"budget":4294967296,"chunks":3745699232},
   "mode": "streaming",
   "requested": {"bytes":0,"requests":0},
   "sources": [

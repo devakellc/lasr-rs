@@ -1,0 +1,120 @@
+one_topo: 53538 points, 53538 places
+ground_topo: 8159 points, 8159 places
+one_mixed: 37657 points, 37650 places
+ground_mixed: 5820 points, 5820 places
+one_dense: 815998 points, 813372 places
+ground_dense: 523664 points, 523663 places
+one topo: points 53538 triangles 107042 lost 0 duplicates 0 ties 0
+ground topo: points 8159 triangles 16297 lost 0 duplicates 0 ties 0
+one mixed: points 37650 triangles 75269 lost 0 duplicates 0 ties 5
+ground mixed: points 5820 triangles 11617 lost 0 duplicates 0 ties 1
+one dense: points 813372 triangles 1626553 lost 0 duplicates 0 ties 1873
+ground dense: points 523663 triangles 1047197 lost 0 duplicates 0 ties 251
+topo dtm1 beyond 1 mm, worst pair of 13 runs of lasR: 0 of 81653 cells, 0 with data in one only, at most 0 m
+topo dtm1 beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 0 of 81653 cells, 0 with data in one only, at most 0 m
+topo dtm1 beyond 1 mm, port with one point a place and run 1 of lasR: 1 of 81653 cells, 0 with data in one only, at most 0.00226 m
+topo dtm1 beyond 1 mm, port and lasR, both one point a place, worst of 13: 1 of 81653 cells, 0 with data in one only, at most 0.00226 m
+topo dtm1 outside the range of ten runs, run x: 0 of 81653 cells, 0.000 in 1,000, at most 0 m
+topo dtm1 outside the range of ten runs, run y: 0 of 81653 cells, 0.000 in 1,000, at most 0 m
+topo dtm1 outside the range of ten runs, run z: 0 of 81653 cells, 0.000 in 1,000, at most 0 m
+topo dtm1 outside the range of ten runs, run x, one point a place: 0 of 81653 cells, 0.000 in 1,000, at most 0 m
+topo dtm1 outside the range of ten runs, port: 1 of 81653 cells, 0.012 in 1,000, at most 0.00226 m
+topo dtm05 beyond 1 mm, worst pair of 13 runs of lasR: 0 of 326151 cells, 0 with data in one only, at most 0 m
+topo dtm05 beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 0 of 326151 cells, 0 with data in one only, at most 0 m
+topo dtm05 beyond 1 mm, port with one point a place and run 1 of lasR: 2 of 326151 cells, 1 with data in one only, at most 0.00201 m
+topo dtm05 beyond 1 mm, port and lasR, both one point a place, worst of 13: 2 of 326151 cells, 1 with data in one only, at most 0.00201 m
+topo dtm05 outside the range of ten runs, run x: 0 of 326151 cells, 0.000 in 1,000, at most 0 m
+topo dtm05 outside the range of ten runs, run y: 0 of 326151 cells, 0.000 in 1,000, at most 0 m
+topo dtm05 outside the range of ten runs, run z: 0 of 326151 cells, 0.000 in 1,000, at most 0 m
+topo dtm05 outside the range of ten runs, run x, one point a place: 0 of 326151 cells, 0.000 in 1,000, at most 0 m
+topo dtm05 outside the range of ten runs, port: 2 of 326151 cells, 0.006 in 1,000, at most 0.00201 m
+topo chm beyond 1 mm, worst pair of 13 runs of lasR: 0 of 326914 cells, 0 with data in one only, at most 0 m
+topo chm beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 0 of 326914 cells, 0 with data in one only, at most 0 m
+topo chm beyond 1 mm, port with one point a place and run 1 of lasR: 15 of 326914 cells, 1 with data in one only, at most 0.0658 m
+topo chm beyond 1 mm, port and lasR, both one point a place, worst of 13: 15 of 326914 cells, 1 with data in one only, at most 0.0658 m
+topo chm outside the range of ten runs, run x: 0 of 326914 cells, 0.000 in 1,000, at most 0 m
+topo chm outside the range of ten runs, run y: 0 of 326914 cells, 0.000 in 1,000, at most 0 m
+topo chm outside the range of ten runs, run z: 0 of 326914 cells, 0.000 in 1,000, at most 0 m
+topo chm outside the range of ten runs, run x, one point a place: 0 of 326914 cells, 0.000 in 1,000, at most 0 m
+topo chm outside the range of ten runs, port: 15 of 326914 cells, 0.046 in 1,000, at most 0.0658 m
+topo filled beyond 1 mm, worst pair of 13 runs of lasR: 0 of 323972 cells, 0 with data in one only, at most 0 m
+topo filled beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 0 of 323972 cells, 0 with data in one only, at most 0 m
+topo filled beyond 1 mm, port with one point a place and run 1 of lasR: 4 of 323972 cells, 1 with data in one only, at most 0.00232 m
+topo filled beyond 1 mm, port and lasR, both one point a place, worst of 13: 4 of 323972 cells, 1 with data in one only, at most 0.00232 m
+topo filled outside the range of ten runs, run x: 0 of 323972 cells, 0.000 in 1,000, at most 0 m
+topo filled outside the range of ten runs, run y: 0 of 323972 cells, 0.000 in 1,000, at most 0 m
+topo filled outside the range of ten runs, run z: 0 of 323972 cells, 0.000 in 1,000, at most 0 m
+topo filled outside the range of ten runs, run x, one point a place: 0 of 323972 cells, 0.000 in 1,000, at most 0 m
+topo filled outside the range of ten runs, port: 4 of 323972 cells, 0.012 in 1,000, at most 0.00232 m
+mixed dtm1 beyond 1 mm, worst pair of 13 runs of lasR: 0 of 8085 cells, 0 with data in one only, at most 0 m
+mixed dtm1 beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 0 of 8085 cells, 0 with data in one only, at most 0 m
+mixed dtm1 beyond 1 mm, port with one point a place and run 1 of lasR: 0 of 8085 cells, 0 with data in one only, at most 6.57e-06 m
+mixed dtm1 beyond 1 mm, port and lasR, both one point a place, worst of 13: 0 of 8085 cells, 0 with data in one only, at most 6.57e-06 m
+mixed dtm1 outside the range of ten runs, run x: 0 of 8085 cells, 0.000 in 1,000, at most 0 m
+mixed dtm1 outside the range of ten runs, run y: 0 of 8085 cells, 0.000 in 1,000, at most 0 m
+mixed dtm1 outside the range of ten runs, run z: 0 of 8085 cells, 0.000 in 1,000, at most 0 m
+mixed dtm1 outside the range of ten runs, run x, one point a place: 0 of 8085 cells, 0.000 in 1,000, at most 0 m
+mixed dtm1 outside the range of ten runs, port: 0 of 8085 cells, 0.000 in 1,000, at most 6.57e-06 m
+mixed dtm05 beyond 1 mm, worst pair of 13 runs of lasR: 1 of 32270 cells, 0 with data in one only, at most 0.00635 m
+mixed dtm05 beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 1 of 32270 cells, 0 with data in one only, at most 0.00635 m
+mixed dtm05 beyond 1 mm, port with one point a place and run 1 of lasR: 1 of 32270 cells, 0 with data in one only, at most 0.00635 m
+mixed dtm05 beyond 1 mm, port and lasR, both one point a place, worst of 13: 1 of 32270 cells, 0 with data in one only, at most 0.00635 m
+mixed dtm05 outside the range of ten runs, run x: 0 of 32270 cells, 0.000 in 1,000, at most 0 m
+mixed dtm05 outside the range of ten runs, run y: 0 of 32270 cells, 0.000 in 1,000, at most 0 m
+mixed dtm05 outside the range of ten runs, run z: 0 of 32270 cells, 0.000 in 1,000, at most 0 m
+mixed dtm05 outside the range of ten runs, run x, one point a place: 0 of 32270 cells, 0.000 in 1,000, at most 0 m
+mixed dtm05 outside the range of ten runs, port: 0 of 32270 cells, 0.000 in 1,000, at most 2.41e-05 m
+mixed chm beyond 1 mm, worst pair of 13 runs of lasR: 18 of 32375 cells, 0 with data in one only, at most 3.45 m
+mixed chm beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 4 of 32375 cells, 0 with data in one only, at most 3.2 m
+mixed chm beyond 1 mm, port with one point a place and run 1 of lasR: 11 of 32375 cells, 0 with data in one only, at most 3.45 m
+mixed chm beyond 1 mm, port and lasR, both one point a place, worst of 13: 4 of 32375 cells, 0 with data in one only, at most 0.448 m
+mixed chm outside the range of ten runs, run x: 0 of 32375 cells, 0.000 in 1,000, at most 0 m
+mixed chm outside the range of ten runs, run y: 0 of 32375 cells, 0.000 in 1,000, at most 0 m
+mixed chm outside the range of ten runs, run z: 0 of 32375 cells, 0.000 in 1,000, at most 0 m
+mixed chm outside the range of ten runs, run x, one point a place: 0 of 32375 cells, 0.000 in 1,000, at most 0 m
+mixed chm outside the range of ten runs, port: 2 of 32375 cells, 0.062 in 1,000, at most 0.448 m
+mixed filled beyond 1 mm, worst pair of 13 runs of lasR: 56 of 31375 cells, 0 with data in one only, at most 2.03 m
+mixed filled beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 20 of 31375 cells, 0 with data in one only, at most 0.742 m
+mixed filled beyond 1 mm, port with one point a place and run 1 of lasR: 36 of 31375 cells, 0 with data in one only, at most 2.03 m
+mixed filled beyond 1 mm, port and lasR, both one point a place, worst of 13: 19 of 31375 cells, 0 with data in one only, at most 0.742 m
+mixed filled outside the range of ten runs, run x: 0 of 31375 cells, 0.000 in 1,000, at most 0 m
+mixed filled outside the range of ten runs, run y: 0 of 31375 cells, 0.000 in 1,000, at most 0 m
+mixed filled outside the range of ten runs, run z: 0 of 31375 cells, 0.000 in 1,000, at most 0 m
+mixed filled outside the range of ten runs, run x, one point a place: 0 of 31375 cells, 0.000 in 1,000, at most 0 m
+mixed filled outside the range of ten runs, port: 0 of 31375 cells, 0.000 in 1,000, at most 0.00034 m
+dense dtm1 beyond 1 mm, worst pair of 13 runs of lasR: 4 of 40000 cells, 0 with data in one only, at most 0.0176 m
+dense dtm1 beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 4 of 40000 cells, 0 with data in one only, at most 0.0176 m
+dense dtm1 beyond 1 mm, port with one point a place and run 1 of lasR: 4 of 40000 cells, 0 with data in one only, at most 0.0129 m
+dense dtm1 beyond 1 mm, port and lasR, both one point a place, worst of 13: 5 of 40000 cells, 0 with data in one only, at most 0.0176 m
+dense dtm1 outside the range of ten runs, run x: 0 of 40000 cells, 0.000 in 1,000, at most 0 m
+dense dtm1 outside the range of ten runs, run y: 0 of 40000 cells, 0.000 in 1,000, at most 0 m
+dense dtm1 outside the range of ten runs, run z: 0 of 40000 cells, 0.000 in 1,000, at most 0 m
+dense dtm1 outside the range of ten runs, run x, one point a place: 0 of 40000 cells, 0.000 in 1,000, at most 0 m
+dense dtm1 outside the range of ten runs, port: 1 of 40000 cells, 0.025 in 1,000, at most 0.005 m
+dense dtm05 beyond 1 mm, worst pair of 13 runs of lasR: 5 of 159995 cells, 0 with data in one only, at most 0.00427 m
+dense dtm05 beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 7 of 159995 cells, 0 with data in one only, at most 0.00513 m
+dense dtm05 beyond 1 mm, port with one point a place and run 1 of lasR: 6 of 159995 cells, 0 with data in one only, at most 0.00513 m
+dense dtm05 beyond 1 mm, port and lasR, both one point a place, worst of 13: 8 of 159995 cells, 0 with data in one only, at most 0.00513 m
+dense dtm05 outside the range of ten runs, run x: 0 of 159995 cells, 0.000 in 1,000, at most 0 m
+dense dtm05 outside the range of ten runs, run y: 0 of 159995 cells, 0.000 in 1,000, at most 0 m
+dense dtm05 outside the range of ten runs, run z: 0 of 159995 cells, 0.000 in 1,000, at most 0.000488 m
+dense dtm05 outside the range of ten runs, run x, one point a place: 0 of 159995 cells, 0.000 in 1,000, at most 0 m
+dense dtm05 outside the range of ten runs, port: 3 of 159995 cells, 0.019 in 1,000, at most 0.00513 m
+dense chm beyond 1 mm, worst pair of 13 runs of lasR: 538 of 160000 cells, 0 with data in one only, at most 26 m
+dense chm beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 21 of 160000 cells, 0 with data in one only, at most 17.1 m
+dense chm beyond 1 mm, port with one point a place and run 1 of lasR: 526 of 160000 cells, 0 with data in one only, at most 14.3 m
+dense chm beyond 1 mm, port and lasR, both one point a place, worst of 13: 37 of 160000 cells, 0 with data in one only, at most 13.5 m
+dense chm outside the range of ten runs, run x: 0 of 160000 cells, 0.000 in 1,000, at most 0.000366 m
+dense chm outside the range of ten runs, run y: 0 of 160000 cells, 0.000 in 1,000, at most 0.000366 m
+dense chm outside the range of ten runs, run z: 2 of 160000 cells, 0.013 in 1,000, at most 3.09 m
+dense chm outside the range of ten runs, run x, one point a place: 2 of 160000 cells, 0.013 in 1,000, at most 12 m
+dense chm outside the range of ten runs, port: 16 of 160000 cells, 0.100 in 1,000, at most 12 m
+dense filled beyond 1 mm, worst pair of 13 runs of lasR: 3425 of 157263 cells, 3 with data in one only, at most 16.5 m
+dense filled beyond 1 mm, worst pair of 13 runs of lasR, one point a place: 225 of 157259 cells, 0 with data in one only, at most 8.43 m
+dense filled beyond 1 mm, port with one point a place and run 1 of lasR: 3074 of 157260 cells, 3 with data in one only, at most 15.2 m
+dense filled beyond 1 mm, port and lasR, both one point a place, worst of 13: 311 of 157259 cells, 0 with data in one only, at most 11.1 m
+dense filled outside the range of ten runs, run x: 7 of 157265 cells, 0.045 in 1,000, at most 0.611 m
+dense filled outside the range of ten runs, run y: 8 of 157265 cells, 0.051 in 1,000, at most 0.229 m
+dense filled outside the range of ten runs, run z: 58 of 157265 cells, 0.369 in 1,000, at most 0.832 m
+dense filled outside the range of ten runs, run x, one point a place: 37 of 157265 cells, 0.235 in 1,000, at most 0.884 m
+dense filled outside the range of ten runs, port: 78 of 157265 cells, 0.496 in 1,000, at most 3.49 m

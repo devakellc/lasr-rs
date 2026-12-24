@@ -14,6 +14,8 @@
 //! writes them again (add `-- --include-ignored` for the large ones), to be
 //! read in the diff and checked with `run.sh info` before they are committed.
 
+mod running;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,12 +89,10 @@ fn repository() -> PathBuf {
 
 /// Runs `lasr` in a directory.
 fn lasr(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_lasr"))
-        .args(arguments)
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .output()
-        .expect("lasr does not start")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.args(arguments).current_dir(directory);
+    command.stdin(Stdio::null()).stdout(Stdio::piped());
+    running::output(command.stderr(Stdio::piped()))
 }
 
 /// Runs `lasr` in `tests/data`: its exit status, standard output and standard
@@ -986,12 +986,9 @@ fn the_files_of_a_vpc_are_opened_for_what_it_leaves_out() {
 fn a_closed_standard_output() {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
-        .arg("version")
-        .stdout(writer)
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.arg("version").stdout(writer).stderr(Stdio::piped());
+    let output = running::output(&mut command);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stderr, b"");
 }
@@ -1004,12 +1001,9 @@ fn a_full_disk() {
         .write(true)
         .open("/dev/full")
         .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
-        .arg("version")
-        .stdout(full)
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.arg("version").stdout(full).stderr(Stdio::piped());
+    let output = running::output(&mut command);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(
@@ -1068,11 +1062,8 @@ fn the_remote_files_of_a_vpc_are_read_once() {
         for name in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
             command.env_remove(name);
         }
-        let output = command
-            .args(["info", vpc])
-            .current_dir(&dir.0)
-            .output()
-            .unwrap();
+        command.args(["info", vpc]).current_dir(&dir.0);
+        let output = running::output(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
         let text = String::from_utf8(output.stdout).unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(0), "{error}");

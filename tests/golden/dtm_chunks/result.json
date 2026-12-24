@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/dtm_chunks_2m.tif"
+    ]
+  }
+]

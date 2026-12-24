@@ -6,7 +6,7 @@
   ],
   "estimate": {"bytes":90060,"bytes_once":90060,"chunks_over_memory":0,"largest_memory":172024,"points_decoded":3002,"points_kept":821},
   "kept_whole_by": "stage 2, 'reader': it keeps the first points of each chunk",
-  "memory": {"budget":4294967296,"chunks":2952790016},
+  "memory": {"budget":4294967296,"chunks":4026531840},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

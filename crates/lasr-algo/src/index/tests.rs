@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 
 use lasr_core::{BoundingBox, Cell, Grid, Schema};
 
+use super::tree::LOOKED_AT;
 use super::*;
 
 /// A deterministic sequence (splitmix64).
@@ -469,6 +470,70 @@ fn a_visit_ends_when_it_is_told_to() {
         });
         assert!(end.is_break());
         assert_eq!(calls, 7);
+    }
+}
+
+/// Half of the points are on a spot, half on another that is in the box of each
+/// shape and not in the shape: the time of a query may not be theirs (SX-6).
+#[test]
+fn a_spot_outside_a_shape_is_not_looked_at() {
+    const FAR: i32 = 2_000_000_000;
+    let looked_at = |query: &mut dyn FnMut()| {
+        LOOKED_AT.set(0);
+        query();
+        LOOKED_AT.get()
+    };
+    // On either side, and along each axis.
+    for (sx, sy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+        let (x, y) = (80 * sx, 80 * sy);
+        let mut c = [vec![0; 20_000], vec![0; 20_000]];
+        c[0][..10_000].fill(x);
+        c[1][..10_000].fill(y);
+        // So that they are crowded in the cells of a grid.
+        c.iter_mut().for_each(|c| c.push(FAR));
+        let points = Points::new([&c[0], &c[1]], [steps(1.0); 2], None).unwrap();
+        let partition = Partition::new(&points);
+        assert!(partition.is_tree());
+        let mut found = Vec::new();
+        let mut some = 0;
+        let looked = looked_at(&mut || {
+            let _ = partition.visit_circle(&partition.at_stored([0; 2]), 100.0, |_| {
+                some += 1;
+                if some == 7 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
+        });
+        assert!(some == 7 && looked < 100, "{looked}");
+        // Beside both spots: the box holds them, the shapes are empty.
+        let beside = partition.at_stored([60 * sx, 20 * sy]);
+        let looked = looked_at(&mut || partition.in_circle(&beside, 62.0, &mut found));
+        assert!(found.is_empty() && looked < 1500, "{looked}");
+        let corners = [[-10, -20], [100, 90], [100, -20]].map(|[x, y]| [x * sx, y * sy]);
+        for [a, b, c] in [[0, 1, 2], [2, 1, 0]] {
+            let corners = [corners[a], corners[b], corners[c]];
+            let looked = looked_at(&mut || partition.in_triangle(corners, &mut found));
+            assert!(found.is_empty() && looked < 1500, "{looked}");
+        }
+        let looked = looked_at(&mut || partition.in_box([-79.0; 2], [79.0, -1.0], &mut found));
+        assert!(found.is_empty() && looked < 1500, "{looked}");
+    }
+}
+
+#[test]
+fn a_point_is_within_any_radius_of_itself() {
+    let x = [0, 1, 2, 1];
+    let points = Points::new([&x, &x], [steps(0.01); 2], None).unwrap();
+    let (tree, partition) = (KdTree::new(&points), Partition::new(&points));
+    let at = tree.at_stored([1, 1]);
+    // The squares of most are 0 in f64.
+    for radius in [1e-10, 1e-160, 1e-164, f64::MIN_POSITIVE, 5e-324] {
+        assert_eq!(tree.count_within(&at, radius, 9), 2, "{radius}");
+        let mut found = Vec::new();
+        partition.in_circle(&at, radius, &mut found);
+        assert_eq!(found, [1, 3], "{radius}");
     }
 }
 

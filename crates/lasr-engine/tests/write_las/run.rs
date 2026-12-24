@@ -1,5 +1,6 @@
-//! A run of a pipeline that writes point clouds: everything but the reader and
-//! the loop over the stages is the product's.
+//! A run of a pipeline that writes point clouds, on the engine; or, for batches of
+//! any size, on a loop over the stages with the least of a reader, which gives the
+//! points to the [`ChunkWriter`]s of the product itself.
 
 use std::num::NonZeroUsize;
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
@@ -15,13 +16,15 @@ use lasr_engine::pipeline::{self, Operation, Pipeline, Stage};
 use lasr_engine::plan::{Chunk, Place};
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::{ReadPlan, ReadSettings, Reader};
+use lasr_engine::run::TileTimes;
 use lasr_engine::runner::{self, Error, Ordered, OrderedSink, Pool, Runner, Spill, WAITING_MEMORY};
 use lasr_engine::write_las::{
     ChunkWriter, LasFile, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas,
 };
-use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, LocalFile, las};
 use serde_json::Value;
 
+use super::engine::{On, on_engine};
 use super::{golden, scratch};
 
 /// A directory of one test, removed at its end.
@@ -67,8 +70,9 @@ pub type Before<'a> = &'a (dyn Fn(usize, usize) -> Result<(), Error> + Sync);
 #[derive(Clone, Copy)]
 pub struct How<'a> {
     pub threads: usize,
-    /// The points of a batch.
-    pub batch: u64,
+    /// The points of a batch, for the calls to a [`ChunkWriter`] that are made here;
+    /// `None` runs the engine.
+    pub batch: Option<u64>,
     pub keep_going: bool,
     /// The memory for the pieces that wait, beside the file for others.
     pub waiting: u64,
@@ -82,7 +86,7 @@ impl Default for How<'_> {
     fn default() -> Self {
         Self {
             threads: 2,
-            batch: 10_007,
+            batch: None,
             keep_going: false,
             waiting: WAITING_MEMORY,
             before: &|_, _| Ok(()),
@@ -97,9 +101,8 @@ impl Default for How<'_> {
 pub struct Done {
     /// What was said of the files, before the run and after it.
     pub warnings: Vec<String>,
-    /// The points that each chunk gave to each stage that writes; `None` for a
-    /// chunk that failed.
-    pub points: Vec<Option<Vec<u64>>>,
+    /// The points that each stage that writes gave its files.
+    pub points: Vec<u64>,
     /// The places and the errors of the chunks that failed.
     pub failed: Vec<(usize, String)>,
     /// What ended the run.
@@ -156,7 +159,7 @@ pub fn planned<T>(
     let settings = ReadSettings::default();
     let reads = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]);
     let reads = reads.map_err(|e| e.to_string())?;
-    let outputs = LasOutputs::new(&pipeline, &catalog, &sources, &reads);
+    let outputs = LasOutputs::new(&reads);
     then(&pipeline, &reads, &outputs.map_err(|e| e.to_string())?)
 }
 
@@ -166,8 +169,33 @@ pub fn planned<T>(
 ///
 /// What was refused before a point was read.
 pub fn run(document: &Value, how: How<'_>) -> Result<Done, String> {
-    planned(document, |pipeline, reads, outputs| {
-        run_planned(pipeline, reads, outputs, how)
+    match how.batch {
+        Some(batch) => planned(document, |pipeline, reads, outputs| {
+            run_planned(pipeline, reads, outputs, how, batch)
+        }),
+        None => run_engine(document, how),
+    }
+}
+
+fn run_engine(document: &Value, how: How<'_>) -> Result<Done, String> {
+    let on = On {
+        threads: how.threads,
+        keep_going: how.keep_going,
+        interrupted: how.interrupted,
+        ..On::default()
+    };
+    let gave = on_engine(document, on)?;
+    let points = |file: &String| {
+        let file = LocalFile::open(PathBuf::from(file)).unwrap();
+        las::LasFile::open(Arc::new(file)).unwrap().point_count()
+    };
+    let of_stage = |files: &Vec<String>| files.iter().map(points).sum();
+    let failed = gave.ended.failed.iter();
+    Ok(Done {
+        warnings: gave.warnings,
+        points: gave.files.iter().map(of_stage).collect(),
+        failed: failed.map(|f| (f.index, f.error.to_string())).collect(),
+        error: gave.ended.message,
     })
 }
 
@@ -176,6 +204,7 @@ fn run_planned(
     reads: &ReadPlan<'_>,
     outputs: &LasOutputs<'_>,
     how: How<'_>,
+    batch: u64,
 ) -> Result<Done, String> {
     let mut done = Done::default();
     let told = outputs.warnings().iter().map(ToString::to_string);
@@ -220,15 +249,18 @@ fn run_planned(
     let outcome = runner.run(&estimates, &ordered, |chunk| {
         let planned = reads.chunks().get(chunk.place()).unwrap();
         of_chunk(
-            pipeline, reads, outputs, &writing, &files, chunk, &planned, how,
+            pipeline, reads, outputs, &writing, &files, chunk, &planned, how, batch,
         )
     });
     drop(sinks);
     for (_, warnings) in outcome.results.iter().flatten() {
         done.warnings.extend(warnings.iter().cloned());
     }
-    let points = outcome.results.into_iter();
-    done.points = points.map(|r| r.map(|(points, _)| points)).collect();
+    let of_stage = |stage: usize| {
+        let points = outcome.results.iter().flatten();
+        points.map(|(points, _)| points[stage]).sum()
+    };
+    done.points = (0..stages.len()).map(of_stage).collect();
     done.failed = (outcome.failed.iter())
         .map(|(place, error)| (*place, error.to_string()))
         .collect();
@@ -236,8 +268,9 @@ fn run_planned(
     if done.error.is_none() {
         for (stage, writer) in merged.into_iter().enumerate() {
             let Some(writer) = writer else { continue };
-            let points = done.points.iter().flatten().map(|p| p[stage]).sum();
-            let end = writer.finish(points).map_err(|e| e.to_string())?;
+            let end = writer
+                .finish(done.points[stage])
+                .map_err(|e| e.to_string())?;
             let warning = match end {
                 MergedEnd::Ready(ready) => ready.commit().map_err(|e| e.to_string())?,
                 MergedEnd::NotWritten(warning) => Some(warning),
@@ -258,6 +291,7 @@ fn of_chunk(
     chunk: &runner::Chunk<'_>,
     planned: &Chunk,
     how: How<'_>,
+    batch: u64,
 ) -> Result<(Vec<u64>, Vec<String>), Error> {
     let stage = |error: String| Error::Stage(error.into());
     let mut own = Vec::new();
@@ -285,15 +319,16 @@ fn of_chunk(
     if reads.reads(planned) {
         let stopped = reads.stopped_at(planned).unwrap_or(usize::MAX);
         let mut number = 0;
-        batches(pipeline, reads, planned, how.batch, &mut |mut cloud| {
+        batches(pipeline, reads, planned, batch, &mut |mut cloud| {
             (how.before)(chunk.place(), number)?;
             number += 1;
             cloud = (how.change)(cloud);
-            let times = cloud.header().gps_encoding();
             for (index, stage) in pipeline.stages().iter().enumerate().take(stopped) {
                 let writer = writers.iter_mut().find(|(at, _)| *at == index);
                 match writer {
-                    Some((_, Some((writer, to)))) => writer.add(chunk, *to, &cloud, times)?,
+                    Some((_, Some((writer, to)))) => {
+                        writer.add(chunk, *to, &cloud, TileTimes::default())?
+                    }
                     Some((_, None)) => {}
                     None => chunk.compute(|| apply(stage, &mut cloud))?,
                 }
@@ -304,7 +339,7 @@ fn of_chunk(
     let mut points = Vec::new();
     let mut ready = Vec::new();
     for (_, writer) in writers {
-        let end = writer.map(|(writer, to)| writer.end(chunk, to));
+        let end = writer.map(|(writer, to)| writer.end(chunk, to, TileTimes::default()));
         let end = end.transpose()?;
         points.push(end.as_ref().map_or(0, |end| end.points));
         ready.extend(end.and_then(|end| end.file));
@@ -339,7 +374,7 @@ fn batches(
         let file = match open.reader() {
             Reader::Plain(plain) => &**plain.file(),
             Reader::Copc(copc) => copc.las(),
-            Reader::Ept(_) => panic!("the engine reads EPT datasets (P2a-7b)"),
+            Reader::Ept(_) => panic!("only the engine reads EPT datasets"),
         };
         let conversion = &schema.schema.sources()[schema.before + at];
         let [x, y, _] = file.schema().coordinates();
@@ -383,7 +418,7 @@ fn batches(
 }
 
 /// Does a stage that writes nothing to the points of a batch.
-fn apply(stage: &Stage, cloud: &mut PointCloud) {
+pub fn apply(stage: &Stage, cloud: &mut PointCloud) {
     let filter = stage.filter().of_stage();
     let all = Descriptors::AllRead;
     let schema = cloud.schema();

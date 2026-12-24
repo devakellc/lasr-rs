@@ -6,19 +6,30 @@ use crate::plane::{Place, Site, interpolate, orient_place};
 /// About how many triangles share a cell of the locator.
 const PER_CELL: usize = 4;
 
+/// One in so many points, those farthest from the middle, does not count for the
+/// extent of the grid.
+const FAR: usize = 64;
+
 /// Finds the triangles that hold places: a grid over the triangulation with a
 /// triangle near each cell, from which a query walks to its place. It is made
 /// once, in one pass, takes about a byte for each triangle, and serves any number
 /// of threads, each with a [`Cursor`] of its own.
+///
+/// A few points far from all others cost nothing. Where most cells are empty for
+/// another reason, such as points on two lines far apart, the walks are long:
+/// places near one another are still found fast one after the other, but others
+/// can take 0.1 ms each among 20,000 points, and more among more.
 #[derive(Debug)]
 pub struct Locator<'a> {
     delaunay: &'a Delaunay,
     /// The least and the greatest numbers of the sites.
     least: Site,
     greatest: Site,
-    /// Cells for each step.
+    /// Where the grid starts, and its cells for each step.
+    origin: Site,
     per_step: [f64; 2],
     columns: usize,
+    rows: usize,
     /// A triangle for each cell.
     starts: Vec<u32>,
 }
@@ -49,16 +60,22 @@ enum Kind {
 impl<'a> Locator<'a> {
     /// A locator for the triangles of `delaunay`.
     pub fn new(delaunay: &'a Delaunay) -> Self {
-        let mut least = [i32::MAX; 2];
-        let mut greatest = [i32::MIN; 2];
-        for &point in &delaunay.hull {
-            let site = delaunay.sites[point as usize];
-            for k in 0..2 {
-                least[k] = least[k].min(site[k]);
-                greatest[k] = greatest[k].max(site[k]);
+        let extent = |sites: &mut dyn Iterator<Item = Site>| {
+            let (mut least, mut greatest) = ([i32::MAX; 2], [i32::MIN; 2]);
+            for site in sites {
+                for k in 0..2 {
+                    least[k] = least[k].min(site[k]);
+                    greatest[k] = greatest[k].max(site[k]);
+                }
             }
-        }
-        let steps = [0, 1].map(|k| f64::from(greatest[k]) - f64::from(least[k]) + 1.0);
+            (least, greatest)
+        };
+        let sites = &delaunay.sites;
+        let (least, greatest) = extent(&mut delaunay.hull.iter().map(|&p| sites[p as usize]));
+        // The sites are in the order of their distance from their mean.
+        let near = &sites[..sites.len() - sites.len() / FAR];
+        let (origin, end) = extent(&mut near.iter().copied());
+        let steps = [0, 1].map(|k| f64::from(end[k]) - f64::from(origin[k]) + 1.0);
         let cells = delaunay.triangles.len().div_ceil(PER_CELL);
         let columns = (cells as f64 * steps[0] / steps[1]).sqrt() as usize;
         let columns = columns.clamp(1, cells);
@@ -67,8 +84,10 @@ impl<'a> Locator<'a> {
             delaunay,
             least,
             greatest,
+            origin,
             per_step: [columns as f64 / steps[0], rows as f64 / steps[1]],
             columns,
+            rows,
             starts: vec![NONE; columns * rows],
         };
         for (t, triangle) in (0..).zip(&delaunay.triangles) {
@@ -92,6 +111,11 @@ impl<'a> Locator<'a> {
         (2 * points).div_ceil(PER_CELL as u64) * 4
     }
 
+    #[cfg(test)]
+    pub(super) fn cells(&self) -> usize {
+        self.starts.len()
+    }
+
     /// A cursor, for one thread.
     pub fn cursor(&self) -> Cursor<'_> {
         Cursor {
@@ -101,15 +125,15 @@ impl<'a> Locator<'a> {
         }
     }
 
-    /// The cell of a site between the least and the greatest.
+    /// The cell of a site: beyond the grid the nearest.
     #[inline]
     fn cell(&self, site: Site) -> usize {
-        let [column, row] = [0, 1].map(|k| {
-            // One more step than there are makes the quotient smaller than the
-            // number of cells, by far more than it is rounded.
-            ((f64::from(site[k]) - f64::from(self.least[k])) * self.per_step[k]) as usize
-        });
-        row * self.columns + column
+        let of = |k: usize, cells: usize| {
+            let from = f64::from(site[k]) - f64::from(self.origin[k]);
+            // What is below 0 becomes 0.
+            ((from * self.per_step[k]) as usize).min(cells - 1)
+        };
+        of(1, self.rows) * self.columns + of(0, self.columns)
     }
 }
 
@@ -171,47 +195,53 @@ impl Cursor<'_> {
 }
 
 impl Delaunay {
-    /// The first triangle that holds the place at `position` and that `keep`
-    /// accepts: that around it, one of the two beside its side, or one of those
-    /// around its corner.
+    /// The triangle that holds the place at `position` and that `keep` accepts:
+    /// that around it, one of the two beside its side, or one of those around its
+    /// corner. Of several it is the one whose least corner, by X and then Y, is
+    /// the least, then its second corner, then its third: a rule that the sites
+    /// alone decide, so that two chunks that have the triangles agree.
     pub fn holds(&self, position: Position, mut keep: impl FnMut(u32) -> bool) -> Option<u32> {
+        let mut best = None;
+        let mut look = |side: u32| {
+            let t = side / 3;
+            if keep(t) {
+                let mut sites = self.sites(t);
+                sites.sort_unstable();
+                if best.is_none_or(|(least, _)| sites < least) {
+                    best = Some((sites, t));
+                }
+            }
+        };
         match position.0 {
-            Kind::Outside => None,
-            Kind::Inside(t) => Some(t).filter(|&t| keep(t)),
+            Kind::Outside => return None,
+            Kind::Inside(t) => return Some(t).filter(|&t| keep(t)),
             Kind::Side(side) => {
-                let two = [side, self.beyond(side)];
-                let mut two = two.into_iter().filter(|&s| s != NONE).map(|s| s / 3);
-                two.find(|&t| keep(t))
+                look(side);
+                let beyond = self.beyond(side);
+                if beyond != NONE {
+                    look(beyond);
+                }
             }
             Kind::Corner(start) => {
                 // Around the corner one way, and from the hull on the other.
                 let mut side = start;
                 loop {
-                    if keep(side / 3) {
-                        return Some(side / 3);
-                    }
-                    let into = super::previous(side);
-                    side = self.beyond(into);
-                    if side == start {
-                        return None;
-                    }
-                    if side == NONE {
+                    look(side);
+                    side = self.beyond(super::previous(side));
+                    if side == start || side == NONE {
                         break;
                     }
                 }
-                side = start;
-                loop {
-                    let back = self.beyond(side);
-                    if back == NONE {
-                        return None;
-                    }
-                    side = next(back);
-                    if keep(side / 3) {
-                        return Some(side / 3);
+                if side == NONE {
+                    let mut back = self.beyond(start);
+                    while back != NONE {
+                        look(next(back));
+                        back = self.beyond(next(back));
                     }
                 }
             }
         }
+        best.map(|(_, t)| t)
     }
 
     /// The value at `place`, which lies at `position`, between the values of the

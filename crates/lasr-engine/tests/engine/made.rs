@@ -209,6 +209,11 @@ impl Execute for Hooked<'_> {
         (self.call)("commit", Some(chunk))
     }
 
+    fn held(&self, (): &()) -> usize {
+        (self.call)("held", None).unwrap();
+        0
+    }
+
     fn join(
         &self,
         _: &StageRun<'_>,

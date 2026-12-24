@@ -1,4 +1,4 @@
-//! `classify_with_ptd` against lasR's (AL-9): `tests/golden/delaunay/ptd.txt`,
+//! `classify_with_ptd` against lasR's (AL-10): `tests/golden/delaunay/ptd.txt`,
 //! which `tools/reference/run.sh delaunay` computes in the reference image (format
 //! in `tools/reference/ptd_cases.cpp`).
 

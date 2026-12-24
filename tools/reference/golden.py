@@ -15,8 +15,17 @@ and every digest; in short:
   the run replaced by @OUT@;
 - stdout.txt, for cases marked "Golden: yes, with standard output";
 - <raster>.json and <raster>.f32 for each GeoTIFF or VRT: a header (grid,
-  bands, no-data, CRS) and the cells as raw little-endian f32, band after
-  band, rows from the north, columns from the west, read with GDAL;
+  bands with the SHA-256 of their cells, no-data, CRS) and the cells as raw
+  little-endian f32, band after band, rows from the north, columns from the
+  west, read with GDAL; no .f32 file for a raster of more than CELLS_LIMIT
+  bytes, unless it is in CELLS_KEPT;
+- <raster>.ranges.json for a raster of a case with a Runs line: the cells that
+  lasR does not repeat, with the lowest and highest value over so many runs
+  (run_corpus.py --ranges). Another run agrees with it when all but
+  RANGE_SHARE of its cells lie within the ranges, RANGE_STEP to either side;
+  then the committed files of the case stay, whose SHA-256 the manifest keeps;
+- <cloud>.classes.u8, the class of each point in file order, a byte each, for a
+  case with a stage of CLASSES_KEPT;
 - <cloud>.json for each LAS or LAZ file: header fields, the list of records,
   and digests of the points (count, bounds, per-attribute sums and SHA-256 in
   file order and sorted, SHA-256 of the raw records in file order and
@@ -58,17 +67,25 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; delaunay: delaunay_cases.py; index: index_cases.py; info:
-# info.py and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz:
-# laz.py; plan: the tests of lasr-cli; written: written.py).
+# copc: copc.py; delaunay: delaunay_cases.py; geotiff: geotiff.py; index:
+# index_cases.py; info: info.py and the tests of lasr-cli; inputs: inputs.py;
+# lax: lax.py; laz: laz.py; plan: the tests of lasr-cli; raster_filters:
+# raster_filter_cases.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "delaunay", "grid", "index", "info", "inputs", "lax", "laz",
-               "plan", "written")
+OTHER_STEPS = ("copc", "delaunay", "geotiff", "grid", "index", "info", "inputs",
+               "lax", "laz", "plan", "raster_filters", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
 REFERENCE_ONLY = ("stdout.txt", "log.txt", "profile.json")
 COPY_LIMIT = 100 * 1000  # LAS and LAZ files under this size are copied
+CELLS_LIMIT = 100 * 1000  # cells of larger rasters: their digest alone
+# Larger ones that tests compare cell by cell, since lasR's differ in some.
+CELLS_KEPT = ("bcts_max_1m.tif", "megaplot_circle_covering.tif", "bcts_metrics_5m.tif")
+# Stages whose classes a test compares point by point, with a tolerance.
+CLASSES_KEPT = ("classify_with_sor", "classify_with_ipf", "classify_with_ptd")
+RANGE_SHARE = 1 / 1000
+RANGE_STEP = 1e-3
 
 # Standard part of the point records, per point format: (name, numpy type).
 # Bit fields are split by unpack(); wave packets are kept as raw bytes.
@@ -278,21 +295,31 @@ def values_sha256(values: np.ndarray) -> dict:
     }
 
 
-def point_digest(las: bytes, h: dict) -> dict:
-    """Count, bounds, per-attribute sums and digests, record digests."""
-    fmt = h["point_format"]
+def point_records(las: bytes, h: dict) -> np.ndarray:
+    """The bytes of the point records, one row each."""
     length = h["point_record_length"]
     count = h.get("point_count") or h["legacy_point_count"]
     start = h["offset_to_point_data"]
     raw = np.frombuffer(las, dtype=np.uint8, count=count * length, offset=start)
-    raw = raw.reshape(count, length)
+    return raw.reshape(count, length)
 
-    fields = FORMATS[fmt]
-    base = np.dtype(fields).itemsize
-    extra = length - base
+
+def point_columns(las: bytes, h: dict) -> dict:
+    """The attributes of the points."""
+    raw = point_records(las, h)
+    fields = FORMATS[h["point_format"]]
+    extra = raw.shape[1] - np.dtype(fields).itemsize
     dtype = np.dtype(fields + ([("_extra", f"V{extra}")] if extra > 0 else []))
-    points = np.frombuffer(raw.tobytes(), dtype=dtype)
-    cols = unpack(points, fmt)
+    return unpack(np.frombuffer(raw.tobytes(), dtype=dtype), h["point_format"])
+
+
+def point_digest(las: bytes, h: dict) -> dict:
+    """Count, bounds, per-attribute sums and digests, record digests."""
+    raw = point_records(las, h)
+    count = raw.shape[0]
+    base = np.dtype(FORMATS[h["point_format"]]).itemsize
+    extra = raw.shape[1] - base
+    cols = point_columns(las, h)
 
     scale, offset = h["scale"], h["offset"]
     digest = {"count": int(count), "extra_bytes_per_record": extra}
@@ -330,7 +357,14 @@ def point_digest(las: bytes, h: dict) -> dict:
     return digest
 
 
-def cloud(path: Path, target: Path, scratch: Path) -> list:
+def keeps_classes(case: dict) -> bool:
+    """Whether a case has a stage whose classes are compared with a tolerance,
+    point by point (tests/golden/README.md)."""
+    pipeline = json.loads((REPO / case["file"]).read_text("utf-8"))["pipeline"]
+    return any(stage["algoname"] in CLASSES_KEPT for stage in pipeline)
+
+
+def cloud(path: Path, target: Path, scratch: Path, classes: bool) -> list:
     data = path.read_bytes()
     h = las_header(data)
     summary = {
@@ -347,16 +381,33 @@ def cloud(path: Path, target: Path, scratch: Path) -> list:
             check=True,
             capture_output=True,
         )
-        decompressed = las.read_bytes()
-        summary["points"] = point_digest(decompressed, las_header(decompressed))
+        points = las.read_bytes()
         las.unlink()
     else:
-        summary["points"] = point_digest(data, h)
+        points = data
+    summary["points"] = point_digest(points, las_header(points))
     files = [write_json(target / (path.name + ".json"), summary)]
     if len(data) < COPY_LIMIT:
         shutil.copyfile(path, target / path.name)
         files.append(target / path.name)
+    if classes:
+        files.append(target / (path.name + ".classes.u8"))
+        files[-1].write_bytes(point_columns(points, las_header(points))["Classification"]
+                              .astype("u1").tobytes())
     return files
+
+
+def cells_summary(values: np.ndarray, nodata) -> dict:
+    """What the header of a raster says of the cells of a band."""
+    valid = values[values != nodata] if nodata is not None else values.ravel()
+    valid = valid[~np.isnan(valid)].astype(np.float64)
+    return {
+        "valid_cells": int(valid.size),
+        "min": float(valid.min()) if valid.size else None,
+        "max": float(valid.max()) if valid.size else None,
+        "sum": math.fsum(valid.tolist()),
+        "sha256": sha256_bytes(values.tobytes()),
+    }
 
 
 def raster(path: Path, target: Path, out_dir: Path) -> list:
@@ -374,20 +425,16 @@ def raster(path: Path, target: Path, out_dir: Path) -> list:
         band = ds.GetRasterBand(i)
         values = band.ReadAsArray().astype("<f4")
         nodata = band.GetNoDataValue()
-        valid = values[values != nodata] if nodata is not None else values.ravel()
-        valid = valid[~np.isnan(valid)].astype(np.float64)
         bands.append(
             {
                 "name": band.GetDescription(),
                 "data_type": gdal.GetDataTypeName(band.DataType),
                 "nodata": nodata,
-                "valid_cells": int(valid.size),
-                "min": float(valid.min()) if valid.size else None,
-                "max": float(valid.max()) if valid.size else None,
-                "sum": math.fsum(valid.tolist()),
+                **cells_summary(values, nodata),
             }
         )
         cells.append(values.tobytes())
+    keep = sum(map(len, cells)) <= CELLS_LIMIT or path.name in CELLS_KEPT
     meta = ds.GetMetadata("IMAGE_STRUCTURE") or {}
     header = {
         "source": path.name,
@@ -405,19 +452,150 @@ def raster(path: Path, target: Path, out_dir: Path) -> list:
             **(geokey_codes(path) if path.suffix.lower() in (".tif", ".tiff")
                else horizontal_vertical(srs)),
         ),
-        "cells": path.name + ".f32",
+        "cells": path.name + ".f32" if keep else None,
         "cell_layout": "little-endian f32, band after band, rows from the"
         " north, columns from the west",
     }
     ds = None
-    f32 = target / (path.name + ".f32")
-    f32.write_bytes(b"".join(cells))
-    files = [write_json(target / (path.name + ".json"), header), f32]
+    files = [write_json(target / (path.name + ".json"), header)]
+    if keep:
+        files.append(target / (path.name + ".f32"))
+        files[-1].write_bytes(b"".join(cells))
     if path.suffix.lower() == ".vrt":
         vrt = path.read_text("utf-8").replace(str(out_dir), "@OUT@")
         (target / path.name).write_text(vrt, encoding="utf-8")
         files.append(target / path.name)
     return files
+
+
+def read_bands(path: Path) -> np.ndarray:
+    """The cells of a GeoTIFF: bands, rows, columns."""
+    ds = gdal.Open(str(path))
+    return np.stack([ds.GetRasterBand(i).ReadAsArray().astype("<f4")
+                     for i in range(1, ds.RasterCount + 1)])
+
+
+def runs_of(name: str, case: dict, runs: Path) -> list:
+    """The files of a raster from every run of a case that is there."""
+    case_dir = runs / case["id"]
+    return [case_dir / "out" / name] + sorted((case_dir / "again").glob(f"*/{name}"))
+
+
+def ranges(name: str, case: dict, header: dict, runs: Path) -> dict:
+    """The cells of a raster that differ between the runs of a case, with the
+    lowest and highest value and how many runs left them without data."""
+    files = runs_of(name, case, runs)
+    if len(files) != case["runs"]:
+        raise SystemExit(f"{case['id']}: {len(files)} runs of {case['runs']}")
+    rasters = np.stack([read_bands(f) for f in files])
+    bands = []
+    for i, band in enumerate(header["bands"]):
+        v = rasters[:, i]
+        empty = v == band["nodata"]
+        low, high = np.where(empty, np.inf, v).min(0), np.where(empty, -np.inf, v).max(0)
+        without = empty.sum(0)
+        ends = np.minimum(np.abs(v - low), np.abs(v - high)) <= RANGE_STEP
+        if case["two_values"] and not (ends | empty).all():
+            raise SystemExit(f"{case['id']}: a cell of {name} has more than two values")
+        varies = (low < high) | ((without > 0) & (without < len(files)))
+        bands.append({"name": band["name"], "cells": [
+            [int(r), int(c), float(low[r, c]), float(high[r, c]), int(without[r, c])]
+            for r, c in np.argwhere(varies)]})
+    return {
+        "runs": case["runs"],
+        "two_values": case["two_values"],
+        "cells": "[row, column, lowest, highest, runs without data], rows from the"
+        " north; a cell that is not listed is the same in every run",
+        "bands": bands,
+    }
+
+
+def without_cells(header: dict) -> dict:
+    """The header of a raster without what depends on its cells."""
+    own = ("min", "max", "sum", "sha256", "valid_cells")
+    bands = [{k: v for k, v in band.items() if k not in own} for band in header["bands"]]
+    return {**header, "bands": bands}
+
+
+def outside(committed: Path, name: str, got: np.ndarray) -> list:
+    """How many cells of each band of a run lie outside the committed ranges
+    of a raster, or are not at an end of theirs when they have two values."""
+    header = json.loads((committed / f"{name}.json").read_text("utf-8"))
+    listed = json.loads((committed / f"{name}.ranges.json").read_text("utf-8"))
+    want = np.fromfile(committed / header["cells"], "<f4").reshape(got.shape)
+    counts = []
+    for i, band in enumerate(header["bands"]):
+        empty = band["nodata"]
+        low, high = want[i].astype("f8"), want[i].astype("f8")
+        none, some = want[i] == empty, want[i] != empty
+        for r, c, lo, hi, without in listed["bands"][i]["cells"]:
+            low[r, c], high[r, c] = lo, hi
+            none[r, c], some[r, c] = without > 0, without < listed["runs"]
+        inside = (got[i] >= low - RANGE_STEP) & (got[i] <= high + RANGE_STEP)
+        if listed["two_values"]:
+            inside &= (got[i] <= low + RANGE_STEP) | (got[i] >= high - RANGE_STEP)
+        counts.append(int((~np.where(got[i] == empty, none, inside & some)).sum()))
+    return counts
+
+
+def changed_by_hand(case_id: str, entry: dict) -> list:
+    """What of the committed files of a case with a Runs line is not as the
+    manifest and their own headers say. Nothing else guards them: another run
+    gives other files."""
+    committed = GOLDEN / case_id
+    problems = []
+    names = {p.name for p in committed.iterdir()}
+    for name in sorted(names ^ set(entry["sha256"])):
+        problems.append(f"{case_id}/{name} is in the manifest or in the directory alone")
+    for name in sorted(names & set(entry["sha256"])):
+        if sha256_file(committed / name) != entry["sha256"][name]:
+            problems.append(f"{case_id}/{name} is not the file that golden.py wrote")
+    for path in sorted(committed.glob("*.tif.json")):
+        header = json.loads(path.read_text("utf-8"))
+        shape = (len(header["bands"]), header["height"], header["width"])
+        cells = np.fromfile(committed / header["cells"], "<f4")
+        if cells.size != math.prod(shape):
+            problems.append(f"{case_id}/{header['cells']} has another size than its header says")
+            continue
+        for band, values in zip(header["bands"], cells.reshape(shape)):
+            found = cells_summary(values, band["nodata"])
+            wrong = [k for k in found if found[k] != band[k]]
+            if wrong:
+                problems.append(f"{case_id}/{path.name} does not fit its cells: "
+                                + ", ".join(wrong))
+    return problems
+
+
+def disagreements(case: dict, new: Path, runs: Path) -> list:
+    """Where the runs of a case with a Runs line do not agree with its
+    committed files: the first one, converted in `new`, and the further ones."""
+    case_id = case["id"]
+    committed = GOLDEN / case_id
+    names = {p.name for p in committed.iterdir() if not p.name.endswith(".ranges.json")}
+    found = {p.name for p in new.iterdir()}
+    problems = [f"{case_id}/{name} is in one only" for name in sorted(names ^ found)]
+    for name in sorted(names & found):
+        if name.endswith(".tif.f32"):
+            continue
+        if not name.endswith(".tif.json"):
+            if not same_file(new / name, committed / name, Path(name)):
+                problems.append(f"{case_id}/{name} differs")
+            continue
+        a, b = (without_cells(json.loads((d / name).read_text("utf-8")))
+                for d in (new, committed))
+        if a != b:
+            problems.append(f"{case_id}/{name} differs in more than its cells")
+            continue
+        tif = name[: -len(".json")]
+        size = b["width"] * b["height"]
+        for path in runs_of(tif, case, runs):
+            for count in outside(committed, tif, read_bands(path)):
+                if count > RANGE_SHARE * size:
+                    run = path.parent.name if path.parent.name != "out" else "1"
+                    problems.append(
+                        f"{case_id}/{tif}, run {run}: {count} of {size} cells lie outside"
+                        f" the committed ranges, more than {RANGE_SHARE:.1%}")
+    return problems
 
 
 def keys_codes(keys: dict) -> dict:
@@ -727,7 +905,8 @@ def crs_deviations(case: dict, target: Path) -> list:
     # Without build_catalog the files are those of processing (EN-5).
     files = catalog[0]["files"] if catalog else doc["processing"]["files"]
     current = source_crs(files[0])
-    kinds = {"summarise": "summary", "rasterize": "rasterize", "write_las": "write_las"}
+    makers = ("rasterize", "focal", "pit_fill", "spikefree")
+    kinds = {"summarise": "summary", "write_las": "write_las", **{m: m for m in makers}}
     stages = []
     for stage in pipeline:
         if stage["algoname"] == "set_crs":
@@ -740,12 +919,14 @@ def crs_deviations(case: dict, target: Path) -> list:
     entries = []
     rasters = []
     for i, element in enumerate(result):
+        if not isinstance(element, dict):
+            continue  # the matrix of load_matrix
         (key,) = element
         while stages[0][0] != key:
             stages.pop(0)
         at = stages.pop(0)[1]
         exp = expected_crs(at)
-        if key == "rasterize":
+        if key in makers:
             rasters.append(at)
         if key != "summary":
             continue
@@ -818,7 +999,11 @@ def write_json(path: Path, value) -> Path:
 TEXT_LIMIT = 16 * 1000  # other outputs under this size are kept as text
 
 
-def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
+def convert(case: dict, runs: Path, target: Path, scratch: Path, committed: dict,
+            check: bool, problems: list) -> dict:
+    """Write the golden files of a case into `target` and return its entry of
+    the manifest. `committed` is the manifest in tests/golden; what is wrong
+    with a case whose files a new run cannot repeat goes to `problems`."""
     case_id = case["id"]
     out_dir = runs / case_id / "out"
     target.mkdir(parents=True)
@@ -839,7 +1024,7 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
             continue
         suffix = p.suffix.lower()
         if suffix in (".las", ".laz"):
-            files += cloud(p, target, scratch)
+            files += cloud(p, target, scratch, keeps_classes(case))
         elif suffix in (".tif", ".tiff", ".vrt"):
             files += raster(p, target, out_dir)
         elif p.stat().st_size < TEXT_LIMIT:
@@ -849,6 +1034,24 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
             files.append(target / p.name)
         else:
             others.append({"path": p.name, "size": p.stat().st_size})
+    if case.get("runs"):
+        entry = committed.get("cases", {}).get(case_id)
+        if not check and (runs / case_id / "again").exists():
+            for tif in sorted(out_dir.glob("*.tif")):
+                path = target / f"{tif.name}.ranges.json"
+                header = json.loads((target / f"{tif.name}.json").read_text("utf-8"))
+                path.write_text(json.dumps(ranges(tif.name, case, header, runs)) + "\n", "utf-8")
+                files.append(path)
+        elif entry is None or "sha256" not in entry:
+            raise SystemExit(f"{case_id}: run it with run_corpus.py --ranges")
+        else:
+            # A new run gives other cells, so the committed files stay.
+            wrong = changed_by_hand(case_id, entry) or disagreements(case, target, runs)
+            problems += wrong
+            shutil.rmtree(target)
+            shutil.copytree(GOLDEN / case_id, target)
+            files = sorted(target.iterdir())
+        files.sort()
     deviations = [dict(d) for d in case["deviations"]] + crs_deviations(case, target)
     attach_cells(case_id, deviations)
     # A row of section 12 cited by the Shows line of the case must be named by
@@ -865,6 +1068,8 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
         "files": names,
         "reference_only": [n for n in names if n in REFERENCE_ONLY],
         "other_outputs": others,
+        **{k: case[k] for k in ("runs", "two_values", "runs_why") if k in case},
+        **({"sha256": {n: sha256_file(target / n) for n in names}} if case.get("runs") else {}),
     }
 
 
@@ -946,11 +1151,20 @@ def main() -> int:
         scratch.mkdir()
         entries = {}
         inputs = set()
+        problems = []
+        path = GOLDEN / "manifest.json"
+        committed = json.loads(path.read_text("utf-8")) if path.exists() else {}
         for case in cases:
             entries[case["id"]] = convert(
-                case, runs, staging / case["id"], scratch
+                case, runs, staging / case["id"], scratch, committed, args.check, problems
             )
             inputs.update(run_manifest["cases"][case["id"]]["inputs"])
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        if problems and not args.check:
+            print("nothing written; run_corpus.py --ranges <case> makes the files of a"
+                  " case with a Runs line anew", file=sys.stderr)
+            return 1
         manifest = {
             "comment": "Written by tools/reference/golden.py. Do not edit.",
             "lasr_commit": run_manifest["lasr_commit"],
@@ -975,10 +1189,11 @@ def main() -> int:
                 shutil.rmtree(check_dir)
             shutil.copytree(staging, check_dir / "golden")
             (check_dir / "differences.txt").write_text(
-                "".join(d + "\n" for d in diff), encoding="utf-8"
+                "".join(d + "\n" for d in problems + diff), encoding="utf-8"
             )
             if diff:
                 print(f"{len(diff)} files differ: " + ", ".join(diff[:50]), file=sys.stderr)
+            if diff or problems:
                 return 1
             print(f"{len(cases)} golden cases up to date, {size} bytes")
             return 0

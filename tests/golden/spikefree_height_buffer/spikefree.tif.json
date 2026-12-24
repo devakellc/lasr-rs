@@ -1,0 +1,49 @@
+{
+  "source": "spikefree.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 144,
+  "height": 144,
+  "bands": [
+    {
+      "name": "",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 20164,
+      "min": 789.59375,
+      "max": 826.3994750976562,
+      "sum": 16288717.986877441,
+      "sha256": "91d34ab8e7cce860a422ff624ee6cd2469daa63c5a7ecc21d6f5007e535ec642"
+    }
+  ],
+  "origin": [
+    273356.0,
+    5274644.0
+  ],
+  "resolution": [
+    2.0,
+    2.0
+  ],
+  "geotransform": [
+    273356.0,
+    2.0,
+    0.0,
+    5274644.0,
+    0.0,
+    -2.0
+  ],
+  "extent": [
+    273356.0,
+    5274356.0,
+    273644.0,
+    5274644.0
+  ],
+  "crs": {
+    "wkt": "",
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
+  },
+  "cells": "spikefree.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

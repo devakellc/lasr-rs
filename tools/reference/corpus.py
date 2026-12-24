@@ -48,6 +48,12 @@ PLACEHOLDERS = [
     (OUT_ROOT, "@OUT@"),
 ]
 
+# Room for all cases without a garbage collection. lasR's `+` of pipelines
+# reads objects that R may have collected: with one during a case it fails with
+# std::bad_alloc or crashes (seen in dtm_max_edge, at the same place each time,
+# and with gctorture2() in other cases).
+NO_COLLECTION = {"R_NSIZE": "20000000", "R_VSIZE": "1000000000"}
+
 
 def substitute(text: str) -> str:
     """Replace each root, at the start of a JSON string, by its placeholder."""
@@ -80,7 +86,7 @@ def without_uids(pipeline: dict) -> dict:
     return out
 
 
-KEYS = ("Golden", "Covers", "Shows", "Expect", "Deviations")
+KEYS = ("Golden", "Covers", "Shows", "Expect", "Deviations", "Runs")
 
 
 def parse_expect(value: str) -> dict:
@@ -146,6 +152,16 @@ def parse_golden(value: str) -> dict:
 SIDE_EFFECTS = {"V4"}
 
 
+def parse_runs(value: str) -> dict:
+    """`<n>, <why>` or `<n>, two values, <why>`: how many runs give the range
+    that golden.py keeps of a result that lasR does not repeat, and whether a
+    cell must be at one end of its range."""
+    m = re.fullmatch(r"(\d+), (two values, )?(.+)", value.strip())
+    if not m or int(m.group(1)) < 2:
+        raise ValueError(f"bad Runs: {value!r}")
+    return {"runs": int(m.group(1)), "two_values": bool(m.group(2)), "runs_why": m.group(3)}
+
+
 def entry(case_id: str, description: str, flags: dict, handwritten: bool) -> dict:
     if "deviations" not in flags:
         raise ValueError(f"{case_id}: the header has no Deviations line")
@@ -170,6 +186,7 @@ def entry(case_id: str, description: str, flags: dict, handwritten: bool) -> dic
         **parse_golden(flags.get("golden", "no")),
         "expect": parse_expect(flags.get("expect", "ok")),
         "deviations": deviations,
+        **(parse_runs(flags["runs"]) if "runs" in flags else {}),
     }
 
 
@@ -225,7 +242,8 @@ def main() -> int:
                 DATA_ROOT,
                 OUT_ROOT,
                 staging,
-            ]
+            ],
+            env=dict(os.environ, **NO_COLLECTION),
         )
         if r.returncode != 0:
             return 1

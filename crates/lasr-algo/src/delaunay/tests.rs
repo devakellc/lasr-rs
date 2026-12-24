@@ -531,6 +531,54 @@ fn circles_hold_their_corners_and_little_more() {
             }
         }
     }
+    // Two close together and one far away: the products lose nearly all that
+    // they have, and the centre is off by hundreds of steps.
+    for _ in 0..3000 {
+        let near = [0; 2].map(|_| i32::MAX - r.below(1000));
+        let sites = [
+            [0; 2].map(|_| i32::MIN + r.below(1 << 30)),
+            near,
+            [near[0] - r.below(4), near[1] - r.below(4)],
+        ];
+        let Some(d) = of(&sites) else { continue };
+        let c = d.circle(0);
+        for s in sites {
+            let [x, y] = d.plane.coordinates(s);
+            assert!((x - c.x).hypot(y - c.y) <= c.radius, "{sites:?} {c:?}");
+        }
+    }
+    // The step that is added is the longer of the two.
+    for (x, y, sites) in [
+        (0.01, 0.03, [[0, 0], [900, 0], [0, 400]]),
+        (0.03, 0.01, [[0, 0], [300, 0], [0, 1200]]),
+    ] {
+        let c = of_scaled(&sites, scales(x, y)).unwrap().circle(0);
+        assert!((7.53..7.5301).contains(&c.radius), "{c:?}");
+    }
+    // Where a step is finer than `f64` tells coordinates apart, the coordinates
+    // decide what is added.
+    for origin in [[9e6, 0.0], [0.0, -9e6]] {
+        let [x, y] = origin.map(|o| Scaling::new(1e-9, o).unwrap());
+        let d = of_scaled(&[[0, 0], [600, 0], [0, 800]], [x, y, x]).unwrap();
+        assert!(d.circle(0).radius > 5e-7 + 4.0 * f64::EPSILON * 9e6);
+    }
+    // A circle that touches the border of the region is not sure, for a point
+    // on the border can have been read by the neighbour alone.
+    let d = of(&[[0, 0], [600, 0], [0, 800]]).unwrap();
+    let Circle { x, y, radius } = d.circle(0);
+    let ends = [x - radius, y - radius, x + radius, y + radius];
+    for side in 0..4 {
+        let mut far = [-99.0, -99.0, 99.0, 99.0];
+        far[side] = ends[side];
+        let region = |[a, b, c, d]: [f64; 4]| BoundingBox::new(a, b, c, d).unwrap();
+        assert!(!d.is_sure(0, &region(far)), "{side}");
+        far[side] = if side < 2 {
+            ends[side].next_down()
+        } else {
+            ends[side].next_up()
+        };
+        assert!(d.is_sure(0, &region(far)), "{side}");
+    }
     // Three points on nearly one line, over all the numbers.
     let d = of(&[[i32::MIN; 2], [0, 1], [i32::MAX; 2]]).unwrap();
     assert!(d.circle(0).radius > 1e15);
@@ -588,6 +636,15 @@ fn places_are_found_in_every_triangle_that_holds_them() {
                 for &t in &want {
                     assert_eq!(d.holds(position, |u| u == t), Some(t));
                 }
+                // Of several the least by its sites, whichever way it was found.
+                for keep in [|_| true, |t: u32| t % 3 != 1] {
+                    let least = want.iter().copied().filter(|&t| keep(t)).min_by_key(|&t| {
+                        let mut sites = d.sites(t);
+                        sites.sort_unstable();
+                        sites
+                    });
+                    assert_eq!(d.holds(position, keep), least, "{name} {place:?}");
+                }
             }
         }
     }
@@ -624,6 +681,62 @@ fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
         seen[usize::from(short.is_some())] += 1;
     }
     assert!(seen[0] > 100 && seen[1] > 100, "{seen:?}");
+}
+
+#[test]
+fn the_coordinates_of_a_point_give_its_value() {
+    // Steps so fine that a northing in `f64` is off by thousandths of one.
+    let scaling = [
+        Scaling::new(1e-4, 500_000.0).unwrap(),
+        Scaling::new(1e-4, 0.0).unwrap(),
+        Scaling::new(0.01, 0.0).unwrap(),
+    ];
+    let mut r = Random(23);
+    let mut sites = r.sites(2000, 1_000_000, 1_000_000);
+    for s in &mut sites {
+        s[1] += 2_100_000_000;
+    }
+    for offset in [0.0, 8_900_000.0] {
+        let scaling = [scaling[0], Scaling::new(1e-4, offset).unwrap(), scaling[2]];
+        let d = of_scaled(&sites, scaling).unwrap();
+        let locator = Locator::new(&d);
+        let mut cursor = locator.cursor();
+        for t in 0..d.len() as u32 {
+            for (p, s) in d.points(t).into_iter().zip(d.sites(t)) {
+                let [x, y] = d.plane().coordinates(s);
+                let place = d.plane().place(x, y).unwrap();
+                let position = cursor.find(place);
+                let value = d.interpolate(position, place, |_| true, f64::from);
+                assert_eq!(value, Some(f64::from(p)));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_memory_is_what_is_told_beforehand() {
+    let mut r = Random(29);
+    for n in [3, 50, 1000, 5000] {
+        let mut sites = r.sites(n - 1, 1 << 20, 1 << 20);
+        // Far away, and not in the extent of the grid of the locator.
+        sites.push([i32::MAX; 2]);
+        let d = of(&sites).unwrap();
+        let points = n as u64;
+        let stay = size_of_val(&d.triangles[..])
+            + size_of_val(&d.sites[..])
+            + size_of_val(&d.points[..])
+            + size_of_val(&d.hull[..]);
+        assert!(stay as u64 <= 60 * points, "{n}: {stay}");
+        let hash = 4 * sweep::buckets(n) as u64;
+        assert_eq!(Delaunay::memory(points), 72 * points + hash);
+        let cells = 4 * Locator::new(&d).cells() as u64;
+        let told = Locator::memory(points);
+        assert!(
+            cells <= told && told <= 2 * points + 4,
+            "{n}: {cells} {told}"
+        );
+        assert!(n < 1000 || told < cells * 11 / 10, "{n}: {cells} {told}");
+    }
 }
 
 #[test]

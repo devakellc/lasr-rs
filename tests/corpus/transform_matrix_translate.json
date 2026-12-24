@@ -1,0 +1,83 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "481503ef8251"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "6ef7e8db639f"
+    },
+    {
+      "algoname": "load_matrix",
+      "check": true,
+      "filter": [],
+      "matrix": [
+        1.0,
+        0.0,
+        0.0,
+        100.125,
+        0.0,
+        1.0,
+        0.0,
+        -50.5,
+        0.0,
+        0.0,
+        1.0,
+        3.25,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "output": "",
+      "uid": "a97a528a4ad6"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "a97a528a4ad6",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "50503560b1df"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/translated.las",
+      "uid": "7ca885425eb0"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

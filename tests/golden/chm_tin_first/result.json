@@ -1,0 +1,12 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/chm.tif"
+    ]
+  },
+  {
+    "pit_fill": [
+      "@OUT@/chm_filled.tif"
+    ]
+  }
+]

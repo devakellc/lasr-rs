@@ -19,7 +19,7 @@ use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Dir, Hooked, Input, data, pool, run, tiles};
+use super::made::{Call, Dir, Hooked, Input, data, pool, run, tiles};
 
 /// How a call goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,13 +51,15 @@ enum Last {
     Committed,
     Discarded,
     Forgotten,
+    /// Discarded, after another for the same output was forgotten.
+    SecondForgotten,
 }
 
 impl Counting<'_> {
     fn name(&self, file: OutputFile) -> Result<(), Error> {
         match self.last {
             Last::Committed => file.commit().map_err(of_file)?,
-            Last::Discarded => file.discard(),
+            Last::Discarded | Last::SecondForgotten => file.discard(),
             Last::Forgotten => drop(file),
         }
         Ok(())
@@ -124,6 +126,9 @@ impl Execute for Counting<'_> {
     fn commit(&self, chunk: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
         self.call("commit", chunk.plan().place())?;
         if let Some(file) = output.1.take() {
+            if self.last == Last::SecondForgotten {
+                drop(chunk.files().create(file.output()).map_err(of_file)?);
+            }
             self.name(file)?;
         }
         Ok(())
@@ -457,9 +462,29 @@ fn with_keep_going_the_other_chunks_run() {
 }
 
 /// A chunk that fails when some of its files have their names: they are there, whole,
-/// and the report names them, since no result does (OQ-212).
+/// and the report names them, since no result does (D245).
 #[test]
 fn the_files_of_a_failed_chunk_are_reported() {
+    let fails = |call: &str, chunk: Option<&StageChunk<'_>>| match chunk {
+        Some(chunk) if call == "commit" && chunk.plan().place() == 0 => {
+            Err(Error::Stage("it has no name to give".into()))
+        }
+        _ => Ok(()),
+    };
+    files_of_failed(&fails, &["west"], &["east"]);
+    // The last call for a chunk.
+    let panics = |call: &str, _: Option<&StageChunk<'_>>| {
+        assert_ne!(
+            call, "held",
+            "a panic of the test of what a failed chunk leaves"
+        );
+        Ok(())
+    };
+    files_of_failed(&panics, &["west", "east"], &[]);
+}
+
+/// Runs with a stage of the tests behind one that writes files.
+fn files_of_failed(call: Call<'_>, failed: &[&str], whole: &[&str]) {
     let dir = Dir::new();
     let stages = json!([
         {"algoname": "write_las", "output": dir.text("*.las")}, {"algoname": "filter"},
@@ -467,12 +492,6 @@ fn the_files_of_a_failed_chunk_are_reported() {
     ]);
     let input = Input::new(&tiles(), &json!({}), &stages);
     let plan = input.plan();
-    let call = |call: &str, chunk: Option<&StageChunk<'_>>| match chunk {
-        Some(chunk) if call == "commit" && chunk.plan().place() == 0 => {
-            Err(Error::Stage("it has no name to give".into()))
-        }
-        _ => Ok(()),
-    };
     let engine = Engine::with(&plan, |setup| match setup.index() {
         1 => Some(Own::new(Counting {
             all: None,
@@ -483,7 +502,7 @@ fn the_files_of_a_failed_chunk_are_reported() {
         })),
         2 => Some(Own::new(Hooked {
             needs: Needs::default(),
-            call: &call,
+            call,
         })),
         _ => None,
     });
@@ -493,12 +512,16 @@ fn the_files_of_a_failed_chunk_are_reported() {
     let [StageResult::WriteLas(written), _] = &ended.results[..] else {
         panic!("a file and a summary: {:?}", ended.results)
     };
-    assert_eq!(written, &["east"]);
+    assert_eq!(written, whole);
     assert_eq!(outputs(&dir), ["east.las", "west.las"]);
-    assert_eq!(ended.failed[0].files, [dir.text("west.las")]);
+    assert_eq!(ended.failed.len(), failed.len());
     let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
-    let failed = &report["failed_chunks"]["listed"][0];
-    assert_eq!(failed["files"], json!([dir.text("west.las")]));
+    for (k, name) in failed.iter().enumerate() {
+        let file = dir.text(&format!("{name}.las"));
+        let entry = &report["failed_chunks"]["listed"][k];
+        assert_eq!(entry["files"], json!([file]));
+        assert_eq!(ended.failed[k].files, [file]);
+    }
 }
 
 /// EN-45, at every call in turn.
@@ -575,6 +598,7 @@ fn results_and_reports_do_not_depend_on_the_threads() {
 fn a_file_that_is_forgotten_is_an_error() {
     for (merged, last) in [
         (false, Last::Forgotten),
+        (false, Last::SecondForgotten),
         (true, Last::Forgotten),
         (false, Last::Discarded),
         (true, Last::Discarded),
