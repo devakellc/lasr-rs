@@ -1476,16 +1476,25 @@ tops is recorded.
 
 **Goal.** Write the cloud-optimised formats.
 
-**First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf)
-and OQ-10 (writing to S3); OQ-3, the EPSG table, was answered by D19 and is
-built in P1-1. The list of structural assertions of IO-65 is in section 10a.
+**First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf); OQ-10
+(writing to S3) was answered by D417; OQ-3, the EPSG table, was answered by D19
+and is built in P1-1. The list of structural assertions of IO-65 is in section
+10a.
 
 Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
 IO-69) and `write_cog` (IO-60; P5a-2, built).
 
-Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
-and the EPT forms of OQ-14.
+Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`.
+The EPT forms of OQ-14 wait for a dataset that needs them (D416).
+
+What D414, D415 and D417 ask for:
+
+| ID | Work package | Requirements | Done when |
+|---|---|---|---|
+| P5c-0, before 0.1.0, built | The words that OQ-11 and OQ-31 lacked | IO-16, IO-20 | The refusal of a role, of single sign-on and of a web identity token names `aws configure export-credentials`; the refusal of a tunnel for an `http` URL names the port, the `https` URL and `NO_PROXY`. Each text has a test, and none shows a value of a variable or a file |
+| P5c-1, after version 1 | Outputs on S3 (OQ-10), first those of one file for each chunk, then merged ones | EN-34 to EN-37, EN-39, IO-19 to IO-21 | A file is made in the directory for scratch files, uploaded and removed. The parts of all files of a chunk, or of the run, are there before the first upload is completed. Against the S3 server of the tests: every output is the same bytes as on the disk; a run that fails or is cancelled at any request leaves no upload open and no object that is not whole; a killed one leaves what the documents say. Begins after a read of S3 itself with real credentials (D189) |
+| P5c-2, not started | `credential_process` (OQ-11 (b)), only after the owner's answer, since it changes D51 for a profile that also holds keys; web identity tokens (OQ-11 (c)), when a deployment asks | IO-19, IO-20 | Against a program and an STS server of the tests: keys are taken and renewed before they end; a program that fails, hangs or prints something else ends in a message without its output |
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
@@ -1694,7 +1703,7 @@ exits.
 | A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
 | A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
 | Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
-| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; OQ-11 for the rest |
+| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; keys that the AWS command line gives (D415) for the rest |
 | The triangulation is hard to get right | The triangles of P3b-1 depend on the order of the points, or those of P3b-2 differ from them | P3-0 chose the port after comparing it with `spade` on whole sets (OQ-8). It made no prototype of PTD, and the loop of QR-13 was not found again (V303): P3b-1 shows that the triangulation ends, and P3b-2 is tested against P3b-1 |
 | Little review capacity | Pull requests wait | Small work packages with tests as the acceptance; part 5a beside phase 3 only when a second reviewer exists |
 

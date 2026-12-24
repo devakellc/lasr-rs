@@ -2512,6 +2512,33 @@ The unit tests of the signer and of the hierarchy walk:
 cargo test --manifest-path spikes/Cargo.toml --release
 ```
 
+### What stands behind the defaults of the scheduler
+
+Gone through on 2026-12-24 for OQ-6; nothing was measured for it. "Real" is a
+public server, one host and one dataset (P0-6); "local" the test server;
+"simulated" the model of P1-5c.
+
+| Setting | Default | Behind it | What would settle it |
+|---|---|---|---|
+| `ceiling` | 64 | Real: 1.69 times the rate of 32, no refusal; nothing above 64 | `whole.py --connections 8 16 32 64`, both datasets |
+| `initial_limit` | 8 | Arithmetic only: how long the limit takes to rise | `headers` of `hosts.py`, the default beside a fixed 32 and 64 |
+| `growth_percent`, `interval`, `rate_margin_percent` | 150, 1 s, 200 | Simulated and local, as one rule with others (D81, P1-9) | `headers`, `slow` and `stops` |
+| `failure_percent` | 5 | Simulated and local (D80); no real server has refused | `whole.py --connections`, if one refuses; else it stays open |
+| `hold_after_halving` | 5 s | Simulated, never varied alone | `long`, if the limit falls |
+| `retries`, `backoff`, `max_backoff` | 5, 0.2 s, 20 s | None: no real request was ever retried | Nothing planned; only a server that refuses |
+| `merge_gap` | 64 KiB | Arithmetic: a request costs 0.28 s, the gap far less | Nothing planned: a remote COPC file, by the gap |
+| `merge_max` | 8 MiB | None: the largest answer had 0.71 MB | The same |
+| `max_held_bytes` | 512 MiB | Real: 6 MB waited at most. Local: the bound holds (IO-14) | Only a link faster than the decoder |
+| `max_metadata_bytes` | 256 MiB | None for the number; a bound chosen by the owner (D135) | A dataset with a large hierarchy |
+| `max_shared_bytes` | 256 MiB | Real tiles, replayed: none fetched twice in up to 64 chunks, 16.1 % more bytes with 16 MiB and one chunk at a time. A wider query: a model, 85.5 MB | A query two to three times as wide |
+
+So the ceiling, the bytes that are held and the bytes that are shared rest on
+real data, from one host. The piece `hosts` and the runs at a fixed number of
+connections, which no piece of the night calls, give the first four rows their
+second host. The retries, the merging and the metadata have no measurement
+planned; no reader was seen to suffer from them, and they can change without
+changing a result.
+
 ## P1-5c: rules for the limit of requests in flight
 
 For OQ-38 of the specification: rule E, which the scheduler had, falls to one
@@ -3152,6 +3179,31 @@ exit
 ```
 
 Then delete the access key in the console of IAM.
+
+With single sign-on or a role, and without a key made for the test, there is
+another way. It is read in the documentation of the AWS command line, version 2,
+and nobody has run it with that program. On a computer that has it and is signed
+in, this takes the place of `env -i ... bash` and of the two questions; `NAME`
+is the profile:
+
+```sh
+(
+  eval "$(aws configure export-credentials --profile NAME --format env)"
+  for name in ${!AWS_@}; do
+    case $name in
+      AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY | AWS_SESSION_TOKEN) ;;
+      *) unset "$name" ;;
+    esac
+  done
+  HOME="$(mktemp -d)" exec bash --noprofile --norc
+)
+```
+
+In the shell that this opens, `unset HISTFILE` comes first, and before read 4
+`unset AWS_SESSION_TOKEN` too. These keys reach whatever the profile does, not
+one file, and cannot be deleted: they end by themselves, after some hours at
+most. What is said above of an agent's terminal and of other programs holds for
+them all the more.
 
 Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
 location, the number of bytes, their SHA-256, the region that the bucket
