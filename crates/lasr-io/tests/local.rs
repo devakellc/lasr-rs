@@ -155,6 +155,8 @@ fn a_file_that_may_not_be_opened_does_not_end_the_run() {
     if let Err(error) = LocalFile::open(&path) {
         assert!(!error.concerns_run(), "{error:?}");
     }
+    // Left there, it stops continuous integration from saving target/.
+    std::fs::remove_file(&path).unwrap();
 }
 
 /// A loop of symbolic links does not say whether the data is there: it is of the
