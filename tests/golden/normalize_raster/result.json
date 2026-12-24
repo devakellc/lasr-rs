@@ -1,0 +1,12 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/dtm.tif"
+    ]
+  },
+  {
+    "write_las": [
+      "@OUT@/normalized_raster.laz"
+    ]
+  }
+]

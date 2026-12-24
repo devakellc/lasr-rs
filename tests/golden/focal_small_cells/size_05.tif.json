@@ -1,0 +1,49 @@
+{
+  "source": "size_05.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 71,
+  "height": 71,
+  "bands": [
+    {
+      "name": "max",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 3477,
+      "min": 0.0,
+      "max": 24.139999389648438,
+      "sum": 45922.109893754125,
+      "sha256": "f08e013d9740951a63be232e117278e6697dfa26d7567af0bef82dda0519e388"
+    }
+  ],
+  "origin": [
+    481280.0,
+    3812947.1
+  ],
+  "resolution": [
+    0.1,
+    0.1
+  ],
+  "geotransform": [
+    481280.0,
+    0.1,
+    0.0,
+    3812947.1,
+    0.0,
+    -0.1
+  ],
+  "extent": [
+    481280.0,
+    3812940.0,
+    481287.1,
+    3812947.1
+  ],
+  "crs": {
+    "wkt": "PROJCS[\"NAD83 / UTM zone 12N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-111],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26912\"]]",
+    "epsg": 26912,
+    "horizontal_epsg": 26912,
+    "vertical_epsg": null
+  },
+  "cells": "size_05.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}
