@@ -89,6 +89,8 @@ enum To {
     Run(Box<Merged>),
     Chunks {
         cells: Box<FileCells>,
+        /// The chunks around a chunk that read its points.
+        neighbours: Option<Neighbours>,
         /// The files beside the rasters, by the places of the chunks.
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
@@ -272,6 +274,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             });
             To::Chunks {
                 cells: Box::new(cells),
+                neighbours: Neighbours::of_trees(chunks, independent, |place| {
+                    plan.gets_to(place, index)
+                }),
                 aux,
                 largest: largest.map(Box::new),
                 vrt: vrt.transpose()?,
@@ -302,7 +307,15 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         match &self.to {
             To::Nothing => Ok(None),
             To::Run(merged) => merged.cells.of(chunk).map(Some),
-            To::Chunks { cells, .. } => cells.of(chunk),
+            To::Chunks {
+                cells, neighbours, ..
+            } => {
+                let chunks = self.plan.chunks();
+                // An aligned region is no more than a cell larger on each side.
+                let by = chunks.buffer().width() + 4.0 * cells.resolution();
+                let others = neighbours.as_ref().map(|all| all.around(chunk, chunks, by));
+                cells.of(chunk, &others.transpose()?.unwrap_or_default())
+            }
         }
         .map_err(of_grid)
     }

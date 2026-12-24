@@ -15,6 +15,7 @@
 //! - `dtm`: `rasterize` with `connect`, the values of a triangulation;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
 //! - `windows`: the raster of a chunk that later stages take;
+//! - `edges`: points on the edges of the files of chunks;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
 
@@ -27,6 +28,7 @@ mod golden;
 mod corpus;
 mod cuts;
 mod dtm;
+mod edges;
 mod engine;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
