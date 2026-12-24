@@ -25,6 +25,7 @@ without any tool (spec VF-1, VF-2).
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
 | [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
 | [noise.py](noise.py) | Records the points that lasR's `classify_with_sor` and `classify_with_ipf` classify, into `tests/golden/noise` |
+| [shape.py](shape.py) | Records what lasR's `svd` gives points, into `tests/golden/shape` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
@@ -142,6 +143,8 @@ tools/reference/run.sh index             # tests/golden/index from lasR's indexe
 tools/reference/run.sh index --check     # fail if it would change
 tools/reference/run.sh noise             # tests/golden/noise from lasR's stages
 tools/reference/run.sh noise --check     # fail if a file would change
+tools/reference/run.sh shape             # tests/golden/shape from lasR's svd
+tools/reference/run.sh shape --check     # fail if a file would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh lax               # tests/golden/lax from LASlib
@@ -178,7 +181,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/csf` for `csf`, `tests/golden/delaunay` for `delaunay`,
 `tests/golden/raster_filters` for `filters`,
 `tests/golden/index` for `index`, `tests/golden/noise` for `noise`,
-`tests/golden/inputs` for `inputs`,
+`tests/golden/shape` for `shape`, `tests/golden/inputs` for `inputs`,
 `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
@@ -240,6 +243,10 @@ gives other last bits (V325).
 five clouds and writes which points they classify (spec FX-23, FX-24). Two of
 the clouds are lasR's large fixtures, of the data directory. It needs no run of
 the corpus.
+
+`shape` runs lasR's `svd` on one thread on a small cloud and on
+`MixedConifer.las` of the data directory, and writes the attributes of points
+(spec FX-35). It needs no run of the corpus.
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
 synthetic and lasR's, and writes for each its point count, its bounds and
