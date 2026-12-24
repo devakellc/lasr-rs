@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::{csf, ptd};
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces, Whose};
+use lasr_core::{BoundingBox, Crs, CrsKind, Owner, Schema, SourcePlaces};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
@@ -1625,7 +1625,7 @@ impl<'c> ReadPlan<'c> {
             0.0
         };
         let owners = if self.keeps_owners(chunk) {
-            Whose::BYTES as f64
+            Owner::BYTES as f64
         } else {
             0.0
         };
