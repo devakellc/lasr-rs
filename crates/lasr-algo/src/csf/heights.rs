@@ -29,8 +29,8 @@ pub(super) const STUCK: u8 = 1;
 /// No way to a height goes through here, in the search at hand.
 const DEAD: u8 = 2;
 /// Up to this distance a search goes along its path, which costs no more than to
-/// tell whether it has to.
-const CLOSE: u32 = 4;
+/// tell whether it has to. The tests take less, to reach the other branch.
+const CLOSE: u32 = if cfg!(test) { 1 } else { 4 };
 /// With more marks than this it does so too.
 const MANY: usize = 32;
 

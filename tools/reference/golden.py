@@ -58,6 +58,7 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
+# csf: csf_cases.py;
 # copc: copc.py; info: info.py and the tests of lasr-cli; inputs: inputs.py;
 # lax: lax.py; laz: laz.py; plan: the tests of lasr-cli; written: written.py).
 # This script neither compares nor removes them.

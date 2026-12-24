@@ -4631,6 +4631,43 @@ is an execution detail and does not change results.
   file stays under the name, and a warning says that none was written. Points
   marked as removed are not written, with `keep_buffer` neither.
 
+### 8.2 The cloth of `classify_with_csf`
+
+`lasr_algo::csf` finds the ground among points. The stage that calls it, with the
+points of its filter, and sets the classes is a part of phase 3.
+
+- **ST-18.** `classify_with_csf`. A port of the CSF library as lasR ships it. The
+  heights of the cloth and the ground points are those of lasR with one thread,
+  bit for bit, for any number of threads (EN-40).
+  - The cloud is turned upside down and the cloth falls on it: it starts 0.05 under
+    the lowest point and moves up to the ground. It has a particle every
+    `cloth_resolution`, two beyond the box of the points on each side:
+    `floor(width / resolution) + 4` by `floor(height / resolution) + 4`. So it
+    depends on the points of the chunk, buffer included, as in lasR.
+  - The height of the ground under a particle is that of the nearest point among
+    those whose nearest particle it is, the first of equally near ones; without
+    one, that of the next particle that has one in its row, to the east before the
+    west, then in its column, to the south before the north, then the first that
+    lasR's search from neighbour to neighbour meets.
+  - In a step every particle falls and is drawn together with its 16 neighbours,
+    in lasR's order: particles row by row, each with its neighbours in the order
+    in which lasR enters them. A particle that meets the ground stays there. The
+    steps end after `iterations`, or when the largest movement is under 0.005 and
+    not 0.
+  - Arithmetic is in `f64`, without fused multiply-add (V325). `cloth_resolution`,
+    `class_threshold` and `time_step` are rounded to `f32` first, as in lasR: 0.65
+    is 0.64999998.
+  - Threads work on bands of 8 rows, each band 4 columns per row behind the one
+    before. Two particles have a neighbour in common only within 4 rows and 4
+    columns, so that the order of any two such particles is that of one thread.
+  - The memory is known before any is taken: 25 bytes for a particle, 30 with
+    `slope_smooth`, and one for each point; 100 MB for a square of 1 km at 0.5 m.
+    More than 2³¹ − 1 particles, as many as lasR can count, are an error, and so
+    are a coordinate that is not finite and a `cloth_resolution` that the
+    coordinates cannot tell apart (OQ-285, V327).
+  - `cloth_resolution` and `time_step` must be above 0, `class_threshold` 0 or more
+    (OQ-284).
+
 ## 9. Command line
 
 ```text
@@ -5261,6 +5298,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
 | V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
 | V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both, but none, with a warning, when no chunk gives a point and one failed (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
+| V325 | The heights of the cloth of `classify_with_csf` depend on how lasR was compiled: where the compiler fuses multiplications and additions, as GCC does by default on processors that can, their last bits differ in every one of the 7 cases of `tests/golden/csf/large.txt`. No class did there (lasR's code compiled by GCC 15 for x86-64-v3 with and without `-ffp-contract=off`; the second gives the results of the reference image) | Those of the reference image, without fusing (ST-18) | The same on every platform |
+| V326 | A particle whose row and column hold no height makes `classify_with_csf` search among its neighbours, each from scratch over an area that grows with the square of the distance: with two points in opposite corners of a square, 0.15 s for one of 20 m, 2.5 s for 40 m and 24 s for 60 m at 0.5 m, before the first step (lasR's code, compiled for this) | The same heights from one pass over the cloth: 6 ms for 60 m, 1.4 s for 1 km (ST-18) | A chunk with a few points far apart does not hang |
+| V327 | `classify_with_csf` reads memory that is not its own for a point at the end of a box whose width rounds down to a whole number of steps while the place of the point rounds up, such as from 0.1 to 0.1 + 2 steps of 0.1 (its weight is next to nothing), and for a `rigidness` below 0. The count of particles overflows for a `cloth_resolution` of 0 or a box of 10⁹ m (lasR's code run under the sanitizers of GCC) | The last particle is taken for the one beyond; the parameters and such a box are errors (ST-18) | Defect |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5449,6 +5489,9 @@ they stay cheap:
 | OQ-211 | The files of `--result` and `--report` and the 100 of the `progress_file` (EN-48, D207 speaks of the files of the run). Options: (a) both are written before 100, and 100 does not come when one cannot be written, so that who waits for it finds them, or waits for the end of the process as after any error; (b) 100 comes after the outputs of the stages, and the two follow. Recommendation: (a), as built. Answered on 2026-12-24 (D244): (a) | Answered; built |
 | OQ-212 | A chunk of a pipeline with two stages that write a file for each chunk, when the first has given its file its name and the second cannot. The chunk has failed (EN-44), the result lists none of its files, and the first file is there, whole. All stages of the chunk end before the first file gets its name, so that only the renaming itself can fail. Merged files at the end of a run are in the same place. Options: (a) so, as built; (b) the first file is removed again, but the file that it replaced is gone. Recommendation: (a). Answered on 2026-12-24 (D245): (a) | Answered; built |
 | OQ-213 | The bytes read from local files in the report (EN-49), beside those that the plan expected. Nobody counts them: `null` stands there unless every source is remote. Options: (a) `null`, as built; (b) `LocalFile` counts the bytes of its reads, a counter that all threads write to with every read. Recommendation: (a), and (b) if P2a-4h finds a use for the number. Answered on 2026-12-24 (D246): (a) | Answered; built |
+| OQ-284 | Parameters of `classify_with_csf` that lasR takes and that make no sense: a `time_step` below 0, which counts as its square, or 0, with which nothing falls, and a `class_threshold` below 0, with which nothing is ground. Options: (a) errors, as built, with a `class_threshold` of 0 taken; (b) as lasR. Recommendation: (a) | Phase 3 |
+| OQ-285 | A NaN or an infinity among the coordinates for `classify_with_csf`, which only a file with a damaged scale or offset can hold. lasR computes a place in the cloth from it that is not there (read in the code). Options: (a) an error that names the point, as built; (b) such points are not ground, and the cloth is laid on the others. Recommendation: (a): a cloud with such a point is damaged, and nothing else would say so | Phase 3 |
+| OQ-286 | The marks that lasR's search for heights leaves on the cloth of `classify_with_csf`. A marked particle is not smoothed by `slope_smooth`, and stands for the first particle of a group beside it; which are marked depends on the empty rows and columns. It looks like a flag that was not put back. Without the marks the results for `Topography.las` and `MixedConifer.las` are the same to the bit, since only corners have them. Options: (a) as lasR, as built; (b) no marks: simpler, and other classes for clouds with empty rows and columns. Recommendation: (a), bit for bit being the measure | Phase 3 |
 
 ## 15. References
 
@@ -7371,3 +7414,9 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 - The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
   (V18).
 - New: OQ-211 to OQ-213.
+
+P3c-3a, the kernel of `classify_with_csf` as a function of columns (2026-12-24),
+in `lasr_algo::csf`:
+
+- New: 8.2 with ST-18, which gives the cloth, its order, its memory and what it
+  refuses; V325 to V327; OQ-284 to OQ-286.

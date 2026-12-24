@@ -502,6 +502,28 @@ fn compare_search(points: &[[f64; 3]]) {
     assert!(found == expected, "{points:?}");
 }
 
+/// A particle that the search for a height left marked is in no group, and stays.
+#[test]
+fn a_marked_particle_is_not_smoothed() {
+    let cloth = Cloth {
+        columns: 70,
+        rows: 4,
+        x: 0.0,
+        y: 0.0,
+        start: 1.0,
+        step: 1.0,
+    };
+    let line = 75..135;
+    let mut movable: Vec<bool> = (0..cloth.len()).map(|i| line.contains(&i)).collect();
+    let mut positions: Vec<f64> = movable.iter().map(|&m| m.into()).collect();
+    let mut marks = vec![0; cloth.len()];
+    marks[line.start] = heights::STUCK;
+    let ground = vec![0.0; cloth.len()];
+    smoothing::run(&mut positions, &mut movable, &ground, marks, &cloth).unwrap();
+    let up: Vec<usize> = (0..cloth.len()).filter(|&i| positions[i] != 0.0).collect();
+    assert_eq!(up, [line.start]);
+}
+
 /// Points in a few rows and columns, so that most particles search among their
 /// neighbours, past marks that others left. The heights tell which point a
 /// search found.

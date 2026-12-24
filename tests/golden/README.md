@@ -26,6 +26,7 @@ tests/golden/
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
+  csf/                     what lasR's cloth simulation makes of clouds
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -314,6 +315,24 @@ the number of cells, which no case reaches: both give the same file.
 
 The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
+
+## The cloth simulation
+
+`csf/` is not made from a corpus run either:
+[csf_cases.py](../../tools/reference/csf_cases.py) calls the class of lasR's own
+library in the reference image (`tools/reference/run.sh csf`), with one thread.
+`golden.py` neither compares nor removes the directory.
+
+A line of `cases.txt` and `large.txt` is a case: the cloud, the six parameters in
+the order of the first line, the number of particles, a digest of the bits of
+their heights, the number of ground points, and a digest of the class of each
+point, 1 or 0 (FNV-1a over words of 64 bits). The cloud is a file of `data/lasr`
+in `large.txt`, and in `cases.txt` the place, from 0, of a cloud in `clouds.bin`:
+its number of points (`i32`), a scale and three offsets (`f64`), and x, y, z of
+each point (`i32`), little-endian.
+
+The tests are `golden_files_of_lasr` and `golden_files_of_lasr_large_fixtures` of
+`crates/lasr-algo/src/csf/tests.rs`: every height and every class equals lasR's.
 
 ## The fixtures as PDAL reads them
 
