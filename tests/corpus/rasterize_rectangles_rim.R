@@ -6,7 +6,10 @@
 # Golden: yes
 # Shows: a cell on the common edge counts each of its points once, although both
 # queries read them all
-# Deviations: none
+# Deviations: V21: the last cell of a column whose points on the south edge
+#   y = 5017900 are lost by lasR [rectangles_rim.tif#band:max,
+#   rectangles_rim.tif#band:min, rectangles_rim.tif#band:count,
+#   rectangles_rim_mean.tif#band:z_mean]
 pipeline <- reader_rectangles(
   c(684850, 684860.5), c(5017900, 5017900), c(684860.5, 684870),
   c(5017919, 5017919)) +

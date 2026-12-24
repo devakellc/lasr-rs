@@ -286,6 +286,9 @@ fn is_lasr(ids: &[&str], ways: &[Way]) {
         let named: usize = match *id {
             "rasterize_metrics_sparse" => 18,
             "rasterize_all_metrics" => 1985,
+            // Points on the south edge of the raster, which lasR loses (V21).
+            "rasterize_rectangles_rim" => 4,
+            "rasterize_rectangles_rim_streaming" => 2,
             _ => 0,
         };
         assert_eq!(skipped.values().flatten().sum::<usize>(), named, "{id}");
