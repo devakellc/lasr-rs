@@ -19,6 +19,7 @@ use lasr_engine::trees::{Tree, TreeKey, Trees};
 use serde_json::{Value, json};
 
 use super::corpus::{self, Image};
+use super::gaps::las;
 use super::golden::Manifest;
 use super::made::{Dir, Input, pool, run, text, tiles};
 use super::runs::{FAR, Made, WAYS, Way, files_of};
@@ -623,9 +624,12 @@ fn a_later_stage_takes_the_numbers_of_the_file() {
         };
         let mut stages = stages(json!(output));
         stages[2]["uid"] = json!("c");
-        stages.as_array_mut().unwrap().push(json!({
-            "algoname": "transform_with", "connect": "c", "operator": "=",
-            "store_in_attribute": "tree", "bilinear": false}));
+        stages.as_array_mut().unwrap().extend([
+            json!({"algoname": "add_attribute", "name": "tree", "data_type": "int",
+                "description": "its number"}),
+            json!({"algoname": "transform_with", "connect": "c", "operator": "=",
+                "store_in_attribute": "tree", "bilinear": false}),
+        ]);
         // The disc leaves trees beside it, whose crowns reach into it.
         let center = grid.centre(Cell {
             row: grid.nrows() / 2,
@@ -896,8 +900,7 @@ fn queries_have_the_crowns_of_the_raster_around_them() {
 #[test]
 fn crowns_of_queries_have_the_numbers_of_the_file_of_tops() {
     let reader = json!({"xcenter": [1050, 1070], "ycenter": [2050, 2050], "radius": [30, 30]});
-    // Of points both circles own those that they share, of cells one of them each.
-    for (of_points, shared) in [(true, true), (false, false)] {
+    for of_points in [true, false] {
         let mut before = None;
         for (output, way) in ["tops.geojson", "*_tops.geojson"]
             .into_iter()
@@ -939,7 +942,7 @@ fn crowns_of_queries_have_the_numbers_of_the_file_of_tops() {
             let few = cells.iter().filter(|&&cell| cell >= tops.len() as f32);
             assert!(few.count() < cells.len() / 50);
             let twice = tops.values().filter(|&&count| count == 2).count();
-            let expects = shared && output.contains('*');
+            let expects = output.contains('*');
             assert!(
                 (twice > 10) == expects && (expects || twice == 0),
                 "{twice}"
@@ -978,6 +981,92 @@ fn files_that_are_run_alone_have_numbers_of_their_own() {
             .flatten()
             .all(|&number| number < 2 * tops.len())
     );
+}
+
+/// Of files that are run alone and of queries, which overlap, the raster of the run has in
+/// each cell the first number that one of them has there, and none only where none has one:
+/// that a file has no crown in a cell says nothing of the trees of another (ST-30, DM-32).
+#[test]
+fn a_crown_of_a_later_file_or_query_wins_over_none() {
+    // Half of a square each, of which only the diagonal is in both; and two hills whose
+    // boxes overlap, with a plain around the first that is too low for a crown.
+    let half = |upper: bool| {
+        let all = (0..441).map(|i| [i % 21, i / 21]);
+        let of = all.filter(move |[x, y]| if upper { x + y >= 19 } else { x + y <= 20 });
+        of.map(move |[x, y]| {
+            let height = 300 + 40 * ((x * 7 + y * 3) % 11) + if upper { 100 } else { 0 };
+            [100 * x + 25, 100 * y + 25, height]
+        })
+        .collect::<Vec<_>>()
+    };
+    let hill = |west: i32, centre: i32| {
+        let all = (0..3600).map(|i| [i % 60, i / 60]);
+        all.map(move |[x, y]| {
+            let [x, y] = [west + 50 * x + 25, 50 * y + 25];
+            let away = f64::from(x - centre).hypot(f64::from(y - 1500));
+            [x, y, 100 + (1500.0 - 2.0 * away).max(0.0) as i32]
+        })
+        .collect::<Vec<_>>()
+    };
+    let files = [[half(false), half(true)], [hill(0, 700), hill(1000, 2700)]];
+    let alone = json!({"independent_files": true});
+    let circles = json!({"xcenter": [8.3, 13.1], "ycenter": [9.2, 11.4], "radius": [8, 8]});
+    let boxes = json!({"xmin": [1.3, 7.2], "ymin": [2.4, 4.1], "xmax": [12.6, 19.7],
+        "ymax": [14.8, 18.2]});
+    for (points, way) in files.iter().flat_map(|files| FAR.map(|way| (files, way))) {
+        for (catalog, reader) in [
+            (&alone, &json!({})),
+            (&json!({}), &circles),
+            (&json!({}), &boxes),
+        ] {
+            let dir = Dir::new();
+            let names: Vec<_> = (points.iter().enumerate())
+                .map(|(i, points)| {
+                    let name = dir.text(&format!("{i}.las"));
+                    std::fs::write(&name, las(points, 0.01)).unwrap();
+                    name
+                })
+                .collect();
+            let mut stages = stages(json!(dir.text("all.tif")));
+            let mut each = stages[2].clone();
+            each["output"] = json!(dir.text("*_each.tif"));
+            stages.as_array_mut().unwrap().push(each);
+            let mut document: Value =
+                serde_json::from_slice(&text(&names, catalog, &stages)).unwrap();
+            let of_reader = document["pipeline"][1].as_object_mut().unwrap();
+            of_reader.extend(reader.as_object().unwrap().clone());
+            let mut runs = Runs::new(From::Points, &[], way);
+            runs.finds = true;
+            let made = runs.made(&document.to_string(), &dir).well();
+            let each = made.files.keys().filter(|name| name.ends_with("_each.tif"));
+            let each: Vec<_> = each.map(|name| made.image(name)).collect();
+            assert_eq!(each.len(), 2);
+            let all = made.image("all.tif");
+            let [west, north, res] = all.origin;
+            let mut later = 0;
+            for (at, &value) in (0..).zip(&all.bands[0].1) {
+                let x = west + ((at % all.size[0]) as f64 + 0.5) * res;
+                let y = north - ((at / all.size[0]) as f64 + 0.5) * res;
+                let shown = each.iter().map(|image| {
+                    let [west, north, res] = image.origin;
+                    let (col, row) = ((x - west) / res, (north - y) / res);
+                    let [cols, rows] = image.size;
+                    let inside = col > 0.0 && row > 0.0 && col < cols as f64 && row < rows as f64;
+                    let at = || (row as u64 * cols + col as u64) as usize;
+                    inside.then(|| image.bands[0].1[at()])
+                });
+                let shown: Vec<_> = shown.collect();
+                let expected = shown.iter().flatten().find(|&&value| value != NODATA);
+                assert!(
+                    value == *expected.unwrap_or(&NODATA),
+                    "{catalog} {reader}, {x} {y}: {value} of {shown:?}"
+                );
+                later += u32::from(shown[0] == Some(NODATA) && value != NODATA);
+            }
+            // Where the first wrote that it has none.
+            assert!(later > 20 || catalog != &alone, "{later}");
+        }
+    }
 }
 
 /// Every file waits for the end of the run, so that a run that is stopped, whenever,

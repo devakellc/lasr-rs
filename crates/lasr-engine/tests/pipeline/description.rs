@@ -100,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 46] = [
+    let table: [(&str, Value, bool); 47] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("stop_if", json!({}), true),
@@ -143,7 +143,9 @@ fn which_stages_lead_in_a_loaded_run() {
         ("sampling_pixel", json!({}), false),
         ("sampling_poisson", json!({}), false),
         ("sort", json!({}), false),
-        ("svd", json!({}), false),
+        ("svd", json!({"features": "s"}), false),
+        // It adds nothing.
+        ("svd", json!({}), true),
         ("local_maximum", json!({}), false),
         ("region_growing", json!({}), false),
         ("neighborhood_metrics", json!({}), false),

@@ -6214,7 +6214,8 @@ vectors (DM-34, IO-61).
   - With `independent_files` each file is a world of its own, with its own
     trees: one that two files hold is a feature of each, with two numbers, and
     in the cells of each it has the number of the feature there. In a cell that
-    several files write into a raster of the run, the first number holds.
+    several files write into a raster of the run, the first number holds: one of
+    a later file wins over no crown in an earlier one, as in DM-32.
   - A number is known when the chunks before have ended, and a crown can belong
     to a tree of a later chunk. Until the end of the run cells therefore hold a
     provisional number, given at first sight, and the files of `region_growing`

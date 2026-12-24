@@ -213,8 +213,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
-        refused(json!({"algoname": "hulls"})),
-        "stage 2, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs"
+        refused(json!({"algoname": "write_cog"})),
+        "stage 2, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs"
     );
     for (key, value) in [
         ("window", json!(2)),
@@ -257,7 +257,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "hulls"}]))).contains("phase 4"));
+    assert!(refusal(&document(json!([{"algoname": "write_cog"}]))).contains("phase 5"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are

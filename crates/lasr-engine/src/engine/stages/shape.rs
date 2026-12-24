@@ -350,7 +350,7 @@ mod tests {
         let svd = crate::pipeline::stages::geometry_features(9, 0.0, "s", false, &[]).unwrap();
         let reader = crate::pipeline::stages::reader_coverage(&[], None).unwrap();
         let pipeline = Pipeline::new(
-            crate::pipeline::CatalogOptions::new(Vec::new()),
+            crate::pipeline::CatalogOptions::new(vec![lasr_io::Location::parse("a.las").unwrap()]),
             crate::pipeline::Options::default(),
             vec![reader, svd],
         );
