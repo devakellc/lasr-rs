@@ -1,0 +1,18 @@
+[
+  {
+    "write_las": [
+      "@OUT@/west_norm.laz",
+      "@OUT@/east_norm.laz"
+    ]
+  },
+  {
+    "rasterize": [
+      "@OUT@/dtm.tif"
+    ]
+  },
+  {
+    "rasterize": [
+      "@OUT@/chm.tif"
+    ]
+  }
+]

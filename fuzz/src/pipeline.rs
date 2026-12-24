@@ -72,6 +72,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "spikefree_filter",
             "spikefree_height_buffer",
             "spikefree_mixed",
+            "user_chm_smooth",
         ],
     ),
     (
@@ -91,6 +92,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "sampling_voxel_filter",
             "sampling_voxel_random",
             "sort_spatial",
+            "user_denoise",
         ],
     ),
     (
@@ -99,6 +101,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "classify_ptd",
             "classify_ptd_filter",
             "classify_ptd_parameters",
+            "user_ground_dtm",
         ],
     ),
 ];

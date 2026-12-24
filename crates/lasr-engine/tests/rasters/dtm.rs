@@ -61,6 +61,13 @@ fn has_value(image: &Image) -> usize {
     cells.iter().filter(|&&v| v != NODATA).count()
 }
 
+/// The [`differences`] of a raster from lasR's of the case, and of how many cells.
+pub fn against_lasr(id: &str, file: &str, found: &Image) -> (usize, f64, usize) {
+    let lasr = of_lasr(id, file);
+    let (count, most) = differences(found, &lasr);
+    (count, most, has_value(&lasr))
+}
+
 /// The tolerances of the exit of phase 3 (`tests/golden/README.md`), in every way that a
 /// run can go. In one chunk there is no warning.
 fn is_case(id: &str, ways: &[Way]) {
@@ -98,7 +105,12 @@ fn the_cells_are_those_of_lasr() {
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_the_cells_are_those_of_lasr() {
-    for id in ["dtm_topography", "dtm_max_edge", "dtm_attribute"] {
+    for id in [
+        "dtm_topography",
+        "dtm_half_metre",
+        "dtm_max_edge",
+        "dtm_attribute",
+    ] {
         is_case(id, &FAR);
     }
     // Without the filter of cells that takes it.

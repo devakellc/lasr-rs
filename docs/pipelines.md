@@ -1001,6 +1001,50 @@ Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
 points makes no file, and points of the buffer are written only with
 `keep_buffer`. COPC files (`.copc.laz`) are not written yet.
 
+## From points to a terrain model
+
+The stages above in one pipeline: noise is found and deleted, the ground is
+found, and two rasters of 1 m are made, the terrain model from the ground and
+the surface model from the highest points.
+
+```json
+{
+  "processing": {"ncores": 4},
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_sor", "k": 8, "m": 6, "class": 18},
+    {"algoname": "filter", "filter": "Classification == 18"},
+    {"algoname": "classify_with_csf", "cloth_resolution": 1},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification %in% 2 9"},
+    {"algoname": "rasterize", "connect": "ground", "res": 1,
+     "output": "dtm.tif"},
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "dsm.tif"}
+  ]
+}
+```
+
+- [`classify_with_sor`](#classify_with_sor) gives class 18 to isolated points
+  and [`filter`](#filter) deletes them, before the ground is looked for: a point
+  far below it would hold the cloth up.
+- [`classify_with_csf`](#classify_with_csf) finds the ground. Leave it out where
+  the files have their ground classified already, which most deliveries do.
+- [`triangulate`](#triangulate) takes the ground, class 2, and the water, class
+  9, and `rasterize` with [`connect`](#rasterize) reads the heights between
+  those points, so that the terrain model has no holes under trees.
+- The second `rasterize` sees every point that is left. Points of high noise that
+  the file already had, class 7, would be in it: a `filter` of
+  `"Classification != 7"` on the reader leaves them out from the start.
+- Both rasters have the same cells. Subtract the first from the second in a GIS
+  or with `gdal_calc.py` for the heights of trees and buildings, a canopy height
+  model.
+
+To subtract the ground from the points themselves instead, and so to write
+normalised points or metrics of heights, takes `transform_with` a triangulation,
+and to fill the pits of a canopy model `pit_fill`. Both are
+[planned](#stages-of-lasr-that-are-not-here).
+
 ## Running a pipeline
 
 ```text
