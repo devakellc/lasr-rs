@@ -130,10 +130,47 @@ fn what_is_taken_back_leaves_nothing() {
     assert_eq!(finished(first, 3), whole(&[(1.0, 1), (2.0, 2)]));
 
     let mut none = writer(&plan);
+    let start = none.mark();
     none.write(&of(9.0, 5)).unwrap();
     none.take_back(&start).unwrap();
-    assert!(none.take_back(&mark).is_err());
     assert_eq!(finished(none, 0), whole(&[]));
+}
+
+/// A mark whose place was taken back is in the middle of what came after.
+#[test]
+fn a_mark_serves_once() {
+    let plan = plan(GeometryType::Point, false, &[]);
+    let of = |x: f64, n: usize| plan.encode(&vec![point(x, 1.0); n]).unwrap();
+    let mut file = writer(&plan);
+    let first = file.mark();
+    file.write(&of(1.0, 1)).unwrap();
+    let second = file.mark();
+    file.take_back(&first).unwrap();
+    file.write(&of(-22.5, 2)).unwrap();
+    for void in [&second, &first] {
+        let error = file.take_back(void).unwrap_err().to_string();
+        assert!(error.contains("were taken back"), "{error}");
+    }
+    let (text, _) = finished(file, 2);
+    let read: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(read["features"].as_array().unwrap().len(), 2);
+}
+
+/// Of all pieces, whichever of them reaches farthest on a side.
+#[test]
+fn the_box_holds_every_piece() {
+    let plan = plan(GeometryType::Point, false, &[]);
+    let places = [(0.0, 0.0), (-3.0, 1.0), (1.0, -4.0), (5.0, 2.0), (2.0, 6.0)];
+    for turn in 0..places.len() {
+        let mut file = writer(&plan);
+        for i in 0..places.len() {
+            let (x, y) = places[(i + turn) % places.len()];
+            file.write(&plan.encode(&[point(x, y)]).unwrap()).unwrap();
+        }
+        let (_, written) = finished(file, 5);
+        let wanted = BoundingBox::new(-3.0, -4.0, 5.0, 6.0).unwrap();
+        assert_eq!(written.bounds, Some(wanted));
+    }
 }
 
 #[test]
@@ -313,6 +350,11 @@ fn a_crs_is_named_as_gdal_names_it() {
             codes(Some(32617), Some(4326)),
             "EPSG::32617",
             "EPSG:4326 is not known to be",
+        ),
+        (
+            codes(Some(99_999), Some(5703)),
+            ",crs:EPSG::99999,crs:EPSG::5703",
+            "has no EPSG:99999",
         ),
         (
             codes(None, Some(5703)),

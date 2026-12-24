@@ -320,7 +320,7 @@ fn the_features_are_the_trees_of_the_chunks() {
                     let intensity = u16::from_le_bytes([point[12], point[13]]);
                     assert_eq!(tree.height, f64::from(intensity));
                     properties = json!({"Intensity": intensity, "gpstime": number as f64,
-                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0});
+                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0});
                 }
                 let place = of["geometry"]["coordinates"].as_array().unwrap().iter();
                 let place: Vec<f64> = place.map(|v| v.as_f64().unwrap()).collect();

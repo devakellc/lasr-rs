@@ -478,7 +478,14 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let outputs = self.plan.outputs();
         let stages = 0..states.len();
         let files = || (stages.clone()).filter_map(|stage| outputs.of_chunk(stage, place));
-        if files().any(|file| self.files.is_unnamed(file)) {
+        // A stage with an ordered output gives the file its name there, in its turn.
+        let has_sink = |stage: usize| {
+            let stage = self.stages[stage].as_ref();
+            stage.is_some_and(|stage| stage.sink().is_some())
+        };
+        let own = stages.clone().filter(|&stage| !has_sink(stage));
+        let mut own = own.filter_map(|stage| outputs.of_chunk(stage, place));
+        if own.any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
             ));

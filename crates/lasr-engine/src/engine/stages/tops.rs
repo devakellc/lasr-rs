@@ -84,6 +84,10 @@ enum Kind {
 
 impl Kind {
     fn of(attribute: &Attribute) -> Self {
+        // It is whole in some point formats only: one type for all, that of lasR.
+        if attribute.name() == canonical::SCAN_ANGLE.name() {
+            return Self::Real;
+        }
         match (
             attribute.storage(),
             attribute.scaling() == Scaling::IDENTITY,

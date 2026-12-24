@@ -10,7 +10,7 @@
 //! | `needs`, `prepare`, `sink` | the methods of these names |
 //! | `points`, `take`, `end` | [`VectorOutput::add`], as often as it has features |
 //! | `end` | [`VectorOutput::end`] |
-//! | `commit`, `held`, `join`, `finish`, `result` | the methods of these names |
+//! | `commit`, `join`, `finish`, `result` | the methods of these names |
 //!
 //! Features are encoded on the pool, piece by piece, and go out in the order in which
 //! they were given. The bytes of a file follow from the features alone: neither the
@@ -20,14 +20,12 @@
 //! has a file of its own, unless its core region is empty, as for a raster (EN-46).
 //!
 //! With [`Numbers::OfRun`] a feature gets the number that is its place among those of the
-//! run, from 0 (ST-30). It is known once the chunks before have ended: the file of the run
-//! gets it as the features are written, and a file of a chunk is written when the turn of
-//! the chunk comes, from features that wait encoded in memory. That memory is bounded: what a
-//! chunk holds until it ends counts in its need, and what waits after that counts in the
-//! sixteenth of the budget that is reserved for the outputs of chunks (EN-23,
-//! [`VectorOutput::held`]), beyond which the chunks wait themselves. Only tree tops and their
-//! metrics are numbered, some hundred bytes each; features without numbers, such as
-//! triangles, go to the file of their chunk as they are encoded, and never wait.
+//! run, from 0 (ST-30). It is known once the chunks before have ended, so that files of
+//! chunks go through an ordered output too: each is written, and gets its name, when the
+//! turn of its chunk comes (D391). One that cannot be written then ends the run, also one
+//! that keeps going (D393), while a file whose features have no such numbers fails its
+//! chunk alone. Features wait encoded, in 64 MiB of memory that are reserved for the output
+//! (EN-23), then in its spill file, and beyond that their chunks wait (EN-30).
 //!
 //! [`Layer`]: lasr_core::vector::Layer
 

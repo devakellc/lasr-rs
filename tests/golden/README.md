@@ -161,7 +161,9 @@ has:
     compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
   - `<file>#features` for which features a vector file has, `<file>#ids` for
-    their numbers, and `<file>#attribute:<name>` for one attribute of them;
+    their numbers, `<file>#attribute:<name>` for one attribute of them, and
+    `<file>#z` for heights that lasR cut to 1/1000 (V386), which lasr-rs has at
+    most that much higher;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster

@@ -407,6 +407,9 @@ with evidence; the step is named.
 | D385 | What a tree is known by in every chunk | The X and Y of its point as its source gives them. No two tops share a place (D360), so that the source and the place in it, which were planned, tell no more; and of a point that two overlapping sources hold there is one tree, whichever chunk looks | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D387 | Which stage takes the crowns of `region_growing` | `transform_with` with `=`, in a run of one chunk: there the numbers are final once the tops are known. With several chunks it is an error at plan time that names the way that works, one run that writes the crowns and a second that takes them by `load_raster`. Another operator, and another stage that takes the raster, is an error (ST-32, V399, OQ-361) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D388 | The chunk of a triangle | That of its first corner, by X and then Y, among the corners that belong to a chunk, so that under a query a triangle with one corner in it has an owner whichever side it lies on (ST-33, ST-34) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. A file whose features carry no such numbers fails its chunk alone | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3780,7 +3783,7 @@ needs no native code (section 12, V5).
   forms GDAL writes: `urn:ogc:def:crs:EPSG::<code>`; for a compound CRS
   `urn:ogc:def:crs,crs:EPSG::<h>,crs:EPSG::<v>`; for EPSG 4326
   `urn:ogc:def:crs:OGC:1.3:CRS84`. Without a code the member is left out,
-  with a warning.
+  with a warning (D390).
 
   The file is one `FeatureCollection` with the `name` `layer`, as lasR's, and a
   feature on each line, with its `id` when it has a number. A coordinate and a
@@ -4510,7 +4513,8 @@ pub trait Execute: Sync {
   committed when its chunk completes; a merged file, and a VRT with its files
   (IO-58), at the end of the run. A per-chunk vector file whose features carry
   numbers of the run is written and committed once the chunks before have ended,
-  which give the first of them.
+  which give the first of them (D391): its features go through an ordered sink
+  (EN-30), so that what waits is bounded as in a merged file.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
@@ -4615,7 +4619,9 @@ pub trait Execute: Sync {
   files that it had committed before it failed (OQ-212), in chunk order; the
   other chunks run, and the exit status is 1. A panic in the work of a chunk is
   such a failure (D213); one of an output, or of a stage outside of its chunks
-  (6.5), ends the run. The result keeps the shape of EN-9: the elements of the
+  (6.5), ends the run. So does a per-chunk vector file with numbers of the run
+  that cannot be written when its turn comes (D393). The result keeps the
+  shape of EN-9: the elements of the
   stages hold what the other chunks produced, a failed chunk listing no file and
   giving the metric values of a chunk without core points (ST-3, D25). No
   element is added for failed chunks, because the result is the array of stage
@@ -5131,7 +5137,7 @@ stages are in 8.6.
   value have one window, which FX-30 relies on.
 - **FX-32.** *Tops of a raster.* The points are the centres of the cells with
   data, their values those of the cells as `f32`, in rows from the north and in
-  each row from the west. lasR rounds the values to 1/1000 first (V386).
+  each row from the west. lasR cuts the values to 1/1000 first (V386).
 - **FX-33.** *Crowns*, after Dalponte and Coomes (2016), as lasR grows them.
   Each seed has a height, and the region of its cell. In rounds, the regions are
   gone over in the order of the cells of their seeds, row by row from the
@@ -6009,7 +6015,9 @@ vectors (DM-34, IO-61).
   the unit of the values.
   - `record_attributes` adds `Intensity`, `gpstime`, `ReturnNumber`,
     `Classification` and `ScanAngle` of the point, their true values (V385),
-    those that the points have, and `use_attribute` when it is none of them.
+    those that the points have, and `use_attribute` when it is none of them. The
+    layer has the type of an attribute that holds its values; `ScanAngle`, which
+    is whole in some point formats only, is a real one in all, as in lasR.
   - `store_in_attribute` names an attribute that the points have, which gets 1
     at a top and 0 at all other points. The stage then changes points by their
     neighbours, and its need is added to those of later stages.
@@ -6835,7 +6843,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V383 | A top on the edge of two chunks is written by both, twice in a GeoJSON file: the point (50, 20) with chunks of 50. A top in a cell of a raster whose centre lies beyond the box of the chunk is written by none: `Megaplot.las`, 1 m, `ws` 5, 8 of 954, whose crowns are in the raster (run in the reference image) | Each tree is written once, by the chunk that owns it (ST-30) | Defect |
 | V384 | Two copies of a point are two tops with one number (run in the reference image) | One top (FX-30) | One tree |
 | V385 | `record_attributes` writes 0 for `gpstime` and `Classification` of every top: `MixedConifer.las` has times of 149,928 and more, and classes 1, 2 and 11 (run in the reference image) | The values of the point (ST-31) | Defect |
-| V386 | `local_maximum` on a raster makes a cloud of it whose scale is 0.001, so that heights that differ by less count as equal, and the feature has the rounded one (`localmaximum.cpp`, read). Of two cells side by side, 16.62236 and 16.62295, on a pit-filled raster of a triangulation of `MixedConifer.las`, the lower one was the top, the first of the two, and all heights were cut so (run in the reference image; no golden file has it, since lasR does not repeat such a raster, V296) | The cells as they are (FX-32) | Defect; the same for files in steps of 0.001 or more |
+| V386 | `local_maximum` on a raster makes a cloud of it whose scale is 0.001, and cuts the heights to that, so that some that differ by less count as equal, and the feature has the lower one: 20.399 for a cell of 20.4, in 75 of 169 tops of `MixedConifer.las` in cells of 1 m (`tops_raster`) (`localmaximum.cpp`, read). Of two cells side by side, 16.62236 and 16.62295, on a pit-filled raster of a triangulation of `MixedConifer.las`, the lower one was the top, the first of the two, and all heights were cut so (run in the reference image) | The cells as they are (FX-32) | Defect |
 | V387 | `region_growing` takes a cell that is above the *lower* of `th_seed` × the height of the seed and `th_cr` × the mean of the region (`regiongrowing.cpp`), where its documentation asks for both. With both, 118 of the 6,236 cells of crowns of `MixedConifer.las` and 975 of the 35,886 of `Megaplot.las` differ, 1 m, `ws` 5 (the rule of FX-33, which gives lasR's crowns without exception, against that of the documentation) | As lasR does, not as it says (FX-33, OQ-353) | The results of lasR; the documentation of the stage says which |
 | V388 | The buffer of `region_growing` is 10, whatever `max_cr` is, and the seeds of a crown that comes over the edge can lie farther away. `Megaplot.las`, chunks of 50 m, seeds of points: 4 of 35,951 cells differ from one chunk with `max_cr` 20 and `ws` 5, 258 of 35,198 with 40 and 10; with a buffer of 20 none and 4, with 30 none (run in the reference image) | A need of `max_cr` (ST-32, OQ-354) | Defect |
 | V389 | Of two seeds in one cell of `region_growing` the last has the crown, and the other tree none, without a word. `MixedConifer.las`, seeds of points with `ws` 2, cells of 5 m: 296 of 771 trees have a crown (run in the reference image) | The higher one has it, of equal ones the first (FX-33, OQ-356) | The tree that is seen from above |
@@ -6852,7 +6860,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V430 | GDAL, through which lasR writes its vectors, takes the coordinates of a GeoJSON file for longitude and latitude of WGS 84, without a word, when the file has no member `crs`, a `null` in it, or a code that GDAL does not know, be it the vertical one of a compound CRS alone; and it writes no member for a CRS without a code. So lasR's file of points in metres without a code is one in degrees for whoever reads it. RFC 7946 knows WGS 84 alone, has removed the member of the format of 2008, and leaves other CRS to those who agree on them (section 4) (`tests/golden/geojson/gdal.json`, GDAL 3.8.4) | The forms of GDAL, with a warning for a file without the member that names what will be read; a vertical code that is known to be none is left out, and one of GeoTIFF 1.0 is written as that of EPSG (IO-62) | As GDAL, but not in silence |
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
-| V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for 3,813,010.76, which is the same `f64`, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
+| V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -7262,16 +7270,14 @@ its stage's parameter needs (phase 3 onwards).
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
 | `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
-| `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
-| `connect1`, `connect2` | string |
-| `ws`, `ws_lut_min`, `ws_lut_step`, `min_height`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
-| `ws_lut` | array of numbers |
-| `record_attributes` | boolean |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `force_map` | boolean |
-| `matrix` | array of numbers |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map` | boolean |
+| `matrix`, `ws_lut` | array of numbers |
+| `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `svd`, `neighborhood_metrics`: `r` | number |
+| `connect1`, `connect2`, `features` | string |
 
 ## Appendix C. Changes since draft 1
 
@@ -9503,6 +9509,8 @@ P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
 
 - EN-46 has the vector file of a chunk without a point or a feature, and EN-37
   when a file of a chunk is written whose features carry numbers of the run.
+  EN-44 says what ends the run when that fails.
+- Decided: D390, D391, D393.
 
 P4b-1, the contract of stages for trees (2026-12-24):
 
