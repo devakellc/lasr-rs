@@ -73,6 +73,11 @@ does not find from those in a run of minutes, or at all.
   intervals of 64 bits, some beyond record 2^32; with a quadtree without
   signature; and with a deep tree, whose cells are on every level.
 
+  `budget_*.tif` are GeoTIFF files (IO-59) that cost the most to open for their
+  size: one with as many tags, one whose GeoTIFF keys, of all three kinds, are
+  read from the same bytes; and one with a strip that a ZSTD block of 4 bytes
+  unpacks to 128 KiB, whose frame says that its copies reach back 128 MiB.
+
   The `*.vpc` files are those of the target of virtual point clouds, and
   every one is read: every form of what is read; many values that are not,
   of which a tree takes 16 times the text and more; a WKT longer than those
@@ -190,6 +195,39 @@ def indexes() -> dict:
                                     for i in range(4097)]),
         "budget_intervals.lax": lax(8, [(first_cell(8),
                                          [(2000 * i,) * 2 for i in range(4097)])]),
+    }
+
+
+def tiff(tags: list, data: bytes) -> bytes:
+    """A classic little-endian TIFF file of these tags, `(number, type, count,
+    value)`, and `data` behind them, from where a value of None points."""
+    end = 8 + 2 + 12 * len(tags) + 4
+    out = b"II*\0" + struct.pack("<IH", 8, len(tags))
+    for number, kind, count, value in tags:
+        out += struct.pack("<HHII", number, kind, count, end if value is None else value)
+    return out + bytes(4) + data
+
+
+def rasters() -> dict:
+    place = [(33550, 12, 2, None), (33922, 12, 6, None)]
+    one = struct.pack("<6d", 1, 1, 1, 1, 1, 1)
+    cell = [(256, 3, 1, 1), (257, 3, 1, 1), (258, 3, 1, 8), (273, 4, 1, 8),
+            (279, 4, 1, 1), *place]
+    keys = 65532
+    strip = b"\x28\xb5\x2f\xfd\x00" + bytes([17 << 3])
+    strip += (128 << 13 | 1 << 1 | 1).to_bytes(3, "little") + b"\x07"
+    return {
+        "budget_tags.tif": tiff(cell + [(1000 + i, 3, 1, 0) for i in range(16500)], one),
+        "budget_keys.tif": tiff(
+            cell + [(34735, 3, keys, None), (34736, 12, keys // 4, None),
+                    (34737, 2, keys, None)],
+            one + struct.pack("<4H", 1, 1, 0, keys // 4 - 1)
+            + b"\x01" * (2 * keys)),
+        "budget_strip.tif": tiff(
+            [(256, 3, 1, 512), (257, 3, 1, 256), (258, 3, 1, 8), (259, 3, 1, 50000),
+             (273, 4, 1, None), (279, 4, 1, len(strip)), (33550, 12, 2, 8 + 2 + 12 * 8 + 4 + 16),
+             (33922, 12, 6, 8 + 2 + 12 * 8 + 4 + 16)],
+            strip.ljust(16, b"\0") + one),
     }
 
 
@@ -895,7 +933,7 @@ def pipeline_seeds() -> dict:
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = (seeds() | indexes() | s3_seeds() | filter_seeds()
+    made = (seeds() | indexes() | rasters() | s3_seeds() | filter_seeds()
             | pipeline_seeds())
     if not sys.argv[1:]:
         (SEEDS / "ept").mkdir(parents=True, exist_ok=True)

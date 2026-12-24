@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{copc, crs, ept, filter, las, lax, laz, meter, pipeline, s3, vpc};
+use lasr_fuzz::{copc, crs, ept, filter, geotiff, las, lax, laz, meter, pipeline, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -63,14 +63,14 @@ impl Drop for Shown<'_> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 184, "{made:?}");
+    assert!(made.len() >= 187, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
     let (mut seen, mut seen_copc, mut seen_s3) = (0, 0, 0);
     let (mut seen_crs, mut seen_text) = (0, 0);
     let corpus = files("tests/corpus")
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"));
-    let mut pipelines = 0;
+    let (mut pipelines, mut rasters) = (0, 0);
     for path in corpus {
         let _shown = Shown(&path);
         let data = std::fs::read(&path).expect("a pipeline");
@@ -118,6 +118,11 @@ fn the_seeds_stay_within_the_budgets() {
             let read = pipeline::read(&data, meter::peak);
             let refused = path.to_string_lossy().contains("refused");
             assert!(read != refused || !is_pipeline, "{}", path.display());
+        }
+        if any || has(&["tif"]) {
+            let read = geotiff::read(&data, meter::peak);
+            assert!(any || read, "{name}");
+            rasters += 1;
         }
         if any || has(&["lax"]) {
             assert!(lax::index(&data, meter::peak) || any);
@@ -191,11 +196,27 @@ fn the_seeds_stay_within_the_budgets() {
         }
     }
     assert!(points >= 90 && indexes >= 18, "{points} {indexes}");
+    assert!(rasters >= 3, "{rasters} GeoTIFF files");
     assert_eq!(seen, 9, "seeds of the LAZ and COPC readers");
     assert!(seen_copc >= 18, "{seen_copc} COPC files");
     assert_eq!(seen_s3, 15, "seeds of S3 access");
     assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
     assert_eq!(seen_text, 101, "seeds of filters and metrics");
+}
+
+#[test]
+fn the_rasters_stay_within_what_the_reader_says() {
+    let _alone = alone();
+    let mut read = 0;
+    let written = files("tests/golden/geotiff_read");
+    for path in written.into_iter().chain(files("tests/golden/geotiff")) {
+        if path.extension().is_some_and(|e| e == "tif") {
+            let _shown = Shown(&path);
+            let data = std::fs::read(&path).expect("a raster");
+            read += usize::from(geotiff::read(&data, meter::peak));
+        }
+    }
+    assert!(read >= 110, "{read}");
 }
 
 /// The most bytes held at once while `work` runs.

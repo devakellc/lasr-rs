@@ -1,5 +1,5 @@
 //! The writer of GeoTIFF and VRT files (IO-55, IO-56, IO-58), read back
-//! without GDAL on every system:
+//! without GDAL on every system by a reader of these tests (`reader`):
 //!
 //! - `cells`: what is read is what was written, for the shapes and the values
 //!   at the edges, and the same bytes for every number of threads;
@@ -7,11 +7,24 @@
 //! - `corpus`: the rasters of the corpus of lasR, written again;
 //! - `vrt`: the VRT, against those of lasR;
 //! - `files`: the files of `tests/golden/geotiff`, and what GDAL read from
-//!   them in the reference image.
+//!   them in the reference image;
+//!
+//! and the reader (IO-59):
+//!
+//! - `read`: the files that GDAL wrote in `tests/golden/geotiff_read`, against
+//!   what it read from them, those of the writer, and files that lie;
+//! - `hostile`: damaged files, through the body of the fuzz target.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
 
+// The body of the fuzz target of the reader, which the fuzz package runs under
+// libFuzzer; here on stable, over the mutations of `hostile`. The tests of the
+// fuzz package count its allocations.
+#[path = "../../../../fuzz/src/budget.rs"]
+mod budget;
+#[path = "../../../../fuzz/src/geotiff.rs"]
+mod fuzz_geotiff;
 #[path = "../golden/mod.rs"]
 mod golden;
 mod reader;
@@ -22,6 +35,8 @@ mod cells;
 mod corpus;
 mod crs;
 mod files;
+mod hostile;
+mod read;
 mod vrt;
 
 use std::io::{self, Cursor};

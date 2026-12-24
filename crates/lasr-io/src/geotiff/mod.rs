@@ -1,8 +1,9 @@
-//! Writing rasters (5.11): tiled GeoTIFF files (IO-55) with their CRS (IO-56),
+//! Rasters (5.11): writing tiled GeoTIFF files (IO-55) with their CRS (IO-56),
 //! and the VRT that shows the files of the chunks of a run as one raster
-//! ([`VrtPlan`], IO-58).
+//! ([`VrtPlan`], IO-58); and reading GeoTIFF files, by window ([`GeoTiff`],
+//! IO-59).
 //!
-//! A GeoTIFF file is written in two steps:
+//! A file is written in two steps:
 //!
 //! 1. [`GeoTiffPlan::new`] decides everything that does not depend on the
 //!    cells, from the grid, the names of the bands and the CRS. What cannot be
@@ -22,6 +23,7 @@
 
 mod crs;
 mod directory;
+mod read;
 mod tile;
 mod vrt;
 mod xml;
@@ -38,6 +40,7 @@ use lasr_core::grid::Grid;
 use lasr_core::raster::{ReadTiles, TILE_SIZE, Tile};
 use rayon::ThreadPool;
 
+pub use self::read::{GeoTiff, Placement};
 pub use self::vrt::VrtPlan;
 
 use self::directory::{Directory, Value};
