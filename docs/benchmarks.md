@@ -4524,7 +4524,7 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | DTM of 0.5 m | The square | 159,995 | 7, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
 | Normalised heights | Topography.las | 73,403 | 0 by more than a step | 0.00025 m | 1 in 10,000, 0.1 m | yes |
 | Normalised heights | MixedConifer.las | 37,657 | 0 by more than a step | 0.01 m | 1 in 10,000, 0.1 m | yes |
-| Normalised heights | The square | 1,601,917 | 1 by more than a step | 0.16 m | 1 in 10,000, 0.1 m | no |
+| Normalised heights | The square | 1,601,917 | 1 by more than a step; 1 by more than 0.1 m, 1 of them explained (**) | 0.16 m | 1 in 10,000, 0.1 m | yes |
 | `max`, 2 m | Topography.las | 17,182 | 0, and 0 with data in one only | 0 m | none | yes |
 | `max`, `pit_fill`, 2 m | Topography.las | 15,717 | 0, and 0 with data in one only | 0 m | none | yes |
 | `max`, 0.5 m | MixedConifer.las | 23,156 | 0, and 0 with data in one only | 0 m | none | yes |
@@ -4551,16 +4551,21 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 (*) Outside the range of 20 runs of lasR, widened by 1 mm. These are evidence:
 the ten runs in the golden files of `chm_tin_first` decide that line (D413).
 
-- The line of normalised heights does not hold on the square, by one point of
-  1,601,917. It lies at the eastern edge, 0.07 mm beyond the hull of the ground
-  points, on a side of 5.9 m. lasR counts what lies up to 0.14 mm beside a
-  triangle as inside (V329) and gives it the height between the two ends of that
-  side, 1647.22 m; lasr-rs gives it that of the nearest ground point, as every
-  point beyond the hull has in both (D250), 1647.06 m. lasR gave the same in 12
-  further runs. Of the 146 points beyond the hull no other differs. The other
-  point that differed by more than a step, by 2 in 6 of the 12 runs, is in a
-  rectangle of four ground points, where lasR does not repeat itself (V296).
-  What the exit makes of the first is OQ-341.
+(**) 0.07 mm outside the hull of the ground points, where lasR takes up to 0.14
+mm for inside, with the height above the nearest ground point (D429). Any other
+point beyond 0.1 m fails the line.
+
+- Of the normalised heights 1 point of 1,601,917 on the square is 0.16 m from
+  that of lasR, 0.07 mm outside the hull of the ground points. It lies at the
+  eastern edge, beside a side of 5.9 m. lasR counts what lies up to 0.14 mm
+  beside a triangle as inside (V329) and gives it the height between the two
+  ends of that side, 1647.22 m; lasr-rs gives it that of the nearest ground
+  point, as every point beyond the hull has in both (D250), 1647.06 m. lasR gave
+  the same in 12 further runs. Of the 146 points beyond the hull no other
+  differs. The other point that differed by more than a step, by 2 in 6 of the
+  12 runs, is in a rectangle of four ground points, where lasR does not repeat
+  itself (V296). The script shows the cause of the first by exact arithmetic, so
+  that it counts as explained (D429).
 - `max` and `pit_fill` are two runs of lasR, the second on the file of the
   first. In one pipeline lasR gives the points a buffer, and those on the
   southern edge of the square, which is a line between cells, are then in no

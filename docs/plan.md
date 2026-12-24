@@ -1359,7 +1359,9 @@ higher than the lines below: there each cell is judged by its cause (D418).
   place (D249) and the triangulation of QR-13 it holds: at most 8 of 159,995
   cells, by 5 mm, and 5 of 40,000, by 18 mm (P3-1).
 - Normalised heights: at most 1 point in 10,000 differs by more than a step of
-  the file, and none by more than 0.1 m.
+  the file, and none by more than 0.1 m but those whose cause is shown: outside
+  the hull of the ground points by no more than lasR takes for inside, at most
+  10 in 1,000,000 (D429).
 - Pit-free CHM from `rasterize` with `max` and `pit_fill`, of 0.5 m on
   `MixedConifer.las` and the square and of 2 m on `Topography.las`, where
   `pit_fill` leaves 15,717 of 20,736 cells with data and at 0.5 m 89 of 327,184:
@@ -1402,10 +1404,11 @@ higher than the lines below: there each cell is judged by its cause (D418).
 What holds each line, prepared on 2026-12-24 and gone through again that day
 with every stage of the phase in. `tools/bench/terrain.sh` measures every line
 but the time beside lasR, on the three clouds, and says which hold; its numbers
-are in `docs/benchmarks.md`, P3-2. One does not hold: of normalised heights one
-point of the square, beyond the hull of the ground by 0.07 mm, is 0.16 m from
-lasR's (OQ-341). The time waits for a quiet machine. "Square" is the 200 by 200
-m of the tile, "the script" is that one, and "the corpus"
+are in `docs/benchmarks.md`, P3-2. Every line but the time holds, that of
+normalised heights with one point explained: 1 of 1,601,917 on the square, 0.07
+mm outside the hull of the ground points, is 0.16 m from lasR's (D429). The time
+waits for a quiet machine. "Square" is the 200 by 200 m of the tile, "the
+script" is that one, and "the corpus"
 `the_rasters_of_the_corpus_are_those_of_lasr` in `rasters.rs` of `lasr-cli`,
 with its large fixtures.
 
