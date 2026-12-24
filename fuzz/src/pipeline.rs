@@ -48,9 +48,10 @@ pub const REFUSED: &[&str] = &[
     "summarise_metrics_name_tail",
 ];
 
-/// The cases of the terrain phase, by the stages that they wait for and the
-/// packages of `docs/plan.md` that bring them. Reading one says that a stage is
-/// planned for phase 3; a package that adds a stage takes its cases out.
+/// The cases of the phases of terrain and of trees, by the stages that they wait
+/// for and the packages of `docs/plan.md` that bring them. Reading one says that a
+/// stage is planned for phase 3 or 4; a package that adds a stage takes its cases
+/// out.
 pub const WAITING: &[(&str, &[&str])] = &[
     (
         "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
@@ -126,6 +127,58 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "classify_ptd",
             "classify_ptd_filter",
             "classify_ptd_parameters",
+        ],
+    ),
+    (
+        "`local_maximum` (P4c-1)",
+        &[
+            "tops_attribute",
+            "tops_chunks",
+            "tops_copies",
+            "tops_filter",
+            "tops_megaplot",
+            "tops_none",
+            "tops_points",
+            "tops_raster",
+            "tops_record",
+            "tops_store",
+            "tops_windows",
+        ],
+    ),
+    (
+        "`region_growing` (P4c-2)",
+        &[
+            "crowns_chunks",
+            "crowns_megaplot",
+            "crowns_parameters",
+            "crowns_points",
+            "crowns_raster",
+            "crowns_raster_chunks",
+            "crowns_two_in_a_cell",
+        ],
+    ),
+    (
+        "`hulls`, and `triangulate` with `output` (P4c-3); those that connect also `triangulate` (P3b-4)",
+        &[
+            "hulls_chunks",
+            "hulls_files",
+            "hulls_parts",
+            "hulls_topography",
+            "mesh_chunks",
+            "mesh_none",
+            "mesh_topography",
+        ],
+    ),
+    (
+        "`svd` (P4c-4)",
+        &["svd_few", "svd_letters", "svd_nearest", "svd_sphere"],
+    ),
+    (
+        "`neighborhood_metrics` (P4c-5)",
+        &[
+            "neighborhood_nearest",
+            "neighborhood_none",
+            "neighborhood_sphere",
         ],
     ),
 ];

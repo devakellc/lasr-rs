@@ -1,0 +1,7 @@
+[
+  {
+    "triangulate": [
+      "@OUT@/mesh.geojson"
+    ]
+  }
+]

@@ -1,0 +1,17 @@
+{
+ "source": "tops.geojson",
+ "name": "layer",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::26912"
+  }
+ },
+ "geometries": [],
+ "attributes": {},
+ "count": 0,
+ "ids_in_file_order": [],
+ "features": [
+
+ ]
+}
