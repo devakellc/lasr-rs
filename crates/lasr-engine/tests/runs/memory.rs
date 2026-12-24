@@ -60,7 +60,7 @@ fn cases() -> [(Value, Value, bool, u64); 4] {
 
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_a_run_stays_in_its_budget() {
+fn large_fixtures_benchmark_a_run_stays_in_its_budget() {
     if let Ok(case) = std::env::var(CASE) {
         return one(case.parse().unwrap());
     }
@@ -69,7 +69,7 @@ fn large_fixtures_a_run_stays_in_its_budget() {
         return;
     }
     for case in 0..cases().len() {
-        let name = "memory::large_fixtures_a_run_stays_in_its_budget";
+        let name = "memory::large_fixtures_benchmark_a_run_stays_in_its_budget";
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name, "--include-ignored", "--nocapture"])
             .env(CASE, case.to_string())

@@ -2,14 +2,18 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use lasr_engine::engine::{Ended, Engine, Settings};
+use lasr_core::PointCloud;
+use lasr_engine::engine::{Ended, Engine, Execute, Needs, Own, Settings, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline::{self, Pipeline};
+use lasr_engine::pipeline::{self, Operation, Pipeline};
+use lasr_engine::plan;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
-use lasr_engine::runner::Pool;
+use lasr_engine::result::StageResult;
+use lasr_engine::runner::{Error, Ordered, Pool};
 use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings};
 use serde_json::{Value, json};
@@ -160,4 +164,79 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A stage that calls the test at each of its calls, by their names in
+/// [`Execute`], and does nothing else. The chunk is there where the call has one.
+pub struct Hooked<'t> {
+    pub needs: Needs,
+    pub call: Call<'t>,
+}
+
+impl Execute for Hooked<'_> {
+    type State = ();
+    type Part = ();
+    type Output = ();
+    type Sum = ();
+
+    fn needs(&self, _: usize) -> Needs {
+        (self.call)("needs", None).unwrap();
+        self.needs
+    }
+
+    fn sink(&self) -> Option<&dyn Ordered> {
+        (self.call)("sink", None).unwrap();
+        None
+    }
+
+    fn begin(&self, chunk: &StageChunk<'_>) -> Result<(), Error> {
+        (self.call)("begin", Some(chunk))
+    }
+
+    fn points(&self, chunk: &StageChunk<'_>, _: &mut Arc<PointCloud>) -> Result<(), Error> {
+        (self.call)("points", Some(chunk))
+    }
+
+    fn take(&self, chunk: &StageChunk<'_>, (): &mut (), (): ()) -> Result<(), Error> {
+        (self.call)("take", Some(chunk))
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+        (self.call)("end", Some(chunk))
+    }
+
+    fn commit(&self, chunk: &StageChunk<'_>, (): &mut ()) -> Result<(), Error> {
+        (self.call)("commit", Some(chunk))
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        (self.call)("join", None)
+    }
+
+    fn finish(&self, _: &StageRun<'_>, (): &mut ()) -> Result<(), Error> {
+        (self.call)("finish", None)
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        (self.call)("result", None)?;
+        Ok(None)
+    }
+}
+
+/// What a test does at the calls of its stage.
+pub type Call<'t> = &'t (dyn Fn(&'static str, Option<&StageChunk<'_>>) -> Result<(), Error> + Sync);
+
+/// An engine with a [`Hooked`] in the place of each `filter` of the pipeline.
+pub fn hooked<'p, 'c>(plan: &'p ReadPlan<'c>, needs: Needs, call: Call<'p>) -> Engine<'p, 'c> {
+    Engine::with(plan, |setup| {
+        let is_filter = matches!(setup.stage().operation(), Operation::DeletePoints);
+        is_filter.then(|| Own::new(Hooked { needs, call }))
+    })
+    .unwrap()
 }

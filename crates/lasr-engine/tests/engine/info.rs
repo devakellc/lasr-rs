@@ -383,41 +383,89 @@ fn nothing_costs_nothing() {
     }
 }
 
-/// DM-39: the CRS is that of the first source, also where a VPC does not give it and
-/// the run reads others alone.
-#[test]
-fn the_crs_of_a_vpc_is_that_of_its_first_file() {
+/// A VPC of two files that gives no CRS, and a pipeline that reads the second alone.
+fn second_of_a_vpc(folder: &Dir, first: &str, stages: &[Value]) -> Input {
     let mut vpc = golden::json(&golden::path("tests/data/synthetic/edges/tiles.vpc"));
     let files = [
+        (first.to_owned(), [339002.0, 5247999.0, 339016.0, 5248002.0]),
         (
-            "lasr/Example.las",
-            [339002.0, 5247999.0, 339016.0, 5248002.0],
-        ),
-        (
-            "synthetic/crs/none.las",
+            data("synthetic/crs/none.las"),
             [499990.0, 4399990.0, 500010.0, 4400010.0],
         ),
     ];
     for (k, (file, [x0, y0, x1, y1])) in files.into_iter().enumerate() {
         let feature = &mut vpc["features"][k];
-        feature["assets"]["data"]["href"] = json!(data(file));
+        feature["assets"]["data"]["href"] = json!(file);
         feature["properties"]["proj:bbox"] = json!([x0, y0, 0.0, x1, y1, 1000.0]);
     }
-    let folder = Dir::new();
     let path = folder.text("two.vpc");
     std::fs::write(&path, vpc.to_string()).unwrap();
-    let text = json!({"pipeline": [
-        {"algoname": "build_catalog", "files": [path]},
-        {"algoname": "reader", "xmin": [499990], "ymin": [4399990], "xmax": [500010],
-         "ymax": [4400010]},
-        {"algoname": "info"},
-    ]});
-    let input = Input::of(text.to_string().as_bytes());
-    let all = texts(&input.plan(), 1);
+    let mut all = vec![
+        json!({"algoname": "build_catalog", "files": [path]}),
+        json!({"algoname": "reader", "xmin": [499990], "ymin": [4399990],
+               "xmax": [500010], "ymax": [4400010]}),
+    ];
+    all.extend_from_slice(stages);
+    Input::of(json!({ "pipeline": all }).to_string().as_bytes())
+}
+
+/// DM-39: the CRS is that of the first source, also where a VPC does not give it and
+/// the run reads others alone.
+#[test]
+fn the_crs_of_a_vpc_is_that_of_its_first_file() {
+    let (info, summarise) = (
+        json!({"algoname": "info"}),
+        json!({"algoname": "summarise"}),
+    );
+    let folder = Dir::new();
+    let of = |stages: &[Value]| second_of_a_vpc(&folder, &data("lasr/Example.las"), stages);
+    let summary = |stages: &[Value]| {
+        let input = of(stages);
+        let plan = input.plan();
+        let ended = run(Engine::new(&plan).unwrap(), &pool(1), &no_files(), |_| {});
+        assert!(ended.message.is_none(), "{:?}", ended.message);
+        lasr_engine::result::to_json(&ended.results)
+    };
+    let alone = summary(std::slice::from_ref(&summarise));
+    assert!(alone.contains("NAD83 / UTM zone 17N"), "{alone}");
+    assert_eq!(summary(&[info.clone(), summarise]), alone);
+
+    // Also of a run that reads no point.
+    let all = texts(&of(&[info]).plan(), 1);
     assert_eq!(all.len(), 1);
     // What a VPC says of a file is what the catalog has of it, as in lasR.
     assert!(header(&all[0], "Extent").starts_with("499990.00 "));
     assert_eq!(header(&all[0], "Coord. ref."), "NAD83 / UTM zone 17N");
+}
+
+/// OQ-225: a first file that cannot be read ends the plan of a run that needs its CRS, and
+/// of no other.
+#[test]
+fn a_first_file_that_cannot_be_read() {
+    let folder = Dir::new();
+    let broken = folder.text("broken.las");
+    std::fs::write(&broken, "no LAS file").unwrap();
+    let [summarise, nothing] = [
+        json!({"algoname": "summarise"}),
+        json!({"algoname": "nothing", "read": true}),
+    ];
+    let set = json!({"algoname": "set_crs", "epsg": 2263});
+    let plan = |stages: &[Value]| {
+        let input = second_of_a_vpc(&folder, &broken, stages);
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(
+            &input.pipeline,
+            &input.catalog,
+            &input.sources,
+            settings,
+            &[],
+        );
+        plan.map(|_| ()).map_err(|error| error.to_string())
+    };
+    let error = plan(&[summarise.clone(), set.clone()]).unwrap_err();
+    assert!(error.contains("broken.las"), "{error}");
+    assert_eq!(plan(&[set, summarise]), Ok(()));
+    assert_eq!(plan(&[nothing]), Ok(()));
 }
 
 /// The depths are those of the source of each chunk.

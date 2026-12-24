@@ -45,7 +45,8 @@ impl<'p, 'c> Info<'p, 'c> {
                     wanted[ReadPlan::first_of(&chunk)] = true;
                 }
             }
-            // The CRS is that of the first source (DM-39).
+            // The CRS is that of the first source (DM-39), whose header the plan of a
+            // run with points has read already.
             if let (Some(first), true) = (sources.first(), wanted.contains(&true)) {
                 wanted[0] |= !first.is_crs_known();
             }

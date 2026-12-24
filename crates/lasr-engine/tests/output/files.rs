@@ -108,6 +108,24 @@ fn partial_outputs_are_kept_when_asked() {
     );
 }
 
+/// A file that is not wanted is gone at once, also when incomplete ones are kept, and
+/// what was there before stays.
+#[test]
+fn a_discarded_file_is_gone() {
+    for keep in [false, true] {
+        let dir = Dir::new();
+        dir.write("a.las", "before");
+        let files = OutputFiles::new(keep, None).unwrap();
+        let mut file = files.create(&dir.output("a.las")).unwrap();
+        file.write_all(b"after").unwrap();
+        file.discard();
+        assert_eq!(dir.list(), ["a.las"]);
+        assert_eq!(dir.read("a.las"), "before");
+        let left = files.end();
+        assert!(left.kept.is_empty() && left.not_removed.is_empty());
+    }
+}
+
 #[test]
 fn scratch_files_have_no_name_left() {
     let dir = Dir::new();

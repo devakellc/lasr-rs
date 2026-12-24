@@ -158,6 +158,7 @@ impl<'e> Work<'e, '_, '_> {
             running,
             stage,
             batch: 0,
+            is_giving: true,
             outputs: self.plan.outputs(),
             files: self.files,
             products,
@@ -221,7 +222,12 @@ impl<'e> Work<'e, '_, '_> {
             };
             if let Some(points) = points.as_mut().filter(|_| stage >= first) {
                 let runner = chunk.runner();
-                let part = runner.compute(|| self.pass(&of, points, counted))??;
+                // As in a streaming run, where no product can be given with a batch.
+                let with_points = StageChunk {
+                    is_giving: false,
+                    ..of
+                };
+                let part = runner.compute(|| self.pass(&with_points, points, counted))??;
                 if let Some((state, part)) = state.as_mut().zip(part) {
                     self.timed(stage, counted, || state.take(&of, part))?;
                 }
@@ -287,6 +293,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         for (stage, counted) in counted.iter_mut().enumerate().skip(self.first()) {
             let of = StageChunk {
                 batch,
+                is_giving: false,
                 ..self.of(chunk, stage, None, &warnings)
             };
             let part = self.pass(&of, &mut points, counted)?;
@@ -371,7 +378,17 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 })?;
             }
         }
-        self.telling.stages(chunk.plan().place(), &counted);
+        // Else the result would list a file that is not there.
+        let place = chunk.plan().place();
+        let outputs = self.plan.outputs();
+        let files = || (0..states.len()).filter_map(|stage| outputs.of_chunk(stage, place));
+        if files().any(|file| self.files.is_unnamed(file)) {
+            return Err(Error::Misused(
+                "a stage neither commits nor discards the file of a chunk",
+            ));
+        }
+        files().for_each(|file| self.files.settle(file));
+        self.telling.stages(place, &counted);
         let warnings = std::mem::take(&mut *lock(&warnings));
         // Asked here, once: at the output it is asked for under a lock.
         let mut held = warnings.iter().map(String::capacity).sum::<usize>();

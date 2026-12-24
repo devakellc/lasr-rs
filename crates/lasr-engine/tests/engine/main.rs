@@ -6,6 +6,8 @@
 //!   logs, with everything that can fail;
 //! - `late`: what is known once the last point is read: units left out, points beside
 //!   boxes, a server that sends something else;
+//! - `holds`: what holds chunks back: memory, a signal, an output;
+//! - `told`: warnings and errors, where they go, how often, and without what;
 //! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
 
@@ -17,6 +19,7 @@ mod golden;
 
 mod contract;
 mod ending;
+mod holds;
 mod info;
 mod late;
 mod made;
@@ -24,4 +27,5 @@ mod made;
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]
 mod server;
+mod told;
 mod waiting;
