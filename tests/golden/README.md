@@ -33,6 +33,7 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
+  delaunay/ptd_large.txt   the same of three whole clouds
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
@@ -284,20 +285,20 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 | `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
-| `classify_ptd*` | the class of 1 point in 1,000, the first seed not counted (V335); and of the points that either puts in class 7, 1 in 100, or two where that is fewer, may be in it in one only | |
+| `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
 | `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
 | `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
 
 The deviations of a case come on top. The classes that have a tolerance are kept
-point by point: `<cloud>.classes.u8` has a byte for each point, in the order of the
-file, for each cloud of a case with `classify_with_sor`, `_ipf` or `_ptd`
+point by point: `<cloud>.classes.u8` has a byte for each point, in the order of
+the file, for each cloud of a case with `classify_with_sor`, `_ipf` or `_ptd`
 (`Case::classes`).
 
-No case catches a wrong rule for ties, four points on one circle or several at one
-place, since lasR decides them by its noise: with the lowest return of each place
-instead of the highest (D249) no cell of `chm_tin_first` lies outside its range, and
-in `dtm_lattice` either diagonal passes. P3b-1 and P3b-4 test ties by values worked
-out by hand.
+No case catches a wrong rule for ties, four points on one circle or several at
+one place, since lasR decides them by its noise: with the lowest return of each
+place instead of the highest (D249) no cell of `chm_tin_first` lies outside its
+range, and in `dtm_lattice` either diagonal passes. P3b-1 and P3b-4 test ties by
+values worked out by hand.
 
 A VRT output is also kept as lasR wrote it, and each GeoTIFF it lists has its
 own header and cells.
@@ -440,7 +441,10 @@ of equal keys from the C++ library. The format is at the head of
 [ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
 `crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
 that of the first seed (V335), and those of
-`crates/lasr-algo/src/ptd/like_cpp.rs`.
+`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
+of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
+of the large fixtures beside it, by D320.
 
 ## The fixtures as PDAL reads them
 

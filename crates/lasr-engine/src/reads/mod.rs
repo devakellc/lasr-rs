@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_algo::ptd;
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Crs, CrsKind, Schema};
 use lasr_io::copc::MissingPages;
@@ -181,6 +182,8 @@ pub struct ReadPlan<'c> {
     sources: &'c ByteSources,
     settings: ReadSettings,
     descriptions: Vec<Description>,
+    /// The metres in one unit of the coordinates where each stage is.
+    units: Vec<f64>,
     mode: Mode,
     decoded: Decoded,
     chunks: Chunks,
@@ -222,25 +225,36 @@ fn needs(
     descriptions: &[Description],
 ) -> Vec<Need> {
     let by_area = queries(pipeline).is_empty();
-    // Of the CRS of the first source (DM-39), or of a `set_crs`.
-    let mut crs = crs.cloned();
-    let mut own = Vec::with_capacity(descriptions.len());
-    for (stage, description) in pipeline.stages().iter().zip(descriptions) {
-        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
-            // One that cannot be read was refused.
-            let given = Crs::given(*epsg, wkt.as_deref());
-            crs = given.ok().flatten().map(|given| given.crs);
-        }
-        let factor = metres_of_unit(crs.as_ref(), latitude);
-        own.push(description.buffer.map(|need| Need {
-            distance: match by_area {
-                true => need.by_area,
-                false => need.by_query,
-            } + need.metres / factor,
-            cell: need.cell,
-        }));
-    }
+    let units = units(pipeline, crs, latitude);
+    let own: Vec<_> = (units.iter().zip(descriptions))
+        .map(|(unit, description)| {
+            description.buffer.map(|need| Need {
+                distance: match by_area {
+                    true => need.by_area,
+                    false => need.by_query,
+                } + need.metres / unit,
+                cell: need.cell,
+            })
+        })
+        .collect();
     add_up(&own, |stage| pipeline.connection(stage))
+}
+
+/// The metres in one unit of the coordinates where each stage is, by the CRS of the
+/// first source (DM-39) or of a `set_crs`.
+fn units(pipeline: &Pipeline, crs: Option<&Crs>, latitude: f64) -> Vec<f64> {
+    let mut crs = crs.cloned();
+    let stages = pipeline.stages().iter();
+    stages
+        .map(|stage| {
+            if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+                // One that cannot be read was refused.
+                let given = Crs::given(*epsg, wkt.as_deref());
+                crs = given.ok().flatten().map(|given| given.crs);
+            }
+            metres_of_unit(crs.as_ref(), latitude)
+        })
+        .collect()
 }
 
 /// The metres in one unit of the coordinates: of a geographic CRS those of a degree of
@@ -353,14 +367,14 @@ impl<'c> ReadPlan<'c> {
         };
         let options = pipeline.catalog();
         let queries = queries(pipeline);
+        // A VPC may leave the CRS to the file (DM-39).
+        if converts_by_catalog(pipeline, &descriptions) {
+            catalog.fill_those(sources, |index| index == 0)?;
+        }
+        let latitude = farthest_y(catalog, queries);
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            // A VPC may leave the CRS to the file (DM-39).
-            if converts_by_catalog(pipeline, &descriptions) {
-                catalog.fill_those(sources, |index| index == 0)?;
-            }
-            let latitude = farthest_y(catalog, queries);
             let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
             Buffer::new(options.buffer, needs)?
         };
@@ -385,6 +399,7 @@ impl<'c> ReadPlan<'c> {
             catalog,
             sources,
             settings,
+            units: units(pipeline, catalog.crs(), latitude),
             descriptions,
             mode,
             chunks,
@@ -485,7 +500,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::AddRgb
             | Operation::RemoveRgb
             | Operation::LoadMatrix { .. }
-            | Operation::TransformWith { .. } => false,
+            | Operation::TransformWith { .. }
+            | Operation::ClassifyWithPtd { .. } => false,
         })
     }
 
@@ -943,6 +959,27 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The metres in one unit of the coordinates where a stage is: 1 without a CRS
+    /// that says it (D253, D309).
+    pub fn metres_of_unit(&self, stage: usize) -> f64 {
+        self.units.get(stage).copied().unwrap_or(1.0)
+    }
+
+    /// The bytes that finding the ground among so many points of a chunk and its buffer
+    /// takes (ST-19).
+    fn densified(&self, chunk: &Chunk, points: f64, of: &ptd::Parameters) -> u64 {
+        let core = chunk.frame();
+        let reach = self.chunks.buffer().reach();
+        let bounds = BoundingBox::new(
+            core.xmin() - reach,
+            core.ymin() - reach,
+            core.xmax() + reach,
+            core.ymax() + reach,
+        );
+        let points = whole_number(points);
+        bounds.map_or(u64::MAX, |bounds| ptd::memory(points, &bounds, of))
+    }
+
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
         let schema = self.chunk_schema(chunk)?.schema;
@@ -953,11 +990,15 @@ impl<'c> ReadPlan<'c> {
         let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
         let schemas = checks::schemas(self.pipeline, schema.schema());
         let (mut per_area, mut products) = (0.0, 0.0);
+        let mut densified = 0;
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         for (schema, d) in schemas.iter().zip(&self.descriptions).take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
             per_area += d.memory.per_area;
             products += d.memory.product_per_point;
+            // It goes with its stage: two are never there together.
+            let of = d.memory.densification;
+            densified = densified.max(of.map_or(0, |of| self.densified(chunk, reads.kept, &of)));
         }
         // They stay, whichever stage needs most.
         per_point += products;
@@ -973,7 +1014,7 @@ impl<'c> ReadPlan<'c> {
             0.0
         };
         let batch = points * per_point + decoding;
-        let memory = batch + cells;
+        let memory = batch + cells + densified as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),

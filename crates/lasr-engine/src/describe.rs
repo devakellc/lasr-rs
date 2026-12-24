@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet};
+use lasr_algo::{Function, MetricSet, ptd};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -182,6 +182,8 @@ pub enum Loads {
     Asked,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
+    /// The points that are ground are found by a triangulation of all (ST-19).
+    Densification,
 }
 
 /// The buffer that a stage needs for itself, in the unit of the coordinates but for
@@ -288,6 +290,9 @@ pub struct Memory {
     /// For each point, the product that it gives to later stages, which stays until
     /// the chunk ends: beside what every stage after it needs.
     pub product_per_point: f64,
+    /// The densification of the ground, whose memory goes by the points and by the cells
+    /// of its candidates (ST-19).
+    pub densification: Option<ptd::Parameters>,
 }
 
 impl Memory {
@@ -367,6 +372,7 @@ fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
         | Operation::Nothing { .. }
         | Operation::LoadMatrix { .. }
         | Operation::TransformWith { .. }
+        | Operation::ClassifyWithPtd { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
@@ -380,6 +386,10 @@ const MASK: f64 = 1.0 / 8.0;
 /// The flags of a point, as they were and as they are written anew
 /// (`lasr_algo::compact`).
 const FLAGS: f64 = 2.0;
+
+/// The class of a point as a number, beside the masks of those that match and those
+/// that get one.
+const CLASS: f64 = 8.0 + 2.0 * MASK;
 
 /// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
 const SAMPLE: f64 = 16.0;
@@ -515,6 +525,20 @@ impl Description {
                 // A point without a value keeps what it has (ST-13).
                 d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
                 d.attributes.writes = set([written]);
+            }
+            Operation::ClassifyWithPtd { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that get none keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Densification);
+                // As in lasR (`LASRptd::need_buffer`), whatever its parameters.
+                d.buffer = Some(BufferNeed::of_metres(30.0));
+                // Of the lowest points of a cell the first counts.
+                d.needs_order = true;
+                d.memory.per_point += CLASS;
+                d.memory.densification = Some(*parameters);
             }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);

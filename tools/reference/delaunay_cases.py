@@ -2,7 +2,11 @@
 """Writes tests/golden/delaunay/triangles.txt: triangulations made by lasR's
 own delaunator (spec AL-1), and frozen.txt beside it: triangulations with frozen
 triangles made by lasR's incremental code (AL-6), and ptd.txt: the classes of
-lasR's classify_with_ptd (AL-9), for the tier 1 tests of lasr-algo.
+lasR's classify_with_ptd (AL-9), for the tier 1 tests of lasr-algo; and
+ptd_large.txt: those of three whole clouds, for its test of the large fixtures. For
+each cloud it has a line `S <name> <points> <distance> <angle> <res> <spacing>`, and
+lines `C` with two points in each hexadecimal digit, the first in the higher bits: 1
+for ground, 2 for an outlier, 0 for the rest.
 
 Run inside the reference image, through run.sh:
 
@@ -120,7 +124,37 @@ def ground_sets(lasr: Path):
     yield "line", "0.01 1 30 5 0.25 50", [(137 * i, 30, i % 7) for i in range(60)]
 
 
+PTD = ["ptd/PTD.cpp", "hporro/delaunay.cpp", "hporro/index.cpp",
+       "hporro/pred3d.cpp"]
+
+
+def large(lasr: Path) -> str:
+    """The classes of whole clouds, with the parameters of lasR's builder."""
+    lines = []
+    for name in ("Topography", "MixedConifer", "Megaplot"):
+        data = (lasr / "inst" / "extdata" / f"{name}.las").read_bytes()
+        start, = struct.unpack_from("<I", data, 96)
+        length, count = struct.unpack_from("<HI", data, 105)
+        points = b"".join(data[r:r + 12] for r in
+                          range(start, start + count * length, length))
+        found = run(lasr, "ptd_cases.cpp", PTD, data[131:179] + points,
+                    "2", "30", "10", "0.25")
+        assert len(found) == count
+        lines.append(f"S {name} {count} 2 30 10 0.25\n")
+        code = [{1: 0, 2: 1, 7: 2}[c] for c in found] + [0]
+        digits = "".join(f"{4 * a + b:x}" for a, b in
+                         zip(code[:-1:2], code[1::2], strict=True))
+        lines.extend(f"C {digits[i:i + 96]}\n" for i in range(0, len(digits), 96))
+    return "".join(lines)
+
+
 def table(lasr: Path, program: str, sources: list, text: list) -> str:
+    return run(lasr, program, sources, "".join(text).encode()).decode()
+
+
+def run(lasr: Path, program: str, sources: list, given: bytes, *numbers: str) -> bytes:
+    """What a program prints for its input; with numbers what it writes to a file
+    for the cloud in another."""
     vendor = lasr / "src" / "vendor"
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "cases"
@@ -128,8 +162,14 @@ def table(lasr: Path, program: str, sources: list, text: list) -> str:
                    str(HERE / program), *(str(vendor / s) for s in sources),
                    "-o", str(exe)]
         subprocess.run(command, check=True)
-        return subprocess.run([str(exe)], check=True, capture_output=True,
-                              text=True, input="".join(text)).stdout
+        if not numbers:
+            return subprocess.run([str(exe)], check=True, capture_output=True,
+                                  input=given).stdout
+        cloud, out = Path(tmp) / "cloud", Path(tmp) / "classes"
+        cloud.write_bytes(given)
+        subprocess.run([str(exe), str(cloud), *numbers, str(out)], check=True,
+                       capture_output=True)
+        return out.read_bytes()
 
 
 def tables(lasr: Path):
@@ -151,10 +191,8 @@ def tables(lasr: Path):
     for name, parameters, points in ground_sets(lasr):
         text.append(f"S {name} {len(points)} {parameters}\n")
         text.extend(f"P {x} {y} {z}\n" for x, y, z in points)
-    yield "ptd.txt", table(
-        lasr, "ptd_cases.cpp",
-        ["ptd/PTD.cpp", "hporro/delaunay.cpp", "hporro/index.cpp",
-         "hporro/pred3d.cpp"], text)
+    yield "ptd.txt", table(lasr, "ptd_cases.cpp", PTD, text)
+    yield "ptd_large.txt", large(lasr)
 
 
 def main() -> int:

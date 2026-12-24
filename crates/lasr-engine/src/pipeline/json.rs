@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::ptd;
 use lasr_algo::quote;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
@@ -21,6 +22,7 @@ use super::error::shown_message;
 use super::{
     CatalogOptions, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator, Options, Pipeline,
     PipelineError, PipelineWarning, Query, Stage, StageName, StopCondition, UNUSED_FILTER,
+    as_single, single,
 };
 
 /// What a document holds.
@@ -460,6 +462,38 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             bilinear: object.boolean("bilinear")?.unwrap_or(true),
             store_in: (object.text("store_in_attribute")?).filter(|name| !name.is_empty()),
         },
+        "classify_with_ptd" => {
+            // As `LASRptd::set_parameters` has them, not as the builder of lasR. That
+            // reads a `rotation` too, and makes no use of it.
+            object.number("rotation")?;
+            let of = ptd::Parameters::default();
+            let mut or = |key, default| -> Result<f64, String> {
+                Ok(object.number(key)?.unwrap_or(default))
+            };
+            let parameters = ptd::Parameters {
+                distance: or("distance", of.distance)?,
+                angle: or("angle", of.angle)?,
+                res: or("res", of.res)?,
+                spacing: or("spacing", of.spacing)?,
+                buffer: of.buffer,
+                max_iter: match object.integer("max_iter")? {
+                    None => of.max_iter,
+                    Some(count) => match i32::try_from(count) {
+                        Ok(count @ 0..) => count.unsigned_abs(),
+                        _ => {
+                            let most = i32::MAX;
+                            let reason = "`max_iter` must be a whole number from 0 to";
+                            return Err(format!("{reason} {most}").into());
+                        }
+                    },
+                },
+            };
+            Operation::ClassifyWithPtd {
+                parameters: single(&parameters),
+                ring: object.number("buffer_size")?.map(as_single),
+                class: class(object, 2)?,
+            }
+        }
         "write_las" => {
             let mut small = |key| -> Result<Option<u8>, String> {
                 // What does not fit is out of the range of both keys too.
@@ -489,6 +523,13 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
         }
         other => return Err(Fault::Unsupported(None, catalogue::unsupported(other))),
     })
+}
+
+/// The `class` that a stage gives.
+fn class(object: &mut Object<'_>, default: u8) -> Result<u8, Fault> {
+    let class = object.integer("class")?;
+    let class = class.map_or(Ok(default), u8::try_from);
+    Ok(class.map_err(|_| "`class` must be a class from 0 to 255")?)
 }
 
 /// The queries of a reader, circles first (DM-19).

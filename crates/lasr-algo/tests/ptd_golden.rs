@@ -1,6 +1,7 @@
 //! `classify_with_ptd` against lasR's (AL-9): `tests/golden/delaunay/ptd.txt`,
 //! which `tools/reference/run.sh delaunay` computes in the reference image (format
-//! in `tools/reference/ptd_cases.cpp`).
+//! in `tools/reference/ptd_cases.cpp`), and for whole clouds `ptd_large.txt` (format in
+//! `tools/reference/delaunay_cases.py`).
 
 // Miri isolates the test from the file system.
 #![cfg(not(miri))]
@@ -53,6 +54,74 @@ fn read() -> Vec<Set> {
         }
     }
     sets
+}
+
+/// D320: of real clouds, where points lie on sides, at most one point in 1,000 is ground
+/// or an outlier in one only. Which of the two it is, is not compared (V344).
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_vertices_are_those_of_lasr() {
+    let golden = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/delaunay/ptd_large.txt"
+    );
+    let golden = std::fs::read_to_string(golden).unwrap();
+    let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
+    let mut clouds = 0;
+    for set in golden.split("S ").skip(1) {
+        let mut lines = set.lines();
+        let head: Vec<&str> = lines.next().unwrap().split(' ').collect();
+        let number = |k: usize| head[k].parse::<f64>().unwrap();
+        let count: usize = head[1].parse().unwrap();
+        let digits = lines.flat_map(|line| line["C ".len()..].chars());
+        let digits = digits.map(|c| c.to_digit(16).unwrap() as u8);
+        let mut want: Vec<u8> = digits.flat_map(|d| [d >> 2, d & 3]).collect();
+        want.truncate(count);
+
+        let file = std::path::Path::new(&data).join("lasr");
+        let bytes = std::fs::read(file.join(format!("{}.las", head[0]))).unwrap();
+        let whole = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let real = |at: usize| f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        let (start, width) = (
+            whole(96) as usize,
+            usize::from(u16::from_le_bytes([bytes[105], bytes[106]])),
+        );
+        assert_eq!((whole(107) as usize, want.len()), (count, count));
+        let columns = [0, 4, 8]
+            .map(|at| -> Vec<i32> { (0..count).map(|p| whole(start + p * width + at)).collect() });
+        let scaling = [0, 8, 16].map(|at| Scaling::new(real(131 + at), real(155 + at)).unwrap());
+        let parameters = Parameters {
+            distance: number(2),
+            angle: number(3),
+            res: number(4),
+            spacing: number(5),
+            ..Parameters::default()
+        };
+        let [x, y, z] = &columns;
+        let classes = classify([x, y, z], scaling, None, &parameters, &|| false).unwrap();
+        let mut got = vec![0; count];
+        for (points, class) in [(&classes.ground, 1), (&classes.outliers, 2)] {
+            for &p in points {
+                got[p as usize] = class;
+            }
+        }
+        let differ = |by: fn(u8) -> bool| {
+            let points = got.iter().zip(&want);
+            points.filter(|&(&a, &b)| by(a) != by(b)).count()
+        };
+        let (vertices, outliers) = (differ(|c| c != 0), differ(|c| c == 2));
+        println!(
+            "{}: {count} points, {} ground and {} outliers; in one only {vertices} \
+             vertices, {outliers} outliers",
+            head[0],
+            classes.ground.len(),
+            classes.outliers.len(),
+        );
+        assert!(classes.ground.len() > count / 20, "{}", head[0]);
+        assert!(vertices <= count / 1000, "{}: {vertices}", head[0]);
+        clouds += 1;
+    }
+    assert_eq!(clouds, 3);
 }
 
 #[test]

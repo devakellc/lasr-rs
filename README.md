@@ -13,9 +13,9 @@ standard error and does not hide the others; the exit status is then 1.
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
 `remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
-move them by a matrix (`load_matrix` and `transform_with` it), and `summarise`,
-`info` and `nothing`. A pipeline with another stage is refused before anything is
-read.
+move them by a matrix (`load_matrix` and `transform_with` it), that find the
+ground (`classify_with_ptd`), and `summarise`, `info` and `nothing`. A pipeline
+with another stage is refused before anything is read.
 
 ```sh
 lasr info tiles/ --json

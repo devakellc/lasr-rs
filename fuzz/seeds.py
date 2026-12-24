@@ -814,7 +814,10 @@ PIPELINE = b"""\
 {"algoname": "transform_with", "connect": "m", "operator": "=",
  "bilinear": false, "store_in_attribute": "H"},
 {"algoname": "write_las", "output": "{XMIN}.laz", "keep_buffer": true,
- "version": 4, "pdrf": 7.0, "gps_time_type": "week"}]}
+ "version": 4, "pdrf": 7.0, "gps_time_type": "week"},
+{"algoname": "classify_with_ptd", "distance": 2, "angle": 30.5, "res": 10,
+ "spacing": 0.25, "max_iter": 50, "class": 2, "rotation": 1, "buffer_size": 5,
+ "filter": "Classification %out% 7 18"}]}
 """
 
 

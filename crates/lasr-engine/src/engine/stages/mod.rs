@@ -3,6 +3,7 @@
 
 mod attributes;
 mod delete;
+mod densify;
 mod info;
 mod matrix;
 mod summarise;
@@ -85,6 +86,11 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => some(densify::ground(setup, *parameters, *ring, *class)),
         Operation::TransformWith { .. }
         | Operation::Rasterize { .. }
         | Operation::WriteLas { .. } => {

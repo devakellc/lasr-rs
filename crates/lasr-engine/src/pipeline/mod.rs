@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::ptd;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -39,6 +40,9 @@ pub use texts::{Filter, Metrics};
 
 // What the filters and the metrics of a pipeline are parsed into.
 pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
+
+// The parameters of `classify_with_ptd`.
+pub use lasr_algo::ptd::Parameters as Densification;
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -340,6 +344,17 @@ pub enum Operation {
         /// The attribute that takes the value in the place of Z.
         store_in: Option<String>,
     },
+    /// `classify_with_ptd` (ST-19): a class for the ground points that the progressive
+    /// densification of a triangulation finds.
+    ClassifyWithPtd {
+        /// Those of the densification. The `buffer` is in metres (D253).
+        parameters: ptd::Parameters,
+        /// `buffer_size`, which counts in the place of that `buffer`, in the unit of the
+        /// coordinates.
+        ring: Option<f64>,
+        /// The class.
+        class: u8,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -410,6 +425,7 @@ impl Operation {
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithPtd { .. } => "classify_with_ptd",
         }
     }
 
@@ -447,6 +463,7 @@ impl Operation {
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithPtd { .. }
         )
     }
 
@@ -537,8 +554,40 @@ impl Operation {
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithPtd {
+                parameters, ring, ..
+            } => {
+                let parameters = ptd::Parameters {
+                    buffer: ring.unwrap_or(parameters.buffer),
+                    ..*parameters
+                };
+                parameters.check().map_err(|error| match error {
+                    ptd::Error::Parameter { name, needs, .. } => {
+                        format!("`{name}` must be {needs}")
+                    }
+                    error => error.to_string(),
+                })
+            }
             _ => Ok(()),
         }
+    }
+}
+
+/// A number in the precision in which lasR takes the parameters of some stages, so that
+/// it compares as there.
+fn as_single(value: f64) -> f64 {
+    f64::from(value as f32)
+}
+
+/// The parameters of a `classify_with_ptd` in that precision.
+fn single(of: &ptd::Parameters) -> ptd::Parameters {
+    ptd::Parameters {
+        distance: as_single(of.distance),
+        angle: as_single(of.angle),
+        res: as_single(of.res),
+        spacing: as_single(of.spacing),
+        buffer: as_single(of.buffer),
+        max_iter: of.max_iter,
     }
 }
 

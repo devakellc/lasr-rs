@@ -12,6 +12,8 @@
 //!
 //! - `cases`: every case of point stages: run, refused, or named with the part
 //!   of the engine that it waits for;
+//! - `densify`: `classify_with_ptd` (ST-19), against its kernel, in one chunk and in
+//!   many, and against lasR;
 //! - `deviating`: what the specification says of the fields that a deviation
 //!   names, computed otherwise than by the product;
 //! - `pruning`: pipelines made at random, with and without what is not decoded;
@@ -25,6 +27,7 @@
 mod golden;
 
 mod cases;
+mod densify;
 mod deviating;
 mod engine;
 mod pipeline;

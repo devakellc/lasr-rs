@@ -304,6 +304,24 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
     }
 }
 
+/// ST-19: what `classify_with_ptd` reads, and the buffer that it needs, in metres
+/// whatever its parameters (D253).
+#[test]
+fn the_ground_is_found_in_the_chunk_and_its_buffer() {
+    let found = form(
+        "classify_with_ptd",
+        json!({"buffer_size": 5, "res": 100, "filter": ["UserData > 1"]}),
+    );
+    assert_eq!(found.loads, Some(Loads::Densification));
+    let reads = ["X", "Y", "Z", "Classification", "UserData"];
+    assert_eq!(found.attributes.reads, names(&reads));
+    let writes = found.attributes.writes.iter().map(String::as_str);
+    assert!(writes.eq(["Classification"]));
+    assert_eq!(found.buffer, Some(BufferNeed::of_metres(30.0)));
+    assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    assert_eq!(found.memory.densification.unwrap().res, 100.0);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -320,6 +338,7 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("classify_with_ptd", json!({}), true),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -358,6 +377,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["max"]}), 0.0, false),
         ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
         ("write_las", filter.clone(), 0.125, false),
+        ("classify_with_ptd", filter.clone(), 8.375, false),
     ] {
         let found = memory(name, more.clone());
         assert_eq!(

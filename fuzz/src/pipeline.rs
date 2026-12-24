@@ -80,8 +80,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "normalize_no_ground",
             "normalize_one_point",
             "normalize_raster",
-            "normalize_raster_chunks",
-            "normalize_raster_nearest",
             "normalize_topography",
             "normalize_two_points",
         ],
@@ -132,15 +130,8 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`classify_with_csf` and `classify_with_ptd` (P3c-3c)",
-        &[
-            "classify_csf",
-            "classify_csf_chunks",
-            "classify_csf_smooth",
-            "classify_ptd",
-            "classify_ptd_filter",
-            "classify_ptd_parameters",
-        ],
+        "`classify_with_csf` (P3c-3c)",
+        &["classify_csf", "classify_csf_chunks", "classify_csf_smooth"],
     ),
 ];
 
@@ -523,6 +514,21 @@ fn check(stage: &Stage, element: &Value) {
                 store_in.as_deref().unwrap_or_default(),
                 text("store_in_attribute")
             );
+        }
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => {
+            let single = |key, default| f64::from(number(key, default) as f32);
+            assert_eq!(parameters.distance, single("distance", 1.0));
+            assert_eq!(parameters.angle, single("angle", 30.0));
+            assert_eq!(parameters.res, single("res", 50.0));
+            assert_eq!(parameters.spacing, single("spacing", 0.25));
+            assert_eq!(f64::from(parameters.max_iter), number("max_iter", 50.0));
+            let expected = element["buffer_size"].as_f64();
+            assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
+            assert_eq!(f64::from(*class), number("class", 2.0));
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),
