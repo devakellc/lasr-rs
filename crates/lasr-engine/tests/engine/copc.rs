@@ -235,6 +235,29 @@ fn formats_are_promoted() {
     }
 }
 
+/// The spacing of the info record is the side of the cube over `density`, as lasR
+/// states it.
+#[test]
+fn the_spacing_follows_the_density() {
+    for (density, expected) in [(None, 128.0), (Some(64), 64.0), (Some(512), 512.0)] {
+        let dir = Dir::new();
+        let mut stage = deep(&dir.text("a.copc.laz"));
+        if let Some(density) = density {
+            stage["density"] = json!(density);
+        }
+        let [file] = Case::new(dataset(), json!([stage]))
+            .files()
+            .try_into()
+            .unwrap();
+        // Behind the header and the head of the record: the centre, half the side of
+        // the cube, the spacing.
+        let of = |at: usize| f64::from_le_bytes(file[429 + at..][..8].try_into().unwrap());
+        let (half, spacing) = (of(24), of(32));
+        assert!(half > 0.0);
+        assert_eq!(spacing, 2.0 * half / expected, "{density:?}");
+    }
+}
+
 /// `bbox` gives the cube, holds every point or fails the run, which then leaves
 /// nothing (IO-68).
 #[test]
