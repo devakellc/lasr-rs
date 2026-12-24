@@ -503,6 +503,8 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("triangulate", json!({}), false),
+        ("triangulate", json!({"use_attribute": "Intensity"}), false),
         ("classify_with_ptd", json!({}), true),
         // Of equal points the first counts.
         ("sampling_voxel", json!({}), true),
@@ -553,6 +555,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["max"]}), 24.0, false),
         ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
+        ("triangulate", filter.clone(), 4.125, false),
         ("classify_with_ptd", filter.clone(), 8.375, false),
         // FX-17, a voxel for each point.
         ("sampling_voxel", filter.clone(), 40.125, true),
@@ -572,6 +575,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
+    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),
