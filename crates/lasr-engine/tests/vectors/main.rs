@@ -10,6 +10,9 @@ mod hulls;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
 mod made;
+#[allow(dead_code)]
+#[path = "../../src/plan/random.rs"]
+mod random;
 
 use std::sync::Arc;
 
@@ -434,7 +437,12 @@ fn a_tree_of_several_queries_is_there_once() {
         _ => Ok(()),
     };
     let place = |feature: &Value| feature["geometry"]["coordinates"].to_string();
-    for (fails, failed) in [(fine, 0), (first, 1)] {
+    // Its repeats go with it.
+    let second: Fails = |place| match place {
+        1 => Err(Error::Stage("a stage failed".into())),
+        _ => Ok(()),
+    };
+    for (fails, failed) in [(fine, 0), (first, 1), (second, 1)] {
         for threads in [1, 4] {
             let dir = Dir::new();
             let ended = write(&dir, "*_t.geojson", threads, fails);
@@ -460,6 +468,33 @@ fn a_tree_of_several_queries_is_there_once() {
             assert_eq!(features(&dir.read("all.geojson")), once);
         }
     }
+}
+
+/// The first chunk has no core region, and so no file: features wait beside the first file
+/// that there is.
+#[test]
+fn a_first_chunk_without_a_file_leaves_the_others_theirs() {
+    let dir = Dir::new();
+    let stages = writer(&dir, "*_t.geojson");
+    let files = [data("synthetic/edges/tiles")];
+    let mut document: Value =
+        serde_json::from_slice(&made::text(&files, &json!({"buffer": 20}), &stages)).unwrap();
+    document["pipeline"][1] = json!({"algoname": "reader", "xcenter": [985, 1050],
+        "ycenter": [2050, 2050], "radius": [10, 20]});
+    let input = Input::of(document.to_string().as_bytes());
+    let plan = input.plan();
+    let has_file: Vec<bool> = plan
+        .chunks()
+        .iter()
+        .map(|chunk| chunk.core().bounds().is_some())
+        .collect();
+    assert_eq!(has_file, [false, true]);
+    let ended = write_input(&input, &stages, 2, Numbers::OfRun, false, |_, _| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let files = listed(&ended);
+    assert_eq!(files.len(), 1);
+    let found = features(&std::fs::read_to_string(&files[0]).unwrap());
+    assert!(!found.is_empty() && found[0]["id"] == 0);
 }
 
 /// What the last chunk wrote before it failed is cut from the end of the file.

@@ -58,6 +58,13 @@ pub fn compact(cloud: &mut PointCloud) -> Result<usize, Error> {
     if let Some(places) = &mut places {
         places.retain(&marks);
     }
+    let owners = cloud.take_owners().map(|owners| {
+        let stay = owners.iter().zip(&marks);
+        let stay = stay.filter(|&(_, flags)| flags & REMOVED == 0);
+        let mut kept = Vec::with_capacity(left);
+        kept.extend(stay.map(|(&owner, _)| owner));
+        kept
+    });
     let marks = Marks {
         flags: &marks,
         kept: &kept,
@@ -65,12 +72,13 @@ pub fn compact(cloud: &mut PointCloud) -> Result<usize, Error> {
     };
     cloud.replace_columns(marks.gather(marks.flags, 1), |column| marks.column(&column))?;
     cloud.set_source_places(places);
+    cloud.set_owners(owners);
     Ok(removed)
 }
 
 /// The points of `mask`, in their order, as a cloud of their own: for points that
-/// others still need, before their sources' places are kept
-/// ([`PointCloud::source_places`]). [`compact`] takes less memory where nobody does.
+/// others still need, before their sources' places and their owners are kept
+/// ([`PointCloud::source_places`], [`PointCloud::owners`]). [`compact`] takes less memory where nobody does.
 ///
 /// # Errors
 ///
@@ -82,6 +90,7 @@ pub fn compact(cloud: &mut PointCloud) -> Result<usize, Error> {
 pub fn picked(cloud: &PointCloud, mask: &Mask) -> Result<PointCloud, Error> {
     assert_eq!(mask.len(), cloud.len(), "the mask of another cloud");
     debug_assert!(cloud.source_places().is_none(), "places that would be lost");
+    debug_assert!(cloud.owners().is_none(), "owners that would be lost");
     fn pick<T: Copy>(values: &[T], mask: &Mask, count: usize) -> Vec<T> {
         let mut out = Vec::with_capacity(count);
         out.extend(mask.iter().map(|point| values[point]));
