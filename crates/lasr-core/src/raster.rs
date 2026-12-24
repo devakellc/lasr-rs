@@ -83,11 +83,39 @@ pub trait RasterView: Send + Sync {
     /// window.
     fn value(&self, cell: Cell) -> Option<f32>;
 
+    /// The X and Y of the centre of a cell of the raster, also of one that the window
+    /// does not have. The cells of a file need not lie on the grid of the run nor be
+    /// square: no distance is to be made of a resolution.
+    fn centre(&self, cell: Cell) -> [f64; 2];
+
+    /// The rows and the columns of the whole raster: a side of the window that is one of
+    /// the raster has no cells beyond it, any other has.
+    fn raster_size(&self) -> [u32; 2];
+
     /// The rows that the window has.
     fn rows(&self) -> Range<u32>;
 
     /// The columns that the window has.
     fn cols(&self) -> Range<u32>;
+
+    /// Fills `cells` with a block of the raster, row by row from the north, for the
+    /// functions that work on a slice: the [`value`](Self::value) of each cell, and
+    /// [`NODATA`] where there is none, also beyond the window.
+    ///
+    /// # Panics
+    ///
+    /// When `cells` is not as long as the block has cells.
+    fn copy_block(&self, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+        assert_eq!(
+            cells.len() as u64,
+            rows.len() as u64 * cols.len() as u64,
+            "a slice of another length than the block"
+        );
+        let all = rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col }));
+        for (to, cell) in cells.iter_mut().zip(all) {
+            *to = self.value(cell).unwrap_or(NODATA);
+        }
+    }
 }
 
 /// A raster in memory: a grid and its bands.
@@ -315,5 +343,67 @@ mod tests {
             Raster::new(grid, ["a"]),
             Err(Error::RasterTooLarge { .. })
         ));
+    }
+
+    /// Rows 1 and 2 and columns 1 to 3 of a raster of 4 rows and 5 columns.
+    struct Window(Grid, Vec<f32>);
+
+    impl RasterView for Window {
+        fn cell(&self, x: f64, y: f64) -> Option<Cell> {
+            self.0.cell(x, y)
+        }
+
+        fn value(&self, cell: Cell) -> Option<f32> {
+            let has = self.rows().contains(&cell.row) && self.cols().contains(&cell.col);
+            let value = has.then(|| self.1[((cell.row - 1) * 3 + cell.col - 1) as usize])?;
+            (value != NODATA && !value.is_nan()).then_some(value)
+        }
+
+        fn centre(&self, cell: Cell) -> [f64; 2] {
+            self.0.centre(cell)
+        }
+
+        fn raster_size(&self) -> [u32; 2] {
+            [self.0.nrows(), self.0.ncols()]
+        }
+
+        fn rows(&self) -> Range<u32> {
+            1..3
+        }
+
+        fn cols(&self) -> Range<u32> {
+            1..4
+        }
+    }
+
+    #[test]
+    fn a_window_is_seen_as_a_part_of_its_raster() {
+        let bbox = BoundingBox::new(10.5, -19.5, 19.5, -12.5).unwrap();
+        let grid = Grid::aligned(&bbox, 2.0).unwrap();
+        let window = Window(grid, vec![1.0, NODATA, 3.0, f32::NAN, 5.0, 6.0]);
+        let window: &dyn RasterView = &window;
+        assert_eq!(window.raster_size(), [4, 5]);
+        for (row, col) in (0..4).flat_map(|row| (0..5).map(move |col| (row, col))) {
+            let cell = Cell { row, col };
+            let [x, y] = window.centre(cell);
+            assert_eq!(
+                [x, y],
+                [11.0 + 2.0 * f64::from(col), -13.0 - 2.0 * f64::from(row)]
+            );
+            assert_eq!(window.cell(x, y), Some(cell));
+        }
+        // Beyond the window on three sides, and beyond the raster on the fourth.
+        let mut cells = [0.0; 15];
+        window.copy_block(1..4, 1..6, &mut cells);
+        let n = NODATA;
+        assert_eq!(cells, [1.0, n, 3.0, n, n, n, 5.0, 6.0, n, n, n, n, n, n, n]);
+    }
+
+    #[test]
+    #[should_panic(expected = "another length")]
+    fn a_block_fills_its_slice() {
+        let bbox = BoundingBox::new(10.5, -19.5, 19.5, -12.5).unwrap();
+        let grid = Grid::aligned(&bbox, 2.0).unwrap();
+        Window(grid, vec![0.0; 6]).copy_block(1..3, 1..3, &mut [0.0; 5]);
     }
 }
