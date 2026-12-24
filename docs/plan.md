@@ -1025,24 +1025,25 @@ What P2a-7a leaves to the parts that build on it. Its code is
   batch by batch, when the stages before have done theirs and removed points are
   gone, with the buffer points and with the header of its source unchanged:
   what D137 and D140 make of its times is done inside. `of_chunk` gives no file
-  for a chunk that cannot make one. A chunk that has no point left still ends its
-  writer. `end` gives the points and the file, which is committed when every
+  for a chunk that cannot make one. Every writer is ended, also that of a chunk
+  that has no point left: dropped, it loses what waits, which the merged file
+  finds and a file of the chunk does not. `end` gives the points and the file, which is committed when every
   stage of the chunk has ended, after `Chunk::check` (EN-37).
 - P2a-7b, after the run. When no error ended it, `MergedLas::finish` takes the
   sum of the points of the chunks that did not fail, and `commit` gives the file
   its name and a warning of a `.lax` index beside it (D206); by chunk there can
   be as many of these as files, so the engine bounds them. The result lists the
-  files that were committed, in the order of the chunks. A merged file without a
-  point is written (OQ-199).
+  files that were committed, in the order of the chunks. `finish` gives a merged
+  file without a point too, but not when chunks failed (`--keep-going`), which
+  the ordered sink tells it: then it gives a warning for the report and commits
+  nothing, so that the result lists no file (OQ-199).
 - P2a-7b, EPT. Tiles must reach `ChunkWriter::add` with the header of the tile,
   or with its GPS time type at least: the writer then refuses one of another type
   than the probe tile, in the middle of the run.
-- P2a-4f, `gps_time_type` (D140). `ReadPlan` still refuses a merged file, or a
-  chunk, of sources of both encodings when a `write_las` states one: the check
-  in `reads/checks.rs` has to leave such a stage out, and its message in
-  `reads/error.rs` has to name the option. What `LasOutputs` does with them is
-  built, and P2a-7b tests both orders of `gps/week.las` and `gps/adjusted.las`
-  with each value then.
+- P2a-7b, sources too far for a scale (DM-14). `LasOutputs::new` refuses them for
+  the files it plans. A run without `write_las` whose chunks read several sources
+  finds them only while reading; `Fit` in `write_las/plan.rs` can move to
+  `reads/checks.rs` when that is wanted.
 
 What P2a-3a leaves to the parts that build on it. Its code is
 `crates/lasr-engine/src/plan/`; `Chunks` holds the chunks and describes one,
