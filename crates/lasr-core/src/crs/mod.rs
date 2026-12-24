@@ -17,8 +17,10 @@ use crate::record::{Record, until_nul};
 pub mod epsg;
 mod geokeys;
 mod given;
+pub mod vertical;
 mod wkt;
 
+use geokeys::VERTICAL_UNITS;
 pub use geokeys::{
     GEOGRAPHIC_TYPE, GeoKey, GeoKeyDirectory, MODEL_TYPE, PROJ_LINEAR_UNITS, PROJECTED_CS_TYPE,
     USER_DEFINED, VERTICAL_CS_TYPE,
@@ -97,6 +99,9 @@ pub struct CrsInfo {
     /// The linear unit of the horizontal part (CL-4); none for a geographic
     /// CRS, whose unit is an angle.
     pub linear_unit: Option<LinearUnit>,
+    /// The unit of the heights, where the CRS says it: that of the vertical part, by its
+    /// WKT, by the key 4099 of a GeoTIFF directory or by its code (D342).
+    pub vertical_unit: Option<LinearUnit>,
 }
 
 /// The form in which a CRS was read, kept unchanged (DM-35).
@@ -240,6 +245,7 @@ impl Crs {
             (None, Some(v)) => CrsInfo {
                 kind: Some(CrsKind::Vertical),
                 vertical: Some(v),
+                vertical_unit: vertical::unit(v),
                 ..CrsInfo::default()
             },
             (None, None) => CrsInfo::default(),
@@ -406,7 +412,7 @@ impl Crs {
 /// are the table's ([`code_info`]), so that the kind agrees with the WKT the
 /// CRS gives. When the table lacks the code, it is projected in row 1, and
 /// in row 3 geocentric when key 1024 is 3, else geographic. Key 4096 gives
-/// the vertical part; the linear unit of a projected CRS that the table does
+/// the vertical part, whose unit is that of key 4099, else that of its code; the linear unit of a projected CRS that the table does
 /// not describe is that of key 3076.
 fn geokeys_info(directory: &GeoKeyDirectory) -> CrsInfo {
     let model = directory.short(MODEL_TYPE);
@@ -442,6 +448,7 @@ fn geokeys_info(directory: &GeoKeyDirectory) -> CrsInfo {
             },
             horizontal_kind: kind,
             vertical,
+            vertical_unit: vertical.and_then(vertical::unit),
             ..CrsInfo::default()
         },
     };
@@ -451,6 +458,8 @@ fn geokeys_info(directory: &GeoKeyDirectory) -> CrsInfo {
             .code(PROJ_LINEAR_UNITS)
             .and_then(linear_unit_of_code);
     }
+    let unit = directory.code(VERTICAL_UNITS).and_then(linear_unit_of_code);
+    info.vertical_unit = unit.or(info.vertical_unit);
     info
 }
 
@@ -474,6 +483,7 @@ fn code_info(code: u32, vertical: Option<u32>, kind: Option<CrsKind>) -> CrsInfo
             horizontal_kind: t.kind,
             vertical: None,
             linear_unit: t.linear_unit,
+            vertical_unit: t.vertical_unit,
         },
         None => CrsInfo {
             code: Some(code),
@@ -483,8 +493,9 @@ fn code_info(code: u32, vertical: Option<u32>, kind: Option<CrsKind>) -> CrsInfo
             ..CrsInfo::default()
         },
     };
-    if vertical.is_some() {
+    if let Some(code) = vertical {
         info.vertical = vertical;
+        info.vertical_unit = vertical::unit(code);
         info.kind = Some(CrsKind::Compound);
     }
     info
@@ -522,6 +533,34 @@ mod tests {
             false,
             payload,
         )]
+    }
+
+    /// D342: the unit of the heights by the key 4099, by the code of the vertical CRS and
+    /// by a WKT; none where nothing says it.
+    #[test]
+    fn the_unit_of_the_heights() {
+        let of = |crs: Option<Crs>| crs.unwrap().info().vertical_unit.as_ref().map(|u| u.factor);
+        let us_foot = Some(1200.0 / 3937.0);
+        for (pairs, unit) in [
+            (&[(3072, 2229)][..], None),
+            (&[(3072, 2229), (4096, 5703)], Some(1.0)),
+            (&[(3072, 2229), (4096, 5703), (4099, 9003)], us_foot),
+            (&[(3072, 26917), (4096, 6360)], us_foot),
+            (&[(3072, 26917), (4099, 9001)], Some(1.0)),
+        ] {
+            assert_eq!(of(Some(Crs::from_geokeys(keys(pairs)))), unit, "{pairs:?}");
+        }
+        let across = r#"PROJCS["a",GEOGCS["b"],UNIT["US survey foot",0.3048006096012192]]"#;
+        for (up, unit) in [
+            (r#"VERT_CS["c",UNIT["metre",1]]"#, Some(1.0)),
+            (r#"VERT_CS["c",AUTHORITY["EPSG","6360"]]"#, us_foot),
+            (r#"VERT_CS["c"]"#, None),
+        ] {
+            let wkt = format!(r#"COMPD_CS["d",{across},{up}]"#);
+            let found = of(Crs::given(None, Some(&wkt)).unwrap().map(|given| given.crs));
+            let near = found.zip(unit).is_none_or(|(a, b)| (a - b).abs() < 1e-12);
+            assert!(near && found.is_some() == unit.is_some(), "{up} {found:?}");
+        }
     }
 
     /// Code, kind, horizontal code and kind, vertical code, unit, and

@@ -58,7 +58,8 @@ pub fn isolated(
 }
 
 /// The buffer with which every chunk finds the same points isolated: twice the
-/// longer side of a voxel in the plane. lasR asks for one side.
+/// longer side of a voxel in the plane. lasR asks for one side. A chunk that is a disc
+/// needs twice the diagonal (FX-17).
 pub fn buffer(sizes: [f64; 3]) -> f64 {
     2.0 * sizes[0].max(sizes[1])
 }

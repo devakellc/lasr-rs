@@ -27,11 +27,12 @@
 //! ```
 
 use lasr_core::{Attribute, BoundingBox};
+use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
-    Cloth, Matrix, Metrics, Operation, Operator, PipelineError, Query, Stage, StageName,
-    StopCondition,
+    Cloth, Densification, Extreme, Matrix, Metrics, Operation, Operator, PipelineError,
+    PixelMethod, Query, Stage, StageName, StopCondition,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -303,6 +304,18 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
 }
 
+/// Reads the band `band`, lasR's 1, of a GeoTIFF file for a [`transform_with`]
+/// (ST-15).
+///
+/// # Errors
+///
+/// A file whose name cannot be read as one, or a band 0. The file is read once the run
+/// is planned.
+pub fn load_raster(file: &str, band: u32) -> Result {
+    let file = Location::parse(file).map_err(|e| refused("load_raster", e.to_string()))?;
+    plain(Operation::LoadRaster { file, band })
+}
+
 /// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]
 /// (ST-14). With `check`, lasR's default, it may only turn and move points.
 ///
@@ -379,6 +392,115 @@ pub fn write_las(
     Stage::new(operation, owned(filter), ofile)
 }
 
+/// Gives a class to the ground points that the progressive densification of a
+/// triangulation finds, and class 7 to outliers among them (ST-19). lasR takes a `res`
+/// of 10 and a `distance` of 2 and leaves class 7 and 18 out by its filter, where the
+/// default of `Densification` is that of its engine, 50 and 1. Lengths are in the unit
+/// of the coordinates but for `buffer`, which is in metres: how far beyond the points
+/// the ground is thought to go on.
+///
+/// # Errors
+///
+/// A `distance`, `res` or `spacing` that is not above 0, a `buffer` below 0, and an
+/// `angle` that is not one from 0 to 90 degrees.
+pub fn classify_with_ptd(
+    densification: Densification,
+    classification: u8,
+    filter: &[&str],
+) -> Result {
+    let operation = Operation::ClassifyWithPtd {
+        parameters: super::single(&densification),
+        ring: None,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps one point of each voxel (FX-18). lasR's `res` is 2, its `method` always
+/// `random`, and its `shuffle_size` the largest `i32`; one of 0 or less takes the
+/// order of the points.
+///
+/// # Errors
+///
+/// A `res` that is not above 0.
+pub fn sampling_voxel(res: f64, filter: &[&str], shuffle_size: i32) -> Result {
+    let operation = Operation::SamplingVoxel { res, shuffle_size };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps one point of each cell (FX-18, FX-19). lasR's `res` is 2, its `method`
+/// `random`, its `use_attribute` `Z`, and its `shuffle_size` as above.
+///
+/// # Errors
+///
+/// A `res` that is not above 0, a `min` or `max` of no attribute.
+pub fn sampling_pixel(
+    res: f64,
+    filter: &[&str],
+    method: PixelMethod,
+    use_attribute: &str,
+    shuffle_size: i32,
+) -> Result {
+    let operation = Operation::SamplingPixel {
+        res,
+        method,
+        use_attribute: use_attribute.to_owned(),
+        shuffle_size,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps points no two of which are nearer than a distance (FX-20). lasR's is 2, and
+/// its `shuffle_size` as above.
+///
+/// # Errors
+///
+/// A `distance` that is not above 0, or whose square is no number.
+pub fn sampling_poisson(distance: f64, filter: &[&str], shuffle_size: i32) -> Result {
+    let operation = Operation::SamplingPoisson {
+        distance,
+        shuffle_size,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps the highest or the lowest point of each cell (FX-19); lasR's is the lowest.
+/// The points that do not match the filter go too.
+///
+/// # Errors
+///
+/// A `res` that is not above 0.
+pub fn filter_with_grid(res: f64, operation: Extreme, filter: &[&str]) -> Result {
+    let operation = Operation::FilterGrid {
+        res,
+        operator: operation,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Gives a class to the points with few others around (FX-21). `res` holds the side of
+/// a voxel, or three; lasR's are 5, its `n` is 6 and its class 18.
+///
+/// # Errors
+///
+/// Neither one side nor three, one that is not above 0.
+pub fn classify_with_ivf(res: &[f64], n: u32, classification: u8, filter: &[&str]) -> Result {
+    let res = match *res {
+        [side] => [side; 3],
+        [x, y, z] => [x, y, z],
+        _ => {
+            let reason = "`res` holds neither one side nor three";
+            return Err(refused("classify_with_ivf", reason));
+        }
+    };
+    let operation = Operation::ClassifyWithIvf {
+        res,
+        n,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
 /// Gives a class to the ground points that a cloth simulation finds (ST-18). The
 /// default of `Cloth` is that of lasR, whose class is 2.
 ///
@@ -390,12 +512,16 @@ pub fn write_las(
 ///   0.9 % and 3.6 %, and read 2.9 times the points.
 /// - Large files with an octree are cut into chunks when the user gives no `chunk`; the
 ///   run then warns.
-/// - Remove noise far below the ground before, or leave it out with the filter: a single
-///   point holds the cloth up around it, and makes it start lower everywhere in its
-///   chunk.
+/// - Leave noise far below the ground out with the filter, or find it before with
+///   `classify_with_ivf` and leave out its class: a single point holds the cloth up around
+///   it, and makes it start lower everywhere in its chunk. A few some hundred metres too
+///   low can leave next to no ground, and more `iterations` do not help then.
 /// - The cloth falls 3.6 units a step at most with the default `time_step`. Where the
 ///   ground of a chunk lies far above its lowest point, it may not arrive within
-///   `iterations`, and finds no ground there; the run then warns.
+///   `iterations`, and finds no ground there; the run then warns, but may not on steep
+///   ground with few `iterations`, where the cloth is held up.
+/// - With a `time_step` below about 0.4 the cloth ends at its first step and finds next to
+///   no ground, whatever the `iterations`; the run warns.
 /// - A class above 31 cannot be written to a file of a point format below 6.
 ///
 /// # Errors
@@ -443,6 +569,16 @@ pub fn classify_with_ipf(r: f64, n: usize, classification: u8, filter: &[&str]) 
         class: classification,
     };
     Stage::new(operation, owned(filter), "")
+}
+
+/// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's
+/// `spatial` is true.
+///
+/// # Errors
+///
+/// None.
+pub fn sort_points(spatial: bool) -> Result {
+    plain(Operation::Sort { spatial })
 }
 
 /// Does nothing but ask for points, for tests.

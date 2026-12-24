@@ -514,9 +514,12 @@ fn memory() {
     assert_eq!([second[0].run, second[1].run], [WAITING_MEMORY; 2]);
     assert_eq!([own[0].run, own[1].run], [0; 2]);
     // As columns and as a record: 1,000 points are all that there are.
-    let point = first[0].chunk / 1_000;
+    let point = first[0].point;
     assert!((2 * 20..2 * 60).contains(&point), "{point}");
-    assert_eq!(first[1].chunk, first[0].chunk);
+    assert_eq!(
+        first.map(|of| (of.point, of.at_most)),
+        [(point, 1_000 * point); 2]
+    );
 
     // One of which the catalog says that it has many.
     let many = 10_000_000;
@@ -531,7 +534,7 @@ fn memory() {
         {"algoname": "write_las", "output": dir.text("a.las")}]});
     planned(&document, |_, _, outputs| {
         let stage = outputs.stages().next().unwrap();
-        let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).chunk);
+        let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).at_most);
         assert_eq!((one, eight), (100_000 * point, 450_000 * point));
         assert_eq!(outputs.memory(stage + 1, 8), LasMemory::default());
         Ok(())
