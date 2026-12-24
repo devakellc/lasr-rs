@@ -6,6 +6,8 @@
 #   tools/reference/run.sh cells [--check]    list the cells lasr-rs changes
 #   tools/reference/run.sh golden [--check]   regenerate tests/golden from a run
 #   tools/reference/run.sh grid [--check]     tests/golden/grid from lasR's Grid
+#   tools/reference/run.sh filters [--check]  tests/golden/raster_filters: what
+#                                             lasR's focal and pit_fill make
 #   tools/reference/run.sh inputs [--check]   tests/golden/inputs: the fixtures
 #                                             as PDAL reads them
 #   tools/reference/run.sh lax [--check]      tests/golden/lax: what LASlib
@@ -28,7 +30,8 @@
 #
 # Mounts: the repository read-only at /work, except the directory the step
 # writes (tests/corpus for corpus, tests/corpus/cells for cells, tests/golden
-# for golden, tests/golden/grid for grid, tests/golden/inputs for inputs,
+# for golden, tests/golden/grid for grid, tests/golden/raster_filters for filters,
+# tests/golden/inputs for inputs,
 # tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for
 # copc, tests/golden/info for info, tests/golden/written for written,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data directory (LASR_RS_DATA, default
@@ -46,7 +49,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,27p' "$0" >&2
+    sed -n '2,29p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -59,6 +62,7 @@ case $step in
     cells) cmd="python3 tools/reference/deviation_cells.py"; writable=tests/corpus/cells ;;
     golden) cmd="python3 tools/reference/golden.py"; writable=tests/golden ;;
     grid) cmd="python3 tools/reference/grid_cases.py"; writable=tests/golden/grid ;;
+    filters) cmd="python3 tools/reference/raster_filter_cases.py"; writable=tests/golden/raster_filters ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
     lax) cmd="python3 tools/reference/lax.py"; writable=tests/golden/lax ;;
     laz) cmd="python3 tools/reference/laz.py"; writable=tests/golden/laz ;;

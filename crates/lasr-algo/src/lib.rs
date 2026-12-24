@@ -17,17 +17,24 @@
 //! and both name attributes the same way ([`operand`], DM-5, DM-6). The
 //! engine gives them the text of a pipeline, which its model carries as it
 //! is.
+//!
+//! What a stage makes of one band of a raster ([`cells`]) are the function of a
+//! window ([`focal`], ST-21) and the filling of cavities ([`mod@pit_fill`],
+//! ST-22).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
+pub mod cells;
 pub mod counts;
 mod error;
 pub mod filter;
+pub mod focal;
 pub mod mask;
 pub mod metric;
 mod number;
 pub mod operand;
+pub mod pit_fill;
 pub mod removal;
 
 pub use attributes::{AttributeError, Change, Descriptors};
