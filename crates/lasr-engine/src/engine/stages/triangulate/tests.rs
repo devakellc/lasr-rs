@@ -624,7 +624,7 @@ fn each_triangle_is_of_one_chunk() {
         for chunk in chunks.iter() {
             // Its own file first, as it is read.
             let (mut read, mut flags) = (Vec::new(), Vec::new());
-            let of_buffer = plan::Owners::new(&chunks, &chunk);
+            let of_buffer = plan::Owners::new(&chunks, &chunk, |_| true);
             let mut owners = Vec::new();
             for source in chunk.sources() {
                 let of_file = all.iter().zip(&have);

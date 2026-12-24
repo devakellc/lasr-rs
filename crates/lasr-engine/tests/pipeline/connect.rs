@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Files, Loads, Names, Product, describe, describe_with};
+use lasr_engine::describe::{Description, Files, Loads, Names, Product, describe, describe_with};
 use lasr_engine::pipeline::{ConnectKey, Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -153,7 +153,16 @@ fn crowns_are_taken_as_labels_alone() {
                 .contains("names stage 4, 'region_growing', whose cells hold the numbers of trees"),
             "{message}"
         );
+        assert!(message.ends_with("alone can take them"), "{message}");
     }
+    // D435, V471: the message says what does work.
+    let cog = json!({"algoname": "write_cog", "connect": "c", "output": "c.tif"});
+    assert_eq!(
+        refusal(&with(cog)),
+        "stage 5, 'write_cog': `connect` names stage 4, 'region_growing', whose cells hold the \
+         numbers of trees, which are known when the run ends: its own `output` writes them as a \
+         GeoTIFF, and no COG can be made of them yet"
+    );
 }
 
 /// ST-31, D374: what only points have is refused where the cells of a raster are looked at.
@@ -383,6 +392,51 @@ fn what_a_connection_asks_of_the_plan() {
     let of_matrix = describe(&piped(&[matrix("a"), transform("a")]));
     assert!(of_matrix.iter().all(|d| d.streams() && d.buffer.is_none()));
     assert_eq!(of_matrix[2].attributes.writes.len(), 3);
+}
+
+/// IO-60: `write_cog` takes a raster of the run, for which no chunk has to be loaded and
+/// which may have been made before a matrix moved the points.
+#[test]
+fn a_raster_that_is_taken_at_the_end_asks_for_nothing() {
+    let cog = |from: &str| json!({"algoname": "write_cog", "connect": from, "output": "c.tif"});
+    let piped = piped(&[raster("a"), matrix("m"), transform("m"), cog("a")]);
+    assert_eq!(
+        (
+            piped.connection(4, ConnectKey::Connect),
+            piped.taken_at_end(1)
+        ),
+        (Some(1), Some(4))
+    );
+    assert!(!piped.is_taken(1) && piped.is_taken(2) && piped.taken_at_end(2).is_none());
+    let described = describe(&piped);
+    assert!(described.iter().all(|d| d.streams() && d.buffer.is_none()));
+    let refused = refusal(&after_reader(&[matrix("m"), cog("m")]));
+    assert!(
+        refused.contains("which makes a matrix, and it takes a raster"),
+        "{refused}"
+    );
+}
+
+/// A maker whose raster is taken at the end counts as one that writes it as one file,
+/// whatever it writes itself (EN-15, EN-24), and the cells of a raster file count too.
+#[test]
+fn a_raster_that_is_taken_at_the_end_counts_as_a_merged_one() {
+    let cog = json!({"algoname": "write_cog", "connect": "a", "output": "c.tif"});
+    let maker = |output: &str| {
+        json!({"algoname": "rasterize", "res": 2, "window": 6, "method": ["z_mean"],
+            "output": output, "uid": "a"})
+    };
+    let merged = &describe(&piped(&[maker("a.tif")]))[1];
+    assert!(merged.memory.patch_per_area > 0.0 && merged.memory.patch_per_point > 0.0);
+    for output in ["", "*_a.tif", "a.vrt", "a.tif"] {
+        let found = &describe(&piped(&[maker(output), cog.clone()]))[1];
+        assert_eq!(found.buffer, merged.buffer, "{output}");
+        let patch = |d: &Description| [d.memory.patch_per_area, d.memory.patch_per_point];
+        assert_eq!(patch(found), patch(merged), "{output}");
+    }
+    let file = json!({"algoname": "load_raster", "file": "a.tif", "uid": "a"});
+    let of_file = describe_with(&piped(&[file, cog]), |_| Some([2.0, 4.0]));
+    assert_eq!(of_file[2].memory.per_area, 0.5);
 }
 
 /// ST-14: what `check` says of a matrix, and the numbers of one.

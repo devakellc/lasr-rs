@@ -245,7 +245,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         });
         member(out, "estimate", &estimate)?;
         member(out, "kept_whole_by", &json!(self.kept_by()))?;
-        let memory = json!({ "budget": settings.memory, "chunks": self.outlook.chunk_memory });
+        let ending = self.outlook.ending;
+        let memory = json!({
+            "budget": settings.memory,
+            "chunks": self.outlook.chunk_memory,
+            "ending": ending.memory,
+            "scratch": ending.scratch,
+        });
         member(out, "memory", &memory)?;
         member(out, "mode", &json!(mode(reads.mode()).0))?;
         let (requests, bytes) = self.requested;
@@ -311,6 +317,21 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        let ending = self.outlook.ending;
+        if ending.memory > 0 {
+            let most = size(ending.memory);
+            writeln!(
+                out,
+                "             {most} to write rasters, after the last chunk"
+            )?;
+        }
+        if ending.scratch > 0 {
+            writeln!(
+                out,
+                "scratch      {} on the disk at most",
+                size(ending.scratch)
+            )?;
+        }
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
         let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),

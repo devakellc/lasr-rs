@@ -30,6 +30,9 @@
 //! The crowns of trees grow in [`crowns`] (FX-33).
 //! The tops of trees, on points and on cells, are those of [`tops`] (FX-30 to
 //! FX-32).
+//!
+//! What a COPC file holds at each depth of its octree is decided in [`octree`]
+//! (IO-63 to IO-69).
 
 #![forbid(unsafe_code)]
 
@@ -50,6 +53,7 @@ pub mod mask;
 pub mod matrix;
 pub mod metric;
 mod number;
+pub mod octree;
 pub mod operand;
 pub mod pit_fill;
 pub mod plane;

@@ -286,7 +286,9 @@ fn never() -> bool {
 
 /// The warnings but for those of a budget that is too small.
 fn warned(made: &Made) -> Vec<&str> {
-    let of_budget = |w: &&String| !w.contains(" of memory, and there ");
+    let of_budget = |w: &&String| {
+        !w.contains(" of memory, and there ") && !w.contains(" of memory once the chunks are done")
+    };
     let warnings = made.warnings.iter().filter(of_budget);
     warnings.map(String::as_str).collect()
 }
@@ -1166,7 +1168,8 @@ fn crowns_have_the_cells_beyond_the_files() {
         (1, Some(json!({"algoname": "focal", "size": 5}))),
         (3, Some(json!({"algoname": "focal", "size": 5}))),
     ] {
-        let cells = |parts: &[&[[i32; 3]]], way| {
+        // Whether the raster has a file of its own or not.
+        let cells = |parts: &[&[[i32; 3]]], way, has_file: bool| {
             let dir = Dir::new();
             let names: Vec<_> = (parts.iter().enumerate())
                 .map(|(i, points)| {
@@ -1190,6 +1193,10 @@ fn crowns_have_the_cells_beyond_the_files() {
             } else {
                 all[0]["output"] = json!(dir.text("heights.tif"));
             }
+            if !has_file {
+                let made = &mut all[usize::from(filter.is_some())];
+                made.as_object_mut().unwrap().remove("output");
+            }
             let document = String::from_utf8(text(&names, &json!({}), &stages)).unwrap();
             let mut runs = Runs::new(From::Points, &[], way);
             runs.finds = true;
@@ -1198,13 +1205,15 @@ fn crowns_have_the_cells_beyond_the_files() {
                 let image = made.image(name);
                 (image.origin, image.size, image.bands[0].1.clone())
             };
-            (of("heights.tif"), of("a.tif"))
+            (has_file.then(|| of("heights.tif")), of("a.tif"))
         };
-        let (heights, one) = cells(&[&points], FAR[0]);
+        let (heights, one) = cells(&[&points], FAR[0], true);
         let crowns = one.2.iter().filter(|&&value| value != NODATA).count();
         assert!(crowns > 40, "{crowns}");
         for way in FAR {
-            let (by_file, crowns) = cells(&[&points[..west], &points[west..]], way);
+            let parts = [&points[..west], &points[west..]];
+            assert!(cells(&parts, way, false).1 == one, "{window} {filter:?}");
+            let (by_file, crowns) = cells(&parts, way, true);
             assert!(by_file == heights, "{window} {filter:?}");
             assert!(crowns == one, "{window} {filter:?}");
         }

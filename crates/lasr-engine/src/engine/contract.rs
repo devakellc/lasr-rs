@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lasr_algo::Matrix;
 use lasr_algo::sampling::Order;
-use lasr_core::{Crs, PointCloud, RasterView, Schema};
+use lasr_core::{Crs, PointCloud, RasterView, ReadTiles, Schema};
 
 use crate::describe::Description;
 use crate::output::{OutputFiles, OutputPath};
@@ -210,6 +210,13 @@ pub trait Execute: Sync {
         Needs::default()
     }
 
+    /// What the stage takes in [`finish`](Self::finish) in a run with so many threads, when
+    /// that much memory is [left](StageRun::spare) for it. It is asked after
+    /// [`needs`](Self::needs).
+    fn ending(&self, _threads: usize, _spare: u64) -> Ending {
+        Ending::default()
+    }
+
     /// Creates what is there for the whole run: the merged file, under its temporary
     /// name, the spill file of its [sink](Self::sink)
     /// ([`OutputFiles::scratch`]). Before anything is read, not on the pool.
@@ -358,6 +365,17 @@ pub trait Execute: Sync {
         Ok(())
     }
 
+    /// The raster of the run, once the stage has [finished](Self::finish): what a stage
+    /// that takes it [at the end](crate::pipeline::Links::at_end) gets from
+    /// [`StageRun::connected_raster`] in its own `finish`. [`Pipeline::taken_at_end`]
+    /// tells that there is one. `None` when no chunk came to the stage, or when some
+    /// failed and the others gave it no value.
+    ///
+    /// [`Pipeline::taken_at_end`]: pipeline::Pipeline::taken_at_end
+    fn raster(&self, _sum: &Self::Sum) -> Option<&dyn ReadTiles> {
+        None
+    }
+
     /// Gives the file of the run its name, now that every stage has finished, and the
     /// element of the stage in the result of the run (EN-9). It
     /// [discards](crate::output::OutputFile::discard) a file that is not to be there.
@@ -424,6 +442,16 @@ pub struct Needs {
     /// The most that a chunk takes for its points, however many they are: those
     /// that a stage holds at once.
     pub at_most: u64,
+}
+
+/// What a stage takes when the last chunk has ended, and on the disk (EN-23), in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ending {
+    /// The memory beside [`Needs::run`]. The chunks are gone then and leave theirs, so it
+    /// is not taken off the budget; the stages end one after the other.
+    pub memory: u64,
+    /// The most that its scratch files take, whenever they are there.
+    pub scratch: u64,
 }
 
 impl Needs {
@@ -514,7 +542,7 @@ pub struct Setup<'p, 'c> {
 }
 
 impl<'p, 'c> Setup<'p, 'c> {
-    pub(super) fn new(plan: &'p ReadPlan<'c>, index: usize) -> Self {
+    pub(super) fn of(plan: &'p ReadPlan<'c>, index: usize) -> Self {
         Self { plan, index }
     }
 
@@ -891,6 +919,9 @@ pub struct StageRun<'r> {
     pub(super) pool: &'r Pool,
     pub(super) files: &'r OutputFiles,
     pub(super) tell: &'r (dyn Fn(Message<'_>) + Sync),
+    pub(super) spare: u64,
+    /// The raster that the stage takes at the end, there in [`Execute::finish`] alone.
+    pub(super) raster: Option<&'r dyn ReadTiles>,
 }
 
 impl<'r> StageRun<'r> {
@@ -912,6 +943,19 @@ impl<'r> StageRun<'r> {
     /// Creates the files of the run.
     pub fn files(&self) -> &'r OutputFiles {
         self.files
+    }
+
+    /// The memory for [`Execute::finish`], in bytes: what the chunks had, of which none is
+    /// left.
+    pub fn spare(&self) -> u64 {
+        self.spare
+    }
+
+    /// The raster of the run that the stage takes, which its maker has finished: in
+    /// [`Execute::finish`]. `None` when there is none ([`Execute::raster`]), and for a
+    /// stage that does not take one at the end.
+    pub fn connected_raster(&self) -> Option<&'r dyn ReadTiles> {
+        self.raster
     }
 
     /// Whether the run is to stop: for work that takes long in

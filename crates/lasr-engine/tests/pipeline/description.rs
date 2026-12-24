@@ -100,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 47] = [
+    let table: [(&str, Value, bool); 48] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("stop_if", json!({}), true),
@@ -134,6 +134,8 @@ fn which_stages_lead_in_a_loaded_run() {
         ("focal", json!({}), false),
         ("pit_fill", json!({}), false),
         ("spikefree", json!({"res": 1}), false),
+        // It has the chunk, though it waits for its end alone.
+        ("write_cog", json!({}), false),
         ("triangulate", json!({}), false),
         ("classify_with_csf", json!({}), false),
         ("classify_with_ptd", json!({}), false),
