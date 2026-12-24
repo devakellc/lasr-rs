@@ -28,6 +28,10 @@
 # PARTS, "tile tiles" for example, and ROUNDS, 7 by default, make it shorter: of
 # seven, two may be disturbed and there is a verdict all the same. CPUS, a list for
 # taskset, is for a trial on a machine that others use. For a second run of the night:
+# OCTREE is the COPC file that the part `split` needs, which is not run without it:
+#
+#   sg docker -c 'python3 tools/bench/engine.py octree FILE.copc.laz --data TILES'
+#
 # UNCHECKED=1 leaves out the comparison of the points, NO_REPLAY=1 the replay.
 set -euo pipefail
 
@@ -43,15 +47,17 @@ if [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
-cargo build --release -p lasr-engine --example run -p lasr-io --example readers
+cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
 cargo test --release -p lasr-engine --test runs --no-run
 WORK=$(mktemp -d /dev/shm/lasr-rs-engine-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
-read -ra parts <<<"${PARTS:-tile tiles memory most fine beyond small look}"
+[ -z "${OCTREE:-}" ] || cp "$OCTREE" "$WORK/octree.copc.laz"
+read -ra parts <<<"${PARTS:-tile tiles memory most ${OCTREE:+split} fine beyond small look}"
 python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${parts[@]}" \
-    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean} ${CHECKED:+--checked "$CHECKED"} ${UNCHECKED:+--unchecked}
+    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean} ${CHECKED:+--checked "$CHECKED"} ${UNCHECKED:+--unchecked} \
+    ${OCTREE:+--octree "$WORK/octree.copc.laz"}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
 if [ -d "${LASR_RS_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
     time timeout -k 30 3300 taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \

@@ -2,8 +2,9 @@
 """Measures the engine beside lasR, and prints the tables of docs/benchmarks.md.
 
     tools/bench/engine.sh OUT [TILES]
-    python3 tools/bench/engine.py run LOG [--parts tile tiles memory most fine beyond small look]
-        [--rounds 7] [--threads 1 4 8 16] [--data DIRECTORY] [--cpus LIST]
+    python3 tools/bench/engine.py run LOG [--parts tile tiles memory most split fine beyond small look]
+        [--rounds 7] [--threads 1 4 8 16] [--data DIRECTORY] [--cpus LIST] [--octree FILE]
+    python3 tools/bench/engine.py octree FILE [--data DIRECTORY]
     python3 tools/bench/engine.py tables LOG [--all-rounds] [TABLE ...]
 
 engine.sh is the measurement of record: it builds, runs every part and prints the
@@ -14,7 +15,7 @@ the examples `run` of lasr-engine and `readers` of lasr-io, the four benchmark
 tiles in DIRECTORY, on a memory file system for a measurement of record, and docker
 with the image of tools/reference for lasR (tools/bench/engine.R):
 
-    cargo build --release -p lasr-engine --example run -p lasr-io --example readers
+    cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
     sg docker -c 'python3 tools/bench/engine.py run NAME.log --data /dev/shm/tiles'
 
 Before anything is timed it checks that both give the same points: the number of
@@ -39,6 +40,11 @@ that what is compared ran at nearly the same time:
   several files depends on them;
 - most: the grid by the most chunks that run at once and by the memory for points
   that wait (D214, OQ-193), with 4 and 16 threads;
+- split: the four tiles as one COPC file, whose chunk is cut into pieces of 2, 8 and 32
+  million points at most (EN-12, OQ-7), with 4 and 16 threads: a DTM, and the noise of
+  `classify_with_sor` with a raster of what is left. The stages run here, by the example
+  `split` of lasr-engine, since no option of `lasr` sets the target. FILE is made
+  beforehand, at any hour, by `octree`, in some ten minutes, with 25 GB of memory;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
   beside what was estimated, with 16 threads, in five runs (QR-7);
 - fine: squares of 20 m with a buffer of 5 m, by the budget: what does not fit in
@@ -100,7 +106,7 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/ex
 IMAGE = os.environ.get("LASR_IMAGE", "lasr-rs-reference:c16f7aa9")
 TILES = [f"USGS_LPC_CA_NorthCoastRanges_B23_{name}.laz"
          for name in ("502378", "502379", "503378", "503379")]
-PARTS = ("tile", "tiles", "memory", "most", "fine", "beyond", "small", "look")
+PARTS = ("tile", "tiles", "memory", "most", "split", "fine", "beyond", "small", "look")
 # The CPUs that others may keep busy, over WATCH seconds, and the time to wait.
 QUIET, WATCH, PATIENCE = 0.5, 10, 600
 # The seconds after which a process hangs: many times what the longest of them takes.
@@ -127,6 +133,17 @@ STAGES = {
 }
 # Buffer and chunk, in metres.
 CUTS = {"file": (0, 0), "buffer": (20, 0), "grid": (10, 250), "fine": (5, 20), "one": (0, 100_000)}
+# What the part split runs: the triangulation of the ground loads, and the noise needs a
+# buffer. The most points of a piece.
+OF_SPLIT = {
+    "dtm": [{"algoname": "triangulate", "uid": "ground", "filter": "Classification %in% 2 9",
+             "max_edge": 0, "use_attribute": "Z"},
+            {"algoname": "rasterize", "connect": "ground", "res": 1, "output": "@OUT@/made.tif"}],
+    "noise": [{"algoname": "classify_with_sor", "k": 8, "m": 6, "class": 18},
+              {"algoname": "rasterize", "res": 1, "window": 1, "method": ["max"],
+               "filter": "Classification != 18", "output": "@OUT@/made.tif"}],
+}
+TARGETS = (2, 8, 32)
 # Those of the part tiles.
 COARSE = ("file", "buffer", "grid")
 # What warms the engine up: lasR's small example, which warms lasR up.
@@ -198,6 +215,7 @@ class Bench:
         self.cpus = {}
         # The core and buffer points of each case, which every run must give.
         self.points = {}
+        self.octree = arguments.octree and Path(arguments.octree).resolve()
         self.work = Path(tempfile.mkdtemp(prefix="engine-", dir=self.data))
 
     def of_threads(self, threads: int) -> str:
@@ -523,6 +541,51 @@ def most(bench: Bench, n: int) -> None:
     in_turn(n, steps)
 
 
+def split_run(bench: Bench, case: str, threads: int, target: int, **what) -> dict:
+    out = bench.work / "split"
+    out.mkdir(exist_ok=True)
+    made = out / "made.tif"
+    paths = []
+    for name, path in (("warm", SMALL), ("run", bench.octree)):
+        paths.append(out / f"{name}.json")
+        paths[-1].write_text(json.dumps({"pipeline": [
+            {"algoname": "build_catalog", "files": [str(path)]}, {"algoname": "reader"},
+            *OF_SPLIT[case]]}).replace("@OUT@", str(out)), "utf-8")
+    command = [TARGET / "split", paths[1], f"target={target * 1_000_000}", f"threads={threads}",
+               f"warm={paths[0]}"]
+    run = bench.process(command, threads, who="engine", case=case, target=target, **what)
+    # The raster depends on the pieces, and on nothing else.
+    gave = run["fields"]["chunks"], hashlib.sha256(made.read_bytes()).hexdigest()
+    made.unlink()
+    if bench.points.setdefault(("split", case, target), gave) != gave:
+        sys.exit(f"{command}: {gave}, and before {bench.points['split', case, target]}")
+    return run
+
+
+def split(bench: Bench, n: int) -> None:
+    in_turn(n, [partial(split_run, bench, case, threads, target, part="split", round=n)
+                for threads in sorted({4, 16}.intersection(bench.threads))
+                for case in OF_SPLIT for target in TARGETS])
+
+
+def octree(path: str, data: str) -> None:
+    """Makes one COPC file of the four tiles with PDAL, which takes each point once."""
+    to, data = Path(path).resolve(), Path(data).resolve()
+    if to.exists() or not to.name.endswith(".copc.laz"):
+        sys.exit(f"{to} is there already, or is not named .copc.laz")
+    text = json.dumps([*(str(data / name) for name in TILES), {"type": "filters.merge"},
+                       {"type": "writers.copc", "filename": str(to), "forward": "all", "threads": 8}])
+    try:
+        finished(["docker", "run", "--rm", "-i", "--network", "none", "--memory", "40g", "--user",
+                  f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
+                  "--mount", f"type=bind,src={data},dst={data},readonly",
+                  "--mount", f"type=bind,src={to.parent},dst={to.parent}", IMAGE,
+                  *in_time(["pdal", "pipeline", "--stdin"])], input=text, text=True, check=True)
+    except BaseException:
+        to.unlink(missing_ok=True)
+        raise
+
+
 def memory(bench: Bench, n: int) -> None:
     in_turn(n, [partial(bench.engine, cut, bench.tiles, case, cut, 16, part="memory", round=n)
                 for cut in COARSE for case in ("load", "stream")])
@@ -586,6 +649,8 @@ def look(bench: Bench, n: int) -> None:
 
 
 def run(arguments) -> None:
+    if "split" in arguments.parts and not Path(arguments.octree or "").is_file():
+        sys.exit("the part split needs --octree, the four tiles as one COPC file")
     os.chdir(ROOT)
     bench = Bench(arguments)
     commit = subprocess.run(["git", "rev-parse", "HEAD"], check=True, text=True, capture_output=True)
@@ -617,7 +682,7 @@ def run(arguments) -> None:
                 if name in ("tile", "tiles") and bench.enough(name):
                     break
 
-        each_part(bench, arguments.parts, do, ("most", "memory", "beyond"))
+        each_part(bench, arguments.parts, do, ("most", "split", "memory", "beyond"))
         bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
     except Hung as why:
         # What comes before the parts, without which none is of use.
@@ -673,7 +738,7 @@ class Log:
 
     def key(self, e: dict) -> tuple:
         return (e["part"], e["who"], e["case"], e["threads"], e.get("most"), e.get("shared"),
-                e.get("budget"), e.get("look"))
+                e.get("budget"), e.get("look"), e.get("target"))
 
     def disturbed(self, entry: dict) -> bool:
         return not self.every and bool(disturbed_by(entry))
@@ -839,7 +904,7 @@ def of_tile(log: Log) -> None:
     rows = []
     for case in ("load", "stream"):
         def key(who, name=case):
-            return lambda t: ("tile", who, f"tile-{name}", t, None, None, None, None)
+            return lambda t: ("tile", who, f"tile-{name}", t, None, None, None, None, None)
         lasr, spare, engine = key("lasr"), key("lasr-spare"), key("engine")
         for label, slow, fast, target in (
                 (f"{case}: the engine / lasR", lasr, engine, 1.0 if case == "load" else None),
@@ -863,7 +928,7 @@ def of_tile(log: Log) -> None:
               "and on one more, for its main thread.\n")
     names = {key[1:3] for key in log.runs if key[0] == "tile"}
     table("One tile, seconds", ["What", *map(str, threads)],
-          [[f"{who}, {case}", *(spread([wall(e) for e in log.runs.get(("tile", who, case, t, None, None, None, None), [])
+          [[f"{who}, {case}", *(spread([wall(e) for e in log.runs.get(("tile", who, case, t, None, None, None, None, None), [])
                                        if not log.disturbed(e)]) for t in threads)]
            for who, case in sorted(names)])
 
@@ -874,11 +939,12 @@ def of_runs(part: str, title: str):
         for key, runs in log.runs.items():
             if key[0] != part:
                 continue
-            _, who, case, threads, chunks, shared, budget, below = key
+            _, who, case, threads, chunks, shared, budget, below, target = key
             fields = runs[0]["fields"]
             options = "" if chunks is None else f"{chunks} chunks, {shared} MiB"
             options += "" if budget is None else f"budget of {budget} MiB"
             options += "" if below is None else "with a look" if below else "without"
+            options += "" if target is None else f"{target} million, {fields['chunks']} pieces"
             counted = log.counted(key)
             decoded = [float(e["fields"]["units"]) for e in counted if "units" in e["fields"]]
             rows.append([who, case, str(threads), options, spread([wall(e) for e in counted]),
@@ -900,6 +966,7 @@ def of_runs(part: str, title: str):
 
 TABLES = {"tile": of_tile, "tiles": of_runs("tiles", "Four tiles, 8 threads"),
           "most": of_runs("most", "Four tiles by a grid, by the chunks at once"),
+          "split": of_runs("split", "Four tiles as one COPC file, by the most points of a piece"),
           "memory": of_runs("memory", "The peak of the process beside a budget of 4,096 MiB"),
           "fine": of_runs("fine", "Four tiles by squares of 20 m with 5 m of buffer, by the budget"),
           "beyond": of_runs("beyond", "Four tiles as one loaded chunk, by the budget"),
@@ -920,6 +987,10 @@ def main() -> None:
     one.add_argument("--lean", action="store_true", help="only what a target asks for")
     one.add_argument("--checked", metavar="LOG", help="an earlier run that compared the points")
     one.add_argument("--unchecked", action="store_true", help="for a trial: do not compare the points")
+    one.add_argument("--octree", metavar="FILE", help="the four tiles as one COPC file, for the part split")
+    four = commands.add_parser("octree", help="make that file")
+    four.add_argument("file")
+    four.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
     three = commands.add_parser("checked", help="whether a log can be given to --checked")
     three.add_argument("log")
     three.add_argument("--data", required=True)
@@ -931,6 +1002,9 @@ def main() -> None:
     arguments = parser.parse_args()
     if arguments.command == "run":
         run(arguments)
+        return
+    if arguments.command == "octree":
+        octree(arguments.file, arguments.data)
         return
     if arguments.command == "checked":
         commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], check=True, text=True,

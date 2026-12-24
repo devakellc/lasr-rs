@@ -4257,6 +4257,20 @@ threads, where 3,037 were estimated for the chunks and 256 reserved.
 
 Table: to be measured (`most`). Until then they stay (OQ-219).
 
+### The most points of a piece: OQ-7
+
+Table: to be measured (`split`). The four tiles as one COPC file, by file, so
+that its one chunk is cut into pieces of at most 2, 8 (as built) or 32 million
+points, on 4 and 16 threads with a budget of 4 GiB: a DTM, which has one
+triangulation for each piece, and the noise of `classify_with_sor` with a raster
+of the rest. The stages run, by the example `split` of `lasr-engine`: no option
+of `lasr` sets the number. PDAL makes the file, which holds each point once.
+
+A trial on four squares of a million points each, which lie 800 m apart, cannot
+stand for it. In one piece their DTM took 110 s of CPU, and 2.2 s without the
+raster; in four pieces 5 s with it. Across a gap the triangles are long and thin,
+and the raster of such a triangle seems to cost what its box does.
+
 ### Small chunks, small files, and a chunk beyond the budget
 
 Tables: to be measured (`fine`, `small`, `beyond`).
@@ -4368,6 +4382,9 @@ unset CPUS ROUNDS NO_REPLAY PARTS
 sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
 # What no exit asks for, on any other day.
 sg docker -c 'PIECES="terrain rest" tools/bench/night.sh OTHER'
+# The numbers of D214 and OQ-7; the file at any hour, in some ten minutes.
+sg docker -c 'python3 tools/bench/engine.py octree FILE.copc.laz --data DATA/benchmark'
+sg docker -c 'PIECES=numbers OCTREE=FILE.copc.laz tools/bench/night.sh NUMBERS'
 ```
 
 Without `PIECES` it runs `exits` alone, which has all that the exits of the
@@ -4400,7 +4417,8 @@ What no exit asks for:
 | `raster` | `whole.sh`: `raster` on 8 threads, then on 1 and 16 with LAZ files | QR-3, QR-6 | 1 h 40 min |
 | `surfaces` | `terrain.sh`: `surfaces`, `ground`, `noise`, three rounds on 1 and 8 threads | the stages beside lasR | 35 min |
 | `terrain` | `terrain.sh`: `tiles` | the terrain in chunks | 1 h 10 min |
-| `rest` | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 05 min |
+| `numbers` | `engine.sh`: `most`, `split`, three rounds; needs `OCTREE` | D214 (OQ-219), OQ-7 | 1 h 20 min |
+| `rest` | `engine.sh`: `fine`, `beyond`, `small`, `look` | D242 | 35 min |
 | `second` | `whole.sh`: `second` | OQ-6 | 5 min |
 | `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long`; no quiet machine | OQ-6, both hosts | 1 h 40 min |
 

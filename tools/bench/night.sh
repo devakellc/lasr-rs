@@ -26,6 +26,12 @@
 # - raster: tools/bench/whole.sh, the raster on 8 threads, and with points on 1 and 16;
 # - surfaces: tools/bench/terrain.sh, canopy models, the classes of ground and noise;
 # - terrain: tools/bench/terrain.sh, the DTM and the heights of the four tiles in chunks;
+# - numbers: the parts `most` and `split` of tools/bench/engine.sh, three rounds: the numbers
+#   of D214 and OQ-7. It needs OCTREE, the four tiles as one COPC file, made beforehand at
+#   any hour, in some ten minutes, with 25 GB of memory:
+#
+#     sg docker -c 'python3 tools/bench/engine.py octree FILE.copc.laz --data TILES'
+#
 # - rest: the other parts of tools/bench/engine.sh, for its numbers;
 # - second: tools/bench/whole.sh, a remote query to another host (OQ-6);
 # - hosts: tools/bench/hosts.py, which needs no quiet machine.
@@ -45,6 +51,7 @@ OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 [ -z "${CHECKED:-}" ] || CHECKED=$(realpath "$CHECKED")
+[ -z "${OCTREE:-}" ] || OCTREE=$(realpath "$OCTREE")
 cd "$(dirname "$0")/../.."
 read -ra pieces <<<"${PIECES:-exits}"
 
@@ -54,12 +61,15 @@ missing() {
     exit 2
 }
 for one in "${pieces[@]}"; do
-    [[ " exits tiles raster surfaces terrain rest second hosts " == *" $one "* ]] || missing "no piece $one"
+    [[ " exits tiles raster surfaces terrain numbers rest second hosts " == *" $one "* ]] || missing "no piece $one"
 done
 [ -z "$(git status --porcelain)" ] || missing "commit first, a measurement of record names its commit"
 if [[ " ${pieces[*]} " =~ " "(exits|tiles)" " ]]; then
     [ -n "${CHECKED:-}" ] || missing "no CHECKED, the log of a comparison of the points by this commit"
     python3 tools/bench/engine.py checked "$CHECKED" --data "$TILES" || missing "the points were not compared for this"
+fi
+if [[ " ${pieces[*]} " == *" numbers "* ]]; then
+    [ -f "${OCTREE:-}" ] || missing "no OCTREE, the four tiles as one COPC file"
 fi
 for tile in 502378 502379 503378 503379; do
     [ -f "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_$tile.laz" ] || missing "no tile $tile in $TILES"
@@ -125,7 +135,10 @@ for one in "${pieces[@]}"; do
         ;;
     surfaces) measure surfaces terrain "surfaces ground noise" ;;
     terrain) measure terrain terrain "tiles" ;;
-    rest) CHECKED="" UNCHECKED=1 measure rest engine "most fine beyond small look" ;;
+    numbers)
+        CHECKED="" UNCHECKED=1 OCTREE=$OCTREE ROUNDS=${ROUNDS:-3} measure numbers engine "most split"
+        ;;
+    rest) CHECKED="" UNCHECKED=1 measure rest engine "fine beyond small look" ;;
     second) measure second whole "second" ;;
     hosts)
         read -ra host_args <<<"${HOST_ARGS:-}"

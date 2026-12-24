@@ -151,6 +151,14 @@ class Tables(unittest.TestCase):
         next(e for e in entries if e["part"] == "memory")["fields"]["peak_mib"] = 9000
         self.assertEqual(self.budget(entries), "no")
 
+    def test_the_targets_of_the_split(self):
+        runs = [ran("split", "engine", "dtm", 4, n, 10.0 * target, chunks=64 // target, peak_mib=100 * n)
+                | {"target": target} for n in range(1, 4) for target in engine.TARGETS]
+        said = self.shown(engine, [SETUP, *runs, DONE], ("split",))
+        for row in ("| 2 million, 32 pieces | 20.00 ", "| 32 million, 2 pieces | 320.00 "):
+            self.assertIn(row, said)
+        self.assertEqual(said.count("| 300 |"), 3)
+
     def test_a_log_that_was_added_to(self):
         once = of_engine()
         for entries in (once + once, once + once[1:], once[:-1] + once, once[1:]):
