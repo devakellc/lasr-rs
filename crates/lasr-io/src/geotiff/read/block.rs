@@ -771,6 +771,28 @@ mod tests {
         }
     }
 
+    /// What tells damage without a checksum, behind the cells too: a frame of ZSTD that
+    /// has other than the bytes that it says, and a code of LZW that cannot be.
+    #[test]
+    fn what_cannot_be_is_damage_without_a_checksum() {
+        let mut frame = without_checksum();
+        // 256 less than the length.
+        assert_eq!(frame[5..7], (1027_u16 - 256).to_le_bytes());
+        frame[5] += 1;
+        let mut block = Block::new(Codec::Zstd);
+        let error = block.unpack(&frame, 1024, 4096).unwrap_err();
+        assert!(error.contains("it says 1028 bytes and has 1027"), "{error}");
+
+        // Codes of 9 bits: clear, 100 bytes, and one far beyond those that there are.
+        let codes = [256].into_iter().chain(0..100).chain([500, 257]);
+        let bits: Vec<u8> = codes
+            .flat_map(|code: u16| (0..9).rev().map(move |bit| (code >> bit & 1) as u8))
+            .collect();
+        let byte = |bits: &[u8]| (0..8).fold(0, |v, k| v << 1 | bits.get(k).unwrap_or(&0));
+        let stream: Vec<u8> = bits.chunks(8).map(byte).collect();
+        assert_eq!(unpacked(Codec::Lzw, &stream, 12).unwrap_err(), NO_END);
+    }
+
     /// Copies that reach far back come right beyond the cells too, or the checksum would
     /// be another; and a block that goes on and on is not read for ever.
     #[test]

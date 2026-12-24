@@ -465,10 +465,11 @@ fn a_product_beyond_the_estimate_counts_in_the_need_of_its_chunk() {
 fn a_product_of_deleted_points_is_beyond_the_estimate() {
     let maker = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"});
     let taker = json!({"algoname": "transform_with", "connect": "t"});
-    let delete = json!({"algoname": "filter"});
+    let delete = json!({"algoname": "filter", "filter": ["Intensity > 200"]});
     let whole = json!({"algoname": "nothing", "loop": true});
-    // The bytes for 10 points, of which there are more, or none.
-    for (before, leading, more) in [(whole, 0, 0), (delete, 1, 700)] {
+    // The bytes for the 141 points of each chunk, of which some or none are deleted.
+    const ALL: u64 = 141 * 70;
+    for (before, leading) in [(whole, 0), (delete, 1)] {
         let stages = json!([before, maker, taker]);
         let input = Input::new(&tiles(), &json!({}), &stages);
         let plan = input.plan();
@@ -477,8 +478,15 @@ fn a_product_of_deleted_points_is_beyond_the_estimate() {
         let give = |call: &'static str, chunk: &StageChunk<'_>| {
             if call == "end" {
                 let before = chunk.runner().counted();
-                chunk.give(Made::new("", ProductKind::Triangulation, 700, &alive))?;
-                assert_eq!(chunk.runner().counted(), before + more);
+                chunk.give(Made::new(
+                    "",
+                    ProductKind::Triangulation,
+                    ALL as usize,
+                    &alive,
+                ))?;
+                let more = chunk.runner().counted() - before;
+                let some = more > 0 && more < ALL && more.is_multiple_of(70);
+                assert!(if leading == 0 { more == 0 } else { some }, "{more}");
                 ends.fetch_add(1, SeqCst);
             }
             Ok(())
