@@ -85,6 +85,7 @@ case $step in
     voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
+    heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac

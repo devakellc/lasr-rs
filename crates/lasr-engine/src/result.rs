@@ -20,6 +20,8 @@ pub enum StageResult {
     WriteLas(Vec<String>),
     /// Of `rasterize`: the files written, in chunk order, or the VRT alone.
     Rasterize(Vec<String>),
+    /// Of `load_matrix`: its four rows.
+    Matrix([[f64; 4]; 4]),
 }
 
 /// The result of `summarise` (ST-3), but for what is computed from the rest:
@@ -139,6 +141,11 @@ pub fn to_json(results: &[StageResult]) -> String {
             StageResult::Summary(summary) => ("summary", summary.json()),
             StageResult::WriteLas(files) => ("write_las", files.as_slice().into()),
             StageResult::Rasterize(files) => ("rasterize", files.as_slice().into()),
+            StageResult::Matrix(rows) => {
+                // Bare, as in lasR (D303).
+                elements.push(rows.iter().map(|row| Value::from(row.to_vec())).collect());
+                continue;
+            }
         };
         if value.as_array().is_none_or(|files| !files.is_empty()) {
             elements.push(object([(key, value)]));

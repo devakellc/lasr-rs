@@ -20,10 +20,13 @@ use std::time::Duration;
 use running::Running;
 use serde_json::Value;
 
-const NOT_YET: &str = "does not run this stage yet";
+const NOT_YET: [&str; 2] = [
+    "does not run this stage yet",
+    "it is planned for phase 3 of lasr-rs",
+];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (101, 21);
+const LEAST: (usize, usize) = (141, 21);
 const LEAST_LARGE: (usize, usize) = (63, 8);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
@@ -269,7 +272,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if error.contains(NOT_YET) {
+        if NOT_YET.iter().any(|text| error.contains(text)) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return None;
         }
@@ -288,11 +291,12 @@ impl Case<'_> {
                 assert!(deviates, "{id}: lasR fails");
             }
             for stage in found.as_array().unwrap() {
-                let files = stage
+                // One of `load_matrix` is the bare matrix.
+                let values = stage
                     .as_object()
-                    .unwrap()
-                    .values()
-                    .filter_map(Value::as_array);
+                    .into_iter()
+                    .flat_map(|stage| stage.values());
+                let files = values.filter_map(Value::as_array);
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());

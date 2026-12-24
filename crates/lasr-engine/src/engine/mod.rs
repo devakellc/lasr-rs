@@ -21,7 +21,9 @@ use std::fmt;
 use std::io::Write;
 use std::time::Instant;
 
-pub use contract::{Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun};
+pub use contract::{
+    Connectable, Connection, Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun,
+};
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
 pub use stages::{Own, Refused};
@@ -219,7 +221,16 @@ impl<'p, 'c> Engine<'p, 'c> {
                     keep_going: settings.keep_going,
                 });
                 let of = stage.needs(threads);
-                stage.prepare(settings.files).map(|()| of)
+                stage.prepare(settings.files)?;
+                let links = plan.pipeline().stages()[index].operation().links();
+                let product = stage.product();
+                let kind = product.map(|product| product.kind());
+                if links.of_run && plan.pipeline().is_taken(index) && kind != links.makes {
+                    return Err(Error::Misused("a stage does not make its product"));
+                }
+                let held = product.map_or(0, |product| product.held() as u64);
+                let run = of.run.max(held);
+                Ok(Needs { run, ..of })
             });
             let of = match prepared.flatten() {
                 Ok(of) => of,
@@ -261,6 +272,11 @@ impl<'p, 'c> Engine<'p, 'c> {
                 }
             }
         }
+        let mut products = Vec::with_capacity(self.stages.len());
+        for stage in &self.stages {
+            // It was asked before, and did not panic.
+            products.push(stage.as_ref().and_then(|stage| stage.product()));
+        }
         let mut joined = Joined::new(plan, &self.stages, run_of);
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
@@ -270,6 +286,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 plan,
                 stages: &self.stages,
                 files: settings.files,
+                of_run: &products,
                 joined: &sink,
                 telling,
             };

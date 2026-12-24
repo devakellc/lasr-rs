@@ -22,7 +22,9 @@ use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
+use lasr_engine::pipeline::{
+    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+};
 use lasr_io::Location;
 use serde_json::Value;
 
@@ -39,11 +41,101 @@ const PRINT: Budget = Budget::new(4).with_fixed(16 << 10);
 /// tests that go through it.
 pub const REFUSED: &[&str] = &[
     "filter_text_after_number",
+    "load_matrix_check",
     "processing_independent_files_query",
     "reader_flag_on_stage",
     "reader_head_on_stage",
     "summarise_metrics_name_tail",
 ];
+
+/// The cases of the terrain phase, by the stages that they wait for and the
+/// packages of `docs/plan.md` that bring them. Reading one says that a stage is
+/// planned for phase 3; a package that adds a stage takes its cases out.
+pub const WAITING: &[(&str, &[&str])] = &[
+    (
+        "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
+        &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
+    ),
+    (
+        "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
+        &[
+            "chm_tin_first",
+            "dtm_attribute",
+            "dtm_chunks",
+            "dtm_collinear",
+            "dtm_lattice",
+            "dtm_max_edge",
+            "dtm_no_ground",
+            "dtm_topography",
+        ],
+    ),
+    (
+        "`transform_with` a raster or a triangulation (P3b-5)",
+        &[
+            "normalize_attribute",
+            "normalize_bcts_chunks",
+            "normalize_collinear",
+            "normalize_max_edge",
+            "normalize_no_ground",
+            "normalize_one_point",
+            "normalize_raster",
+            "normalize_topography",
+            "normalize_two_points",
+        ],
+    ),
+    (
+        "`focal`, `pit_fill` and `spikefree` (P3b-6)",
+        &[
+            "focal_functions",
+            "focal_small_cells",
+            "focal_window",
+            "pit_fill_chm",
+            "pit_fill_chunks",
+            "pit_fill_topography",
+            "spikefree_adaptive",
+            "spikefree_distinct",
+            "spikefree_mixed",
+        ],
+    ),
+    (
+        "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
+        &[
+            "classify_ivf",
+            "filter_grid_filter",
+            "filter_grid_max",
+            "filter_grid_min",
+            "sampling_pixel_max",
+            "sampling_poisson",
+            "sampling_voxel",
+            "sampling_voxel_random",
+            "sort_spatial",
+        ],
+    ),
+    (
+        "`classify_with_sor` and `classify_with_ipf` (P3c-2)",
+        &["classify_ipf", "classify_sor", "hw_classify_ipf_filter"],
+    ),
+    (
+        "`classify_with_csf` and `classify_with_ptd` (P3c-3c)",
+        &[
+            "classify_csf",
+            "classify_csf_chunks",
+            "classify_csf_smooth",
+            "classify_ptd",
+            "classify_ptd_filter",
+        ],
+    ),
+];
+
+/// Whether reading this case of the corpus gives an error.
+pub fn refused(case: &str) -> bool {
+    REFUSED.contains(&case) || waits(case)
+}
+
+/// Whether this case waits for a later package.
+pub fn waits(case: &str) -> bool {
+    WAITING.iter().any(|(_, cases)| cases.contains(&case))
+}
 
 /// The most warnings a document gives, whatever it holds.
 const WARNINGS: usize = 5;
@@ -245,7 +337,14 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::LoadMatrix { .. }
+            | Operation::TransformWith { .. }
     );
+    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+        assert_eq!(stage.connect(), Some(text("connect")));
+    } else {
+        assert_eq!(stage.connect(), None);
+    }
     assert!(filter.is_empty() || !takes_none, "a filter without effect");
     // The parsers have targets of their own: here, that each got its texts.
     let parsed = stage.filter();
@@ -382,6 +481,31 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::LoadMatrix { matrix, check } => {
+            let rows = matrix.rows();
+            let numbers = list(&element["matrix"]).into_iter();
+            let numbers: Vec<_> = numbers.map(|v| v.as_f64().expect("a number")).collect();
+            assert_eq!(rows.as_flattened(), numbers);
+            assert_eq!(*check, element["check"].as_bool().unwrap_or(true));
+        }
+        Operation::TransformWith {
+            operator,
+            bilinear,
+            store_in,
+        } => {
+            let expected = match element["operator"].as_str() {
+                None | Some("-") => Operator::Subtract,
+                Some("+") => Operator::Add,
+                Some("=") => Operator::Set,
+                Some(other) => panic!("no operator: {other:?}"),
+            };
+            assert_eq!(*operator, expected);
+            assert_eq!(*bilinear, element["bilinear"].as_bool().unwrap_or(true));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

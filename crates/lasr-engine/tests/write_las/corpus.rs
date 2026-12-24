@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use lasr_io::LocalFile;
-use lasr_io::las::LasFile;
+use lasr_io::las::{LasFile, Selection};
 use serde_json::Value;
 
 use super::engine::{On, on_engine};
@@ -195,6 +195,35 @@ fn cases_that_are_refused() {
         let error = on_engine(&document(id, &out), On::default()).unwrap_err();
         assert!(error.contains(expected), "{id}: {error}");
         assert_eq!(out.names(), [""; 0], "{id}");
+    }
+}
+
+/// ST-14: the header of a file behind a matrix has the scales, the moved offsets and
+/// the bounds of the moved points. lasR's coordinates are cut off (V297), so its bounds
+/// are within a step.
+#[test]
+fn the_header_is_that_of_the_moved_points() {
+    for (id, name) in [
+        ("transform_matrix_rotate", "rotated.las"),
+        ("transform_matrix_translate", "translated.las"),
+    ] {
+        let out = Dir::new();
+        let done = on_engine(&document(id, &out), On::default()).unwrap();
+        assert_eq!((done.ended.message, done.warnings), (None, vec![]), "{id}");
+        let golden = golden::path(&format!("tests/golden/{id}/{name}"));
+        let [ours, lasr] = [out.0.join(name), golden]
+            .map(|path| LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap());
+        assert_eq!(ours.point_count(), lasr.point_count(), "{id}");
+        let ([ours, lasr], all) = (
+            [&ours, &lasr].map(|file| file.header()),
+            ours.read(0..ours.point_count(), &ours.select(&Selection::all())),
+        );
+        assert_eq!(ours.scaling(), lasr.scaling(), "{id}");
+        assert_eq!(Some(ours.bounds()), golden::bounds(&all.unwrap()), "{id}");
+        for (axis, (a, b)) in ours.bounds().iter().zip(lasr.bounds()).enumerate() {
+            let step = ours.scaling()[axis % 3].scale() * 1.001;
+            assert!((a - b).abs() <= step, "{id}: {axis} {a} {b}");
+        }
     }
 }
 

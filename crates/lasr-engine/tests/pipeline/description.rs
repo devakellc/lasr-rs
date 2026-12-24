@@ -280,6 +280,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
                 by_query: 2.0,
                 by_area: 2.0,
                 cell: 2.0,
+                metres: 0.0,
             };
             assert_eq!(
                 of(2.0, window, &["max", method], "a.tif"),
@@ -292,6 +293,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
         by_query: 4.0,
         by_area,
         cell: 2.0,
+        metres: 0.0,
     };
     for (output, by_area) in [("a.tif", 6.0), ("", 6.0), ("*.tif", 4.0), ("a.vrt", 4.0)] {
         assert_eq!(
@@ -372,7 +374,12 @@ fn the_memory_grows_with_what_a_stage_holds() {
     schema.push(canonical::INTENSITY).unwrap();
     assert_eq!(deleted.for_schema(&schema), 10.125);
     assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
-    let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
+    let raster = |res| {
+        memory(
+            "rasterize",
+            json!({"res": res, "method": ["max", "min"], "output": "a.tif"}),
+        )
+    };
     assert_eq!((raster(1).patch_per_area, raster(1).per_area), (8.0, 0.0));
     assert_eq!(
         (raster(2).patch_per_area, raster(2).patch_per_point),
@@ -392,9 +399,13 @@ fn the_stages_of_the_corpus_are_described() {
         let pipeline = document.pipeline;
         let described = describe(&pipeline);
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
-        for (stage, description) in pipeline.stages().iter().zip(&described) {
+        let all = pipeline.stages().iter().zip(&described);
+        for (index, (stage, description)) in all.enumerate() {
             stages += 1;
-            assert_eq!(description, &Description::of(stage), "{name}");
+            // What a connection adds is tested in `connect`.
+            if pipeline.connection(index).is_none() && !pipeline.is_taken(index) {
+                assert_eq!(description, &Description::of(stage), "{name}");
+            }
             assert_eq!(description.uid.as_deref(), stage.uid());
             assert_eq!(description.name, stage.operation().algoname());
             // Its filter is read, whatever the stage.

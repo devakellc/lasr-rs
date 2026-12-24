@@ -78,7 +78,7 @@ fn the_seeds_stay_within_the_budgets() {
         let read = pipeline::read(&data, meter::peak);
         // `cells/` holds no pipeline, nor does the index.
         let in_cells = path.parent().is_some_and(|dir| dir.ends_with("cells"));
-        let refused = in_cells || name == "index" || pipeline::REFUSED.contains(&&*name);
+        let refused = in_cells || name == "index" || pipeline::refused(&name);
         assert_eq!(read, !refused, "{name}");
         pipelines += usize::from(read);
     }
