@@ -9509,3 +9509,8 @@ P4b-1, the contract of stages for trees (2026-12-24):
 - ST-30 has the key of a tree (D385), and the numbers of one that several chunks
   own; EN-1 the two keys of `region_growing`, EN-15 the larger need of the two,
   EN-23 the table of the numbers, EN-32 trees among the products.
+
+P4c-1, the stage `local_maximum` (2026-12-24):
+
+- ST-31 has what sources of other scales do to the tops, and that `ws_lut` wins
+  over `ws`. Appendix B has the shapes of the four keys that it lacked.
