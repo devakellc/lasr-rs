@@ -31,6 +31,8 @@ rustls = { version = "0.23.49", default-features = false, features = ["std", "aw
 # Reads the corpus, lasR's golden results and what the program prints, as in the
 # tests of lasr-engine.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+# Reads the tiles of the rasters that the tests write; lasr-io brings it.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [lints]
 workspace = true

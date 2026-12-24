@@ -131,7 +131,12 @@ fn gave(
     });
     assert!(ended.error.is_none(), "{:?}", ended.message);
     assert!(!plain || plan.in_batches().len() == before);
-    let without_dir = |text: String| text.replace(&dir.text(""), OUT);
+    // As it is, and as JSON has it, which doubles a backslash.
+    let in_json = json!(dir.text("")).to_string();
+    let without_dir = |text: String| {
+        text.replace(in_json.trim_matches('"'), OUT)
+            .replace(&dir.text(""), OUT)
+    };
     let mut stages: Vec<_> = (ended.report.stages.iter())
         .map(|stage| {
             (
@@ -233,6 +238,10 @@ fn check(seeds: std::ops::Range<u64>) {
         vec![data("synthetic/pdrf6/dataset.copc.laz")],
         vec![data("synthetic/pdrf6/ept/ept.json")],
         tiles(),
+        // With scales of their own: the points keep the places that these give.
+        ["fine", "coarse"]
+            .map(|t| data(&format!("synthetic/edges/scales/{t}.las")))
+            .into(),
     ];
     let (mut led, mut emptied, mut refused) = (0, 0, 0);
     for seed in seeds.clone() {
@@ -254,6 +263,20 @@ fn check(seeds: std::ops::Range<u64>) {
         // The first that needs the chunk, and one that comes after it all the same.
         if r.below(3) == 0 {
             stages.push(json!({"algoname": "classify_with_ipf", "radius": 2, "n": 3}));
+        }
+        // With a raster that gathers batches when nothing needs the chunk, and one that
+        // needs it.
+        for (of, method) in [("max", json!(["max", "count"])), ("mean", json!("z_mean"))] {
+            if r.below(3) == 0 {
+                let output = format!(
+                    "{OUT}/{of}{}",
+                    r.of(&[json!(".tif"), json!("_*.tif")]).as_str().unwrap()
+                );
+                stages.push(
+                    json!({"algoname": "rasterize", "res": 3, "window": 3, "method": method,
+                    "output": output}),
+                );
+            }
         }
         stages.push(json!({"algoname": "summarise", "metrics": ["z_mean", "i_p50", "count"]}));
         stages.extend(leads(&mut r));
@@ -282,7 +305,7 @@ fn check(seeds: std::ops::Range<u64>) {
                 (found, plain) => Some(format!("{:?}, {:?}", found.is_ok(), plain.is_ok())),
             };
             if let Some(what) = differs {
-                panic!("{seed}, {threads} threads: {catalog} {reader} {stages:?}: {what}");
+                panic!("{seed}, {threads} threads: {what}: {catalog} {reader} {stages:?}");
             }
         }
         match plain {

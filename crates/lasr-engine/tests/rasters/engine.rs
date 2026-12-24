@@ -7,10 +7,16 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lasr_algo::{MetricSet, Sample};
-use lasr_core::{Cell, Grid, NODATA, PointCloud, ReadTiles, Scaling, TILE_CELLS, TILE_SIZE, Tile};
+use lasr_core::flags::BUFFERED;
+use lasr_core::{
+    Cell, Column, Grid, NODATA, PointCloud, ReadTiles, Scaling, Schema, SourcePlaces, TILE_CELLS,
+    TILE_SIZE, Tile,
+};
 use lasr_engine::output::{Claims, OutputFiles, OutputName, ScratchFile};
 use lasr_engine::plan::{Buffer, Chunk, Chunks, Need, Place};
-use lasr_engine::raster::{ChunkCells, FileCells, Layout, Merge, MergedCells, Patch, Store};
+use lasr_engine::raster::{
+    ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Patch, Store,
+};
 
 /// Points in one scale and offset, as their file stores them.
 pub struct Points {
@@ -105,6 +111,9 @@ pub struct How {
     /// The memory of the store when it has a scratch file.
     pub limit: Option<u64>,
     pub independent: bool,
+    /// Whether the product computes the values of the cells too, which then come
+    /// from Z alone.
+    pub product: bool,
 }
 
 /// A scratch file as the product makes it.
@@ -171,7 +180,11 @@ pub fn merged(chunks: &Chunks, sources: &[Source], raster: &Raster, how: &How) -
                     if raster.streams() {
                         points.retain(|point| point.core);
                     }
-                    give(&store, &cells, &points, raster, how.batch);
+                    if how.product {
+                        give_by_product(&store, &cells, &points, raster, how.batch);
+                    } else {
+                        give(&store, &cells, &points, raster, how.batch);
+                    }
                 }
             });
         }
@@ -249,6 +262,66 @@ fn give(store: &Store, cells: &ChunkCells, points: &[Kept<'_>], raster: &Raster,
         }
     }
     store.merge(cells, &patch).unwrap();
+}
+
+/// The points as a stage gets them, with the places that their sources give.
+fn cloud(points: &[Kept<'_>]) -> PointCloud {
+    let [one, quarter] = [1.0, 0.25].map(|scale| Scaling::new(scale, 0.0).unwrap());
+    let z = |p: &Kept<'_>| quarter.stored(p.of.values["Z"][p.index]).unwrap();
+    let columns = vec![
+        // What a raster must not look at.
+        Column::from(vec![0i32; points.len()]),
+        Column::from(vec![0i32; points.len()]),
+        Column::from(points.iter().map(z).collect::<Vec<i32>>()),
+    ];
+    let flag = |p: &Kept<'_>| if p.core { 0 } else { BUFFERED };
+    let flags = points.iter().map(flag).collect();
+    let schema = Schema::new(one, one, quarter);
+    let mut cloud = PointCloud::from_columns(schema, columns, flags).unwrap();
+    let parts: Vec<_> = points
+        .chunk_by(|a, b| std::ptr::eq(a.of, b.of))
+        .map(|part| {
+            let x = part.iter().map(|p| p.of.x[p.index]).collect();
+            let y = part.iter().map(|p| p.of.y[p.index]).collect();
+            SourcePlaces::new(x, y, part[0].of.scaling)
+        })
+        .collect();
+    cloud.set_source_places(Some(SourcePlaces::joined(&parts)));
+    cloud
+}
+
+/// [`give`], by the product.
+fn give_by_product(
+    store: &Store,
+    cells: &ChunkCells,
+    points: &[Kept<'_>],
+    raster: &Raster,
+    batch: usize,
+) {
+    let set = MetricSet::parse(&raster.methods).unwrap();
+    let metrics = Metrics::new(&raster.methods, set, raster.streams(), None);
+    let batch = if batch == 0 || !raster.streams() {
+        usize::MAX
+    } else {
+        batch
+    };
+    for points in points.chunks(batch) {
+        let cloud = Cloud {
+            points: &cloud(points),
+            filter: None,
+            metrics: &metrics,
+            cells,
+            layout: store.layout(),
+        };
+        let patches = if raster.streams() {
+            cloud.streamed(true)
+        } else {
+            vec![cloud.whole(0, || Ok::<_, ()>(())).unwrap()]
+        };
+        for patch in patches {
+            store.merge(cells, &patch).unwrap();
+        }
+    }
 }
 
 /// The cells of a band, row by row.

@@ -814,6 +814,11 @@ impl Chunk<'_> {
         Ok(())
     }
 
+    /// The pool of the run.
+    pub(crate) fn pool(&self) -> &Pool {
+        self.shared.pool
+    }
+
     /// Runs `job` on the pool, and waits for it. Loops of rayon in it use the
     /// whole pool. It must not wait (EN-19), for a source or for an output.
     ///

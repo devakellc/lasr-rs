@@ -14,11 +14,19 @@ use crate::output::OutputFiles;
 use crate::pipeline::StageName;
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
-use crate::runner::{Error, OrderedSink};
+use crate::runner::{Error, OrderedSink, caught};
 
 /// A stage that a run has; `None` for one that does nothing while it goes on: the
 /// reader, whose work the reading does, `stop_if` and `set_crs`.
 pub(super) type Slot<'p> = Option<Box<dyn AnyStage + 'p>>;
+
+/// The error as one that ends the run, also when it keeps going.
+fn of_run(error: Error) -> Error {
+    match error.concerns_run() {
+        true => error,
+        false => Error::Run(Box::new(error)),
+    }
+}
 
 /// What a stage did in a chunk, or in all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -455,13 +463,25 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 "a stage neither commits nor discards the file of a chunk",
             ));
         }
+        // Nothing of the chunk can fail any more (D269): what fails from here on ends the
+        // run, since what the chunk has merged cannot be taken back.
+        let merged = caught(|| {
+            for (stage, state) in states.iter_mut().enumerate() {
+                let Some(state) = state else { continue };
+                let of = self.of(chunk, stage, None, &warnings, held);
+                self.timed(stage, &mut counted[stage], || state.merge(&of))?;
+            }
+            Ok(())
+        });
+        merged.flatten().map_err(of_run)?;
         self.telling.stages(place, &counted);
         let warnings = std::mem::take(&mut *lock(&warnings));
         // Asked here, once: at the output it is asked for under a lock.
         let mut held = warnings.iter().map(String::capacity).sum::<usize>();
         let mut outputs = Vec::with_capacity(states.len());
         for state in states {
-            let output = state.map(InChunk::output).transpose()?;
+            let output = caught(|| state.map(InChunk::output).transpose());
+            let output = output.flatten().map_err(of_run)?;
             outputs.push(output.map(|(output, bytes)| {
                 held = held.saturating_add(bytes);
                 output

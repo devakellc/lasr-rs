@@ -1223,7 +1223,7 @@ written beside it:
 
 ```sh
 . ~/.cargo/env
-export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
+export LASR_RS_DATA=$PWD/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
 cargo build --release -p lasr-io --example readers
 D=/dev/shm/lasr-rs-bench
@@ -3965,6 +3965,48 @@ one of the reader alone (0.11 s). Seconds.
 RAYON_NUM_THREADS=4 cargo run --release -p lasr-algo --example noise_speed -- t.las
 ```
 
+## P3a-3: reading GeoTIFF files
+
+2026-12-24, the machine of 36 processors, while other work ran on it: a load of
+70 to 120. The figures are rough for that, and compare no better than to a half
+or so: three runs of the same case differed by up to a third, and some of ours by
+more. A raster of 10,000 by 10,000 cells, a smooth surface with noise in steps of
+0.01 and an area of no data, was written by GDAL 3.8.4 in tiles of 256 by 256
+cells, or in strips. CPU seconds to read all of it as `f32`, whole, and by windows
+of 1,000 and of 256 cells in the order of rows, one thread, the better of two.
+GDAL reads through `ReadAsArray` in the reference image, with a cache of 64 MiB
+and `GDAL_NUM_THREADS=1`. `GeoTiff` has the store that
+`store_for` gives for a row of windows: 50 and 20 MiB for tiles of `f32`. The two
+columns are of runs one after the other, not side by side.
+
+| File | GDAL: whole, 1,000, 256 | lasr-rs: whole, 1,000, 256 |
+|---|---|---|
+| `f32`, tiles, not compressed | 0.32, 0.29, 0.21 | 0.54, 0.25, 0.22 |
+| `f32`, strips, not compressed | 0.30, 0.26, 0.29 | 0.51, 0.47, 1.13 |
+| `f32`, Deflate | 0.99, 1.26, 1.21 | 3.40, 2.84, 2.86 |
+| `f32`, Deflate, predictor 3 | 2.41, 2.41, 2.36 | 3.55, 2.96, 2.86 |
+| `f32`, LZW | 2.63, 2.57, 2.60 | 5.44, 4.85, 4.76 |
+| `f32`, LZW, predictor 3 | 3.67, 3.61, 3.71 | 7.26, 6.58, 6.44 |
+| `u16`, LZW, predictor 2 | 1.11, 1.35, 1.08 | 2.71, 2.25, 2.24 |
+| `f32`, ZSTD | 1.34, 1.36, 1.27 | 6.02, 4.96, 5.14 |
+| `f32`, ZSTD, predictor 3 | 2.22, 2.11, 2.07 | 4.63, 4.14, 4.08 |
+| `u16`, ZSTD, predictor 2 | 1.08, 1.06, 0.88 | 3.22, 2.74, 2.65 |
+
+Strips of one row with Deflate and predictor 3, which run through every window of
+a row, with and without the store:
+
+| Windows | Threads | Store | CPU, s | Wall, s |
+|---|---|---|---|---|
+| 250 cells, 40 side by side | 1 | none | 102.7 | 118.5 |
+| 250 cells | 1 | 9 MiB | 2.71 | 2.76 |
+| 1,000 cells | 8 | none | 26.2 | 3.58 |
+| 1,000 cells | 8 | 76 MiB, two rows of windows | 3.29 | 0.56 |
+
+- Without the store the time grows with the number of windows side by side.
+- Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
+  in C. Nothing was profiled. That is seconds for 100 million cells, and no
+  reason for another dependency now; P2b-4 measures a whole run.
+
 ## Stages on the batches of a loaded run (P3c-4)
 
 What `delete_points` costs at the start of a loaded run, before and after EN-26
@@ -3974,11 +4016,13 @@ let such stages work on each batch as it is decoded. One benchmark tile of
 2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
 CPU time are to be compared, and not the wall time.
 "Before" is commit a99f6cb5. The last stage of each is `summarise` with `z_p95`,
-which needs the whole chunk: `rasterize` and `sort` do not run on this engine
-yet.
+which needs the whole chunk, but for the first row: a raster of `z_mean` and
+`z_p95` at 1 m, whose "before" is commit bdcbe49e, the first that has it.
 
-| Before `summarise` | Engine | Highest memory, MiB | CPU time, s | Wall time, s |
+| Pipeline | Engine | Highest memory, MiB | CPU time, s | Wall time, s |
 |---|---|---|---|---|
+| `delete_points` of all but ground, `rasterize` | before | 1,229, 1,230 | 29.8, 29.8 | 20.3, 25.6 |
+| | after | 647, 650 | 28.6, 29.0 | 20.8, 21.5 |
 | `delete_points` of all but ground, 34 % stay | before | 1,623, 1,592 | 34.9, 34.8 | 39.2, 26.9 |
 | | after | 775, 776 | 34.0, 33.5 | 33.8, 20.0 |
 | the same as a filter of the reader | after | 771, 782 | 32.3, 33.1 | 8.8, 12.5 |
@@ -3992,4 +4036,7 @@ yet.
 - Points that go cost no more memory than those the reader drops: about half
   of the memory went with two thirds of the points.
 - Where nothing is deleted, no cost is seen in the CPU time.
-- The results, and the file, are the same bytes before and after.
+- The results, and the files, are the same bytes before and after.
+- As many points and bytes are read as before: fewer are kept. No pipeline of the
+  corpus that runs so far gains by it. Of those that load their chunks one has a
+  stage that leads, `stop_if_chunk_id_below`, and it deletes nothing.
