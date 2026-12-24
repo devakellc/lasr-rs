@@ -5829,8 +5829,13 @@ The stages are parts of phase 3.
   a point on its south or east edge is in the last row or column (D306, D325). A
   point beyond the box, as one of a buffer around a query, is in a cell beyond:
   it does not make the last one denser.
-  The points go in on one thread; sorting them and filling the cells use all. At
-  most 284 bytes are held for each point (EN-13), those of AL-8 included.
+  The points go in on one thread; sorting them and filling the cells use all.
+  The memory is known beforehand (EN-13) by the points and the area: at most 268
+  bytes for each point, those of AL-8 included, and 116 where many lie in a
+  square metre. So much is taken when every point becomes a vertex, as on flat
+  ground. In a forest most fall into frozen triangles and a third to two thirds
+  is taken; how many do is not known before the points are read, so that the
+  estimate stays at the most.
 - **AL-10.** `lasr_algo::ptd` finds the ground for `classify_with_ptd`, step by
   step as lasR: the lowest point of each cell of `spacing` is a candidate; the
   lowest candidates of the cells of `res`, in two grids half a cell apart, are
@@ -5852,11 +5857,14 @@ The stages are parts of phase 3.
   matters (V322), the classes are lasR's (V344, D320). On points
   that lie at regular places many do, and more ground points differ than the 1 in
   1,000 of D320, though the ground is as good. A caller can stop it. The memory
-  is known beforehand (EN-13): at most 301 bytes for each candidate, of which
-  there is one in a cell of `spacing`, and for 4,000 virtual points, or 24 bytes
-  for each point and 8 for each candidate where that is more. The 45,243,335
-  points of a benchmark tile of 1 km² so take 4.8 GB at 0.25 m, not the 13.6 GB
-  of as many candidates.
+  is known beforehand (EN-13): at most 274 bytes for each candidate, of which
+  there is one in a cell of `spacing`, and 210 where many lie in a square metre;
+  108 for each seed where that is more than the search for outliers takes; and
+  as much for 4,000 virtual points; or 24 bytes for each point and 8 for each
+  candidate where that is more. The 45,243,335 points of a benchmark tile of 1
+  km² so take 3.4 GB at 0.25 m, not the 9.6 GB of as many candidates. It is
+  taken when every candidate is ground, as on a bare slope, which only the
+  points can tell.
 
   For users of the stage: which ground points are taken for outliers is partly
   chance, in lasR as here, and moves the surface through the ground points by
@@ -9238,6 +9246,10 @@ P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
 - EN-26, after the second look: the batches of a chunk come together as they are
   decoded, and no longer all at its end. A stage that leads and removes nothing
   took up to 9 % more memory than none; it takes the same now.
+- AL-9 and AL-10 count the cells of the triangulation, the squares and the seeds
+  by the area. The plan of a `spikefree` on a dense tile falls by half, that of
+  a `classify_with_ptd` by a quarter; neither goes below what a bare lattice
+  takes.
 - IO-59 says what each compression can tell of damage. A strip or tile whose data
   holds more than its cells was read without a look at its checksum.
 

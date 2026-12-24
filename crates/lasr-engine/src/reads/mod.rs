@@ -38,6 +38,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_algo::spikefree::Surface;
 use lasr_algo::{csf, ptd};
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces};
@@ -1461,9 +1462,14 @@ impl<'c> ReadPlan<'c> {
         self.units_of_heights.get(stage).copied().unwrap_or(1.0)
     }
 
-    /// The bytes that finding the ground at a stage among so many points of a chunk and
-    /// its buffer takes (ST-19), where a matrix has moved them included.
-    fn densified(&self, stage: usize, chunk: &Chunk, points: f64, of: &ptd::Parameters) -> u64 {
+    /// The bytes of the triangulation that a stage makes of so many points of a chunk and
+    /// its buffer for itself alone: one that finds the ground (ST-19), or the surface of a
+    /// `spikefree` (AL-9). Where a matrix has moved the points included.
+    fn triangulated(&self, stage: usize, chunk: &Chunk, points: f64) -> u64 {
+        let memory = &self.descriptions[stage].memory;
+        if memory.densification.is_none() && memory.surface.is_none() {
+            return 0;
+        }
         let moved = self.pipeline.moved_before(stage);
         let moved = moved.and_then(|_| self.box_at(stage, chunk, 0.0));
         let core = moved.unwrap_or(chunk.frame());
@@ -1475,7 +1481,12 @@ impl<'c> ReadPlan<'c> {
             core.ymax() + reach,
         );
         let points = whole_number(points);
-        bounds.map_or(u64::MAX, |bounds| ptd::memory(points, &bounds, of))
+        let Ok(bounds) = bounds else { return u64::MAX };
+        let ground = memory.densification.as_ref();
+        let ground = ground.map_or(0, |of| ptd::memory(points, &bounds, of));
+        let sides = [bounds.xmax() - bounds.xmin(), bounds.ymax() - bounds.ymin()];
+        let surface = memory.surface.as_ref();
+        ground.max(surface.map_or(0, |of| Surface::memory(points, sides, of)))
     }
 
     /// The bytes that the estimate of a chunk has for its cloths (ST-18): those of the
@@ -1613,7 +1624,7 @@ impl<'c> ReadPlan<'c> {
         }
         let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
         let mut products = 0.0;
-        let mut densified = 0;
+        let mut triangulated = 0;
         for (index, d) in self.descriptions.iter().enumerate().take(stopped) {
             // The area of a region without end is none too.
             let of_area = |bytes: f64| {
@@ -1639,9 +1650,7 @@ impl<'c> ReadPlan<'c> {
                 cells += all;
             }
             products += d.memory.product_per_point;
-            let of = d.memory.densification;
-            densified =
-                densified.max(of.map_or(0, |of| self.densified(index, chunk, reads.kept, &of)));
+            triangulated = triangulated.max(self.triangulated(index, chunk, reads.kept));
         }
         // Products stay, whichever stage needs most.
         per_point += held + products + places;
@@ -1662,7 +1671,7 @@ impl<'c> ReadPlan<'c> {
         }
         let batch = points * per_point + decoding;
         // Each goes with its stage: two are never there together.
-        let laid = self.cloth_memory(chunk).max(densified);
+        let laid = self.cloth_memory(chunk).max(triangulated);
         let read = windows as f64 + reading as f64;
         let memory = batch + cells + read + laid as f64;
         Ok(ChunkEstimate {

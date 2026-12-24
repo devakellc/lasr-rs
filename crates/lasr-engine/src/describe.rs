@@ -16,8 +16,7 @@ use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
 use lasr_algo::focal::Window;
-use lasr_algo::spikefree::Surface;
-use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor, spikefree};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -359,6 +358,9 @@ pub struct Memory {
     /// The densification of the ground, whose memory goes by the points and by the cells
     /// of its candidates (ST-19).
     pub densification: Option<ptd::Parameters>,
+    /// The surface of a `spikefree`, whose memory goes by the points and by the area that
+    /// they lie in (AL-9).
+    pub surface: Option<spikefree::Parameters>,
 }
 
 impl Memory {
@@ -618,12 +620,6 @@ const COORDINATE: f64 = 4.0;
 /// How far around a chunk a `spikefree` reads points, in metres (D307).
 pub(crate) const SURFACE_BUFFER: f64 = 20.0;
 
-/// What a `spikefree` holds for each point (AL-9).
-fn of_surface() -> f64 {
-    const MANY: u64 = 1 << 20;
-    (Surface::memory(MANY) as f64 / MANY as f64).ceil()
-}
-
 /// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
 const SOR_BUFFER: f64 = 10.0;
 
@@ -802,7 +798,11 @@ impl Description {
                 d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
                 d.attributes.writes = set([written]);
             }
-            Operation::Spikefree { res, .. } => {
+            Operation::Spikefree {
+                res,
+                freeze_distance,
+                height_buffer,
+            } => {
                 d.product = Product::Raster(files);
                 d.result_key = (files != Files::None).then_some("spikefree");
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
@@ -810,7 +810,11 @@ impl Description {
                 d.one_per_chunk = Some(OnePerChunk::Triangulation);
                 d.buffer = Some(BufferNeed::of_metres(SURFACE_BUFFER));
                 // With the coordinates in the scale of the run.
-                d.memory.per_point += of_surface() + 3.0 * COORDINATE;
+                d.memory.per_point += 3.0 * COORDINATE;
+                d.memory.surface = Some(spikefree::Parameters {
+                    freeze_distance: *freeze_distance,
+                    height_buffer: *height_buffer,
+                });
                 // The heights, the patch of the chunk and the raster that has a file.
                 let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
                 // And whether a cell is in the region of a chunk.

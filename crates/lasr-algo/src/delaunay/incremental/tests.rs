@@ -584,6 +584,12 @@ fn memory_is_bounded_by_the_points_alone() {
                     bytes as u64 <= most,
                     "{bounds:?} {points} {cell}: {bytes} {most}"
                 );
+                let sides = [0, 1].map(|k| f64::from(bounds[1][k]) - f64::from(bounds[0][k]));
+                let within = Incremental::memory_within(points as u64, sides, cell);
+                assert!(
+                    bytes as u64 <= within && within <= most,
+                    "{bounds:?} {points} {cell}: {bytes} {within}"
+                );
             }
         }
     }
