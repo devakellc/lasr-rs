@@ -225,7 +225,7 @@ impl Change {
 /// Whether an attribute that the schema lacks may be one whose descriptor was
 /// not read. A built-in attribute is none of these, nor an alias: extra bytes
 /// that take such a name are carried under another (DM-3, D34, D120).
-fn may_be_left(name: &str, descriptors: Descriptors) -> bool {
+pub fn may_be_left(name: &str, descriptors: Descriptors) -> bool {
     let is_built_in = || {
         canonical_of_alias(name).is_some()
             || name == canonical::SCANNER_CHANNEL.name()

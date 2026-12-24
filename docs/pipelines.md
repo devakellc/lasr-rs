@@ -1,0 +1,1124 @@
+# Pipelines
+
+The reference of the JSON file that `lasr run` and `lasr plan` read, for
+somebody who writes it by hand. It is the format that lasR writes, so a pipeline
+that was saved from R or Python runs as it is, as far as its stages are built.
+
+- [A first pipeline](#a-first-pipeline)
+- [The file](#the-file)
+- [The sources](#the-sources): `build_catalog`
+- [Chunks and the buffer](#chunks-and-the-buffer)
+- [Processing](#processing): threads, progress and logs
+- [Filters](#filters)
+- [Metrics](#metrics)
+- [The stages](#the-stages)
+- [Running a pipeline](#running-a-pipeline): options, memory, result, report,
+  exit status
+- [Stages of lasR that are not here](#stages-of-lasr-that-are-not-here)
+- [Differences from lasR](#differences-from-lasr)
+
+<!-- For who adds a stage: it gets a section of its own under "The stages", at
+its place in the alphabet behind the reader, with a heading that is the
+`algoname` in backticks, a sentence on what it does, the table of its keys with
+their defaults, what it needs, an example, and "Unlike lasR" when a user would
+notice. It leaves the list of "Stages of lasR that are not here". A test
+(crates/lasr-cli/tests/documents.rs) runs every block of JSON that has a
+`pipeline`, in a directory with the files that it names at its top, and fails
+when one gives an error or a warning. A block that is an array is what the
+example before it gives, compared whole. The test also fails when a stage that
+runs has no section with an example of its own, and when the keys or the
+defaults of its table are not those of the code. -->
+
+## A first pipeline
+
+```json
+{
+  "processing": {"ncores": 4},
+  "pipeline": [
+    {"algoname": "build_catalog", "files": ["tiles/"]},
+    {"algoname": "reader", "filter": "Classification != 7"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Saved as `pipeline.json`, `lasr plan pipeline.json` says what would be read, and
+`lasr run pipeline.json` runs it: every LAS and LAZ file of the directory
+`tiles` is read on 4 threads, points of class 7 (noise) are left out, and the
+counts of the others go to standard output as JSON.
+
+## The file
+
+The file is one JSON object with these members:
+
+| Key | Holds |
+|---|---|
+| `pipeline` | The array of stages, run in this order for each chunk of the points |
+| `processing` | [Options of the run](#processing); may be absent |
+
+Other members at the top are ignored, so that `"_comment": "…"` is a place for
+notes.
+
+A stage is an object with its name in `algoname`, and beside the keys of its own
+these, all optional:
+
+| Key | Holds |
+|---|---|
+| `uid` | A name for the stage, by which later stages refer to it in `connect`. Without it a stage is called `stage-<n>` by its place |
+| `filter` | The points that the stage works on, a string or an array of strings: see [Filters](#filters) |
+| `output` | The file that the stage writes |
+
+- The first stage is `build_catalog`, which gives the sources. A pipeline has
+  exactly one `reader`, and the stages that need points come after it.
+- `connect` is the `uid` of an earlier stage whose product a stage uses, such as
+  the matrix of a `load_matrix` or the raster of a `load_raster`.
+- A list of one element may be written as the element alone: `"files": "a.las"`.
+  Only `names`, `keep` and `noprocess` must be arrays.
+- Whole numbers may be written `4` or `4.0`.
+- A key that a stage does not have gives a warning, so that a typing error is
+  seen. So does a key that has no effect where it is. A value that makes no
+  sense is an error, before anything is read.
+
+## The sources
+
+`build_catalog` is the first stage. It names the sources and says how they are
+cut.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `files` | required | The sources, an array of paths or URLs |
+| `chunk` | 0 | The side of square chunks, in the units of the coordinates; 0 makes a chunk of each source |
+| `buffer` | 0 | The width around a chunk from which points of the neighbours are read too |
+| `noprocess` | none | An array of booleans, one for each source: `true` for one that only gives the buffer of others |
+| `independent_files` | `false` | Each file alone, without buffer or neighbours. Excludes `chunk`, `buffer` and queries |
+
+A source is one of these:
+
+- a `.las` or `.laz` file, COPC files (`.copc.laz`) included;
+- a directory, whose `.las` and `.laz` files are read, not those of its
+  subdirectories;
+- a `.vpc` file, a virtual point cloud, which must be the only source;
+- the `ept.json` of an Entwine dataset (EPT), which must be the only source too.
+
+A path is relative to the directory in which `lasr` is started. All but a
+directory may be on a server: `https://…`, `http://…`, or `s3://bucket/key`,
+with the credentials, the region and the endpoint that the usual `AWS_…`
+variables and files give. Of COPC and EPT, and of LAZ files where that is worth
+it, only the parts that a chunk needs are fetched.
+
+A source that is missing or damaged ends the run before it starts. The CRS of
+the run is that of the first source; a warning names one that differs, and
+nothing is reprojected.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": ["tiles/west.las", "tiles/east.las"],
+     "buffer": 10, "noprocess": [false, true]},
+    {"algoname": "reader"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Without a `build_catalog`, `files`, `buffer` and `independent_files` may stand
+in `processing`, but not `chunk`.
+
+## Chunks and the buffer
+
+The points are processed in chunks, several at once. A chunk is, in this order:
+
+- one query of the [reader](#reader), when it has any;
+- one square of `chunk` units, when that is not 0; squares without a source are
+  left out;
+- one source.
+
+Each point belongs to exactly one chunk, also on an edge that two share. A chunk
+without `chunk` or queries that is too large for a COPC file or an EPT dataset
+is cut further along its octree, unless a stage gives something for each chunk.
+The result is the same, but for the few stages that judge a chunk as a whole,
+`classify_with_csf` and `classify_with_sor`: a warning names them then, and with
+`chunk` nothing is cut.
+
+The buffer is what a stage sees beyond the edge of its chunk, so that a result
+has no seam there. Its points are read for the stages that look at neighbours
+and are never counted or written unless asked for. A stage that needs more
+buffer than `buffer` gets it by itself, so that `buffer` is for `write_las` with
+`keep_buffer` and for the rare case that a stage asks for more in a warning.
+With `independent_files` there is none, and results have seams.
+
+## Processing
+
+Every key of `processing` is optional.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ncores` | 1 | The number of threads; 0 is all that the machine has. `--threads` goes before it |
+| `strategy` | `concurrent-points` | How lasR shares out its threads. Here only the number counts: `sequential` is one thread, `nested` the product of the two numbers of `ncores`, `concurrent-points` and `concurrent-files` the first |
+| `progress` | `true` | Shows the progress on standard error |
+| `verbose` | `false` | Accepted, since lasR writes it, and without effect |
+| `progress_file` | none | A file that holds the percentage done, rewritten as the run goes on; 100 once all files are there |
+| `log_file` | none | A file with the options of the run and a line for each chunk |
+| `profile_file` | none | A file with the times of each stage for each chunk |
+| `files`, `buffer`, `independent_files` | none | Those of `build_catalog`, for a pipeline without one |
+
+```json
+{
+  "processing": {"ncores": 0, "progress": false, "log_file": "run.log"},
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+The number of threads changes how long a run takes and never what it gives.
+
+## Filters
+
+`filter` is a condition or an array of conditions, of which a point must meet
+all. A stage works on the points that meet them and leaves the others as they
+are. Two stages differ: the `reader` drops the points that do not meet them, and
+the stage `filter` deletes those that do.
+
+A condition is an attribute, an operator and its values, with spaces between
+them:
+
+| Condition | A point meets it when |
+|---|---|
+| `Z == 5`, `Z != 5`, `Z > 5`, `Z >= 5`, `Z < 5`, `Z <= 5` | its value compares so |
+| `Classification %in% 2 9` | its value is one of these |
+| `Classification %out% 7 18` | its value is none of these |
+| `Z %between% 2 10` | 2 ≤ Z < 10 |
+| `Z %outside% 2 10` | Z < 2 or Z > 10 |
+
+- The attributes are `X`, `Y`, `Z`, `Intensity`, `ReturnNumber`,
+  `NumberOfReturns`, `Classification`, `UserData`, `PointSourceID`, `ScanAngle`,
+  `gpstime`, `ScannerChannel`, `R`, `G`, `B`, `NIR`, the flags `Synthetic`,
+  `Keypoint`, `Withheld`, `Overlap`, `EdgeOfFlightline` and `ScanDirectionFlag`,
+  and the extra bytes of the file by their names. Short names such as `i`, `r`,
+  `n` and `c` work too: they are listed in [appendix
+  A](spec.md#appendix-a-attribute-aliases) of the specification.
+- `|ScanAngle| < 15` compares the absolute value.
+- One condition holds one comparison: write `["Z >= 2", "Z < 10"]`, not
+  `"2 <= Z < 10"`.
+- An attribute that the points do not have counts as 0, with a warning.
+
+On the `reader` alone, a string that starts with `-` holds flags in the manner
+of LAStools, and `head n` keeps the first `n` points of each chunk:
+
+| Flag | Keeps |
+|---|---|
+| `-keep_first` | return number 1, or 0 |
+| `-keep_last` | a return number that is the number of returns, or above it |
+| `-keep_single` | points of pulses with one return |
+| `-keep_class 2 9` | these classes, each from 0 to 31 |
+| `-drop_class 7` | all but these classes, those above 31 too |
+| `-keep_return 1 2` | these return numbers, each from 0 to 15 |
+| `-drop_return 1` | all but these return numbers |
+| `-keep_z 2 10` | 2 ≤ Z < 10 |
+| `-drop_z_below 2` | Z ≥ 2 |
+| `-drop_z_above 10` | Z < 10: a point at 10 is dropped |
+| `-keep_intensity 10 200` | 10 ≤ intensity ≤ 200 |
+| `-keep_intensity_above 100` | intensity > 100 |
+| `-keep_scan_angle -15 15` | -15 ≤ scan angle ≤ 15, in degrees; the two in either order |
+| `-keep_point_source 12 14` | points of these sources, by `PointSourceID` |
+| `-drop_point_source 12` | all but those of these sources |
+| `-drop_withheld`, `-drop_overlap` | points without the flag |
+| `-keep_every_nth 10` | the records 10, 20, 30 and so on of a source, counted from 1 |
+| `-depth 3` | of a COPC file or an EPT dataset, the levels 0 to 3 of its octree, 3 included: a thinned cloud that is quick to read |
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader", "filter": ["-depth 1", "Z %between% 200 210"]},
+    {"algoname": "summarise", "filter": "Classification %in% 2 9"}
+  ]
+}
+```
+
+## Metrics
+
+A metric is `<attribute>_<function>`, such as `z_mean` or `Intensity_p95`;
+without an attribute it is of `Z`. The attribute may be a short name or `|…|`,
+as in a filter.
+
+| Function | Gives |
+|---|---|
+| `max`, `min`, `mean`, `median`, `sum`, `count`, `mode` | as they say; of equally frequent values `mode` is the least |
+| `sd`, `cv` | the standard deviation, and it divided by the mean |
+| `p95` | the 95th percentile; any number from 0 to 100 |
+| `above2` | the share of the values above 2, from 0 to 1; any number |
+| `skew`, `kurt` | skewness and kurtosis |
+
+A metric that has no value, such as the `sd` of one point, is -9999; one of a
+chunk without points is `null`.
+
+## The stages
+
+### `reader`
+
+Reads the points, all of them or those of the queries. `reader_las` is its old
+name.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `xcenter`, `ycenter`, `radius` | none | Discs: three arrays of one length |
+| `xmin`, `ymin`, `xmax`, `ymax` | none | Rectangles: four arrays of one length |
+| `filter` | none | The points to keep: conditions, flags and `head n` |
+
+Each query is a chunk of its own, the discs first. Queries exclude `chunk` and
+`independent_files`. One that lies outside all sources gives a warning and no
+chunk.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader", "xcenter": [500025, 500035],
+     "ycenter": [4400010, 4400020], "radius": [5, 5], "filter": "-keep_first"},
+    {"algoname": "summarise", "metrics": ["count"]}
+  ]
+}
+```
+
+Unlike lasR: flags work for every kind of source, and those that are not in the
+table above are errors; a reader may hold discs and rectangles together.
+
+### `add_attribute`
+
+Adds an attribute, stored as extra bytes in LAS files, with the value 0.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | Its name |
+| `data_type` | required | `uchar`, `char`, `ushort`, `short`, `uint`, `int`, `uint64`, `int64`, `float` or `double` |
+| `description` | required | A text of at most 32 bytes in a LAS file |
+| `scale`, `offset` | 1, 0 | A value is stored as (value - `offset`) / `scale`, rounded for the types of whole numbers |
+
+It needs a reader before it. The name may not be that of an attribute of LAS or
+a short name of one, nor that of an attribute that is there with another type.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "add_attribute", "name": "height", "data_type": "int",
+     "description": "Height above ground", "scale": 0.01, "offset": 0},
+    {"algoname": "edit_attribute", "attribute": "height", "value": 1.25},
+    {"algoname": "summarise", "metrics": ["height_mean"]}
+  ]
+}
+```
+
+### `add_rgb`
+
+Adds the colours `R`, `G` and `B`, with the value 0, where they are not there.
+It has no keys and needs a reader before it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "add_rgb"},
+    {"algoname": "edit_attribute", "attribute": "R", "value": 65535,
+     "filter": "Z > 110"},
+    {"algoname": "summarise", "metrics": ["R_max", "G_max"]}
+  ]
+}
+```
+
+Unlike lasR: values that are set later are kept.
+
+### `classify_with_csf`
+
+Gives a class to the ground points. It is the cloth simulation filter (CSF): the
+points are turned upside down, a cloth falls on them, and those near the cloth
+are ground.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `class_threshold` | 0.5 | How near to the cloth a point must be, in height |
+| `cloth_resolution` | 0.5 | The distance between the threads of the cloth; a larger one is quicker and coarser |
+| `rigidness` | 1 | How stiff the cloth is, from 0; steep ground needs a soft one |
+| `iterations` | 500 | The most steps that it falls |
+| `time_step` | 0.65 | The time of a step |
+| `slope_smooth` | `false` | Lays the cloth on steep slopes that it did not reach |
+| `class` | 2 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that the cloth sees and that can get the class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. Points that have `class` already are set to 0
+first, and those of class 9, water, keep it. It reads a buffer of 5 times
+`cloth_resolution` by itself.
+
+Every chunk has a cloth of its own, which starts at its lowest point, so that a
+few classes differ when the chunks are others. Leave noise far below the ground
+out by the filter, after a stage for noise has found it: one such point holds
+the cloth up around it, and a few can leave next to no ground, however many the
+steps.
+
+Two warnings say that ground is missing, each with what helps:
+
+- the cloth still fell when its `iterations` were used up: give more. On steep
+  ground with few `iterations` a cloth can be held up without this warning;
+- the cloth ended at its first step, since `time_step` is below about 0.4: give
+  a larger one. More `iterations` do not help.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_csf", "cloth_resolution": 1,
+     "filter": "Classification != 7"},
+    {"algoname": "summarise", "filter": "Classification == 2"}
+  ]
+}
+```
+
+Unlike lasR: the classes do not depend on the number of threads.
+
+### `classify_with_ipf`
+
+Gives a class to isolated points: those with at most `n` others nearer than
+`radius`. It is the isolated point filter of lasR, for noise.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `radius` | 1 | How far it looks, in the units of the coordinates |
+| `n` | 0 | The most neighbours of an isolated point |
+| `class` | 18 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that count as neighbours and that can get the class |
+
+It needs a reader before it, and points with a classification. It reads a buffer
+of `radius` by itself. A later stage can leave the points out by their class.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_ipf", "radius": 1, "n": 2},
+    {"algoname": "summarise", "filter": "Classification != 18"}
+  ]
+}
+```
+
+Unlike lasR: `radius` is the distance. lasR looks only as far as its square
+root, so that a pipeline written for lasR with 4 finds the same points here with
+2; for any other radius than 1 a warning says so.
+
+### `classify_with_sor`
+
+Gives a class to statistical outliers: the points whose mean distance to their
+`k` nearest neighbours is more than `m` standard deviations above the mean of
+all points of the chunk.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `k` | 10 | The number of neighbours, 2 or more |
+| `m` | 3 | The number of standard deviations |
+| `class` | 18 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that count as neighbours and that can get the class |
+
+It needs a reader before it, and points with a classification. It reads a buffer
+of 10 m by itself. The mean and the deviation are those of a chunk with its
+buffer, so that other chunks can give points near the limit another class.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_sor", "k": 8, "m": 6},
+    {"algoname": "summarise", "filter": "Classification != 18"}
+  ]
+}
+```
+
+Unlike lasR: an `m` with a fraction is not cut to a whole number.
+
+### `edit_attribute`
+
+Sets an attribute to one value, for the points that meet the filter or for all.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `attribute` | required | Its full name, such as `Intensity`: a short one, such as `i`, is refused. Not `X`, `Y` or `Z` |
+| `value` | 0 | The value, rounded and limited to what the type of the attribute holds |
+| `filter` | none | The points to change |
+
+It needs a reader before it, and an attribute that is there. A flag, such as
+`Withheld`, is set by a value other than 0 and cleared by 0.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "edit_attribute", "attribute": "Classification", "value": 7,
+     "filter": ["Z > 215", "NumberOfReturns == 1"]},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: a value with a fraction is not cut to a whole number.
+
+### `filter`
+
+Deletes the points that meet its filter; without one it deletes every point. It
+is the `delete_points()` of lasR, and has no keys but `filter`. It needs a
+reader before it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "filter", "filter": "Z < 105"},
+    {"algoname": "summarise", "metrics": ["z_min"]}
+  ]
+}
+```
+
+What is not to be read at all is better left out by the filter of the reader.
+
+### `info`
+
+Prints a description of the source of each chunk to standard error: its extent,
+its number of points, its CRS and its attributes. It has no keys and needs no
+points: a pipeline of `info` and a reader alone reads only headers. What a
+filter or a query leaves out does not change the text.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "info"}
+  ]
+}
+```
+
+Unlike lasR: the text goes to standard error, since standard output has the
+result.
+
+### `keep_attributes`
+
+Removes all attributes but the coordinates and those that it names. It is
+written `remove_attributes` by lasR, with the same key.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `keep` | required | An array of full names. A short one, such as `i`, keeps nothing |
+
+It needs a reader before it. A name that no source has nor a stage before it adds
+is told in a warning.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "keep_attributes",
+     "keep": ["Intensity", "Classification", "ReturnNumber", "NumberOfReturns",
+              "Withheld", "Synthetic"]},
+    {"algoname": "summarise", "metrics": ["Intensity_mean"]}
+  ]
+}
+```
+
+### `load_matrix`
+
+Gives a matrix to a later [`transform_with`](#transform_with), which moves the
+points by it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `matrix` | required | Its 16 numbers, row after row; the last row is `0, 0, 0, 1` |
+| `check` | `true` | Refuses a matrix that does more than turn and shift: one that scales, shears or mirrors |
+
+It needs no points. Give it a `uid`, by which `transform_with` names it. The
+example is under that stage. This one gives the matrix alone:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "load_matrix",
+     "matrix": [1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, -5, 0, 0, 0, 1]}
+  ]
+}
+```
+
+It is in the result as four rows, without the name of the stage:
+
+```json
+[[[1.0, 0.0, 0.0, 100.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -5.0],
+  [0.0, 0.0, 0.0, 1.0]]]
+```
+
+### `load_raster`
+
+Gives one band of a raster file, such as a terrain model, to a later
+[`transform_with`](#transform_with), which names it in `connect`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `file` | required | A GeoTIFF: a path or a URL, as for the [sources](#the-sources) |
+| `band` | `1` | The band, counted from 1 |
+
+It needs no points and writes nothing. The raster is not held whole: each chunk
+reads the cells that its points need, so that it can be far larger than the
+memory. The cells are taken where the file has them, which need not be on
+multiples of their size. A cell without data stays one, and so is one that holds
+NaN.
+
+A file that does not meet the points, that has no such band, or that is turned
+is an error before anything is read. Nothing is converted: when the file is
+known to have another CRS than the points, a warning says so.
+
+A compressed file is unpacked in strips or tiles, which are kept for the next
+chunks. When an eighth of the memory has no room for those of a row of chunks, a
+warning names the `--memory` that has. A file in tiles needs less than one in
+strips.
+
+The first of these pipelines makes a raster, and the second loads it:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "min"],
+     "output": "heights.tif"}
+  ]
+}
+```
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: a cell that holds NaN is one without data, also when the file does
+not say so.
+
+### `nothing`
+
+Does nothing with the points, for measuring how long a read takes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `read` | `false` | Asks for the points |
+| `stream` | `false` | Asks for them batch by batch |
+| `loop` | `false` | Asks for them in memory, a chunk at a time |
+
+With any of them it needs a reader before it; with none, no point is read.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "nothing", "stream": true}
+  ]
+}
+```
+
+### `rasterize`
+
+Makes a raster: of the points in each cell it computes one value for each
+metric, such as the highest `Z`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of a cell, in the units of the coordinates |
+| `method` | required | One [metric](#metrics) or an array of them; each is a band |
+| `window` | that of `res` | The side of the square around the centre of a cell whose points count for it. One larger than `res` smooths and fills gaps |
+| `default_value` | none | The value of a cell that has points, all of which the `filter` leaves out |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt` |
+| `filter` | none | The points that count |
+
+It needs a reader before it, and reads by itself the buffer that its cells need.
+A cell without a point is no-data. A raster of nothing but `max`, `min` and
+`count`, without a larger window, is made batch by batch in little memory;
+`default_value` has no effect on it.
+
+The name of `output` says how many files there are:
+
+- `top.tif` is one GeoTIFF for the run. It is the same whatever the chunks.
+- `top/*.tif` is one for each chunk, named as those of
+  [`write_las`](#write_las).
+- `top.vrt` is one for each chunk, such as `west_top.tif`, and a virtual raster
+  that shows them as one. All get their names together when the run ends. A run
+  that is killed at that moment can leave new files and no `.vrt`.
+
+The files are read by GDAL and QGIS, and have the CRS of the points as far as a
+GeoTIFF can say it, else a warning.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "count"],
+     "output": "top.tif", "filter": "Classification != 7"}
+  ]
+}
+```
+
+gives the names of the files, in the order of the chunks, and for a `.vrt` that
+name alone:
+
+```json
+[{"rasterize": ["top.tif"]}]
+```
+
+A virtual raster of the mean height, smoothed over 30 units, with a file for each
+square of 50:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "window": 30, "method": "z_mean",
+     "output": "means/mean.vrt"}
+  ]
+}
+```
+
+`lasr plan` shows for these two what the stage costs: the mode `streaming` for
+the first, `loaded` with a buffer for the second, whose chunks are larger by the
+points around them.
+
+Unlike lasR: one raster for the run does not depend on how it is cut into chunks,
+where lasR loses or changes cells along the edges. Other formats of GDAL are not
+written.
+
+### `remove_attribute`
+
+Removes attributes. A name that no source has nor a stage before it adds is no
+error, and is told in a warning. `remove_attributes` is the same stage. Of these
+keys it takes one:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | none | The full name of one attribute. A short one, such as `i`, is that of none, and nothing is removed |
+| `names` | none | An array of such names |
+| `keep` | none | An array of the names to keep, as for [`keep_attributes`](#keep_attributes) |
+
+It needs a reader before it. The coordinates cannot be removed. An attribute
+that is removed before a stage uses it is not decoded, which saves time.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "remove_attribute", "name": "UserData"},
+    {"algoname": "remove_attributes", "names": ["PointSourceID", "ScanAngle"]},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: removing a flag leaves the other flags as they are.
+
+### `remove_rgb`
+
+Removes the colours `R`, `G` and `B`. It has no keys and needs a reader before
+it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "remove_rgb"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+### `set_crs`
+
+Replaces the CRS that the stages after it see. The coordinates stay as they are.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `epsg` | 0 | An EPSG code; 0 for none |
+| `wkt` | `""` | A WKT; empty for none |
+
+It takes one of the two, or both, and then the WKT counts. It needs no points.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "set_crs", "epsg": 26917},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: with both keys the WKT counts, not the code; and with neither the
+stage is an error and does not remove the CRS.
+
+### `stop_if`
+
+Skips the stages after it for some chunks. A chunk that no stage before it needs
+is not even read when it stands before the reader.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `condition` | required | `outside_bbox` or `chunk_id_below` |
+| `xmin`, `ymin`, `xmax`, `ymax` | required by `outside_bbox` | A box: chunks that do not touch it stop |
+| `index` | required by `chunk_id_below` | A number: chunks whose index, counted from 0, is below `index` - 1 stop |
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 25},
+    {"algoname": "stop_if", "condition": "outside_bbox",
+     "xmin": 1010, "ymin": 2010, "xmax": 1040, "ymax": 2040},
+    {"algoname": "reader"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+The first two chunks, 0 and 1, are skipped with an `index` of 3:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 25},
+    {"algoname": "stop_if", "condition": "chunk_id_below", "index": 3},
+    {"algoname": "reader"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: it works in every pipeline, also in one that streams.
+
+### `summarise`
+
+Counts the points that meet its filter, over all chunks, and gives metrics of
+each chunk.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `zwbin` | 2 | The width of the bins of the histogram of Z |
+| `iwbin` | 50 | The width of the bins of the histogram of the intensity |
+| `metrics` | none | An array of [metrics](#metrics), one value for each chunk |
+| `filter` | none | The points to count |
+
+It needs a reader before it. It looks at `Z`, `Intensity`, `Classification`,
+`ReturnNumber`, `NumberOfReturns`, `Withheld` and `Synthetic`: one that an
+earlier stage removed counts as 0, with a warning. Points of the buffer do not
+count.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "summarise", "zwbin": 10, "iwbin": 1000,
+     "metrics": ["count", "z_max"], "filter": "ReturnNumber == 1"}
+  ]
+}
+```
+
+gives, on two tiles without a CRS:
+
+```json
+[
+  {
+    "summary": {
+      "area": 20002.0,
+      "crs": {"epsg": 0, "wkt": ""},
+      "density": 0.011248875112488751,
+      "i_histogram": [
+        {"bin": 0, "count": 57}, {"bin": 1, "count": 59},
+        {"bin": 2, "count": 53}, {"bin": 3, "count": 56}
+      ],
+      "metrics": {"count": [112.0, 113.0], "z_max": [120.0, 119.83999633789062]},
+      "npoints": 225,
+      "npoints_per_class": [[1, 25], [2, 200]],
+      "npoints_per_return": [[1, 225]],
+      "nsingle": 225,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.011248875112488751,
+      "z_histogram": [
+        {"bin": 10, "count": 112}, {"bin": 11, "count": 112},
+        {"bin": 12, "count": 1}
+      ]
+    }
+  }
+]
+```
+
+| Member | Holds |
+|---|---|
+| `area` | The area of the chunks, in the units of the coordinates |
+| `density`, `pulse_density` | Points, and first returns, over that area |
+| `npoints`, `nsingle`, `nwithheld`, `nsynthetic` | Numbers of points: all, single returns, and those with the flag |
+| `npoints_per_class`, `npoints_per_return` | Pairs of a class or a return number and its number of points |
+| `z_histogram`, `i_histogram` | The bins that hold points: bin `b` of width `w` goes from `b` × `w` to (`b` + 1) × `w` |
+| `metrics` | For each metric an array with a value for each chunk, in the order of the chunks |
+| `crs` | The EPSG code, 0 when there is none, and the WKT, empty when there is none |
+
+### `transform_with`
+
+Gives the points heights above the ground, from the raster of an earlier
+[`load_raster`](#load_raster), or moves them by the matrix of a
+[`load_matrix`](#load_matrix).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that has the raster or the matrix |
+| `operator` | `-` | What is done with the value of the raster at a point: `-` takes it from Z, `+` adds it to Z, `=` stores it as it is |
+| `store_in_attribute` | none | The attribute that takes the result, which `=` needs; without it Z does |
+| `bilinear` | `true` | The value between the centres of the four cells around the point; with `false`, that of its own cell |
+
+The last three are without effect on a matrix. The stage needs a reader before
+it.
+
+With a raster, the attribute must be there, such as from an
+[`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
+scale is 1 takes the scale of Z, so that it holds more than whole metres.
+
+A point beside the raster, or in a cell without data, takes the value of the
+nearest cell that has one. In a run of several chunks that cell can be beyond
+what the chunk read: a warning then counts the points whose value is not sure,
+and a larger `buffer` makes them fewer. When there is no value at all, `-` and
+`+` delete the points, with a warning, and `=` leaves them as they are.
+
+With a matrix, the new coordinates are rounded to the step of the file. After one
+that tilts, or that `check` of `load_matrix` let pass, no stage that looks at
+neighbours can follow, unless the run has one chunk.
+
+This stores the height of each point above the lowest one near it, with the
+raster that the first example of `load_raster` writes:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "buffer": 50},
+    {"algoname": "reader"},
+    {"algoname": "add_attribute", "name": "HAG", "data_type": "int",
+     "description": "Height above ground"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "transform_with", "connect": "lowest",
+     "store_in_attribute": "HAG"},
+    {"algoname": "write_las", "output": "above_ground.laz"}
+  ]
+}
+```
+
+This turns the points by 90 degrees around the origin and shifts them:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "load_matrix", "uid": "turn",
+     "matrix": [0, -1, 0, 5000, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"algoname": "transform_with", "connect": "turn"},
+    {"algoname": "write_las", "output": "turned.laz"}
+  ]
+}
+```
+
+Unlike lasR: a chunk reads the cells of the raster that it needs beyond its
+points, so that heights at its edge are right; what is deleted or not sure is
+told; and coordinates moved by a matrix are rounded, not cut off.
+
+### `write_las`
+
+Writes the points to LAS or LAZ files, by the extension of the name.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `output` | required | The name, which ends in `.las` or `.laz` |
+| `filter` | none | The points to write |
+| `version` | what the points need | The minor version of LAS, 0 to 4 for LAS 1.0 to 1.4 |
+| `pdrf` | what the points need | The point format: 0 to 3, or 6 to 8, which need LAS 1.4 |
+| `keep_buffer` | `false` | Writes the points of the buffer too |
+| `gps_time_type` | what the headers say | `week` or `adjusted`: the encoding of the GPS times, for sources whose headers give a wrong one. It changes no time |
+
+It needs a reader before it.
+
+- With a `*` in the name each chunk gets its own file, and the name of the chunk
+  replaces the `*`. So does `{CHUNKNAME}`; `{XMIN}`, `{YMIN}`, `{XMAX}`,
+  `{YMAX}`, `{XCENTER}` and `{YCENTER}` stand for the coordinates of the chunk,
+  rounded. A chunk without points to write makes no file.
+- Without any of these all chunks go to one file, in their order.
+- Directories that are not there are made. A file that is there is replaced once
+  the new one is complete. An output that is also a source is an error.
+- An attribute that the version or the format has no field for is left out, with
+  a warning.
+- Sources with GPS times of both encodings do not go into one file: that is an
+  error, which says what to do.
+- Each chunk of the run is compressed by itself. One LAZ file of many very small
+  chunks is therefore larger, by a quarter for chunks of 2,800 points.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "output": "ground.laz",
+     "filter": "Classification == 2"}
+  ]
+}
+```
+
+gives the names of the files, in the order of the chunks:
+
+```json
+[{"write_las": ["ground.laz"]}]
+```
+
+One file for each square of 50 units, of LAS 1.4 and format 6:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "output": "squares/{XMIN}_{YMIN}.laz",
+     "version": 4, "pdrf": 6}
+  ]
+}
+```
+
+Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
+points makes no file, and points of the buffer are written only with
+`keep_buffer`. COPC files (`.copc.laz`) are not written yet.
+
+## Running a pipeline
+
+```text
+lasr plan pipeline.json [options] [--json]
+lasr run pipeline.json [options]
+```
+
+`lasr plan` makes every check of a run and prints its chunks, the attributes
+that are decoded, and estimates of points, bytes and memory. It reads no point
+and writes no file. Both take these options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--threads N` | what the pipeline says | Threads that compute; 0 for all that there are |
+| `--memory SIZE` | 60 % of what is free | The memory that the run plans with, for the whole program, such as `16G`; suffixes `K`, `M`, `G` and `T`, at least `1M` |
+| `--io-concurrency N` | 64 | The most requests in flight to servers, 1 to 1024 |
+| `--temp-dir DIR` | beside the outputs | The directory of scratch files |
+| `--allow-missing` | off | Leaves out, with a warning, parts of COPC files and EPT datasets that are missing or damaged |
+| `--keep-going` | off | Goes on after a chunk that failed |
+| `--keep-partial` | off | Keeps incomplete outputs after a failure |
+| `--report FILE` | none | Writes a report of the run, as JSON |
+| `--result FILE` | standard output | Writes the result to a file |
+| `--progress`, `--no-progress` | what the pipeline says | Shows the progress or not |
+
+The value of an option follows it, or is joined to it: `--threads=4`.
+
+**Memory.** As many chunks run at once as the budget has room for, by their
+estimates. One that is larger than the budget runs alone, with a warning; a
+smaller `chunk` helps then. A pipeline whose stages all work batch by batch
+needs little memory whatever the size of the chunks: `lasr plan` calls its mode
+`streaming`.
+
+The budget is not a limit that holds. The program can take more, since the
+system's allocator keeps memory that was freed and an estimate can fall short:
+up to a third more of 1 GiB in what was measured. Where a job is stopped at a
+limit, give a budget well below it.
+
+**The result** is a JSON array with an element for each stage that gives
+something, in the order of the pipeline: `load_matrix`, `rasterize`,
+`summarise` and `write_las`. A pipeline without such a stage gives `[]`.
+Progress, warnings, errors and the text of `info` go to standard error.
+
+**The report** says how the run went:
+
+| Member | Holds |
+|---|---|
+| `outcome` | `completed`; `incomplete`, when a chunk failed in a run with `--keep-going`; `failed`; or `interrupted`, by a signal |
+| `error` | Why it failed, else `null` |
+| `stages` | Of each stage the points that came in and went out, and the seconds it took |
+| `plan` | The chunks, the buffer, and the estimates beside what was measured |
+| `memory`, `threads`, `seconds` | The budget and the peak in bytes, the threads, the time |
+| `io` | Requests, bytes, retries and waits, in total and for each server |
+| `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
+| `outside_bounds` | Points outside the box that the header of their file declares |
+| `warnings` | Every warning |
+
+**The exit status** is
+
+| Status | When |
+|---|---|
+| 0 | all went well |
+| 1 | the run failed, or a chunk of it with `--keep-going`, or the result could not be written |
+| 2 | the command line, the pipeline or a source was refused, and nothing was read |
+| 130, 143, 129 | Ctrl-C, `SIGTERM` or `SIGHUP` stopped it |
+
+Ctrl-C ends a run and leaves no incomplete file, unless `--keep-partial` asks
+for them; a second one, half a second later or more, ends the program at once.
+
+## Stages of lasR that are not here
+
+A pipeline with one of these is refused before anything is read, with a message
+that names the stage.
+
+| Stages | State |
+|---|---|
+| `rasterize` with `connect`, `transform_with` a triangulation or a raster of the same run | planned, phase 3 |
+| `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
+| `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
+| `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
+| `write_pcd`, `write_vpc` | left to a later version |
+| `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
+
+## Differences from lasR
+
+Most of a pipeline gives what lasR gives, which continuous integration checks.
+What a user can notice, beside the "Unlike lasR" of the stages:
+
+- A point on the edge between two chunks or two tiles is counted once, not
+  twice.
+- An error in the pipeline, a missing source or a wrong value is told before
+  anything is read. Text after the number of a condition, such as `Z > 5m`, is
+  an error.
+- A missing tile or a damaged page of an EPT dataset ends the run, unless
+  `--allow-missing` is given. lasR goes on with a hole.
+- The files of a directory are read in the order of their names on every
+  machine.
+- No `.lax` file is written beside the sources. One that is there is used.
+- LAS 1.5 is refused.
+- A file that is given twice is refused, not read twice.
+- `skew`, `kurt` and `mode` can differ from lasR's in cases where lasR's depend
+  on rounding or on the order of its tables.
+
+The whole list, with the reasons, is in [section
+12](spec.md#12-intentional-deviations-from-lasr) of the specification.

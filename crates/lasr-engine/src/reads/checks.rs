@@ -6,22 +6,24 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
-use lasr_core::{Crs, Schema};
+use lasr_core::{Attribute, Crs, Schema};
 use lasr_io::las::PointFormat;
-use lasr_io::{ChunkWarnings, Location};
+use lasr_io::{CatalogSource, ChunkWarnings, Location};
 
-use super::error::{GpsSources, ReadError, ReadWarning};
+use super::error::{GpsSources, NAMES_TOLD, ReadError, ReadWarning};
 use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::{Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName};
+use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName, is_coordinate};
 use crate::plan::{Chunk, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
@@ -29,6 +31,9 @@ use crate::summarise::Summarise;
 /// How many times as many points as its area says a chunk of a remote source with
 /// an octree may hold before its nodes are looked at while the run is planned.
 const DENSER: f64 = 4.0;
+
+/// The most names of descriptors of one name that a warning lists.
+const CARRIED_TOLD: usize = 3;
 
 /// The files that a run writes, each claimed before anything is read (EN-35).
 #[derive(Debug, Default)]
@@ -121,7 +126,9 @@ pub(crate) fn change(
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
         // Of some of the points.
-        Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+        Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. } => {
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
@@ -463,6 +470,126 @@ pub(super) fn chunks(
     }
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())
+}
+
+/// Warns of what `remove_attribute(s)` and `keep_attributes` name and no source has nor
+/// a stage before them adds: once for each stage (ST-6).
+///
+/// It goes by the headers that were read, which are those of every source that the
+/// chunks read. When they read none, and there is one whose header is not known, nothing
+/// is said. A name that a source without points for this run has is no mistake.
+pub(super) fn names(plan: &ReadPlan<'_>, warnings: &mut Vec<ReadWarning>) {
+    // The names that nothing was found for, in the order given, and their stages.
+    let mut missing: Vec<(usize, Vec<&str>)> = Vec::new();
+    let mut added = HashSet::new();
+    for (index, stage) in plan.pipeline.stages().iter().enumerate() {
+        let (Operation::RemoveAttributes(names) | Operation::KeepAttributes(names)) =
+            stage.operation()
+        else {
+            let adds = &plan.descriptions[index].attributes.adds;
+            added.extend(adds.iter().map(Attribute::name));
+            continue;
+        };
+        let mut seen = HashSet::new();
+        // Those of the coordinates are kept, whatever is named.
+        let of_stage = names
+            .iter()
+            .map(String::as_str)
+            .filter(|&name| !added.contains(name) && !is_coordinate(name) && seen.insert(name));
+        missing.push((index, of_stage.collect()));
+    }
+    if missing.iter().all(|(_, names)| names.is_empty()) {
+        return;
+    }
+    let sources = plan.catalog.sources();
+    let reads = plan.chunks.iter().any(|chunk| plan.reads(&chunk));
+    if !reads && !sources.iter().all(CatalogSource::is_filled) {
+        return;
+    }
+    let mut looked_at = HashSet::new();
+    for source in sources {
+        let Some(schema) = source.schema() else {
+            continue;
+        };
+        let descriptors = if source.has_unread_descriptors() {
+            Descriptors::SomeLeft
+        } else {
+            Descriptors::AllRead
+        };
+        // Sources may share a schema.
+        if !looked_at.insert((Arc::as_ptr(schema), descriptors == Descriptors::SomeLeft)) {
+            continue;
+        }
+        for (_, names) in &mut missing {
+            names.retain(|name| {
+                schema.find(name).is_none() && !attributes::may_be_left(name, descriptors)
+            });
+        }
+    }
+    for (index, names) in missing {
+        if names.is_empty() {
+            continue;
+        }
+        let told = names.iter().take(NAMES_TOLD);
+        warnings.push(ReadWarning::NoAttributes {
+            stage: name(plan.pipeline, index),
+            keeps: matches!(
+                plan.pipeline.stages()[index].operation(),
+                Operation::KeepAttributes(_)
+            ),
+            others: names.len().saturating_sub(NAMES_TOLD),
+            names: told
+                .map(|&name| (name.to_owned(), meant(plan, index, name)))
+                .collect(),
+        });
+    }
+}
+
+/// The attributes that may be meant by a name of none, given to the stage at `index`:
+/// those of descriptors of this very name, which are carried under others (DM-3), or,
+/// when no source has such a descriptor, the one that the name is an alias of. Only
+/// what the points have there, and the stage does not name too.
+fn meant(plan: &ReadPlan<'_>, index: usize, name: &str) -> Vec<String> {
+    let sources = plan.catalog.sources();
+    let schemas = || sources.iter().filter_map(CatalogSource::schema);
+    let before = plan.descriptions.iter();
+    let is_there = |name: &str, is_read: bool| {
+        let named = match plan.pipeline.stages()[index].operation() {
+            Operation::RemoveAttributes(names) | Operation::KeepAttributes(names) => {
+                names.iter().any(|n| **n == *name)
+            }
+            _ => false,
+        };
+        let there = before.clone().take(index).fold(is_read, |there, d| {
+            let adds = d.attributes.adds.iter().any(|a| a.name() == name);
+            (there || adds) && !d.attributes.removes.contains(name)
+        });
+        there && !named
+    };
+    let mut carried = Vec::new();
+    for attribute in schemas().flat_map(|schema| schema.attributes()) {
+        let is_of_name = attribute.name_in_file() == name && attribute.name() != name;
+        if is_of_name && !carried.iter().any(|c| c == attribute.name()) {
+            carried.push(attribute.name().to_owned());
+        }
+        // Files that carry it under more names than these are not told apart.
+        if carried.len() == CARRIED_TOLD {
+            break;
+        }
+    }
+    if !carried.is_empty() {
+        carried.retain(|name| is_there(name, true));
+        return carried;
+    }
+    // One that was not read may have the name.
+    if sources.iter().any(CatalogSource::has_unread_descriptors) {
+        return Vec::new();
+    }
+    let canonical = canonical_of_alias(name).filter(|canonical| {
+        let is_read = schemas().any(|schema| schema.find(canonical).is_some());
+        is_there(canonical, is_read)
+    });
+    canonical.map(str::to_owned).into_iter().collect()
 }
 
 /// Checks what the stages before `stopped` do to points that have every
