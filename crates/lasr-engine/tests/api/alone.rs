@@ -243,5 +243,24 @@ fn a_program_may_leave_its_directory() {
     let (outcome, said) = start(&job);
     assert_eq!(outcome.kind(), Kind::Refused);
     assert!(said[0].contains("'file/a.tif'"), "{said:?}");
+    // The file of the pipeline is an input too, wherever the process goes, before the
+    // start or after it.
+    let summary = text(&two, 0.0, r#"{"algoname": "summarise"}"#);
+    std::fs::write(home.join("p.json"), &summary).unwrap();
+    let over = options(r#"{"result": "p.json"}"#);
+    let job = || Run::start(Pipeline::from_file("p.json").unwrap(), over.clone());
+    let (outcome, after) = start(&job);
+    assert_eq!(outcome.kind(), Kind::Refused, "{after:?}");
+    let full = serde_json::json!({ "result": home.join("p.json") }).to_string();
+    let job = || {
+        let pipeline = Pipeline::from_file("p.json").unwrap();
+        std::env::set_current_dir(&elsewhere).unwrap();
+        Run::start(pipeline, options(&full))
+    };
+    let (outcome, before) = start(&job);
+    assert_eq!(outcome.kind(), Kind::Refused, "{before:?}");
+    assert!(after[0].contains("p.json"), "{after:?}");
+    let left = std::fs::read_to_string(home.join("p.json")).unwrap();
+    assert_eq!(left, summary);
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
 }

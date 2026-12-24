@@ -404,7 +404,7 @@ impl Run {
         // On this thread, whose environment and directory are those of the caller.
         let prepared = options.checked().and_then(|options| {
             let document = (*pipeline.document).clone();
-            let prepared = Prepared::of(document, pipeline.file.as_deref(), options);
+            let prepared = Prepared::of(document, pipeline.file.as_ref(), options);
             prepared.map(Arc::new).map_err(|error| error.to_string())
         });
         let sources = prepared.as_ref().ok().map(|p| Arc::clone(&p.sources));

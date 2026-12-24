@@ -254,7 +254,7 @@ impl Prepared {
     /// `--temp-dir` names no directory of this machine.
     pub fn read(path: &Path, options: RunOptions) -> Result<Self, Refused> {
         let document = pipeline::read(&text_of(path)?)?;
-        Self::of(document, Some(path), options)
+        Self::of(document, Some(&Location::local(path)), options)
     }
 
     /// As [`read`](Self::read), of a document that was read, from the file `path` when it
@@ -265,7 +265,7 @@ impl Prepared {
     /// `--temp-dir` names no directory of this machine.
     pub fn of(
         document: Document,
-        path: Option<&Path>,
+        file: Option<&Location>,
         options: RunOptions,
     ) -> Result<Self, Refused> {
         let directory = directory();
@@ -286,13 +286,14 @@ impl Prepared {
         };
         let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
         // A pipe holds nothing that an output could replace.
-        let path = path.filter(|path| path.metadata().is_ok_and(|m| m.is_file()));
+        let file =
+            file.filter(|file| matches!(file, Location::Local(path) if path.on_disk().is_file()));
         Ok(Self {
             sources: Arc::new(ByteSources::new(
                 settings.http.clone(),
                 Environment::from_process(),
             )),
-            inputs: Vec::from_iter(path.map(|path| Location::local(path.to_owned()))),
+            inputs: Vec::from_iter(file.cloned()),
             pipeline,
             options,
             settings,

@@ -1,14 +1,15 @@
 //! A pipeline, and what can be said of it without a run.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
+use lasr_io::Location;
 use serde_json::value::RawValue;
 
 use crate::describe::{Description, Files, Product, describe_with};
 use crate::pipeline::{self, Document, PipelineError};
-use crate::prepare::{MAX_PIPELINE_BYTES, Refused, text_of};
+use crate::prepare::{MAX_PIPELINE_BYTES, Refused, directory, text_of};
 use crate::reads::buffer_before;
 
 /// Why a text is no pipeline, or no [`Options`](super::Options), or a name no
@@ -66,7 +67,7 @@ impl std::error::Error for InputError {}
 pub struct Pipeline {
     pub(super) document: Arc<Document>,
     /// The file that it was read from, which no output may replace.
-    pub(super) file: Option<PathBuf>,
+    pub(super) file: Option<Location>,
 }
 
 impl Pipeline {
@@ -92,10 +93,16 @@ impl Pipeline {
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, InputError> {
         let path = path.as_ref();
         let text = text_of(path).map_err(|error| InputError::new(error.to_string()))?;
-        Self::read(&text, Some(path.to_owned()))
+        // The program may be in another directory when it starts the run.
+        let file = Location::local(path);
+        let file = match directory() {
+            Some(directory) => file.starting_in(&directory),
+            None => file,
+        };
+        Self::read(&text, Some(file))
     }
 
-    fn read(text: &[u8], file: Option<PathBuf>) -> Result<Self, InputError> {
+    fn read(text: &[u8], file: Option<Location>) -> Result<Self, InputError> {
         let document = pipeline::read(text).map_err(|error| {
             let stage = match &error {
                 PipelineError::Stage { stage, .. } | PipelineError::Unsupported { stage, .. } => {
