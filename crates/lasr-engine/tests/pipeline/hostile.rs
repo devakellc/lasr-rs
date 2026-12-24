@@ -18,7 +18,7 @@ fn exercise(bytes: &[u8]) -> bool {
 fn seeds_through_the_fuzz_target() {
     for (name, file) in cases() {
         let read = exercise(&std::fs::read(file).unwrap());
-        assert_eq!(read, !fuzz_pipeline::REFUSED.contains(&&*name), "{name}");
+        assert_eq!(read, !fuzz_pipeline::refused(&name), "{name}");
     }
     let mut made = 0;
     for entry in std::fs::read_dir(path("fuzz/seeds")).unwrap() {

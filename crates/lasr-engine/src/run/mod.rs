@@ -77,6 +77,7 @@ use crate::reads::{Mode, ReadError, ReadPlan, WindowLimits};
 use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
 use first::First;
 use memory::Shortfalls;
+pub(crate) use memory::least as least_memory;
 use seen::Seen;
 use strays::Tally;
 use window::WindowRun;
@@ -157,8 +158,12 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    keeps_places: bool,
+    spare: u64,
     /// What [`TileTimes`] holds.
     times: AtomicU8,
+    /// The bytes that its estimate has for what one stage lays over its points.
+    laid: u64,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -170,6 +175,12 @@ impl<'r> RunningChunk<'r> {
     /// The chunk of the plan: its name, its core region, its index.
     pub fn plan(&self) -> &'r plan::Chunk {
         self.plan
+    }
+
+    /// The bytes that its estimate has for what one stage lays over its points, a cloth
+    /// or a triangulation (ST-18, ST-19).
+    pub(crate) fn laid(&self) -> u64 {
+        self.laid
     }
 
     /// Whether points of it are read. Not when no stage needs any, or the first
@@ -188,6 +199,20 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// Whether its points hold the X and Y that their sources give
+    /// ([`PointCloud::source_places`]): a stage puts them in cells, and a source has
+    /// another scale or offset than the chunk.
+    pub fn keeps_places(&self) -> bool {
+        self.keeps_places
+    }
+
+    /// The memory, in bytes, that the chunk was let in with to decode its units and that
+    /// a stage may use while it has all points: 0 in a run that streams. It is free
+    /// again when the stage returns.
+    pub fn spare(&self) -> u64 {
+        self.spare
     }
 
     /// The encodings of the GPS times of the points of the chunk that came from
@@ -240,6 +265,9 @@ pub struct RunSettings {
     pub look_below: f64,
     /// What every chunk which reads needs beside its estimate (EN-24).
     pub beside: Beside,
+    /// Whether a streaming chunk gathers its cells
+    /// ([`ChunkEstimate::gathered`](crate::reads::ChunkEstimate::gathered)).
+    pub gathers: bool,
 }
 
 /// The bytes that the stages take for a chunk beside its points and its rasters
@@ -278,6 +306,7 @@ impl Default for RunSettings {
             record_bytes: 64 << 20,
             look_below: 0.4,
             beside: Beside::default(),
+            gathers: false,
         }
     }
 }

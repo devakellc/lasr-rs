@@ -26,6 +26,16 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] 
 # each chunk is decoded from its own bytes with the record decompressors of
 # laz, and the engine runs the chunks on its own pool (IO-29).
 laz = { version = "0.14.0", default-features = false }
+# QR-12: Deflate for the tiles of GeoTIFF files (IO-55). Without its default
+# features but `with-alloc`: no SIMD crate comes along.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+# QR-12: LZW and ZSTD of the GeoTIFF files that are read (IO-59, D295). Both
+# in Rust; of `ruzstd` not the default feature `hash`, whose checksum no writer
+# of GeoTIFF files adds.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+weezl = "0.1.12"
+# QR-12: the pool of the caller, on which those tiles are compressed (IO-57).
+rayon = "1.12"
 # QR-12: ureq pinned to its minor version, because connections are counted
 # through its `unversioned` transport API (IO-13); only its feature `rustls`,
 # whose crypto provider is the native code that D5 allows. Not `gzip`, which

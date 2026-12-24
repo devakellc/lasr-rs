@@ -309,10 +309,7 @@ fn plans_of_other_pipelines() {
             let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..], form].concat());
             let error = String::from_utf8(output.stderr).unwrap();
             assert_eq!(output.status.code(), Some(0), "{error}");
-            // `lasr run` refuses the stage, and a plan of it is of use.
-            assert!(error.contains("stage 3, 'rasterize': "), "{error}");
-            assert!(error.contains("does not run this stage yet"), "{error}");
-            assert_eq!(error.lines().count(), 1, "{error}");
+            assert_eq!(error, "");
             let printed = String::from_utf8(output.stdout).unwrap();
             let path = golden.join(format!("{name}.{end}"));
             if bless {
@@ -322,6 +319,41 @@ fn plans_of_other_pipelines() {
                 faults.push(format!("{} differs: {printed}", path.display()));
             }
             expected.insert(format!("{name}.{end}"));
+        }
+    }
+    // D333: a split that changes what a stage finds is told once, by the plan and by the
+    // run, which reads the points that are there.
+    for (stage, one) in [
+        ("classify_with_csf", "a cloth"),
+        ("classify_with_sor", "a threshold"),
+    ] {
+        let stages = format!(r#", {{"algoname": "{stage}"}}, {{"algoname": "summarise"}}"#);
+        let expected = format!(
+            "warning: chunks of more than 8000000 points are cut into pieces, on which results \
+             depend: stage 3, '{stage}' has {one} of its own for each piece; "
+        );
+        for (files, count) in [(r#""large/ept.json""#, 1), (r#""small/ept.json""#, 0)] {
+            let file = scratch.write("pipeline.json", pipeline(files, &stages));
+            for command in ["plan", "run"] {
+                let output = lasr(&scratch.0, &[&[command, &file], &MACHINE[..]].concat());
+                let error = String::from_utf8(output.stderr).unwrap();
+                assert_eq!(output.status.code(), Some(0), "{error}");
+                let cut = |line: &&str| line.contains("cut into pieces");
+                let found: Vec<&str> = error.lines().filter(cut).collect();
+                assert_eq!(found.len(), count, "{error}");
+                assert!(
+                    found.iter().all(|line| line.starts_with(&expected)),
+                    "{error}"
+                );
+                // The run also tells how far it is, and of tiles that hold fewer points
+                // than the hierarchy says.
+                let whole = error.contains("chunk 0 of 1,");
+                assert!(
+                    command == "run" || error.lines().count() == count,
+                    "{error}"
+                );
+                assert!(command == "plan" || whole == (count == 0), "{error}");
+            }
         }
     }
     let there = fs::read_dir(&golden)
@@ -459,6 +491,9 @@ fn refusals_of_plan_time() {
     let times = r#""synthetic/gps/adjusted.las", "synthetic/gps/week.las""#;
     let times = write("f.json", pipeline(times, later));
     let twice = write("e.json", pipeline(&format!("{WEST}, {WEST}"), SUMMARISE));
+    let ground = r#", {"algoname": "classify_with_ptd"}"#;
+    let degrees = r#""synthetic/crs/geotiff_geographic.las""#;
+    let degrees = write("g.json", pipeline(degrees, ground));
     let two = scratch.0.join("r.json").to_str().unwrap().to_owned();
     let directory = scratch.0.to_str().unwrap();
     for (arguments, part) in [
@@ -472,6 +507,7 @@ fn refusals_of_plan_time() {
         (&[&twice], "west.las"),
         // What a stage refuses, by the headers.
         (&[&times], "GPS times of two encodings"),
+        (&[&degrees], "geographic coordinates (EPSG:4269)"),
         (&[&good, "--report", &good], "it is an input of the run"),
         (&[&good, "--report", &two, "--result", &two], "--report"),
         (&[&good, "--result", directory], "it is a directory"),
@@ -608,8 +644,16 @@ fn a_run_takes_the_memory_that_its_plan_says() {
         .unwrap()
         .replace('\\', "\\\\");
     let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let raster = |name: &str| {
+        let output = scratch.0.join(name).to_str().unwrap().replace('\\', "\\\\");
+        format!(
+            r#", {{"algoname": "rasterize", "res": 0.5, "window": 0.5, "method": ["max"],
+            "output": "{output}"}}"#
+        )
+    };
+    let (of_run, of_chunks) = (raster("a.tif"), raster("*.tif"));
     let mut found = Vec::new();
-    for stage in ["", &writer] {
+    for stage in ["", &writer, &of_run, &of_chunks] {
         let file = scratch.write("p.json", pipeline(WEST, &format!("{SUMMARISE}{stage}")));
         let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
         assert_eq!((status, error.as_str()), (Some(0), ""));
@@ -625,8 +669,50 @@ fn a_run_takes_the_memory_that_its_plan_says() {
         let for_chunks = plan["memory"]["chunks"].as_u64().unwrap();
         found.push((largest.as_u64().unwrap(), for_chunks));
     }
-    // The writer takes some for each chunk.
+    // The writer takes some for each chunk, as that of a raster for each does, and the
+    // store of a raster of the run is there beside the chunks.
     assert!(found[1].0 > found[0].0, "{found:?}");
+    assert!(found[2].1 < found[0].1, "{found:?}");
+    assert!(found[3].0 > found[0].0, "{found:?}");
+}
+
+/// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
+/// with the same words, and names the stage once.
+#[test]
+fn a_plan_refuses_the_rasters_that_a_run_refuses() {
+    let scratch = Scratch::new();
+    let west = fs::read(data().join("synthetic/edges/tiles/west.las")).unwrap();
+    fs::write(scratch.0.join("west.las"), west).unwrap();
+    fs::hard_link(
+        scratch.0.join("west.las"),
+        scratch.0.join("beside.tif.aux.xml"),
+    )
+    .unwrap();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let wkt = repository().join("tests/data/wkt/gdal_esri102003_wkt1.wkt");
+    let wkt = serde_json::json!(fs::read_to_string(wkt).unwrap());
+    for (name, res, why) in [
+        ("a.img", "5", ".tif"),
+        ("{XMIN}.vrt", "5", "no tag"),
+        ("a.tif", "1e-7", "cells"),
+        ("beside.tif", "5", ".aux.xml"),
+    ] {
+        let stages = format!(
+            r#", {{"algoname": "set_crs", "wkt": {wkt}}}, {{"algoname": "rasterize",
+            "res": {res}, "window": {res}, "method": ["max"], "output": "{}"}}"#,
+            path(name)
+        );
+        let file = pipeline(&format!("{:?}", path("west.las")), &stages);
+        let file = scratch.write("p.json", file);
+        let [plan, ran] = ["plan", "run"].map(|command| {
+            let (status, text, error) = run(&[command, &file]);
+            assert_eq!((status, text.as_str()), (Some(2), ""), "{command}: {error}");
+            assert_eq!(error.matches("rasterize").count(), 1, "{command}: {error}");
+            assert!(error.contains(why), "{command}: {error}");
+            error
+        });
+        assert_eq!(plan, ran);
+    }
 }
 
 /// EN-24: what `write_las` holds of a chunk goes by the points that the chunk decodes,
@@ -713,6 +799,35 @@ fn a_chunk_beyond_the_budget() {
         error.ends_with("; the `chunk` option makes smaller chunks\n"),
         "{error}"
     );
+}
+
+/// EN-25: a plan and a run call the same chunks too large, also one that is so for its
+/// decoder alone.
+#[test]
+fn a_plan_tells_the_chunks_that_a_run_tells() {
+    let scratch = Scratch::new();
+    let file = scratch.write("p.json", pipeline(WEST, SUMMARISE));
+    let mut told = Vec::new();
+    for memory in ["1M", "2M", "3M", "4M", "8M"] {
+        let options = ["--threads", "1", "--memory", memory];
+        let [plan, ran] = [&["plan"][..], &["run", "--no-progress"]].map(|command| {
+            let (status, _, error) = run(&[command, &[&file], &options].concat());
+            assert_eq!(status, Some(0), "{error}");
+            // `chunks need more memory than the A that there are for chunks, up to B`,
+            // and `chunk 0 needs B of memory, and there are A for chunks`.
+            let words: Vec<&str> = error.split([' ', ':', ',']).collect();
+            let is_unit = |i: &usize| words[*i].ends_with("iB");
+            let sizes = (1..words.len())
+                .filter(is_unit)
+                .map(|i| words[i - 1..=i].join(" "));
+            let mut sizes: Vec<_> = sizes.collect();
+            sizes.sort();
+            sizes
+        });
+        assert_eq!(plan, ran, "{memory}");
+        told.push(!plan.is_empty());
+    }
+    assert!(told[0] && !told[4], "{told:?}");
 }
 
 /// Smaller chunks are no advice where the stages take more than there is for each,

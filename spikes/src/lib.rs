@@ -5,6 +5,7 @@
 //! Throwaway code: it reads the one benchmark file it was written for and
 //! refuses what it does not handle.
 
+pub mod delaunay;
 pub mod ept;
 pub mod remote;
 pub mod sigv4;

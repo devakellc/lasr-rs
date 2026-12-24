@@ -873,7 +873,8 @@ fn contradict(a: &CrsInfo, b: &CrsInfo) -> bool {
 /// the text of the WKT, which GDAL makes for a CRS of GeoTIFF keys. Here two
 /// WKT are the same when their texts are; two CRS of keys or codes when the
 /// codes, the kind and the unit are, or else, for user-defined keys, when the
-/// contents of the key records are; and a WKT and keys are never the same.
+/// contents of the key records are; and a WKT and keys are never the same. The unit of
+/// the heights does not count.
 fn same_crs(a: Option<&Crs>, b: Option<&Crs>) -> bool {
     let (a, b) = match (a, b) {
         (None, None) => return true,
@@ -885,7 +886,13 @@ fn same_crs(a: Option<&Crs>, b: Option<&Crs>) -> bool {
     }
     match (a.source(), b.source()) {
         (CrsSource::Wkt(_), _) | (_, CrsSource::Wkt(_)) => false,
-        _ if a.info().code.is_some() => a.info() == b.info(),
+        _ if a.info().code.is_some() => {
+            let but_heights = |crs: &Crs| CrsInfo {
+                vertical_unit: None,
+                ..crs.info().clone()
+            };
+            but_heights(a) == but_heights(b)
+        }
         (CrsSource::GeoKeys(a), CrsSource::GeoKeys(b)) => a
             .iter()
             .map(|r| (r.record_id, &r.payload))

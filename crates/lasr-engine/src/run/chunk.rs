@@ -76,13 +76,17 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             runner,
             plan: &chunk,
             points: None,
+            keeps_places: false,
+            spare: 0,
             times: AtomicU8::new(0),
+            laid: 0,
         };
         if !self.plan.reads(&chunk) {
             let state = self.stages.begin(&running)?;
             return self.stages.end(&running, state);
         }
         let (listed, admission) = window.begin(self.plan, place, self.batches, self.memory);
+        running.laid = listed.estimate.laid;
         let units = Arc::clone(&listed.units);
         let _ending = Ending {
             run: self,
@@ -93,6 +97,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         let of_chunk = self.plan.chunk_schema(&chunk).map_err(error_of)?;
         let schema = &of_chunk.schema;
         running.points = Some((Arc::clone(schema.schema()), of_chunk.first));
+        running.keeps_places = self.plan.keeps_places(&chunk, &of_chunk);
         let sources = self.sources(&window, &chunk, &of_chunk, &units)?;
         let mut state = self.stages.begin(&running)?;
         let supply = Supply::new(self, &window, runner, &sources, &units);
@@ -100,6 +105,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             self.stream(&running, supply, &sources, admission.most, &mut state)?;
         } else {
             let points = self.load(&running, supply, &sources, (&listed, admission), schema)?;
+            running.spare = admission.for_units;
             if !points.is_empty() {
                 let part = runner.compute(|| self.stages.points(&running, 0, points))??;
                 self.stages.take(&running, &mut state, part)?;
@@ -121,6 +127,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         read.sort_unstable();
         read.dedup();
         let conversions = &of_chunk.schema.sources()[of_chunk.before..];
+        let keeps_places = self.plan.keeps_places(chunk, of_chunk);
         let all = chunk.sources().iter().zip(conversions).enumerate();
         all.map(|(ordinal, (of, conversion))| {
             if read.binary_search(&of.index).is_err() {
@@ -150,6 +157,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 selection,
                 selected: selected.map(Arc::new),
                 indexed: indexed.map(Arc::new),
+                keeps_places,
                 is_stripped: !of.core && conversion.drops(),
                 open,
             }))
@@ -464,7 +472,9 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         self.batches(running, supply, sources, most, then, take)
     }
 
-    /// All points of a chunk, in reading order (EN-26).
+    /// All points of a chunk, in reading order (EN-26); for a stage that goes by the
+    /// points around a point, in the order of the catalog, so that chunks that share a
+    /// voxel or a cell keep the same of several equal points (D345).
     fn load(
         &self,
         running: &RunningChunk<'_>,
@@ -491,11 +501,17 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let memory = admission.estimate.saturating_add(more.ceil() as u64);
                 running.runner.needs(memory);
             }
-            parts.push(points);
+            parts.push((source, points));
             Ok(())
         };
         let then = |_, points| Ok(points);
         self.batches(running, supply, sources, admission.most, then, take)?;
+        if self.plan.goes_by_neighbours() {
+            // A chunk by file reads its own file first.
+            let of_chunk = running.plan.sources();
+            parts.sort_by_key(|&(source, _)| of_chunk[source].index);
+        }
+        let parts = parts.into_iter().map(|(_, points)| points).collect();
         let joined = running.runner.compute(|| join(schema.schema(), parts))?;
         joined.map_err(of_cloud)
     }

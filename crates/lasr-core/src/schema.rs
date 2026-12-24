@@ -152,6 +152,14 @@ impl Schema {
             self.attributes[2].scaling(),
         ]
     }
+
+    /// Gives `X`, `Y` and `Z` other scales and offsets: what was stored with those
+    /// before says something else now.
+    pub fn set_coordinates(&mut self, scalings: [Scaling; 3]) {
+        for (attribute, scaling) in self.attributes.iter_mut().zip(scalings) {
+            attribute.set_scaling(scaling);
+        }
+    }
 }
 
 #[cfg(test)]

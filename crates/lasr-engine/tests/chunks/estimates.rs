@@ -383,3 +383,45 @@ fn ten_million_chunks() {
         start.elapsed()
     );
 }
+
+/// EN-13 and D269: what a raster adds to the estimate of a chunk: the X and Y of the
+/// sources where they differ from those of the chunk, and with `--keep-going` the
+/// cells that the chunk gathers.
+#[test]
+fn a_raster_is_in_the_estimate_of_its_chunks() {
+    let made = directory();
+    let files = ["a.las", "b.las"].map(|name| made.0.join(name));
+    let points: Vec<_> = (0..500)
+        .map(|i| (f64::from(i % 50 + 1), f64::from(i / 50 + 1)))
+        .collect();
+    let of = |second: f64, stage: Value| {
+        for (file, scale) in files.iter().zip([0.01, second]) {
+            let bytes = las_of(&points, [scale; 2], [0.0; 2], [1.0, 1.0, 50.0, 10.0]);
+            fs::write(file, bytes).unwrap();
+        }
+        // One chunk of both files.
+        let catalog = json!({"chunk": 100});
+        let text = pipeline(&files, catalog, json!({}), json!([stage]));
+        let run = Run::try_of(text).unwrap();
+        let plan = run.try_plan().unwrap();
+        assert_eq!(plan.chunks().len(), 1);
+        plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate
+    };
+    let raster = |method: &str| {
+        json!({"algoname": "rasterize", "res": 1, "window": 1, "method": [method],
+            "output": "/nowhere/out.tif"})
+    };
+    for method in ["max", "z_mean"] {
+        let [same, differ] = [0.01, 0.001].map(|scale| of(scale, raster(method)));
+        assert_eq!(differ.per_point - same.per_point, 8.0, "{method}");
+        assert!(differ.memory > same.memory, "{method}");
+        let gathering = same.gathering();
+        assert_eq!(gathering.memory - same.memory, same.gathered);
+        // 49 by 9 cells of 4 bytes, twice; a loaded chunk has them in its memory.
+        let gathered = if method == "max" { 2 * 49 * 9 * 4 } else { 0 };
+        assert_eq!(same.gathered, gathered, "{method}");
+        assert_eq!(gathering.batch, same.batch);
+    }
+    let [same, differ] = [0.01, 0.001].map(|scale| of(scale, json!({"algoname": "summarise"})));
+    assert_eq!(differ.per_point, same.per_point);
+}

@@ -9,6 +9,7 @@ mod cost;
 #[path = "../../../../fuzz/src/pipeline.rs"]
 mod fuzz_pipeline;
 
+mod connect;
 mod corpus;
 mod description;
 mod forms;

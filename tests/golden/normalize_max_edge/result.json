@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/normalized_max_edge.laz"
+    ]
+  }
+]

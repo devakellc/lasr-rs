@@ -1,0 +1,17 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/max.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/size_03.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/size_05.tif"
+    ]
+  }
+]

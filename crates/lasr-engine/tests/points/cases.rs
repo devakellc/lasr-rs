@@ -290,16 +290,58 @@ fn compare_value<'a>(
     }
 }
 
+/// The cases of `classify_with_ptd`, which `densify` compares.
+pub const DENSIFIED: [&str; 3] = [
+    "classify_ptd",
+    "classify_ptd_filter",
+    "classify_ptd_parameters",
+];
+
+/// The cases of the stages on voxels and cells, which `cells` compares.
+pub const CELLS: [&str; 14] = [
+    "classify_ivf",
+    "classify_ivf_filter",
+    "filter_grid_filter",
+    "filter_grid_max",
+    "filter_grid_min",
+    "hw_sort_not_spatial",
+    "sampling_pixel_max",
+    "sampling_pixel_min",
+    "sampling_poisson",
+    "sampling_poisson_random",
+    "sampling_voxel",
+    "sampling_voxel_filter",
+    "sampling_voxel_random",
+    "sort_spatial",
+];
+
+/// The cases of `classify_with_csf`, which `cloth` compares.
+pub const CLOTH: [&str; 3] = ["classify_csf", "classify_csf_chunks", "classify_csf_smooth"];
+
+/// The cases of the stages that classify noise, which `noise` compares.
+pub const NOISE: [&str; 4] = [
+    "classify_ipf",
+    "classify_sor",
+    "hw_classify_ipf_filter",
+    "hw_classify_sor_filter",
+];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 17] = [
+    const STAGES: [&str; 27] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
+        "classify_with_csf",
+        "classify_with_ipf",
+        "classify_with_ivf",
+        "classify_with_ptd",
+        "classify_with_sor",
         "delete_points",
         "edit_attribute",
         "filter",
+        "filter_grid",
         "info",
         "keep_attributes",
         "nothing",
@@ -308,7 +350,11 @@ fn every_case_of_point_stages_is_named() {
         "remove_attribute",
         "remove_attributes",
         "remove_rgb",
+        "sampling_pixel",
+        "sampling_poisson",
+        "sampling_voxel",
         "set_crs",
+        "sort",
         "stop_if",
         "summarise",
     ];
@@ -317,6 +363,10 @@ fn every_case_of_point_stages_is_named() {
     named.extend(ENGINE.iter().chain(&ENGINE_LARGE).map(|(id, _)| id));
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
+    named.extend(DENSIFIED);
+    named.extend(CELLS);
+    named.extend(CLOTH);
+    named.extend(NOISE);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);
@@ -468,6 +518,86 @@ fn the_points_are_those_that_lasr_writes() {
             }
         }
     }
+}
+
+/// ST-14, V297: lasR cuts coordinates off, so they are within a step of its own. The
+/// scales, the offsets and everything else are the same.
+#[test]
+fn a_matrix_moves_the_points_as_in_lasr() {
+    for (id, file) in [
+        ("transform_matrix_rotate", "rotated.las"),
+        ("transform_matrix_translate", "translated.las"),
+    ] {
+        let case = Manifest::load().case(id);
+        let golden = super::deviating::read(case.dir.join(file));
+        let run = engine::try_run(id, 2).unwrap();
+        let of_lasr = super::golden::json(&case.dir.join("result.json"));
+        assert_eq!(run.results[0], of_lasr[0], "{id}");
+        let cloud = super::pipeline::joined(run.written).unwrap();
+        let scalings = cloud.schema().coordinates();
+        assert_eq!(scalings, golden.schema().coordinates(), "{id}");
+        for attribute in golden.schema().attributes() {
+            let name = attribute.name();
+            let (found, lasr) = (values(&cloud, name), values(&golden, name));
+            let (found, lasr) = (found.unwrap(), lasr.unwrap());
+            assert_eq!(found.len(), lasr.len(), "{id}");
+            let step = match ["X", "Y", "Z"].iter().position(|axis| *axis == name) {
+                Some(axis) => scalings[axis].scale() * 1.001,
+                None => 0.0,
+            };
+            let mut both = found.iter().zip(&lasr);
+            assert!(both.all(|(a, b)| (a - b).abs() <= step), "{id}: {name}");
+        }
+    }
+}
+
+/// V358: a coordinate that does not fit in 32 bits is an error, where lasR gives every
+/// point the same Y.
+#[test]
+fn a_matrix_that_moves_points_too_far_is_an_error() {
+    let id = "transform_matrix_unchecked";
+    let case = Manifest::load().case(id);
+    let of_lasr = values(&super::deviating::read(case.dir.join("scaled.las")), "Y").unwrap();
+    assert!(of_lasr.len() == 30 && of_lasr.iter().all(|y| *y == of_lasr[0]));
+    let error = engine::try_run(id, 2).err().unwrap();
+    assert!(error.contains("moves a point to Y 1049600"), "{error}");
+    assert!(error.contains("does not fit in 32 bits"), "{error}");
+}
+
+/// EN-33, ST-15: the value of the cell of each point, as lasR has it, but for the raster
+/// beside the grid (V298), where it is that of the file.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_a_raster_file_gives_each_point_its_cell() {
+    for (id, file, is_that_of_lasr) in [
+        ("load_raster_dtm", "loaded.laz", true),
+        ("load_raster_band", "band.laz", false),
+    ] {
+        let case = Manifest::load().case(id);
+        let golden = super::deviating::read(case.dir.join(file));
+        let run = engine::try_run(id, 2).unwrap();
+        let cloud = super::pipeline::joined(run.written).unwrap();
+        // The stages see the points of the buffer too, which no file has.
+        let core = |values: Vec<f64>| -> Vec<f64> {
+            let all = values.into_iter().enumerate();
+            let core = all.filter(|(point, _)| !cloud.is_buffered(*point));
+            core.map(|(_, value)| value).collect()
+        };
+        let of = |name: &str| {
+            let found = core(values(&cloud, name).unwrap());
+            (found, values(&golden, name).unwrap())
+        };
+        for name in ["X", "Y", "Z"] {
+            let (found, lasr) = of(name);
+            assert_eq!(found, lasr, "{id}: {name}");
+        }
+        let (found, lasr) = of("cell");
+        assert!(found.iter().any(|value| *value != 0.0), "{id}");
+        let others = found.iter().zip(&lasr).filter(|(a, b)| a != b).count();
+        assert_eq!(others == 0, is_that_of_lasr, "{id}: {others}");
+    }
+    let error = engine::try_run("load_raster_outside", 2).err().unwrap();
+    assert!(error.contains("the points do not meet"), "{error}");
 }
 
 #[test]

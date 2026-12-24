@@ -50,6 +50,8 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # LAZ files of small chunks, which the writer of lasr-io does not make (QR-12);
 # lasr-io brings it.
 laz = { version = "0.14.0", default-features = false }
+# Reads the tiles of the rasters that the tests write; lasr-io brings it.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [lints]
 workspace = true

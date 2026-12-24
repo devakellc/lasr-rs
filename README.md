@@ -4,9 +4,10 @@ A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud processing
 engine in Rust.
 
 Status: the engine and the command line are there, with the stages that read,
-filter, count, describe and write points and that change their attributes or
-their CRS. Rasters are being built, and there is no release yet. A pipeline with
-a stage that is not there is refused before anything is read. The
+filter, count, describe and write points, that change their attributes or their
+CRS, that thin and order them, that find noise and the ground, that move points
+by a matrix and that make rasters of their metrics. There is no release yet. A
+pipeline with a stage that is not there is refused before anything is read. The
 [changelog](CHANGELOG.md) says what the first release has.
 
 ## Installing

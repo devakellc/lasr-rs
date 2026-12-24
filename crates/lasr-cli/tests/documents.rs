@@ -84,9 +84,17 @@ impl Files {
         let own = ["--no-progress", "--memory=4G"];
         for command in ["plan", "run"] {
             let (status, out, error) = self.lasr(&[&[command, "p.json"], &own[..]].concat());
-            assert_eq!(status, Some(0), "{pipeline}\n{error}");
+            assert_eq!(
+                status,
+                Some(0),
+                "`lasr {command}` refuses an example, which has only `tiles/` and \
+                 `forest.copc.laz` as sources:\n{pipeline}\n{error}"
+            );
             let told = |line: &str| line.starts_with("warning: ") || line.starts_with("error: ");
-            assert!(!error.lines().any(told), "{pipeline}\n{error}");
+            assert!(
+                !error.lines().any(told),
+                "`lasr {command}` warns of an example, which must give none:\n{pipeline}\n{error}"
+            );
             // Only `info` has something to say there.
             assert!(
                 error.is_empty() || pipeline.contains(r#""info""#),
@@ -118,9 +126,12 @@ fn stages(pipeline: &Value) -> impl Iterator<Item = &str> {
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let line = format!("\n{heading}\n");
     let mut parts = text.split(&line);
-    let found = parts
-        .nth(1)
-        .unwrap_or_else(|| panic!("no section {heading}"));
+    let found = parts.nth(1).unwrap_or_else(|| {
+        panic!(
+            "docs/pipelines.md has no section `{heading}`: a stage that runs needs one \
+                 under `## The stages`, with this very heading, in the order of the alphabet"
+        )
+    });
     let level = heading.split(' ').next().unwrap().len();
     let ends = (2..=level).filter_map(|level| found.find(&format!("\n{} ", "#".repeat(level))));
     &found[..ends.min().unwrap_or(found.len())]
@@ -153,7 +164,12 @@ fn every_example_runs() {
             let value: Value =
                 serde_json::from_str(block).unwrap_or_else(|e| panic!("{e}: {block}"));
             if value.is_array() {
-                assert_eq!(before.take(), Some(value), "{name}: not what it gives");
+                assert_eq!(
+                    before.take(),
+                    Some(value),
+                    "{name}: a `json` block that is an array is the whole result of the \
+                     example before it"
+                );
             } else {
                 assert!(value["pipeline"].is_array(), "{name}: no pipeline: {block}");
                 before = Some(files.run(block));
@@ -227,10 +243,14 @@ fn every_stage_has_its_place() {
             };
             assert!(
                 !examples(section(&text, of), name).is_empty(),
-                "{name}: no example"
+                "{name}: its section has no example: a block marked `json`, not indented, with a \
+                 whole pipeline that has the stage"
             );
         } else {
-            assert!(absent.contains(&quoted), "{name} is in no list: {error}");
+            assert!(
+                absent.contains(&quoted),
+                "{name} does not run and is not under `## Stages of lasR that are not here`: {error}"
+            );
         }
     }
     assert!(count > 30, "{count} stages");
@@ -266,7 +286,11 @@ fn every_key_and_default_is_that_of_the_code() {
     let refused = |name: &str, key: &str| match name {
         "keep_attributes" => ["name", "names"].contains(&key),
         "build_catalog" => key == "type",
+        // Until there is a triangulation.
+        "rasterize" => key == "connect",
         "processing" => key == "chunk",
+        "classify_with_ptd" => key == "rotation",
+        "classify_with_ivf" => key == "force_map",
         _ => false,
     };
 
@@ -341,15 +365,21 @@ fn every_key_and_default_is_that_of_the_code() {
                     let is_one_of_some = ["remove_attribute", "set_crs"].contains(name);
                     assert!(
                         (is_optional || is_one_of_some) && !is_later,
-                        "{what}: is required"
+                        "{what}: the stage is not read without it: say `required`, or, when it \
+                         needs any one of several keys, add it to `is_one_of_some`"
                     );
                 }
                 if default.starts_with("required") {
                     let has = |(e, at): &&(Value, String)| !e.pointer(at).unwrap()[key].is_null();
                     let example = found.iter().find(has);
-                    let example = example.unwrap_or_else(|| panic!("{what}: in no example"));
+                    let example = example.unwrap_or_else(|| {
+                        panic!("{what}: an example of the section must have each required key")
+                    });
                     if !is_later {
-                        assert!(with(example, key, None).is_err(), "{what}");
+                        assert!(
+                            with(example, key, None).is_err(),
+                            "{what}: the stage is read without it, so it is not required"
+                        );
                     }
                 } else if default != "none" && !default.contains(' ') || values.len() > 1 {
                     let value = values[i.min(values.len() - 1)];
@@ -357,7 +387,11 @@ fn every_key_and_default_is_that_of_the_code() {
                     // `set_crs` with neither a code nor a WKT is refused, either way.
                     let read =
                         |value| format!("{:?}", with(&found[0], key, value).map(|d| d.pipeline));
-                    assert_eq!(read(Some(value)), read(None), "{what}");
+                    assert_eq!(
+                        read(Some(value)),
+                        read(None),
+                        "{what}: not the default of the parser (json.rs)"
+                    );
                     defaults += 1;
                 }
             }
@@ -373,7 +407,14 @@ fn every_key_and_default_is_that_of_the_code() {
                 Err(_) => true,
             });
             if !common.contains(key) && !refused(name, key) {
-                assert_eq!(described.contains(key), is_read, "{name}: `{key}`");
+                let (is_there, what) = (described.contains(key), format!("{name}: `{key}`"));
+                assert!(
+                    is_there || !is_read,
+                    "{what} is read and not in the table of the section, whose head is \
+                     `| Key | Default | Meaning |`; one that is read to be refused, or without \
+                     effect, goes into `refused` of this test"
+                );
+                assert!(is_read || !is_there, "{what} is in the table and not read");
             }
         }
     }
