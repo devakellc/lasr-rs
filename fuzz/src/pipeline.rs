@@ -53,7 +53,7 @@ pub const REFUSED: &[&str] = &[
 /// for and the packages of `docs/plan.md` that bring them. Reading one says that a
 /// stage is planned for phase 3 or 4; a package that adds a stage takes its cases
 /// out.
-pub const WAITING: &[(&str, &[&str])] = &[(&str, &[&str])] = &[
+pub const WAITING: &[(&str, &[&str])] = &[
     (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[

@@ -34,6 +34,7 @@ without any tool (spec VF-1, VF-2).
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
 | [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
 | [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
+| [geojson.py](geojson.py) | Records what GDAL reads from GeoJSON files that lasr-rs wrote, what it takes for their CRS and how large a feature it reads, into `tests/golden/geojson` |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
@@ -165,6 +166,8 @@ tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
 tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
 tools/reference/run.sh geotiff_read --check   # fail if they would change
+tools/reference/run.sh geojson           # what GDAL reads of our vectors
+tools/reference/run.sh geojson --check   # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -188,7 +191,8 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
 `tests/golden/voxels` for `voxels`,
 `tests/golden/geotiff` for `geotiff`, `tests/golden/geotiff_read` for
-`geotiff_read`, `tests/data` for `fixtures`),
+`geotiff_read`, `tests/golden/geojson` for `geojson`,
+`tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -338,6 +342,16 @@ predictor, byte order and sample type of IO-59, and some that are refused, and
 records the size, the place, the EPSG code and the SHA-256 of the cells of each
 band as `f32`, with -9999 where GDAL's mask says no data. Tests of `lasr-io` read
 the files and compare; the files are seeds of the fuzz target `geotiff_read`.
+
+`geojson` has GDAL read the files of `tests/golden/geojson`, which a test of
+`lasr-io` wrote (spec IO-62): the geometries with their numbers, whether GEOS
+finds them valid, the attributes, the CRS and every message. It records as well
+what GDAL takes for the CRS with each member `crs` and without one, and the
+largest feature with which it opens a file. As with `geotiff`, tests of
+`lasr-io` compare the writer with the files, and what GDAL read with what was
+written. `cargo test -p lasr-io --test geojson -- --ignored
+write_the_geojson_files` writes them again. It needs no run of the corpus and
+takes about 10 seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

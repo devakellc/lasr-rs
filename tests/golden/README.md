@@ -10,7 +10,8 @@ not edit them by hand.
 
 They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB,
+`geojson/` 30 kB.
 
 ## Layout
 
@@ -63,6 +64,8 @@ tests/golden/
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
   geotiff_read/gdal.json   how, and what GDAL reads from it
+  geojson/<name>.geojson   vectors that the writer of lasr-rs wrote
+  geojson/gdal.json        what GDAL reads from them (geojson.py)
 ```
 
 A vector file is read as JSON, not by GDAL, which changes a number that two
@@ -120,6 +123,9 @@ that the writer still writes the same bytes and that GDAL read what it was given
 system has, which the script gives them. `past_4_gib.head` and
 `past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
 4.3 GB.
+
+Nor are those of `geojson/`: a test of `lasr-io`
+([files.rs](../../crates/lasr-io/tests/geojson/files.rs)) writes them, as above.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
