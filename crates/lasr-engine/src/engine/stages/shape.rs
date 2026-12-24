@@ -346,9 +346,11 @@ mod tests {
             features: Features::parse("s").unwrap(),
             always_up: false,
             points,
-            all: None,
-            moved: None,
-            buffer: 0.0,
+            beyond: Beyond {
+                all: None,
+                moved: None,
+                buffer: 0.0,
+            },
         };
         for (k, points) in [(9, 1000), (1_000_000_000, 5000), (300, 20)] {
             let one = of(k, points).needs(1);
