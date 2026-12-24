@@ -1,11 +1,16 @@
 //! Damaged files through the body of the fuzz target: refused or read, never a
 //! crash or a hang.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
 use super::budget::unmetered;
 use super::{Random, fuzz_geotiff, golden};
 
-/// Small files of every layout, compression and type.
-fn seeds() -> Vec<Vec<u8>> {
+/// Small files of every layout, compression and type, with their names.
+fn seeds() -> Vec<(String, Vec<u8>)> {
     let dir = golden::path("tests/golden/geotiff_read");
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -13,39 +18,76 @@ fn seeds() -> Vec<Vec<u8>> {
         .filter(|p| p.extension().is_some_and(|e| e == "tif"))
         .collect();
     paths.sort();
-    let files = paths.iter().map(|p| std::fs::read(p).unwrap());
-    files.filter(|f| f.len() < 40_000).collect()
+    let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+    let files = paths.iter().map(|p| (name(p), std::fs::read(p).unwrap()));
+    files.filter(|(_, f)| f.len() < 40_000).collect()
 }
 
-/// Runs the body on `each` damaged copies of each file.
+/// Runs the body on `each` damaged copies of each file, on all threads there are. The
+/// numbers of a file follow from its place alone, so that a copy that fails is the same
+/// again without the other files.
 fn damage(each: usize) {
-    let mut random = Random(77);
-    let (mut read, mut total) = (0, 0);
-    for data in seeds() {
-        for _ in 0..each {
-            let mut d = data.clone();
-            for _ in 0..1 + random.below(3) {
-                // Half of them where the directory and its values are.
-                let end = if random.below(2) == 0 { 400 } else { d.len() };
-                let at = random.below(end.min(d.len()) as u32) as usize;
-                d[at] = match random.below(4) {
-                    0 => 0,
-                    1 => 0xFF,
-                    2 => d[at] ^ 1 << random.below(8),
-                    _ => random.next() as u8,
-                };
+    let seeds = seeds();
+    let next = AtomicUsize::new(0);
+    let of_thread = || {
+        let (mut read, mut slowest) = (0, (Duration::ZERO, String::new()));
+        loop {
+            let place = next.fetch_add(1, Relaxed);
+            let Some((name, data)) = seeds.get(place) else {
+                return (read, slowest);
+            };
+            let mut random = Random(77 + place as u64);
+            for copy in 0..each {
+                let d = damaged(data, &mut random);
+                let begun = Instant::now();
+                let body = AssertUnwindSafe(|| fuzz_geotiff::read(&d, unmetered));
+                match catch_unwind(body) {
+                    Ok(is_read) => read += usize::from(is_read),
+                    // The message of the first panic is printed already.
+                    Err(_) => panic!("copy {copy} of {name}, the file {place}"),
+                }
+                if begun.elapsed() > slowest.0 {
+                    slowest = (begun.elapsed(), format!("copy {copy} of {name}"));
+                }
             }
-            if random.below(8) == 0 {
-                d.truncate(random.below(d.len() as u32) as usize);
-            }
-            read += usize::from(fuzz_geotiff::read(&d, unmetered));
-            total += 1;
         }
-    }
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let (mut read, mut slowest) = (0, (Duration::ZERO, String::new()));
+    std::thread::scope(|scope| {
+        let all: Vec<_> = (0..threads).map(|_| scope.spawn(of_thread)).collect();
+        for one in all {
+            let (more, slow) = one.join().unwrap_or_else(|panic| resume_unwind(panic));
+            read += more;
+            slowest = slowest.clone().max(slow);
+        }
+    });
+    let total = each * seeds.len();
+    println!("{read} of {total} read, the slowest {slowest:?}");
     assert!(
         read > total / 10 && read < total * 95 / 100,
         "{read} of {total}"
     );
+}
+
+/// A copy with up to three other bytes, and now and then without its end.
+fn damaged(data: &[u8], random: &mut Random) -> Vec<u8> {
+    let mut d = data.to_vec();
+    for _ in 0..1 + random.below(3) {
+        // Half of them where the directory and its values are.
+        let end = if random.below(2) == 0 { 400 } else { d.len() };
+        let at = random.below(end.min(d.len()) as u32) as usize;
+        d[at] = match random.below(4) {
+            0 => 0,
+            1 => 0xFF,
+            2 => d[at] ^ 1 << random.below(8),
+            _ => random.next() as u8,
+        };
+    }
+    if random.below(8) == 0 {
+        d.truncate(random.below(d.len() as u32) as usize);
+    }
+    d
 }
 
 #[test]

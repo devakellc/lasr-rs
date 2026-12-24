@@ -26,14 +26,17 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `-depth` for COPC and EPT.
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
-  `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
-  and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
-  `filter_grid`, `sampling_pixel`, `sampling_poisson` and `sampling_voxel`, which
-  thin points, and `sort`; `classify_with_csf` and `classify_with_ptd` for the
-  ground; `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for
-  noise; `load_matrix` with `transform_with`, which moves points by a matrix; and
-  `load_raster`, which reads GeoTIFF files. The [reference](docs/pipelines.md)
-  describes each, with examples.
+  `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes
+  LAS and LAZ files; `rasterize` with metrics, or with the values of
+  `triangulate`, to GeoTIFF files and virtual rasters; `filter_grid`,
+  `sampling_pixel`, `sampling_poisson` and `sampling_voxel`, which thin points,
+  and `sort`; `classify_with_csf` and `classify_with_ptd` for the ground;
+  `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
+  `spikefree`, which makes a raster of the canopy without pits, and `focal` and
+  `pit_fill`, which work on the cells of a raster; `load_matrix` with
+  `transform_with`, which moves points by a matrix; and `load_raster`, which
+  reads GeoTIFF files. The [reference](docs/pipelines.md) describes each, with
+  examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 
@@ -62,7 +65,10 @@ notices first:
 - `classify_with_csf` and `classify_with_ptd` give the same classes for every
   number of threads, and refuse points in degrees. `classify_with_ptd` converts
   its fixed lengths of 30 m and 0.75 m where the units are feet.
-- One raster for a run does not depend on how the run is cut into chunks.
+- One raster for a run does not depend on how the run is cut into chunks, but
+  for that of `spikefree`, of which some cells near the edges of chunks do, and
+  for the cells between files that do not touch of a `focal` or a `pit_fill` of
+  a file.
 - A name of no attribute in `remove_attribute` or `keep_attributes` is told in a
   warning.
 - `edit_attribute` keeps the fraction of a value; removing one flag leaves the

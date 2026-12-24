@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::{Operand, csf, ptd};
+use lasr_algo::{Operand, csf, focal, pit_fill, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -158,7 +158,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), or one that lasr-rs does not support.
+    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -174,12 +174,21 @@ impl Stage {
         if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
             // Ignored, the filter would not leave the points it was meant to.
             let changes = match operation.needs_points() {
-                true if !matches!(operation, Operation::Nothing { .. }) => {
+                true if !matches!(operation, Operation::Nothing { .. })
+                    && !operation.makes_raster() =>
+                {
                     ", and would change every point"
                 }
                 _ => "",
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
+        }
+        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
+            return Err(PipelineError::Unsupported {
+                stage: StageName::new(None, operation.algoname()),
+                form: Some("with an `output`"),
+                support: catalogue::VECTORS,
+            });
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
@@ -332,6 +341,20 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `rasterize` with `connect` (ST-12): the values of a triangulation at the centres
+    /// of the cells.
+    RasterizeTriangulation {
+        /// The size of a cell.
+        res: f64,
+    },
+    /// `triangulate` (ST-11): makes the triangles of the points.
+    Triangulate {
+        /// Which triangles count: all for 0, for a number above 0 those whose longest
+        /// edge is shorter, and below 0 those where it is longer than its amount.
+        max_edge: f64,
+        /// The attribute whose values are interpolated in them, by its exact name.
+        attribute: String,
+    },
     /// `load_raster` (ST-15): reads a band of a GeoTIFF file.
     LoadRaster {
         /// The file.
@@ -355,6 +378,28 @@ pub enum Operation {
         bilinear: bool,
         /// The attribute that takes the value in the place of Z.
         store_in: Option<String>,
+    },
+    /// `spikefree` (ST-16).
+    Spikefree {
+        /// The size of a cell.
+        res: f64,
+        /// The longest side of a triangle that can freeze; 0 takes it from the density
+        /// of the points.
+        freeze_distance: f64,
+        /// How far below its corners a point must lie to freeze it.
+        height_buffer: f64,
+    },
+    /// `focal` (ST-21).
+    Focal {
+        /// The diameter of the window around a cell, in the unit of the coordinates.
+        size: f64,
+        /// What is made of the values in it.
+        function: focal::Function,
+    },
+    /// `pit_fill` (ST-22).
+    PitFill {
+        /// What is a pit or a spike, and how it is filled.
+        parameters: pit_fill::Parameters,
     },
     /// `classify_with_ptd` (ST-19): a class for the ground points that the progressive
     /// densification of a triangulation finds.
@@ -521,7 +566,11 @@ impl Operation {
             Self::SetCrs { .. } => "set_crs",
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
-            Self::Rasterize { .. } => "rasterize",
+            Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
+            Self::Triangulate { .. } => "triangulate",
+            Self::Spikefree { .. } => "spikefree",
+            Self::Focal { .. } => "focal",
+            Self::PitFill { .. } => "pit_fill",
             Self::LoadRaster { .. } => "load_raster",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
@@ -545,6 +594,11 @@ impl Operation {
         connect::links(self.algoname())
     }
 
+    /// Whether the stage makes a raster, which goes to its output if it has one.
+    pub(crate) fn makes_raster(&self) -> bool {
+        self.links().makes == Some(ProductKind::Raster) && !self.links().of_run
+    }
+
     /// Whether it needs the points of a chunk, and so a reader before it
     /// (8.1).
     pub fn needs_points(&self) -> bool {
@@ -553,6 +607,8 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::Focal { .. }
+            | Self::PitFill { .. }
             | Self::LoadRaster { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
@@ -573,6 +629,8 @@ impl Operation {
                 | Self::DeletePoints
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
+                | Self::Triangulate { .. }
+                | Self::Spikefree { .. }
                 | Self::WriteLas { .. }
                 | Self::ClassifyWithPtd { .. }
                 | Self::SamplingVoxel { .. }
@@ -588,7 +646,7 @@ impl Operation {
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+        self.makes_raster() || matches!(self, Self::WriteLas { .. })
     }
 
     /// Checks the parameters alone.
@@ -645,6 +703,24 @@ impl Operation {
                     Ok(())
                 }
             }
+            Self::Focal { size, .. } if !(size.is_finite() && *size >= 0.0) => {
+                Err("`size` must be a number of 0 or more".into())
+            }
+            Self::Spikefree {
+                res,
+                freeze_distance,
+                height_buffer,
+            } => {
+                positive("res", *res)?;
+                if !(freeze_distance.is_finite() && *freeze_distance >= 0.0) {
+                    return Err("`freeze_distance` must be a number of 0 or more".into());
+                }
+                positive("height_buffer", *height_buffer)?;
+                if *height_buffer as f32 == 0.0 {
+                    return Err("`height_buffer` is 0 as a 32-bit number".into());
+                }
+                Ok(())
+            }
             Self::Rasterize {
                 res,
                 window,
@@ -662,6 +738,23 @@ impl Operation {
                     return Err("`default_value` does not fit in a 32-bit number".into());
                 }
                 Ok(())
+            }
+            Self::RasterizeTriangulation { res } => positive("res", *res),
+            Self::Triangulate {
+                max_edge,
+                attribute,
+            } => {
+                if !max_edge.is_finite() {
+                    Err("`max_edge` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute to interpolate, is \
+                         empty"
+                            .into(),
+                    )
+                } else {
+                    Ok(())
+                }
             }
             Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
             Self::LoadMatrix {
@@ -798,6 +891,9 @@ pub struct Pipeline {
     stages: Vec<Stage>,
     /// The place of the stage that each connects to.
     connections: Vec<Option<usize>>,
+    /// For each stage that makes a raster out of another, the place of the one with which
+    /// they begin; its own for any other.
+    makers: Vec<usize>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
 }
@@ -811,6 +907,7 @@ impl PartialEq for Pipeline {
             stages,
             // They follow from the stages.
             connections: _,
+            makers: _,
             first: _,
         } = self;
         *catalog == other.catalog && *options == other.options && *stages == other.stages
@@ -826,8 +923,9 @@ impl Pipeline {
     ///
     /// No reader, or more than one; a stage that needs points before the
     /// reader (EN-1); a `connect` that names no earlier stage that makes what the stage
-    /// takes, or one of several with the same identifier (ST-10, D111); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
-    /// or queries (EN-6).
+    /// takes, or one of several with the same identifier (ST-10, D111); a `pit_fill` of a raster
+    /// of several bands (ST-10); no input file, a negative buffer or chunk, or
+    /// `independent_files` with a buffer, chunks or queries (EN-6).
     pub fn new(
         catalog: CatalogOptions,
         options: Options,
@@ -872,13 +970,40 @@ impl Pipeline {
         }
         name_stages(&mut stages, first);
         let connections = connect::resolve(&stages, first)?;
-        Ok(Self {
+        let mut makers: Vec<usize> = Vec::with_capacity(stages.len());
+        for (index, from) in connections.iter().enumerate() {
+            let is_raster =
+                |of: &usize| stages[*of].operation.links().makes == Some(ProductKind::Raster);
+            let from = from.filter(|from| is_raster(&index) && is_raster(from));
+            makers.push(from.map_or(index, |from| makers[from]));
+        }
+        let pipeline = Self {
             catalog,
             options,
             connections,
+            makers,
             stages,
             first,
-        })
+        };
+        for (index, stage) in pipeline.stages.iter().enumerate() {
+            let bands = pipeline.band_count(index);
+            if let (Operation::PitFill { .. }, true) = (&stage.operation, bands > 1) {
+                let name = |of: usize| {
+                    StageName::new(Some(first + of), pipeline.stages[of].operation.algoname())
+                };
+                let from = pipeline.connection(index).unwrap_or_default();
+                // lasR finds it when it comes to the cells (ST-10).
+                return Err(PipelineError::Stage {
+                    stage: name(index),
+                    reason: format!(
+                        "`connect` names {}, whose raster has {bands} bands, and it fills the \
+                         pits of a raster of one",
+                        name(from)
+                    ),
+                });
+            }
+        }
+        Ok(pipeline)
     }
 
     /// Names a stage for a message, given its index in
@@ -920,19 +1045,30 @@ impl Pipeline {
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
     /// out of another those of that one, as in lasR; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
-        let makes_raster = |stage: &usize| {
-            self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
-        };
-        if !makes_raster(&index) {
+        if self.band_count(index) == 0 {
             return Vec::new();
         }
-        if let Some(from) = self.connection(index).filter(makes_raster) {
-            return self.bands(from);
-        }
-        match self.stages[index].operation() {
+        match self.stages[self.maker(index)].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),
             _ => vec![String::new()],
         }
+    }
+
+    /// How many bands the raster has that the stage at a place makes.
+    pub(crate) fn band_count(&self, index: usize) -> usize {
+        if self.stages[index].operation().links().makes != Some(ProductKind::Raster) {
+            return 0;
+        }
+        match self.stages[self.maker(index)].operation() {
+            Operation::Rasterize { method, .. } => method.names().len(),
+            _ => 1,
+        }
+    }
+
+    /// The stage that made the raster out of which the stage at a place makes its own, be
+    /// it through others; that stage itself when it takes none.
+    pub(crate) fn maker(&self, index: usize) -> usize {
+        self.makers[index]
     }
 
     /// Whether a later stage takes the product of the stage at a place.

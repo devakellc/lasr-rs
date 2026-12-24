@@ -116,6 +116,20 @@ impl Patch {
         Self::new(layout, Place::Cells(cells), count)
     }
 
+    /// Whether it has each cell of this block, and no others.
+    pub(super) fn is_block(&self, of: &Block) -> bool {
+        matches!(&self.place, Place::Block(block) if block == of)
+    }
+
+    /// The values of each band, in the order of its cells.
+    pub(crate) fn into_values(self) -> impl Iterator<Item = Vec<f32>> {
+        let of = |(rule, cells): (Merge, Vec<u32>)| {
+            // In the same memory.
+            cells.into_iter().map(|bits| rule.value(bits)).collect()
+        };
+        self.bands.into_iter().map(of)
+    }
+
     fn new(layout: &Layout, place: Place, cells: usize) -> Self {
         let rules = layout.bands().iter().map(|(_, merge)| *merge);
         Self {
@@ -155,6 +169,26 @@ impl Patch {
             Merge::Max | Merge::Min if value.is_nan() => *cell,
             Merge::Max | Merge::Min => rule.reduce(*cell, value.to_bits()),
         };
+    }
+
+    /// A patch with every cell of a block and one band, which has these values, row by row:
+    /// for a stage that computes each cell itself.
+    ///
+    /// # Panics
+    ///
+    /// When the raster has another number of bands than one, or there are not as many
+    /// values as cells.
+    pub fn of_values(layout: &Layout, block: Block, values: Vec<f32>) -> Self {
+        let [(_, rule)] = layout.bands() else {
+            panic!("one band");
+        };
+        assert_eq!(values.len() as u64, block.len(), "a value for each cell");
+        // In the same memory.
+        let bits = values.into_iter().map(f32::to_bits).collect();
+        Self {
+            place: Place::Block(block),
+            bands: vec![(*rule, bits)],
+        }
     }
 
     /// Merges another patch of the same cells into this one, for work that was

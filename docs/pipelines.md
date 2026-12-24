@@ -71,7 +71,9 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix` or the raster of a `load_raster`.
+  the matrix of a `load_matrix`, the triangles of a `triangulate`, or the raster
+  of a `rasterize`, a `spikefree` or a `load_raster`, which `focal` and
+  `pit_fill` take.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -139,9 +141,9 @@ also on an edge that two share. Queries that touch or overlap can share points,
 which then count in each of them. A chunk without `chunk` or queries that is too
 large for a COPC file or an EPT dataset is cut further along its octree, unless
 a stage gives something for each chunk. The result is the same, but for the few
-stages that judge a chunk as a whole, `classify_with_csf`, `classify_with_ptd`
-and `classify_with_sor`: a warning names them then, and with `chunk` nothing is
-cut. `sampling_poisson` can keep a few other points at the new edges.
+stages that judge a chunk as a whole, `classify_with_csf`, `classify_with_ptd`,
+`classify_with_sor` and `spikefree`: a warning names them then, and with `chunk`
+nothing is cut. `sampling_poisson` can keep a few other points at the new edges.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
@@ -608,6 +610,44 @@ Unlike lasR: the result does not depend on the chunks, and an `operator` that is
 neither of the two is an error. The default is that of lasR's pipelines; its R
 function writes `min` unless told otherwise.
 
+### `focal`
+
+Gives each cell of a raster a value made of those around it, such as their mean.
+It fills cells that have no data when there is one with data near.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage whose raster it takes |
+| `size` | required | The diameter of the circle around the centre of a cell in which the centres of the others count, in the units of the coordinates. With 0 it is the cell alone |
+| `fun` | `"mean"` | `mean`, `median`, `sum`, `min` or `max` |
+| `output` | none | The file, named as that of [`rasterize`](#rasterize) |
+
+It takes the raster of a `rasterize`, a `spikefree`, a `load_raster`, a
+`pit_fill` or another `focal`, with all its bands, and needs no buffer to be
+asked for. A cell without data does not count, nor does what lies beyond the
+raster. Of a file that a `load_raster` reads, the cells must be square and lie on
+multiples of their size, and the new raster has the cells where the sources are.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "top", "res": 10, "method": "max"},
+    {"algoname": "focal", "connect": "top", "size": 30, "fun": "median",
+     "output": "smooth.tif"}
+  ]
+}
+```
+
+Behind a `transform_with` a matrix the raster covers the whole box around each
+part that was moved: beside a query that was turned it goes on as far as the
+buffer. The same holds for `spikefree` and `pit_fill`.
+
+Unlike lasR: near the edge the cells beyond the raster of the run are never
+used, and a small `size` is a circle too, where lasR gives the raster back
+unchanged when the square root of twice the resolution is larger.
+
 ### `info`
 
 Prints a description of the source of each chunk to standard error: its extent,
@@ -687,8 +727,8 @@ It is in the result as four rows, without the name of the stage:
 ### `load_raster`
 
 Gives one band of a raster file, such as a terrain model, to a later stage that
-names it in `connect`. No stage that takes a raster runs yet: until one does,
-this one only checks the file.
+names it in `connect`: `focal` or `pit_fill`. When none does, it only checks the
+file.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -706,9 +746,9 @@ is an error before anything is read. Nothing is converted: when the file is
 known to have another CRS than the points, a warning says so.
 
 A compressed file is unpacked in strips or tiles, which are kept for the next
-chunks. When an eighth of the memory has no room for those of a row of chunks, a
-warning names the `--memory` that has. A file in tiles needs less than one in
-strips.
+chunks. When an eighth of the memory has no room for those that are needed again,
+a warning names the `--memory` that has. Least memory takes a file in tiles, or
+one with chunks along its rows.
 
 The first of these pipelines makes a raster, and the second loads it:
 
@@ -730,7 +770,8 @@ The first of these pipelines makes a raster, and the second loads it:
     {"algoname": "reader"},
     {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
      "band": 2},
-    {"algoname": "summarise"}
+    {"algoname": "focal", "connect": "lowest", "size": 30,
+     "output": "smooth.tif"}
   ]
 }
 ```
@@ -760,15 +801,56 @@ With any of them it needs a reader before it; with none, no point is read.
 }
 ```
 
+### `pit_fill`
+
+Fills the pits of a raster of the canopy and takes off its spikes: cells that lie
+far below or above those around them get a height made of the nearest sound ones
+in the four directions.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage whose raster it takes, which has one band |
+| `lap_size` | 3 | The side of the window in which a cell is compared with others, in cells |
+| `thr_lap` | 0.1 | A cell is a pit when the comparison gives more than this. A lower value finds more |
+| `thr_spk` | -0.1 | A cell is a spike when it gives less than this |
+| `med_size` | 3 | The side of the window whose median the new height is, in cells |
+| `dil_radius` | 0 | How far around a pit or a spike cells are replaced too, in cells |
+| `output` | none | The file, named as that of [`rasterize`](#rasterize) |
+
+It takes the raster of a `rasterize`, a `spikefree`, a `load_raster`, whose file
+is as for [`focal`](#focal), a `focal` or another `pit_fill`. It needs no buffer
+to be asked for: it reads that of 20 cells and the windows by itself.
+
+The cells along the edge of the data, and around each larger gap in it, count as
+pits or spikes and lose their value. With a `dil_radius` more of them do: with 2,
+a small raster can lose more than half of its cells.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "top", "res": 5, "window": 15,
+     "method": "max"},
+    {"algoname": "pit_fill", "connect": "top", "output": "canopy.tif"}
+  ]
+}
+```
+
+Unlike lasR: the buffer holds all the cells that a pit is filled from, so that a
+run in chunks has no seam.
+
 ### `rasterize`
 
 Makes a raster: of the points in each cell it computes one value for each
-metric, such as the highest `Z`.
+metric, such as the highest `Z`; or, with `connect`, it takes the values of a
+[`triangulate`](#triangulate), such as the heights of the ground.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `res` | required | The side of a cell, in the units of the coordinates |
-| `method` | required | One [metric](#metrics) or an array of them; each is a band |
+| `method` | required without `connect` | One [metric](#metrics) or an array of them; each is a band |
+| `connect` | none | The `uid` of the `triangulate` whose values the cells take |
 | `window` | that of `res` | The side of the square around the centre of a cell whose points count for it. One larger than `res` smooths and fills gaps |
 | `default_value` | none | The value of a cell that has points, all of which the `filter` leaves out |
 | `output` | none | The file, `.tif`, `.tiff` or `.vrt` |
@@ -778,6 +860,14 @@ It needs a reader before it, and reads by itself the buffer that its cells need.
 A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
+
+With `connect` the value of a cell is that of the triangle at its centre, in one
+band, and a cell whose centre is in no triangle is no-data. The points are those
+of the triangulation: `method`, `window`, `default_value` and `filter` are
+errors beside `connect`. One warning for the run counts the cells that points
+beyond the buffer of their chunk could change: first those with a value, then
+those without, which are most where points are far apart. A larger `buffer` makes
+them fewer.
 
 The name of `output` says how many files there are:
 
@@ -827,9 +917,26 @@ square of 50:
 the first, `loaded` with a buffer for the second, whose chunks are larger by the
 points around them.
 
+A model of the ground, from the triangles of its points. The points of these
+tiles are far apart, so that one chunk takes them all, and no warning comes:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "rasterize", "connect": "ground", "res": 5,
+     "output": "ground.tif"}
+  ]
+}
+```
+
 Unlike lasR: one raster for the run does not depend on how it is cut into chunks,
-where lasR loses or changes cells along the edges. Other formats of GDAL are not
-written.
+where lasR loses or changes cells along the edges; with `connect` that holds for
+all cells but those of the warning, and those in a gap between files (see
+[`triangulate`](#triangulate)). Other formats of GDAL are not written.
 
 ### `remove_attribute`
 
@@ -1026,6 +1133,41 @@ smaller by it.
 Unlike lasR: the squares have 50 m also where the CRS is in feet; those of lasR
 have 15 feet there.
 
+### `spikefree`
+
+Makes a raster of the canopy without pits: a triangulation from the highest
+point down, whose small triangles are frozen as soon as the points still to come
+lie well below them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | 1 | The side of a cell, in the units of the coordinates |
+| `freeze_distance` | 0.5 | The longest side of a triangle that is frozen, in metres. About three times the distance between points is a good value; 0 takes it from the density around each place |
+| `height_buffer` | 0.5 | How far below a triangle the next point must lie before it is frozen, in metres |
+| `output` | none | The file, named as that of [`rasterize`](#rasterize) |
+| `filter` | none | The points that count, such as `ReturnNumber == 1` |
+
+It needs a reader before it, and reads a buffer of 20 m by itself. Each chunk has
+its own triangulation: near its edges some cells can differ from those of the
+whole, fewer with a larger `buffer`. Between files that do not touch, a run by
+file has no data, where one chunk has what its triangles span.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "spikefree", "uid": "canopy", "res": 5, "freeze_distance": 20,
+     "filter": "ReturnNumber == 1", "output": "canopy.tif"},
+    {"algoname": "focal", "connect": "canopy", "size": 15,
+     "output": "smooth.tif"}
+  ]
+}
+```
+
+Unlike lasR: points of one height come in an order that does not depend on the
+file, so that a few cells differ from lasR's, and the buffer is not 2 m.
+
 ### `stop_if`
 
 Skips the stages after it for some chunks. A chunk that no stage before it needs
@@ -1168,6 +1310,56 @@ This turns the points by 90 degrees around the origin and shifts them:
 
 Unlike lasR: coordinates are rounded, not cut off.
 
+### `triangulate`
+
+Joins the points of a chunk to triangles (a Delaunay triangulation), between
+whose corners a later stage reads heights or another value. By itself it gives
+nothing: [`rasterize`](#rasterize) with `connect` makes a raster of it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
+| `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
+| `filter` | none | The points to join, such as those of the ground |
+
+It needs a reader before it, and reads by itself a buffer of 20 metres. Of
+several points at one place in x and y the highest counts. A chunk whose points
+are fewer than three, or all on one line, has no triangles.
+
+A triangle in a gap without points is as large as the gap. Where the buffer does
+not show that no other point belongs in it, another chunk could have other
+triangles there, and the stage that takes the values says so in a warning: give
+a larger `buffer`, or a `max_edge` that is less than the buffer.
+
+Behind [`classify_with_sor`](#classify_with_sor),
+[`classify_with_csf`](#classify_with_csf) or
+[`classify_with_ptd`](#classify_with_ptd), which decide for each chunk by itself,
+other cells can differ too from a run in one chunk, and are not counted. A
+warning names the stage.
+
+This makes a raster of the intensity, with holes where the points are more than
+30 units apart:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 30,
+     "use_attribute": "Intensity"},
+    {"algoname": "rasterize", "connect": "mesh", "res": 5,
+     "output": "intensity.tif"}
+  ]
+}
+```
+
+A gap between files that do not touch stays no-data when each file is a chunk,
+as in lasR. A run in one chunk, such as one with a large `chunk`, can fill it
+with triangles that span it.
+
+Unlike lasR: values that points outside the buffer could change are counted in a
+warning, and nothing is made when no later stage takes the triangles.
+
 ### `write_las`
 
 Writes the points to LAS or LAZ files, by the extension of the name.
@@ -1270,8 +1462,9 @@ limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `load_matrix`, `rasterize`,
-`summarise` and `write_las`. A pipeline without such a stage gives `[]`.
-Progress, warnings, errors and the text of `info` go to standard error.
+`spikefree`, `focal`, `pit_fill`, `summarise` and `write_las`. A pipeline without
+such a stage gives `[]`. Progress, warnings, errors and the text of `info` go to
+standard error.
 
 **The report** says how the run went:
 
@@ -1306,8 +1499,7 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
-| `focal`, `pit_fill`, `spikefree`, `triangulate` | planned, phase 3 |
+| `transform_with` a raster or a triangulation | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

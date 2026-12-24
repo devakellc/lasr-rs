@@ -750,8 +750,9 @@ fn what_a_stage_takes_goes_by_the_points_of_a_chunk() {
     assert!(decoded.len() > 4 && 2 * least < most, "{decoded:?}");
     let [without, with] = plans.each_ref().map(|plan| estimates(plan, "memory"));
     for ((points, without), with) in decoded.iter().zip(without).zip(with) {
-        // A point as columns and as a record, and the attributes that are read for it.
-        let point = (with - without) / points;
+        // The buffer of its file, once. A point as columns and as a record, and the
+        // attributes that are read for it.
+        let point = (with - without - (1 << 20)) / points;
         assert!((2 * 20..2 * 100).contains(&point), "{point} of {points}");
     }
 }
@@ -854,6 +855,33 @@ fn chunks_that_a_stage_makes_too_large() {
     assert!(error.contains("may exceed the budget\n"), "{error}");
 }
 
+/// Where there is memory for chunks and one is too large, the advice goes by the most
+/// that the stages take for the points of a chunk, which goes by the threads.
+#[test]
+fn what_to_do_about_a_chunk_that_is_too_large() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("*.las").to_str().unwrap().replace('\\', "/");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let source = r#""lasr/ept-test-multi/ept.json""#;
+    let file = scratch.write("p.json", pipeline(source, &writer));
+    let smaller = "; the `chunk` option makes smaller chunks";
+    for (threads, memory, planned, ran) in [
+        ("1", "13100K", smaller, smaller),
+        ("2", "17M", "; fewer threads need less", ""),
+    ] {
+        for (command, advice) in [("plan", planned), ("run", ran)] {
+            let of = [command, &file, "--threads", threads, "--memory", memory];
+            let quiet = (command == "run").then_some("--no-progress");
+            let of: Vec<&str> = of.into_iter().chain(quiet).collect();
+            let (status, _, error) = run(&of);
+            assert_eq!(status, Some(0), "{error}");
+            assert!(!error.contains(" 0 bytes "), "{error}");
+            let end = format!("may exceed the budget{advice}\n");
+            assert!(error.contains(&end), "{command} {threads}: {error}");
+        }
+    }
+}
+
 /// The name of a chunk is that of a file, and acts on no terminal.
 #[cfg(unix)]
 #[test]
@@ -913,4 +941,35 @@ fn a_closed_standard_output() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }
+}
+
+/// `lasr run` refuses a stage that is not built, and a plan of it is of use.
+#[test]
+fn a_stage_that_is_not_built_is_a_warning() {
+    let scratch = Scratch::new();
+    let west = data().join("synthetic/edges/tiles/west.las");
+    fs::copy(west, scratch.0.join("west.las")).unwrap();
+    let text = r#"{"pipeline": [
+        {"algoname": "build_catalog", "files": ["west.las"]},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
+        {"algoname": "transform_with", "connect": "r"}]}"#;
+    let file = scratch.write("pipeline.json", text);
+    let output = lasr(&scratch.0, &["plan", &file]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{error}");
+    assert!(error.contains("stage 4, 'transform_with': "), "{error}");
+    assert!(error.contains("does not run this stage yet"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    // What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.starts_with("mode         loaded"), "{printed}");
+    let taker = ",\n        {\"algoname\": \"transform_with\", \"connect\": \"r\"}";
+    assert!(text.contains(taker));
+    let alone = text
+        .replace(taker, "")
+        .replace("\"res\"", "\"output\": \"a.tif\", \"res\"");
+    let file = scratch.write("alone.json", alone);
+    let printed = String::from_utf8(lasr(&scratch.0, &["plan", &file]).stdout).unwrap();
+    assert!(printed.starts_with("mode         streaming"), "{printed}");
 }
