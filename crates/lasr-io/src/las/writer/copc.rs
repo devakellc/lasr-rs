@@ -25,7 +25,7 @@ const VLR_HEADER: u64 = 54;
 const GPS_TIME: Range<usize> = 22..30;
 
 /// The options of a COPC file (IO-69): LAS 1.4, compressed, and of formats 6
-/// to 8, those that a `pdrf` of 0 to 5 is promoted to.
+/// to 8, those that a `pdrf` of 0 to 3 is promoted to (OQ-381).
 fn promoted(options: &LasOptions) -> Result<LasOptions, String> {
     if let Some(v) = options.version.filter(|&v| v != 4) {
         return Err(format!(
@@ -38,8 +38,9 @@ fn promoted(options: &LasOptions) -> Result<LasOptions, String> {
     Ok(LasOptions {
         version: Some(4),
         pdrf: options.pdrf.map(|id| match id {
-            0 | 1 | 4 => 6,
-            2 | 3 | 5 => 7,
+            0 | 1 => 6,
+            2 | 3 => 7,
+            // Formats with wave packets are refused as for a LAZ file.
             other => other,
         }),
         compressed: true,
@@ -169,7 +170,8 @@ impl ChunkEncoder {
             let mut time = [0; 8];
             time.copy_from_slice(&r[GPS_TIME]);
             let t = f64::from_le_bytes(time);
-            if !t.is_nan() {
+            // 0 is a point without a time.
+            if !t.is_nan() && t != 0.0 {
                 let range = self.gps_time.get_or_insert((t, t));
                 *range = (range.0.min(t), range.1.max(t));
             }
@@ -216,7 +218,9 @@ pub(crate) struct EncodedChunk {
     stats: Stats,
     /// The smallest and largest stored X, Y and Z.
     pub(crate) extent: [(i32, i32); 3],
-    /// The smallest and largest GPS time that is a number.
+    /// The smallest and largest GPS time that is a number and not 0, as lasR
+    /// gives them (`COPCwriter.h`): some points without a time do not make a
+    /// range begin in 1980.
     pub(crate) gps_time: Option<(f64, f64)>,
     bytes: Vec<u8>,
 }
