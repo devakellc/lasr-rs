@@ -326,6 +326,9 @@ with evidence; the step is named.
 | D282 | Points whose scales of X and Y differ in a triangulation | The test of the circle takes the ratio of the scales rounded to 22 binary digits, exact for all decimal scales in use; a ratio of 2²² or more is an error. Answers OQ-275 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D283 | A triangle over the cells of a chunk that points beyond its buffer may change | It is used, and one warning for the run counts the chunks, says that the result may differ there from that of one chunk, and names the option `buffer`. No value would leave holes where lasR has none, and reading more has no bound. Answers OQ-276 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D287 | Which of several vertices or cells equally near a point gives it its value | That of the smaller X, then of the smaller Y, as QR-13 settles circles: a rule by the number of the point would depend on the chunk. The specification did not say | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D288 | What a radius of a neighbourhood is | The radius, in the unit of the coordinates. lasR hands it to its index as a squared one, so that 20 looks 4.47 far (V305): what a user of lasR wrote as r is √r here, which the documentation of each such stage says, and a run warns of once. Answers OQ-259 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D289 | In which numbers distances between points are compared | In the stored integers, so that ties and points at the radius are the same on every machine and in every chunk. Answers OQ-260 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D290 | A point exactly at the radius | It is outside: circles and spheres are open, boxes and triangles closed. Answers OQ-261 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
@@ -4034,13 +4037,8 @@ pub trait Execute: Sync {
 
 - **EN-29.** A stage with a `filter` applies its operation to the points that
   match and leaves the others untouched. Three stages use the filter
-  differently: the reader and `filter_grid` drop the points that do not match
-  (FX-19); the stage `filter` (`delete_points`) deletes the points that match,
-  and with no condition it deletes every point. Points are also removed by the
-  `sampling_*` stages and by `filter_grid`.
-
   differently: the reader and `filter_grid` keep only the points that match and
-  drop the others, `filter_grid` as in lasR (V304); the stage `filter`
+  drop the others, `filter_grid` as in lasR (V304, FX-19); the stage `filter`
   (`delete_points`) deletes the points that match, and with no condition it
   deletes every point. Points are also removed by the `sampling_*` stages and by
   `filter_grid`.
@@ -4340,7 +4338,7 @@ pub trait Execute: Sync {
   The report is the same for any number of threads, but for times, memory and
   what depends on time by its nature, such as the counters of IO-13.
 
-## 7. Filters and metrics
+## 7. Filters, metrics and spatial indexes
 
 ### 7.1 Conditions
 
@@ -4547,6 +4545,49 @@ added (FX-16).
   rim can miss points (D143). lasR reads the larger of `res` and `h`: with cells
   of 1 m, a window of 3 m and an edge at 1.25, the western chunk reads to 2.25
   and misses a point at 2.5 of the cell from 1 to 2, which it writes (V161).
+
+### 7.5 Spatial indexes
+
+The stages of phase 3 and later ask them what is near a point or inside a shape:
+`lasr_algo::index`. In lasR these are the k-d tree of nanoflann,
+`GridPartition`, `FastGridPartition2D` and `Grouper`.
+
+- **SX-1.** There are three indexes: a k-d tree, in the plane or in space, which
+  finds the nearest point, the `k` nearest, all within a radius, the `k` nearest
+  within a radius, and how many are within a radius, up to a number at which it
+  stops; a partition of the plane, which finds the points of a box, a circle and
+  a triangle; and groups, the points of each cell of a raster (DM-29) or of any
+  other key. They are built from the stored coordinates (DM-13) of all points or
+  of those of a mask, and never find another. A stage with a filter (EN-29)
+  builds its index of the points that match, so that `k` neighbours are `k` that
+  match (V307).
+- **SX-2.** Distances are computed on the stored integers, in steps of the finest
+  scale, and not on coordinates (OQ-260). When the scales are equal or multiples
+  of one another, the square of a distance between two points is exact up to 2⁵³
+  steps, 94 km in steps of 1 mm: points at the same distance are at the same
+  distance wherever the cloud lies, and `0.3` is three steps of `0.1`. A place
+  that is no point of the cloud is given by its coordinates and is as near to its
+  steps as `f64` allows. The points of a box are decided on coordinates (DM-16),
+  those of a triangle, whose corners are points, on integers without rounding.
+- **SX-3.** Circles and spheres are open, a point at the radius itself is
+  outside, and boxes and triangles are closed, as in lasR (OQ-261). A point at
+  the place of the query is found like any other: a point of the cloud is its own
+  neighbour, or a duplicate with a lower number is in its place. A radius that is
+  not above 0, and a place that is not a number, find nothing.
+- **SX-4.** Points at the same distance are in the order of the points, and the
+  first of them are among the `k` nearest. Points within a radius or a shape are
+  given in the order of the points. No result depends on how an index was built
+  or on the number of threads (EN-40).
+- **SX-5.** Indexes are built and used on the pool of EN-18. A query writes into
+  a buffer that its caller keeps. The memory of an index grows with the number of
+  points alone, whatever their box and the number of cells, and is known before
+  it is built (EN-13): at most 14 bytes a point for a tree in the plane, 18 in
+  space, 18 for a partition and 42 while it is built, and 32 for groups while they
+  are built.
+- **SX-6.** No cloud that a file can hold makes an index slow for its size alone:
+  any number of points on one spot, on a line, or in groups far apart. A partition
+  whose points are in a few of its cells is a tree in their place. What a query
+  finds still takes its time.
 
 ### 7.4 Voxels and cells
 
@@ -5730,6 +5771,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V302 | A chunk triangulates what lies within 20 of it, in the unit of the coordinates, and triangles made at its edge without the points beyond are used without a word. `Topography.las` in chunks of 100 m against the whole: a DTM of 1 m differs in 364 of 81,653 cells, by up to 2.74 m, and 162 cells have data in one only; with a buffer of 40 in 34 and 90, with 80 in 0 and 11, with 160 in none (run in the reference image) | 20 m in the unit of the CRS (D253), and a warning that counts the cells and points concerned, the 162 included (ST-11, D252) | The user learns that the buffer is too small |
 | V303 | Until its pull request 316 lasR tested the circle in plain `f64`, and its author saw the triangulation run for ever on ground points of the survey CA_CarrHirzDeltaFires. The input is not published, and it was not found again: that code, built with GCC for x86-64 and partly with fused multiply-add, ended on 9 million small sets made for it, 22,000 of 2,000 to 10,000 points, 1,000,000 ground points of a benchmark tile, and 2,128 runs over 266,029 ground points of 19 places of that survey. No log of these runs was kept, only the counts | Exact tests, for which QR-13 shows that the triangulation ends | An argument instead of a test that would fail on the old code |
 | V304 | `filter_grid` deletes the points that its filter leaves out, though the manual says of every filter that such points are left alone: with ground as the filter and cells of 5 m, 2,578 of the 73,403 points of `Topography.las` remain, all of class 2 (run in the reference image) | The same; EN-29 names the exception | A pipeline that keeps the lowest ground point of each cell means that |
+| V305 | A radius given to `query_sphere` and `rknn` (`PointCloud.cpp`) goes to nanoflann as it is, where it is the square of a radius: `classify_with_ipf` with `radius` 20 looks 4.47 m far and classes all 113 points of `edges/tiles/west.las` with `n` 2 as noise, where within 20 m none has so few neighbours, and `geometry_features` and `neighborhood_metrics` look as far as the root too (run in the reference image) | A radius is a radius (SX-1). The stages that take one: OQ-259 | Defect; right only for a radius of 1 |
+| V306 | Distances are computed on coordinates, whose rounding decides whether a point at the radius itself is inside, and which of several at the same distance is nearer: around 10 million points of a benchmark tile, in steps of 0.01, nanoflann finds 5,098 more points within 1 m than are nearer than 1.00 m, and in space the order of ties is that of the tree | Distances are computed on the stored integers (SX-2), and ties are in the order of the points (SX-4) | The result depends on no offset and no order of work |
+| V307 | `knn` with a filter looks for more points until `k` match, but goes on counting from those of the search before: it returns fewer than `k`. `classify_with_sor` with `k` 8, `m` 0 and the filter `Z > 112`, which 41 of the 113 points of `edges/tiles/west.las` match, classes none, where 19 of these 41 are beyond their mean. When no point matches it doubles what it asks for until the memory is gone: the process was ended at 6 GB (run in the reference image) | The `k` nearest of the points that match, all when they are fewer (SX-1) | Defect |
+| V308 | A point is in a triangle when it is within 0.00014 m of an edge (`EPSILON`, 2e-8, against the square of the distance, `Shape.cpp`) | Decided without rounding on stored integers, edges included (SX-2) | Two triangles that share an edge leave nothing between them, so that no tolerance is needed; with steps from 0.001 a point off an edge by less is rare |
 | V309 | A `focal` with a `size` of 0, which its JSON takes and its R function refuses, has no window at all: every cell is no data (lasR's code run in the reference image, `tests/golden/raster_filters`) | The window is the cell itself, and the result the raster (ST-21) | The cell in the middle always belongs to its window |
 | V310 | `pit_fill` tells no data in its result by the value: what is below the lowest height of the chunk. A mean of equal heights can be a last bit below them, so that flat ground gets holes: 2 cells of 480 at 10.1 m with spikes at the default parameters, 13 with a `dil_radius` of 1, and 123 with thresholds of 0. A height made in part of the −99,999 of a cell without data stays when it is above the lowest: 3 cells of 1,600 in a raster at 2,000 m with one cell of 0 (lasR's code run in the reference image, `tests/golden/raster_filters`). And the lowest height is another in another chunk. A median that takes such a height gives another one: other heights, not only other cells without data, were seen where the relief is 2,500 m | A result is no data when a cell that it was made from has none (ST-22, OQ-265) | No holes in the ground, no heights made of no data, and the same cells however a run is cut |
 | V311 | The buffer of `pit_fill` is the largest of `lap_size`, `med_size` and `dil_radius`, in cells, while a cavity is filled from up to 20 cells away: on the `bcts` tiles by file at 1 m with the default parameters 228 cells differ from the raster filtered whole; with a buffer of 60 m none does. A run of one chunk changes too, with a `dil_radius` of 2 or more, since cells without data around the raster count as many as the buffer has, and cells are treated apart at its end: of `MixedConifer.las`, `max` at 1 m, 500 cells differ between lasR's own buffer and one of 60 m at a `dil_radius` of 2 and 1,025 at 4 (5,124 and 5,384 of 8,072 cells lost with its own, 4,761 and 4,534 with 60 m), and none at 0 and 1 (all run in the reference image) | The sum of what the steps reach, 23 cells for the defaults (ST-22, EN-15) | A run in chunks gives the raster of one chunk, and the result does not depend on the buffer: it is that of lasR with a large one |
@@ -5946,6 +5991,9 @@ they stay cheap:
 | OQ-256 | `classify_with_csf` in chunks. The cloth starts at the lowest point of the chunk with its buffer, and its grid at the corner of their box, so that every chunk has another cloth: in chunks of 100 m, 3,269 of the 73,403 points of `Topography.las` get another class than in one. A user sees points along a chunk edge, and anywhere in the chunk where the cloth lies close to the threshold, that are ground on one side and not on the other. Options: (a) as lasR; (b) the grid on multiples of the resolution, and a start that the run fixes: neighbouring cloths then have the same particles, but no result is lasR's. Recommendation: (a) for version 1. Answered on 2026-12-24 (D256): (a) | Answered; to be built by P3c-3c |
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
 | OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; to be built by P3a-4 |
+| OQ-259 | The radius of `classify_with_ipf`, and of the other stages that look for neighbours within one. lasR looks as far as its square root (V305). Options: (a) the radius that the user gives, as lasR documents it: other points are classed than by lasR, but for a radius of 1, its default; (b) the square root, as lasR does. Recommendation: (a). The index takes a true radius, and a stage can give it either. Answered on 2026-12-24 (D288): (a) | Answered; the index built, the warning with the stages |
+| OQ-260 | On which numbers distances between points are computed. Options: (a) on the stored integers, in steps of the finest scale: exact for the scales that files have, the same wherever the cloud lies, and ties are ties; a distance differs from lasR's in its last digits, by up to some 10⁻⁹ m; as built; (b) on coordinates in `f64`, as lasR: the same digits, and rounding decides ties and what is at a radius (V306). Recommendation: (a). Answered on 2026-12-24 (D289): (a) | Answered; built |
+| OQ-261 | Whether a point at the radius itself is within it. Options: (a) no, as lasR's circle and nanoflann have it, as built; with SX-2 this holds exactly, where lasR's rounding lets some in; (b) yes, as lasR's class `Sphere`, which no search uses, and as its boxes and triangles. Recommendation: (a). Answered on 2026-12-24 (D290): (a) | Answered; built |
 | OQ-264 | The heights beside cells without data in `pit_fill`. lasR takes them for spikes, fills them from cells without data, and so removes them along the edge of the data and around each larger gap. With a `dil_radius` of 0 that is a line of cells: 557 of 8,072 cells of `MixedConifer.las`, `max` at 1 m, and 5,655 of 23,156 at 0.5 m, where 5,971 empty ones are filled. The growth takes more: at 1 m 1,986 cells with a `dil_radius` of 1 and 4,761 with 2, more than half. A triangulated surface has no gaps and loses its edge too: of its 8,099 cells 561, 2,609 and 4,861 (all run in the reference image with a buffer of 60 m, V311). Options: (a) as lasR, as built; (b) cells without data are left out of the means, so that the heights there are changed and not lost; (c) as (b), and a Laplacian that has a cell without data around a height that is there finds nothing, so that they stay. Recommendation: (a) for version 1, since the exit of phase 3 compares its surfaces with lasR's; the documentation of the stage warns of the loss, above all at `dil_radius`, and (c) could come later as a parameter. Answered on 2026-12-24 (D261): (a) | Answered; built |
 | OQ-265 | Which results of `pit_fill` are no data. lasR takes what is below the lowest height of the chunk (V310). Options: (a) what was made of a cell without data, as built: it differs from lasR only where that rule fails, in 141 cells of four of the 27 cases of `tests/golden/raster_filters`, and does not depend on the chunk; (b) as lasR, whose holes in flat ground and dependence on chunks no buffer removes. Recommendation: (a). Answered on 2026-12-24 (D262): (a) | Answered; built |
 | OQ-266 | The cells exactly on the circle of a `focal` window. lasR squares and rounds to `f32`, which leaves out the four cells at 0.7 m of a `size` of 1.4 at 0.1 m, and takes those at 0.3 m of one of 0.6 (computed from its code, and `tests/golden/raster_filters`). Options: (a) as lasR, as built, so that every window but those of V295 is lasR's; (b) a tolerance of 10⁻⁶ of a cell, as DM-29 has, so that they always count: of 1,464 pairs of a common resolution and a `size` of an even number of its cells, the windows of 248 grow. Recommendation: (a). Answered on 2026-12-24 (D263): (a) | Answered; built |
@@ -7908,6 +7956,20 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 - The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
   (V18).
 - New: OQ-211 to OQ-213.
+
+P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
+
+- Section 7.5 is new, SX-1 to SX-6: the k-d tree, the partition of the plane and
+  the groups, on which numbers they compute, what is inside, the order of ties
+  and their memory.
+- V305 to V308 are new: the radius that lasR takes for its square, the rounding
+  of its distances, the neighbours that it loses with a filter, and its tolerance
+  around triangles.
+- New: OQ-259 to OQ-261, answered by D288 to D290.
+- After the review: a partition of crowded points, which is a tree, leaves out
+  what is in the box of a circle or a triangle and not in the shape (SX-6). Groups
+  take 32 bytes a point while they are built, not 48, and a test holds the memory
+  of building each index. A point is within any radius of itself.
 
 P3c-1a, the kernels on voxels and cells (2026-12-24):
 

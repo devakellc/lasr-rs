@@ -21,7 +21,9 @@
 //! What a stage makes of one band of a raster ([`cells`]) are the function of a
 //! window ([`focal`], ST-21) and the filling of cavities ([`mod@pit_fill`],
 //! ST-22). The kernels on voxels and cells of points are [`sampling`],
-//! [`isolated`] and [`sorting`] (FX-17 to FX-22).
+//! [`isolated`] and [`sorting`] (FX-17 to FX-22). The spatial indexes of phase 3
+//! are in [`index`]: a k-d tree, a partition of the plane and the points of each
+//! cell (SX-1 to SX-6).
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +34,7 @@ pub mod delaunay;
 mod error;
 pub mod filter;
 pub mod focal;
+pub mod index;
 pub mod isolated;
 pub mod mask;
 pub mod metric;
