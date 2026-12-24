@@ -4,7 +4,6 @@
 //! Every chunk has a cloth of its own, over its core and its buffer, so that the
 //! classes near an edge can differ from those of the chunk beyond (D256, D332).
 
-use std::fmt;
 use std::sync::Arc;
 
 use lasr_algo::attributes::edit_attribute;
@@ -49,52 +48,67 @@ struct Cloths<'p, 'c> {
     class: u8,
 }
 
-/// The cloths that still fell at the end (`csf::Ground::falling`).
+/// The cloths that did not arrive.
 #[derive(Default)]
-pub(super) struct Falling {
-    count: usize,
-    /// The farthest that one went in its last step.
+pub(super) struct Hanging {
+    /// Those that still fell at the end.
+    falling: usize,
+    /// The farthest that one of these went in its last step.
     farthest: f64,
+    /// Those whose steps are too short.
+    short: usize,
 }
 
-impl Falling {
-    fn add(&mut self, falling: Option<f64>) {
-        if let Some(movement) = falling {
-            self.count += 1;
-            self.farthest = self.farthest.max(movement);
+impl Hanging {
+    fn add(&mut self, why: Option<csf::Hanging>) {
+        match why {
+            None => {}
+            Some(csf::Hanging::Falling(movement)) => {
+                self.falling += 1;
+                self.farthest = self.farthest.max(movement);
+            }
+            // Its steps are those of every chunk.
+            Some(_) => self.short += 1,
         }
     }
-}
 
-/// What the user is told of them.
-struct Warning<'a> {
-    stage: &'a StageName,
-    falling: &'a Falling,
-}
-
-impl fmt::Display for Warning<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Falling { count, farthest } = self.falling;
-        write!(
-            f,
-            "{}: in {count} {} the cloth still fell when its steps ended, by up to {farthest:.3} \
-             in the last one, so ground is missing where it did not arrive; more `iterations` or \
-             a larger `time_step` let it fall farther, and smaller chunks and no noise points \
-             below the ground shorten its way",
-            self.stage,
-            if *count == 1 { "chunk" } else { "chunks" },
-        )
+    /// What the user is told, a text for each cause: what helps with one does not with
+    /// the other.
+    fn warnings(&self, stage: &StageName) -> Vec<String> {
+        let chunks = |count| if count == 1 { "chunk" } else { "chunks" };
+        let mut texts = Vec::new();
+        if self.falling > 0 {
+            texts.push(format!(
+                "{stage}: in {} {} the cloth still fell when its steps ended, by up to {:.3} in \
+                 the last one, so ground is missing where it did not arrive; more `iterations` \
+                 let it fall farther, and smaller chunks shorten its way; where points far below \
+                 the ground hold it up only leaving them out helps, with a filter",
+                self.falling,
+                chunks(self.falling),
+                self.farthest,
+            ));
+        }
+        if self.short > 0 {
+            texts.push(format!(
+                "{stage}: in {} {} the cloth ended where it began, so ground is missing: with this \
+                 `time_step` its first step is shorter than 0.005, at which it counts as still; a \
+                 `time_step` of 0.4 or more lets it fall, more `iterations` do not",
+                self.short,
+                chunks(self.short),
+            ));
+        }
+        texts
     }
 }
 
 impl Execute for Cloths<'_, '_> {
-    /// What the cloth went in its last step, if it still fell.
-    type State = Option<f64>;
-    type Part = Option<f64>;
-    type Output = Option<f64>;
-    type Sum = Falling;
+    /// Why the cloth did not arrive.
+    type State = Option<csf::Hanging>;
+    type Part = Option<csf::Hanging>;
+    type Output = Option<csf::Hanging>;
+    type Sum = Hanging;
 
-    fn begin(&self, _: &StageChunk<'_>) -> Result<Option<f64>, Error> {
+    fn begin(&self, _: &StageChunk<'_>) -> Result<Option<csf::Hanging>, Error> {
         Ok(None)
     }
 
@@ -102,7 +116,7 @@ impl Execute for Cloths<'_, '_> {
         &self,
         chunk: &StageChunk<'_>,
         points: &mut Arc<PointCloud>,
-    ) -> Result<Option<f64>, Error> {
+    ) -> Result<Option<csf::Hanging>, Error> {
         let Self {
             plan,
             stage,
@@ -121,7 +135,7 @@ impl Execute for Cloths<'_, '_> {
         let ground = csf::classify(x, y, z, parameters, threads, &|| runner.is_stopped());
         let csf::Ground {
             points: ground,
-            falling,
+            hanging,
             ..
         } = ground.map_err(|error| match error {
             csf::Error::Stopped => Error::Stopped,
@@ -145,45 +159,46 @@ impl Execute for Cloths<'_, '_> {
             }
         };
         classify(cloud, matched.as_ref(), &ground, *class)?;
-        Ok(falling)
+        Ok(hanging)
     }
 
     fn take(
         &self,
         _: &StageChunk<'_>,
-        state: &mut Option<f64>,
-        part: Option<f64>,
+        state: &mut Option<csf::Hanging>,
+        part: Option<csf::Hanging>,
     ) -> Result<(), Error> {
         *state = part;
         Ok(())
     }
 
-    fn end(&self, _: &StageChunk<'_>, state: Option<f64>) -> Result<Option<f64>, Error> {
+    fn end(
+        &self,
+        _: &StageChunk<'_>,
+        state: Option<csf::Hanging>,
+    ) -> Result<Option<csf::Hanging>, Error> {
         Ok(state)
     }
 
     fn join(
         &self,
         _: &StageRun<'_>,
-        sum: &mut Falling,
+        sum: &mut Hanging,
         _: &plan::Chunk,
-        output: Option<Option<f64>>,
+        output: Option<Option<csf::Hanging>>,
     ) -> Result<(), Error> {
         sum.add(output.flatten());
         Ok(())
     }
 
-    fn finish(&self, run: &StageRun<'_>, sum: &mut Falling) -> Result<(), Error> {
-        if sum.count > 0 {
-            run.warn(Warning {
-                stage: &run.name(),
-                falling: sum,
-            });
+    fn finish(&self, run: &StageRun<'_>, sum: &mut Hanging) -> Result<(), Error> {
+        for text in sum.warnings(&run.name()) {
+            run.warn(text);
         }
         Ok(())
     }
 
-    fn result(&self, _: &StageRun<'_>, _: Falling) -> Result<Option<StageResult>, Error> {
+    fn result(&self, _: &StageRun<'_>, _: Hanging) -> Result<Option<StageResult>, Error> {
         Ok(None)
     }
 }
@@ -263,4 +278,28 @@ fn classify(
     drop(classes);
     edit_attribute(cloud, name, 0.0, Some(&loses)).map_err(failed)?;
     edit_attribute(cloud, name, class, Some(&gets)).map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_farthest_of_all_chunks_is_told() {
+        let mut sum = Hanging::default();
+        let falling = [0.25, 1.5, 0.75].map(|movement| Some(csf::Hanging::Falling(movement)));
+        falling
+            .into_iter()
+            .chain([None])
+            .for_each(|why| sum.add(why));
+        let stage = StageName {
+            number: Some(3),
+            algoname: "classify_with_csf".into(),
+        };
+        let [text] = &sum.warnings(&stage)[..] else {
+            panic!("one cause")
+        };
+        assert!(text.contains("in 3 chunks the cloth still fell"), "{text}");
+        assert!(text.contains("by up to 1.500 in the last one"), "{text}");
+    }
 }

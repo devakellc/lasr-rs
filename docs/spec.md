@@ -5573,15 +5573,21 @@ classes. Its buffer need is in the table of 8.3.
     columns, so that the order of any two such particles is that of one thread.
     A cloth takes as many threads as the stage allows it (D322).
   - A cloth that has not arrived at all points when its steps end leaves ground
-    unfound there. One warning for the run names the stage, the number of chunks
-    and the farthest that a particle went in its last step. A cloth counts as
-    still falling when a particle that does not lie went more than half as far in
-    the last step as one that nothing holds. So a user who ends a cloth early on
-    purpose, once it lies, is not warned, though it still sags beside what holds
-    it; with 0 `iterations` nothing falls, and nothing is said. It happens when
-    `iterations` are used up, after some 1,430 units of height with the defaults,
-    and with a `time_step` below about 0.4, with which the first step is shorter
-    than 0.005 and ends the simulation, as in lasR.
+    unfound there. There are two causes, and for each one warning for the run,
+    which names the stage, the number of chunks and what helps; with 0
+    `iterations` nothing falls, and nothing is said.
+    - `iterations` are used up while it falls, after some 1,430 units of height
+      with the defaults. It counts as falling when a particle that does not lie
+      went more than half as far in the last step as one that nothing holds. So
+      a user who ends a cloth early on purpose, once it lies, is not warned,
+      though it still sags beside what holds it. On steep ground a cloth that
+      has not arrived can be held back as much, so that nothing is said: with
+      50 `iterations` on a slope of 3 to 1 or at a cliff of 200 m. The warning
+      gives the farthest that a particle went in its last step, and advises
+      more `iterations`.
+    - The first step is shorter than 0.005 and ends the simulation, as in lasR,
+      wherever the ground is: with a `time_step` below about 0.4. More
+      `iterations` change nothing; the warning advises a larger `time_step`.
   - Every chunk has a cloth of its own, over its core and its buffer (D256, D332).
     It starts at the lowest point of the chunk, so that classes differ from those
     of one chunk near the edges and anywhere else: in chunks of 100 m 1.6 % of
@@ -5592,8 +5598,10 @@ classes. Its buffer need is in the table of 8.3.
     automatic split cuts a chunk (EN-12, D333).
   - A noise point far below the ground holds the cloth up around it, and makes it
     start lower for the whole chunk: one 1,000 m below the square of that tile
-    changes 4.3 % of the points in place of 1.6 %. Such points are to be removed
-    or filtered before.
+    changes 4.3 % of the points in place of 1.6 %. A few some hundred metres too
+    low can leave next to no ground, however many the steps. Such points are to
+    be left out by the filter, once `classify_with_ivf` or another stage has found
+    them.
   - A `class` above 31 is taken, as in lasR. A file of a format below 6 cannot
     hold it: `write_las` ends with an error that names the class and the format,
     and leaves no file (V39).
@@ -8755,6 +8763,8 @@ P3c-3c, first half, the stage `classify_with_csf` (2026-12-24):
 - After D332 and D333: EN-12 and ST-18 have the warning of a chunk that is cut,
   and ST-18 that of a cloth that did not arrive, what chunks, a larger buffer and
   noise do to the classes, and what becomes of a class above 31 (V39).
+- After the second review: a warning of its own for a `time_step` with which the
+  cloth ends at its first step, and what a few points far too low do.
 
 P3a-2, products and connections, and points moved by a matrix (2026-12-24):
 
