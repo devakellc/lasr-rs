@@ -141,7 +141,7 @@ The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
 and are never counted or written unless asked for. A stage that needs more
 buffer than `buffer` gets it by itself. The stages that run today look at no
-neighbours, so that a buffer only costs time.
+neighbours, so that a buffer only costs time, unless `write_las` writes it.
 
 ## Processing
 
@@ -596,6 +596,69 @@ gives, on two tiles without a CRS:
 | `metrics` | For each metric an array with a value for each chunk, in the order of the chunks |
 | `crs` | The EPSG code, 0 when there is none, and the WKT, empty when there is none |
 
+### `write_las`
+
+Writes the points to LAS or LAZ files, by the extension of the name.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `output` | required | The name, which ends in `.las` or `.laz` |
+| `filter` | none | The points to write |
+| `version` | what the points need | The minor version of LAS, 0 to 4 for LAS 1.0 to 1.4 |
+| `pdrf` | what the points need | The point format: 0 to 3, or 6 to 8, which need LAS 1.4 |
+| `keep_buffer` | `false` | Writes the points of the buffer too |
+| `gps_time_type` | what the headers say | `week` or `adjusted`: the encoding of the GPS times, for sources whose headers give a wrong one. It changes no time |
+
+It needs a reader before it.
+
+- With a `*` in the name each chunk gets its own file, and the name of the chunk
+  replaces the `*`. So does `{CHUNKNAME}`; `{XMIN}`, `{YMIN}`, `{XMAX}`,
+  `{YMAX}`, `{XCENTER}` and `{YCENTER}` stand for the coordinates of the chunk,
+  rounded. A chunk without points to write makes no file.
+- Without any of these all chunks go to one file, in their order.
+- Directories that are not there are made. A file that is there is replaced once
+  the new one is complete. An output that is also a source is an error.
+- An attribute that the version or the format has no field for is left out, with
+  a warning.
+- Sources with GPS times of both encodings do not go into one file: that is an
+  error, which says what to do.
+- Each chunk of the run is compressed by itself. One LAZ file of many very small
+  chunks is therefore larger, by a quarter for chunks of 2,800 points.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "output": "ground.laz",
+     "filter": "Classification == 2"}
+  ]
+}
+```
+
+gives the names of the files, in the order of the chunks:
+
+```json
+[{"write_las": ["ground.laz"]}]
+```
+
+One file for each square of 50 units, of LAS 1.4 and format 6:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "output": "squares/{XMIN}_{YMIN}.laz",
+     "version": 4, "pdrf": 6}
+  ]
+}
+```
+
+Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
+points makes no file, and points of the buffer are written only with
+`keep_buffer`. COPC files (`.copc.laz`) are not written yet.
+
 ## Running a pipeline
 
 ```text
@@ -629,9 +692,9 @@ needs little memory whatever the size of the chunks: `lasr plan` calls its mode
 `streaming`.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: today `summarise` alone. A pipeline
-without such a stage gives `[]`. Progress, warnings, errors and the text of
-`info` go to standard error.
+something, in the order of the pipeline: today `summarise` and `write_las`. A
+pipeline without such a stage gives `[]`. Progress, warnings, errors and the
+text of `info` go to standard error.
 
 **The report** says how the run went:
 
@@ -665,7 +728,7 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `rasterize`, `write_las` | `lasr plan` plans them; `lasr run` does not run them yet |
+| `rasterize` | `lasr plan` plans it, with a warning; `lasr run` does not run it yet |
 | `classify_with_csf`, `classify_with_ipf`, `classify_with_ivf`, `classify_with_ptd`, `classify_with_sor`, `filter_grid`, `focal`, `load_matrix`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `transform_with`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |

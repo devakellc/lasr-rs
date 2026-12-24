@@ -26,14 +26,14 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `-depth` for COPC and EPT.
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
-  `remove_rgb`, `set_crs`, `stop_if` and `nothing`. The
-  [reference](docs/pipelines.md) describes each, with examples.
+  `remove_rgb`, `set_crs`, `stop_if`, `nothing` and `write_las`, which writes
+  LAS and LAZ files. The [reference](docs/pipelines.md) describes each, with
+  examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 
 Still to come before this version is released:
 
-- `write_las`, to LAS and LAZ files;
 - `rasterize` with metrics, to GeoTIFF files and virtual rasters.
 
 ### What differs from lasR

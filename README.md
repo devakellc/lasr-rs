@@ -4,9 +4,9 @@ A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud processing
 engine in Rust.
 
 Status: the engine and the command line are there, with the stages that read,
-filter, count and describe points and that change their attributes or their CRS.
-Rasters and point cloud files are being built, and there is no release yet. A
-pipeline with a stage that is not there is refused before anything is read. The
+filter, count, describe and write points and that change their attributes or
+their CRS. Rasters are being built, and there is no release yet. A pipeline with
+a stage that is not there is refused before anything is read. The
 [changelog](CHANGELOG.md) says what the first release has.
 
 ## Installing
@@ -62,6 +62,21 @@ the ground points of a directory of LAS and LAZ files:
 lasr info tiles/                                # what the headers say
 lasr plan pipeline.json                         # what a run would read, and how
 lasr run pipeline.json --memory 4G > result.json
+```
+
+This one cuts the same files into chunks of 50 m and writes a LAZ file of each
+chunk that has points beside noise. The `*` is replaced by the name of the
+chunk, and without it one file is written for the run; `clipped/` is made:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": ["tiles/"], "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "filter": ["Classification != 7"],
+     "output": "clipped/*.laz"}
+  ]
+}
 ```
 
 The result goes to standard output, or to the file of `--result`; progress,

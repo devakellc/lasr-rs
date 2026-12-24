@@ -8,6 +8,7 @@ use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Warning};
 
+use super::FarSource;
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
@@ -55,6 +56,9 @@ pub enum ReadError {
         /// The sources with times of each encoding.
         sources: Box<GpsSources>,
     },
+    /// A source whose points lie too far away for the coordinates that they are read
+    /// into (DM-14).
+    Coordinates(Box<FarSource>),
     /// A loaded chunk of more points than a cloud holds (DM-12).
     TooManyPoints {
         /// The name of the chunk.
@@ -164,6 +168,7 @@ impl fmt::Display for ReadError {
                      \"adjusted\""
                 )
             }
+            Self::Coordinates(far) => far.fmt(f),
             Self::TooManyPoints { chunk, points } => write!(
                 f,
                 "the chunk {chunk} would hold some {points:.0} points at once, and a chunk holds \
