@@ -295,6 +295,7 @@ with evidence; the step is named.
 | D258 | A raster file whose cells do not lie on multiples of its resolution | It keeps its own grid, in which `transform_with` looks points up. A stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid for its rasters (DM-26 to DM-28). Answers OQ-258 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D259 | The triangulation | A port of lasR's patched delaunator and of its incremental code, with exact predicates and a rule for ties, so that one set of points has one triangulation in whatever order it comes. `spade` has no place for the rule, needs more than twice the memory, and brings a licence that is not on the list. Answers OQ-8 as recommended | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D260 | A cache of edge strips | None. It would save about 0.3 s of a tile whose ground takes many seconds to triangulate. To be looked at again if decoding takes more than a quarter of the time in the benchmark of the phase 3 exit. Answers OQ-9 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D287 | Which of several vertices or cells equally near a point gives it its value | That of the smaller X, then of the smaller Y, as QR-13 settles circles: a rule by the number of the point would depend on the chunk. The specification did not say | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4603,9 +4604,10 @@ for the filters of cells, whose needs are in their own requirements.
   `Topography.las` the scale of `HAG` becomes 0.00025. The value is rounded and
   clamped to the storage type, as in ST-4. A point outside the triangulation
   takes the value of the nearest vertex, or of the nearest cell that has one
-  (D250), and so does every point of a chunk that has a ground point but no
-  triangulation (V336); in a hole that `max_edge` leaves it has no value. Points
-  that are not sure (ST-11) are counted in a warning; with a raster, a point
+  (D250), of equally near ones that of the smaller X, then Y (D287), and so does
+  every point of a chunk that has a ground point but no triangulation (V336); in
+  a hole that `max_edge` leaves it has no value. Points that are not sure
+  (ST-11) are counted in a warning; with a raster, a point
   that takes the nearest cell is sure when the circle around it through the
   centre of that cell is covered by the cells that the chunk has, those beyond
   the raster of the run not counted. A chunk without any ground point gives no
