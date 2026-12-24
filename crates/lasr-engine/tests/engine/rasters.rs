@@ -293,7 +293,10 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     // Some chunks at the edge are narrow.
     let both = memory(&twice).into_iter().zip(memory(&plan));
     let more = both.map(|(twice, once)| twice - once).max().unwrap();
-    assert!(more > 500 * 500 * 4 && more <= of_window, "{more}");
+    // The needs of two stages that change points add up (EN-15): both windows have a cell
+    // more on each side than the one had.
+    let of_two = 2 * 508_u64.pow(2) * 4 - of_window;
+    assert!(more > 500 * 500 * 4 && more <= of_two, "{more}");
     let (found, bytes, ended) = looked_up(&input, 4, budget);
     assert!(ended.error.is_none(), "{:?}", ended.message);
     assert!(bytes > 500 * 500 * 4 && bytes <= of_window, "{bytes}");
