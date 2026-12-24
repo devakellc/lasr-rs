@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lasr_core::PointCloud;
-use lasr_engine::engine::{Ended, Engine, Execute, Message, Own, Settings, StageChunk, StageRun};
+use lasr_engine::engine::{
+    Ended, Engine, Execute, Message, Needs, Own, Settings, StageChunk, StageRun,
+};
 use lasr_engine::output::{OutputFile, OutputFiles, OutputPath};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
@@ -17,7 +19,7 @@ use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Dir, Input, data, pool, run, tiles};
+use super::made::{Dir, Hooked, Input, data, pool, run, tiles};
 
 /// How a call goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,9 +42,27 @@ struct Counting<'t> {
     wrong: Option<(&'static str, usize, Wrong)>,
     /// Told of each call.
     told: &'t (dyn Fn(&str) + Sync),
+    last: Last,
+}
+
+/// What becomes of a file that is complete.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Last {
+    Committed,
+    Discarded,
+    Forgotten,
 }
 
 impl Counting<'_> {
+    fn name(&self, file: OutputFile) -> Result<(), Error> {
+        match self.last {
+            Last::Committed => file.commit().map_err(of_file)?,
+            Last::Discarded => file.discard(),
+            Last::Forgotten => drop(file),
+        }
+        Ok(())
+    }
+
     fn call(&self, call: &'static str, chunk: usize) -> Result<(), Error> {
         (self.told)(call);
         match self.wrong {
@@ -104,7 +124,7 @@ impl Execute for Counting<'_> {
     fn commit(&self, chunk: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
         self.call("commit", chunk.plan().place())?;
         if let Some(file) = output.1.take() {
-            file.commit().map_err(of_file)?;
+            self.name(file)?;
         }
         Ok(())
     }
@@ -133,7 +153,7 @@ impl Execute for Counting<'_> {
     fn result(&self, _: &StageRun<'_>, sum: Vec<String>) -> Result<Option<StageResult>, Error> {
         self.call("result", 0)?;
         if let Some(file) = self.file.lock().unwrap().take() {
-            file.commit().map_err(of_file)?;
+            self.name(file)?;
         }
         Ok(Some(StageResult::WriteLas(sum)))
     }
@@ -151,6 +171,7 @@ struct Case {
     catalog: Value,
     /// After how many calls of the stage the run is interrupted.
     interrupt: u64,
+    last: Last,
 }
 
 impl Default for Case {
@@ -164,6 +185,7 @@ impl Default for Case {
             files: tiles(),
             catalog: json!({}),
             interrupt: u64::MAX,
+            last: Last::Committed,
         }
     }
 }
@@ -212,6 +234,7 @@ impl Case {
                     file: Mutex::default(),
                     wrong: self.wrong,
                     told: &told,
+                    last: self.last,
                 })
             })
         };
@@ -433,6 +456,51 @@ fn with_keep_going_the_other_chunks_run() {
     }
 }
 
+/// A chunk that fails when some of its files have their names: they are there, whole,
+/// and the report names them, since no result does (OQ-212).
+#[test]
+fn the_files_of_a_failed_chunk_are_reported() {
+    let dir = Dir::new();
+    let stages = json!([
+        {"algoname": "write_las", "output": dir.text("*.las")}, {"algoname": "filter"},
+        {"algoname": "summarise"},
+    ]);
+    let input = Input::new(&tiles(), &json!({}), &stages);
+    let plan = input.plan();
+    let call = |call: &str, chunk: Option<&StageChunk<'_>>| match chunk {
+        Some(chunk) if call == "commit" && chunk.plan().place() == 0 => {
+            Err(Error::Stage("it has no name to give".into()))
+        }
+        _ => Ok(()),
+    };
+    let engine = Engine::with(&plan, |setup| match setup.index() {
+        1 => Some(Own::new(Counting {
+            all: None,
+            file: Mutex::default(),
+            wrong: None,
+            told: &|_| {},
+            last: Last::Committed,
+        })),
+        2 => Some(Own::new(Hooked {
+            needs: Needs::default(),
+            call: &call,
+        })),
+        _ => None,
+    });
+    let files = OutputFiles::new(false, None).unwrap();
+    let ended = run(engine.unwrap(), &pool(2), &files, |s| s.keep_going = true);
+    assert!(ended.error.is_none());
+    let [StageResult::WriteLas(written), _] = &ended.results[..] else {
+        panic!("a file and a summary: {:?}", ended.results)
+    };
+    assert_eq!(written, &["east"]);
+    assert_eq!(outputs(&dir), ["east.las", "west.las"]);
+    assert_eq!(ended.failed[0].files, [dir.text("west.las")]);
+    let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+    let failed = &report["failed_chunks"]["listed"][0];
+    assert_eq!(failed["files"], json!([dir.text("west.las")]));
+}
+
 /// EN-45, at every call in turn.
 #[test]
 fn an_interrupted_run_leaves_whole_files_alone() {
@@ -501,6 +569,35 @@ fn results_and_reports_do_not_depend_on_the_threads() {
     }
 }
 
+/// A file that a stage neither commits nor discards is a defect, and not a run that
+/// says it wrote what is not there. One that is discarded is gone.
+#[test]
+fn a_file_that_is_forgotten_is_an_error() {
+    for (merged, last) in [
+        (false, Last::Forgotten),
+        (true, Last::Forgotten),
+        (false, Last::Discarded),
+        (true, Last::Discarded),
+    ] {
+        for keep_going in [false, true] {
+            let dir = Dir::new();
+            let case = Case {
+                merged,
+                keep_going,
+                last,
+                ..Case::default()
+            };
+            let (ended, _) = case.run(&dir);
+            let is_whole = ended.error.is_none() && ended.failed.is_empty();
+            assert_eq!(is_whole, last == Last::Discarded, "{merged} {last:?}");
+            let outcome = report(&dir)["outcome"].clone();
+            assert_eq!(outcome == "completed", is_whole, "{outcome}");
+            let left = outputs(&dir);
+            assert!(!left.iter().any(|name| name.contains(".las")), "{left:?}");
+        }
+    }
+}
+
 /// EN-10: a directory in which no file can be made is found before a point is read,
 /// and what was there stays.
 #[test]
@@ -531,6 +628,20 @@ fn a_directory_that_cannot_be_written_to_is_found_first() {
     }
 }
 
+/// Removes a directory in which another chunk may just make a file.
+#[cfg(unix)]
+fn remove_dir(place: &std::path::Path) {
+    for _ in 0..1000 {
+        match std::fs::remove_dir_all(place) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            _ => return,
+        }
+    }
+    panic!("{} cannot be removed", place.display());
+}
+
 /// The directory of the outputs goes while the first chunk runs: an error, or a
 /// directory that is made again, and never a run that says it wrote what is not there.
 #[test]
@@ -547,7 +658,7 @@ fn a_directory_that_goes_away() {
         let gone = std::sync::Once::new();
         let (ended, _) = case.run_told(&dir, &|now| {
             if now == call {
-                gone.call_once(|| std::fs::remove_dir_all(&place).unwrap());
+                gone.call_once(|| remove_dir(&place));
             }
         });
         let message = ended.message.unwrap_or_default();

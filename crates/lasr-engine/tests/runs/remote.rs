@@ -7,13 +7,13 @@ use lasr_core::PointCloud;
 use lasr_core::flags::BUFFERED;
 use lasr_engine::platform::Signal;
 use lasr_engine::run::{RunSettings, RunningChunk, Stages, run};
-use lasr_engine::runner::{Commit, Error, OrderedSink, Runner};
+use lasr_engine::runner::{Error, OrderedSink, Runner};
 use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings};
 use serde_json::json;
 
 use super::behave::strips_file;
-use super::engine::{Input, Keep, keep, pipeline, pool, rows};
+use super::engine::{Input, Keep, Push, Written, keep, pipeline, pool, rows, within};
 use super::made::{KINDS, Kind, byte_sources, directory, write_in_chunks};
 use super::random::{CUBE, Rng, cut, files, stages, without_table};
 use super::server::Server;
@@ -36,50 +36,6 @@ fn url(server: &Server, directory: &Path, file: &str, under: &str) -> String {
     let relative = Path::new(file).strip_prefix(directory).unwrap();
     let parts = relative.iter().map(|part| part.to_str().unwrap());
     server.url(&format!("{under}/{}", parts.collect::<Vec<_>>().join("/")))
-}
-
-/// Gives the points of each batch to an output, as bytes, and keeps none.
-struct Push<'s, 'o>(&'s OrderedSink<'o, Vec<u8>>);
-
-impl Stages for Push<'_, '_> {
-    type State = ();
-    type Part = Vec<u8>;
-    type Output = ();
-
-    fn begin(&self, _: &RunningChunk<'_>) -> Result<(), Error> {
-        Ok(())
-    }
-
-    fn points(&self, _: &RunningChunk<'_>, _: u64, points: PointCloud) -> Result<Vec<u8>, Error> {
-        let rows = rows(&points);
-        Ok(rows
-            .iter()
-            .flatten()
-            .flat_map(|v| v.to_le_bytes())
-            .collect())
-    }
-
-    fn take(&self, chunk: &RunningChunk<'_>, (): &mut (), part: Vec<u8>) -> Result<(), Error> {
-        chunk.runner().push(self.0, part)
-    }
-
-    fn end(&self, _: &RunningChunk<'_>, (): ()) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct Written(Vec<u8>);
-
-impl Commit<Vec<u8>> for Written {
-    fn piece(&mut self, _: usize, piece: Vec<u8>) -> Result<(), Error> {
-        self.0.extend(piece);
-        Ok(())
-    }
-
-    fn end_chunk(&mut self, _: usize, _: bool) -> Result<(), Error> {
-        Ok(())
-    }
 }
 
 /// The points of remote sources are those of local ones; also in the order of an
@@ -129,19 +85,11 @@ fn check(seeds: std::ops::Range<u64>, cuts: usize) {
                     };
                     let mut written = Written::default();
                     let sink = OrderedSink::new(&mut written, 1000, None);
-                    let run = run(
-                        &input.plan(),
-                        &Runner::new(pool, 1 << 30),
-                        settings,
-                        &[&sink],
-                        &Push(&sink),
-                    );
+                    let plan = input.plan();
+                    let run = within(&plan, pool, settings, &[&sink], &Push(&sink));
                     drop(sink);
-                    assert!(
-                        run.outcome.error.is_none(),
-                        "{what} {:?}",
-                        run.outcome.error
-                    );
+                    let failed = run.outcome.failed;
+                    assert!(failed.is_empty(), "{what} {failed:?}");
                     let expected = expected.iter().flatten().flat_map(|v| v.to_le_bytes());
                     assert!(written.0.into_iter().eq(expected), "{what}");
                 }

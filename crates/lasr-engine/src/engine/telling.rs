@@ -38,6 +38,18 @@ struct State {
     told: [u64; 2],
 }
 
+/// The report of a run that begins.
+pub(super) fn begun(plan: &ReadPlan<'_>, settings: &Settings<'_>) -> RunReport {
+    let mut report = RunReport::default();
+    report.threads = settings.pool.threads().get();
+    report.memory_budget = settings.budget;
+    report.chunks = plan.chunks().len();
+    report.is_streaming = plan.mode() == Mode::Streaming;
+    report.buffer = plan.chunks().buffer().width();
+    settings.warnings.iter().for_each(|w| report.warning(w));
+    report
+}
+
 /// Tells the user of a run, for all of its threads.
 pub(super) struct Telling<'t, 'c> {
     plan: &'t ReadPlan<'c>,
@@ -54,10 +66,9 @@ impl<'t, 'c> Telling<'t, 'c> {
         start: Instant,
     ) -> Result<Self, OutputError> {
         let chunks = plan.chunks().len();
-        let is_streaming = plan.mode() == Mode::Streaming;
         let options = Processing {
             reads_points: plan.mode() != Mode::NoPoints,
-            is_streaming,
+            is_streaming: plan.mode() == Mode::Streaming,
             buffer: plan.chunks().buffer().width(),
             threads: settings.pool.threads(),
             memory: settings.budget,
@@ -74,13 +85,6 @@ impl<'t, 'c> Telling<'t, 'c> {
         } else {
             None
         };
-        let mut report = RunReport::default();
-        report.threads = settings.pool.threads().get();
-        report.memory_budget = settings.budget;
-        report.chunks = chunks;
-        report.is_streaming = is_streaming;
-        report.buffer = options.buffer;
-        settings.warnings.iter().for_each(|w| report.warning(w));
         Ok(Self {
             plan,
             tell: settings.tell,
@@ -91,7 +95,7 @@ impl<'t, 'c> Telling<'t, 'c> {
                 profile,
                 done: Done::default(),
                 running: BTreeMap::new(),
-                report,
+                report: begun(plan, settings),
                 of_run: Vec::new(),
                 told: [0; 2],
             }),
@@ -112,6 +116,18 @@ impl<'t, 'c> Telling<'t, 'c> {
                 return;
             }
         }
+        self.say(state, message);
+    }
+
+    /// The one way out for a message, which loses its secrets here (IO-4).
+    fn say(&self, state: &mut State, message: Message<'_>) {
+        let (Message::Text(text) | Message::Warning(text) | Message::Failed(text)) = message;
+        let text = &*without_secrets(text);
+        let message = match message {
+            Message::Text(_) => Message::Text(text),
+            Message::Warning(_) => Message::Warning(text),
+            Message::Failed(_) => Message::Failed(text),
+        };
         match &mut state.progress {
             Some(progress) => progress.aside(|| (self.tell)(message)),
             None => (self.tell)(message),
@@ -246,8 +262,9 @@ impl<'t, 'c> Telling<'t, 'c> {
         self.wrote(state, written, |state| state.profile = None);
     }
 
-    /// An error with the name of its chunk.
+    /// An error with the name of its chunk, for the user.
     pub(super) fn of_chunk(&self, place: usize, error: &Error) -> String {
+        let error = shown(error);
         match self.plan.chunks().get(place) {
             Some(chunk) => format!("chunk {}, {}: {error}", chunk.index(), chunk.name()),
             None => error.to_string(),
@@ -268,10 +285,7 @@ impl<'t, 'c> Telling<'t, 'c> {
             let others = told.saturating_sub(MAX_LISTED as u64);
             if others > 0 {
                 let text = format!("{others} more {what} are not printed");
-                match &mut state.progress {
-                    Some(progress) => progress.aside(|| (self.tell)(Message::Warning(&text))),
-                    None => (self.tell)(Message::Warning(&text)),
-                }
+                self.say(state, Message::Warning(&text));
             }
         }
         state

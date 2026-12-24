@@ -10,10 +10,9 @@ use crate::reads::ReadPlan;
 use crate::result::StageResult;
 use crate::runner::{Commit, Error, Piece, Pool};
 
-/// The most chunks whose outputs wait for one before them, and the bytes that are
-/// counted for each beside what its outputs say that they hold: a chunk that finds no
-/// room waits, as at any ordered output.
-const WAITING_CHUNKS: u64 = 1 << 14;
+/// The bytes that are counted for each chunk whose outputs wait for one before them,
+/// beside what these say that they hold: a chunk that finds no room waits, as at any
+/// ordered output.
 const OF_CHUNK: usize = 2 << 10;
 
 impl Piece for OfChunk {
@@ -29,10 +28,10 @@ impl Piece for OfChunk {
     }
 }
 
-/// The memory for what waits, in a run of so many chunks with this budget.
-pub(super) fn memory(chunks: usize, budget: u64) -> u64 {
-    let chunks = WAITING_CHUNKS.min(chunks as u64);
-    (chunks * 2 * OF_CHUNK as u64).min(budget / 16)
+/// The memory for what waits, whatever the number of chunks: a few of them may have
+/// large outputs.
+pub(crate) fn memory(budget: u64) -> u64 {
+    budget / 16
 }
 
 /// The run, for all of its stages.
@@ -85,7 +84,7 @@ impl<'e, 'c> Joined<'e, 'c> {
     }
 
     /// Ends the stages after the last chunk, and gives their results. `check` says
-    /// whether the run is to stop, before each file of the run gets its name.
+    /// whether the run is to stop, until the first file of the run gets its name.
     pub(super) fn finish(
         &mut self,
         check: impl Fn() -> Result<(), Error>,
@@ -99,10 +98,11 @@ impl<'e, 'c> Joined<'e, 'c> {
                 finished.map_err(|error| named(error, || name(pipeline, stage)))?;
             }
         }
+        // From here on the files of the run get their names, all or none.
+        check()?;
         let mut results = Vec::new();
         for stage in 0..self.sums.len() {
             let run = self.of(stage);
-            check()?;
             if let Some(sum) = self.sums[stage].take() {
                 let result = sum.result(&run);
                 results.extend(result.map_err(|error| named(error, || name(pipeline, stage)))?);

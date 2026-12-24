@@ -1,7 +1,7 @@
 //! Files written under a temporary name and renamed when they are complete
 //! (EN-36, EN-37, EN-39).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -41,6 +41,12 @@ struct State {
     next: u64,
     /// The files under their temporary names.
     open: BTreeMap<u64, PathBuf>,
+    /// The final names of the files that were created, and neither committed nor
+    /// discarded, be they open or dropped.
+    unnamed: HashSet<PathBuf>,
+    /// The names of those that were committed, but for the ones of chunks that ended
+    /// well.
+    named: HashSet<PathBuf>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
 }
@@ -119,6 +125,7 @@ impl OutputFiles {
         let id = state.next;
         state.next += 1;
         state.open.insert(id, path.clone());
+        state.unnamed.insert(output.target().to_owned());
         drop(state);
         Ok(OutputFile {
             run: Arc::clone(&self.0),
@@ -194,6 +201,22 @@ impl OutputFiles {
         }
     }
 
+    /// Whether an output was created, and neither committed nor discarded: a defect
+    /// of who wrote it, when all went well.
+    pub(crate) fn is_unnamed(&self, output: &OutputPath) -> bool {
+        self.0.lock().unnamed.contains(output.target())
+    }
+
+    /// Whether an output was committed.
+    pub(crate) fn is_named(&self, output: &OutputPath) -> bool {
+        self.0.lock().named.contains(output.target())
+    }
+
+    /// The chunk of an output ended well: nobody will ask for it.
+    pub(crate) fn settle(&self, output: &OutputPath) {
+        self.0.lock().named.remove(output.target());
+    }
+
     /// Ends the run, well or not: every file that is not committed is removed,
     /// or kept when the user asked for it, and every directory that was made for
     /// one and holds nothing. Called again, it tries again what failed.
@@ -245,7 +268,9 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 /// An output that is being written, empty at first, for reading and writing.
-/// Dropped, it is removed: only [`commit`](Self::commit) gives it its name.
+/// Only [`commit`](Self::commit) gives it its name. Dropped, it is removed, which is
+/// for a chunk that fails and a run that ends early; one that is not wanted though all
+/// went well is [discarded](Self::discard).
 ///
 /// It has no buffer. The errors of `Write` and `Seek` are those of the system,
 /// which do not name the file: a writer of a format does.
@@ -263,6 +288,11 @@ impl OutputFile {
     /// Which output it is.
     pub fn output(&self) -> &OutputPath {
         &self.output
+    }
+
+    /// Cuts the file to its first `bytes` bytes.
+    pub(crate) fn cut(&mut self, bytes: u64) -> io::Result<()> {
+        self.file()?.set_len(bytes)
     }
 
     /// Ends the file: what was written goes to the disk, and the file takes its
@@ -303,6 +333,8 @@ impl OutputFile {
             match fs::rename(&self.path, self.output.target()) {
                 Ok(()) => {
                     state.open.remove(&self.id);
+                    state.unnamed.remove(self.output.target());
+                    state.named.insert(self.output.target().to_owned());
                     return Ok(());
                 }
                 Err(error) if may_pass(&error, wait) => {
@@ -312,6 +344,19 @@ impl OutputFile {
                 }
                 Err(error) => return Err(failed("give its name to", error)),
             }
+        }
+    }
+
+    /// Removes the file, which is not to be there after all, also when incomplete
+    /// files are kept. One that cannot be removed now is tried again at the end of the
+    /// run, and told then ([`OutputFiles::end`]).
+    pub fn discard(mut self) {
+        // Closed first: some systems remove no open file.
+        self.file = None;
+        let mut state = self.run.lock();
+        state.unnamed.remove(self.output.target());
+        if state.open.contains_key(&self.id) && remove(&self.path).is_ok() {
+            state.open.remove(&self.id);
         }
     }
 
