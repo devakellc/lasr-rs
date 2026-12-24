@@ -4290,6 +4290,28 @@ for each column.
   as a COPC file for each such chunk, and 3.3 s as a LAZ file for each. P5a-1c
   is to bring this down.
 
+The most memory of a run, resident, looked at every 50 ms: 12 million random
+points that fill a cube of 1,000 m, a LAS file of 360 MB, as one COPC file, by
+the code of 39e136c5. One run each, at a load of 230 to 480:
+
+| Input | Threads | `--memory` | Peak, MiB | Warned |
+|---|---|---|---|---|
+| Chunks of 250 m | 8 | 1 GiB | 873 | The nodes had 29 MiB too little |
+| Chunks of 250 m | 32 | 1 GiB | 1,346 | The nodes and the chunks had too little |
+| One chunk | 8 | 1 GiB | 741 | No |
+| Chunks of 250 m | 8 | 512 MiB | 830 | The nodes and the chunks had too little |
+| Chunks of 250 m | 8 | 2 GiB | 1,172 | No |
+
+- The five files have the same bytes.
+- Two runs passed their budget, and both warned of it. One warned and stayed
+  under: what encoding takes is counted on the safe side.
+- 32 threads were not run with 2 GiB on the cube. A whole tile of 45 million
+  points took 1,187 MiB so, at 34045ddf, the code before the last change of the
+  memory.
+- An earlier state of the change took 1,075 MiB in the first run, and 521 MiB
+  with one arena of the allocator (`MALLOC_ARENA_MAX=1`): about half of that peak
+  was memory that threads had given back and the process kept.
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on

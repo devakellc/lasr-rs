@@ -1502,7 +1502,9 @@ come: those that a part of the memory budget does not hold wait in a scratch
 file beside the output, or in the directory of `--temp-dir`. It can grow to the
 size of the points without compression, 30 bytes for each and more with colours
 or extra attributes: some 1.4 GB for 45 million points, five times the COPC
-file. It is gone at the end of the run, whatever that is. The same points give
+file. It is gone at the end of the run, whatever that is. Writing COPC wants a
+`--memory` of about 1 GiB for 8 threads and 2 GiB for 32; with less it can take
+more than it was given, and a warning says so. The same points give
 the same file, in whatever order they come:
 
 ```json
