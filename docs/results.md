@@ -88,6 +88,7 @@ error says why.
 | `outcome` | string | `completed`; `incomplete`, when chunks failed under `--keep-going`; `failed`; or `interrupted`, by a signal |
 | `error` | string or null | Why it failed |
 | `seconds` | number | The time that the run took |
+| `seconds_syncing` | number | The time that the run waited for the disk to have its outputs, that of chunks side by side added up. It is in the `seconds` of no stage |
 | `threads` | integer | The threads that computed |
 | `memory` | object | `budget`, and `peak`, which is `null` where the system does not tell it, in bytes |
 | `plan` | object | Below |
@@ -98,6 +99,7 @@ error says why.
 | `outside_bounds` | list | Files with points outside the box that their header declares: `location`, `points`, and `without_owner`, those that belong to no chunk and were left out. `points` and `without_owner` beside the list are the sums |
 | `warnings` | list | Every warning |
 | `partial_files` | list | Incomplete files that `--keep-partial` kept |
+| `new_files` | list | Of a run that failed or was interrupted: the outputs that it had written whole by then, which are there and in no result |
 
 A *list* is an object with `listed`, an array with the first 1,000 entries, and
 `others`, the number of those that are left out.

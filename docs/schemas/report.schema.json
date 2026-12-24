@@ -10,11 +10,13 @@
     "io",
     "lasr_rs",
     "memory",
+    "new_files",
     "outcome",
     "outside_bounds",
     "partial_files",
     "plan",
     "seconds",
+    "seconds_syncing",
     "skipped_units",
     "stages",
     "threads",
@@ -45,6 +47,11 @@
     },
     "seconds": {
       "type": "number"
+    },
+    "seconds_syncing": {
+      "description": "The time that the run waited for the disk to have the outputs, that of chunks side by side added up. It is in the seconds of no stage.",
+      "type": "number",
+      "minimum": 0
     },
     "threads": {
       "type": "integer",
@@ -322,6 +329,26 @@
       }
     },
     "partial_files": {
+      "type": "object",
+      "required": [
+        "listed",
+        "others"
+      ],
+      "properties": {
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "new_files": {
       "type": "object",
       "required": [
         "listed",
