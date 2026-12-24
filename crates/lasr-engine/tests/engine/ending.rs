@@ -177,6 +177,16 @@ impl Case {
     }
 
     fn run_told(&self, dir: &Dir, told: &(dyn Fn(&str) + Sync)) -> (Ended, Told) {
+        self.run_after(dir, told, &|| {})
+    }
+
+    /// With something that happens between the plan and the run.
+    fn run_after(
+        &self,
+        dir: &Dir,
+        told: &(dyn Fn(&str) + Sync),
+        before: &dyn Fn(),
+    ) -> (Ended, Told) {
         let name = if self.merged { "all.las" } else { "new/*.las" };
         let metrics = if self.loaded {
             json!(["z_max"])
@@ -230,6 +240,7 @@ impl Case {
         let interrupted =
             || (calls.load(Ordering::Relaxed) >= self.interrupt).then_some(Signal::Interrupt);
         let (pool, files) = (pool(self.threads), OutputFiles::new(false, None).unwrap());
+        before();
         let ended = run(engine, &pool, &files, |settings: &mut Settings<'_>| {
             let [progress, log, profile, result, report] = &texts;
             settings.progress_file = Some(progress);
@@ -486,6 +497,103 @@ fn results_and_reports_do_not_depend_on_the_threads() {
                     None => first = Some(found),
                 }
             }
+        }
+    }
+}
+
+/// EN-10: a directory in which no file can be made is found before a point is read,
+/// and what was there stays.
+#[test]
+fn a_directory_that_cannot_be_written_to_is_found_first() {
+    for merged in [false, true] {
+        let dir = Dir::new();
+        let case = Case {
+            merged,
+            ..Case::default()
+        };
+        // It comes between the plan and the run.
+        let place = dir.0.join("new");
+        let calls = Mutex::new(Vec::new());
+        let before = || std::fs::write(&place, "a file").unwrap();
+        let (ended, _) = case.run_after(
+            &dir,
+            &|call| calls.lock().unwrap().push(call.to_owned()),
+            &before,
+        );
+        if merged {
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            continue;
+        }
+        assert!(ended.message.unwrap().contains("new"));
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(dir.read("new"), "a file");
+        assert_eq!(report(&dir)["outcome"], "failed");
+    }
+}
+
+/// The directory of the outputs goes while the first chunk runs: an error, or a
+/// directory that is made again, and never a run that says it wrote what is not there.
+#[test]
+#[cfg(unix)]
+fn a_directory_that_goes_away() {
+    for (call, keep_going) in [("points", false), ("end", false), ("end", true)] {
+        let dir = Dir::new();
+        let case = Case {
+            threads: 1,
+            keep_going,
+            ..Case::default()
+        };
+        let place = dir.0.join("new");
+        let gone = std::sync::Once::new();
+        let (ended, _) = case.run_told(&dir, &|now| {
+            if now == call {
+                gone.call_once(|| std::fs::remove_dir_all(&place).unwrap());
+            }
+        });
+        let message = ended.message.unwrap_or_default();
+        assert!(!message.is_empty(), "{call}");
+        assert!(message.contains(".las"), "{message}");
+        assert!(!outputs(&dir).iter().any(|name| name.ends_with(".part")));
+    }
+}
+
+/// A disk that is full: the log is given up with a warning, once, and a report that is
+/// not written leaves the progress below 100.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_full_disk() {
+    let input = Input::new(&tiles(), &json!({}), &json!([{"algoname": "summarise"}]));
+    let plan = input.plan();
+    let dir = Dir::new();
+    let (full, progress) = {
+        let mut claims = plan.claims();
+        let full = claims.claim_text("a test", "/dev/full".as_ref()).unwrap();
+        let progress = PathBuf::from(dir.text("progress"));
+        (full, claims.claim_text("a test", &progress).unwrap())
+    };
+    for of_report in [false, true] {
+        let warnings = Mutex::new(Vec::new());
+        let tell = |message: Message<'_>| {
+            warnings.lock().unwrap().push(format!("{message:?}"));
+        };
+        let (pool, files) = (pool(2), OutputFiles::new(false, None).unwrap());
+        let engine = Engine::new(&plan).unwrap();
+        let ended = run(engine, &pool, &files, |settings| {
+            settings.tell = &tell;
+            settings.progress_file = Some(&progress);
+            let file = match of_report {
+                true => &mut settings.report_file,
+                false => &mut settings.progress_file,
+            };
+            *file = Some(&full);
+        });
+        if of_report {
+            assert!(ended.error.is_none());
+            assert_eq!(ended.unwritten.len(), 1);
+            assert_ne!(dir.read("progress"), "100");
+        } else {
+            // It fails at its start: before anything is read (V230).
+            assert!(ended.message.unwrap().contains("/dev/full"));
         }
     }
 }

@@ -1213,8 +1213,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   holds a descriptor any more is it an error, of the run (IO-17). The bound
   stays low, and is at least 1, also when descriptors become free: asked for
   again, they would be taken from the outputs and the connections, for which no
-  idle file is closed. It is 96 again once no local file is held any more, open
-  or closed, and so for the next run of a process.
+  idle file is closed. The run warns of a lower bound at its end, with the
+  number. It is 96 again once no local file is held any more, open or closed,
+  and so for the next run of a process.
 
   A local file must have the length and the time of modification that it had when
   it was opened first. The open file is asked for them after the bytes of every
@@ -3628,7 +3629,9 @@ Before reading any point the planner decides what to read and how.
   opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
   so that a damaged page is refused. Whether a file can be written where an
   output goes, on a full disk or in a directory without the permission, is not
-  looked at here: only a write shows it, and `lasr plan` makes none.
+  looked at here: only a write shows it, and `lasr plan` makes none. When a run
+  starts, and before it reads, a file is made in the directory of every output,
+  and is gone at once: this finds the directory, not the disk that fills later.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -3846,47 +3849,82 @@ A stage provides:
   stream and under which condition, whether its result depends on the order
   of points, whether it prevents the automatic split (EN-12), and an estimate
   of the memory it needs per point and per unit of area;
-- `prepare`, called once before reading: checks parameters and connections,
-  declares sinks;
-- for loaded mode, `process`, called once per chunk with the point cloud and
-  the products of earlier stages;
-- for streaming mode, `begin_chunk`, `process_batch` (called concurrently for
-  the batches of a chunk) and `end_chunk`;
-- `finish`, called once after all chunks, in a single thread, with the partial
-  results in chunk order.
+- its making from the read plan: it checks its parameters and connections, and
+  creates nothing (EN-10);
+- `prepare`, called once before reading: it creates the files of the run that
+  the stage writes, and their spill files. `needs` says what memory it takes
+  beside the chunks and for each of them, and `sink` gives its ordered output
+  (EN-30);
+- the calls of a chunk: `begin`; `points`, on the thread pool, which gets the
+  points and may change them; `take`, with what each call of `points` gave, in
+  reading order; `end`; and `commit`, once every stage of the chunk has ended,
+  where the files of the chunk get their names (EN-37);
+- the calls of the run, in a single thread: `join`, with the output of each
+  chunk in the order of the chunks, while others still run (EN-31); after the
+  last chunk `finish` of every stage, then `result` of every stage, which gives
+  its element of the result (EN-9) and commits its merged file.
+
+The same calls serve both modes. In loaded mode `points` is called once, with
+the whole chunk, and a stage goes from `begin` to `end` before the next one
+begins; in streaming mode the stages of a chunk begin together, `points` is
+called for each batch, several at a time, and the stages end in their order. All
+calls of a chunk but `points` are made on its own thread, and may wait.
+
+| A chunk that | gives a stage |
+|---|---|
+| has no point, or none left (EN-46) | `begin`, `end` and `commit`, without `points` |
+| a `stop_if` before the stage stopped (EN-47) | nothing, `join` included |
+| failed in a run that keeps going (EN-44) | `join` without an output |
 
 A sketch, to fix ideas. Names and signatures are not normative.
 
 ```rust
-pub trait Stage: Send + Sync {
-    fn describe(&self) -> StageInfo;
-    fn prepare(&self, run: &RunContext) -> Result<()>;
-    fn process(
-        &self,
-        cloud: &mut PointCloud,
-        cx: &ChunkContext,
-    ) -> Result<Partial>;
-    fn finish(
-        &self,
-        partials: Vec<(ChunkId, Partial)>,
-        run: &RunContext,
-    ) -> Result<StageResult>;
-}
+pub trait Execute: Sync {
+    type State;
+    type Part: Send;
+    type Output: Send;
+    type Sum: Default + Send;
 
-pub trait StreamingStage: Stage {
-    type State: Sync;
-    fn begin_chunk(&self, cx: &ChunkContext) -> Result<Self::State>;
-    fn process_batch(
+    fn needs(&self, threads: usize) -> Needs;
+    fn prepare(&mut self, files: &OutputFiles) -> Result<()>;
+    fn sink(&self) -> Option<&dyn Ordered>;
+
+    fn begin(&self, chunk: &StageChunk) -> Result<Self::State>;
+    fn points(
         &self,
-        state: &Self::State,
-        batch: &mut Batch,
-        cx: &ChunkContext,
+        chunk: &StageChunk,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Self::Part>;
+    fn take(
+        &self,
+        chunk: &StageChunk,
+        state: &mut Self::State,
+        part: Self::Part,
     ) -> Result<()>;
-    fn end_chunk(
+    fn end(
         &self,
+        chunk: &StageChunk,
         state: Self::State,
-        cx: &ChunkContext,
-    ) -> Result<Partial>;
+    ) -> Result<Self::Output>;
+    fn commit(
+        &self,
+        chunk: &StageChunk,
+        output: &mut Self::Output,
+    ) -> Result<()>;
+
+    fn join(
+        &self,
+        run: &StageRun,
+        sum: &mut Self::Sum,
+        chunk: &Chunk,
+        output: Option<Self::Output>,
+    ) -> Result<()>;
+    fn finish(&self, run: &StageRun, sum: &mut Self::Sum) -> Result<()>;
+    fn result(
+        &self,
+        run: &StageRun,
+        sum: Self::Sum,
+    ) -> Result<Option<StageResult>>;
 }
 ```
 
@@ -3911,7 +3949,8 @@ pub trait StreamingStage: Stage {
   (EN-24). The sink is told when a chunk has ended. One that failed in a run
   that keeps going (EN-44) is taken back out of the output (D212).
 - **EN-31.** A reducer receives one partial result per chunk and combines
-  them in chunk order in `finish`. Partial results that are merged across
+  them in chunk order, while the run goes on, so that it holds their sum and not
+  all of them. Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
 
 ### 6.6 Products and connections
@@ -4062,33 +4101,34 @@ pub trait StreamingStage: Stage {
   cancels the run, and its message is the error of every remote read not yet
   given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
-  standard error and recorded in the run report (EN-49), as an object with its
-  `index`, `name` and `error`, in chunk order; the other chunks run, and the
-  exit status is 1. A panic in the work of a chunk is such a failure (D213);
-  one of an output ends the run. The result keeps the shape of EN-9: the
-  elements of the stages hold what the other chunks produced, a failed chunk
-  listing no file and giving the metric values of a chunk without core points
-  (ST-3, D25). No element is added for failed chunks, because the result is the
-  array of stage results that lasR's front ends read, and an element that is not
-  a stage's would break them. An error that says that the run has ended, by a
-  cancel or by a panic of the scheduler (IO-17, D130), is not that of a chunk:
-  the run stops with it, as EN-43 says, since every later remote read would fail
-  with it too. The same holds for every other error that IO-17 says ends the
-  run: one that leaves open whether the data is there, such as that of a server
-  that is overloaded after all retries or of a machine without a file descriptor
-  left (D145, D149, D162), or an answer that is no tile or page of an EPT
-  dataset (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while
-  a header is read (EN-43), a defect of lasr-rs that says nothing of the file;
-  that of an EPT dataset whose tiles do not hold the points of their nodes
-  (IO-40, D132), and that of a COPC file of which a node holds points outside
-  its cube, once a query left nodes out (IO-34, D161), since chunks done before
-  may be short; that of a `.lax` index that the points show to be wrong (IO-48,
-  D191), for the same reason; and that of an EPT dataset whose hierarchy is too
-  large (IO-39, D159), which cannot be read whole whatever comes next.
-  `Error::concerns_run` is true for all of them. A COPC file that is too large
-  (D87) is an error of that file: its hierarchy is read whole before any of its
-  points, so that no chunk was made from it, and each query finds the same. So
-  is one whose hierarchy is damaged (D84).
+  standard error as it fails and recorded in the run report (EN-49), as an
+  object with its `index`, `name` and `error`, in chunk order; the other chunks
+  run, and the exit status is 1. A panic in the work of a chunk is such a
+  failure (D213); one of an output, or of a stage outside of its chunks (6.5),
+  ends the run. The result keeps the shape of EN-9: the elements of the stages
+  hold what the other chunks produced, a failed chunk listing no file and giving
+  the metric values of a chunk without core points (ST-3, D25). No element is
+  added for failed chunks, because the result is the array of stage results that
+  lasR's front ends read, and an element that is not a stage's would break them.
+  An error that says that the run has ended, by a cancel or by a panic of the
+  scheduler (IO-17, D130), is not that of a chunk: the run stops with it, as
+  EN-43 says, since every later remote read would fail with it too. The same
+  holds for every other error that IO-17 says ends the run: one that leaves open
+  whether the data is there, such as that of a server that is overloaded after
+  all retries or of a machine without a file descriptor left (D145, D149, D162),
+  or an answer that is no tile or page of an EPT dataset (D163, D165, D171) or
+  no LAS or LAZ file (D172) at all; a panic while a header is read (EN-43), a
+  defect of lasr-rs that says nothing of the file; that of an EPT dataset whose
+  tiles do not hold the points of their nodes (IO-40, D132), and that of a COPC
+  file of which a node holds points outside its cube, once a query left nodes
+  out (IO-34, D161), since chunks done before may be short; that of a `.lax`
+  index that the points show to be wrong (IO-48, D191), for the same reason; and
+  that of an EPT dataset whose hierarchy is too large (IO-39, D159), which
+  cannot be read whole whatever comes next. `Error::concerns_run` is true for
+  all of them. A COPC file that is too large (D87) is an error of that file: its
+  hierarchy is read whole before any of its points, so that no chunk was made
+  from it, and each query finds the same. So is one whose hierarchy is damaged
+  (D84).
 - **EN-45.** A signal that asks the program to stop cancels the run at once, the
   chunks before a failed one included: no chunk is started, no piece of an
   output is written and no request is made any more, and running chunks stop at
@@ -4136,24 +4176,30 @@ pub trait StreamingStage: Stage {
 
 - **EN-48.** Progress goes to standard error: chunks done, points read, bytes
   fetched. `progress_file` holds the percentage of the chunks done, a number
-  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the start.
-  A chunk that failed counts as done (`--keep-going`), and 100 comes when the run
-  has gone through its chunks and its files are committed, also when some failed
-  (D207), so that who waits for it does not wait for ever; a run that an error or
-  an interrupt ends never reaches it.
-  `log_file` holds the processing options and one line per chunk, and
-  `profile_file` per-stage timings; their text is not specified
-  (`processing_log_files` keeps lasR's for reference only). The three are written
-  under their own names from the start, and stay after a failure. One that
-  cannot be created fails the run before reading; one that can no longer be
+  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the
+  start. A chunk that failed counts as done (`--keep-going`), and 100 comes when
+  the run has gone through its chunks and its files are committed, also when
+  some failed (D207), so that who waits for it does not wait for ever; a run
+  that an error or an interrupt ends never reaches it. The files of the result
+  and of the report are written before it, and it does not come when one of them
+  cannot be (OQ-211). `log_file` holds the processing options and one line per
+  chunk, and `profile_file` per-stage timings; their text is not specified
+  (`processing_log_files` keeps lasR's for reference only). The three are
+  written under their own names from the start, and stay after a failure. One
+  that cannot be created fails the run before reading; one that can no longer be
   written gives one warning, and the run goes on (V230).
-- **EN-49.** A run report in JSON is available on request. It holds, per
-  stage, time and points in and out; the I/O counters of IO-13; the peak
-  memory; the plan estimates beside the measured values; skipped units
-  (IO-17), failed chunks (EN-44), points outside declared bounds (DM-24), the
-  warnings and the partial outputs that were kept (EN-39). Each list names 1,000
-  entries at most, of skipped units 1,000 pages and 1,000 tiles, the first in the
-  order of the chunks or of the catalog, and counts the others.
+- **EN-49.** A run report in JSON is available on request. It holds, per stage,
+  time and points in and out; the I/O counters of IO-13; the peak memory; the
+  plan estimates beside the measured values; skipped units (IO-17), failed
+  chunks (EN-44), points outside declared bounds (DM-24), the warnings and the
+  partial outputs that were kept (EN-39). Each list names 1,000 entries at most,
+  of skipped units 1,000 pages and 1,000 tiles, the first in the order of the
+  chunks or of the catalog, and counts the others. Of warnings and of failed
+  chunks no more than these are printed either. The points of a stage are those
+  of the chunks that did not fail. A value that is not known is `null`: the
+  bytes read when a source is local (OQ-213), and what a chunk took in truth.
+  The report is the same for any number of threads, but for times, memory and
+  what depends on time by its nature, such as the counters of IO-13.
 
 ## 7. Filters and metrics
 
@@ -5345,6 +5391,9 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-211 | The files of `--result` and `--report` and the 100 of the `progress_file` (EN-48, D207 speaks of the files of the run). Options: (a) both are written before 100, and 100 does not come when one cannot be written, so that who waits for it finds them, or waits for the end of the process as after any error; (b) 100 comes after the outputs of the stages, and the two follow. Recommendation: (a), as built | Open |
+| OQ-212 | A chunk of a pipeline with two stages that write a file for each chunk, when the first has given its file its name and the second cannot. The chunk has failed (EN-44), the result lists none of its files, and the first file is there, whole. All stages of the chunk end before the first file gets its name, so that only the renaming itself can fail. Merged files at the end of a run are in the same place. Options: (a) so, as built; (b) the first file is removed again, but the file that it replaced is gone. Recommendation: (a) | Open |
+| OQ-213 | The bytes read from local files in the report (EN-49), beside those that the plan expected. Nobody counts them: `null` stands there unless every source is remote. Options: (a) `null`, as built; (b) `LocalFile` counts the bytes of its reads, a counter that all threads write to with every read. Recommendation: (a), and (b) if P2a-4h finds a use for the number | Open |
 | OQ-229 | The exit status when the file of the result, the report, the log, the progress or the profile cannot be made, or the directory of an output takes no file. EN-48 says that it fails the run before reading, and CL-1 gives 2 for every refusal at plan time. Options: (a) 1: the pipeline and the command line are right, and the same command may do another time, on a disk that has room, as built; (b) 2, as for everything found before the first point. Recommendation: (a) | Open; built as (a) |
 | OQ-230 | What a signal does while the result waits for whoever reads standard output. EN-45 says that a signal after the last chunk changes nothing in the status, but a reader that never reads would then hold the program until a second Ctrl-C, and `SIGTERM` would do nothing. Options: (a) it ends the program at once with the status of the signal: every file is written by then, and the result on standard output is not whole, as built; (b) it is ignored, but for a second Ctrl-C. Recommendation: (a) | Open; built as (a) |
 
@@ -7184,6 +7233,19 @@ P2a-3b, read plans: what a run reads, decided before it reads points
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179, answered by D224 to D227.
 
+P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
+
+- EN-17 says what `lasr plan` does and gives the members of its JSON; `--json`
+  is in the usage of section 9 (OQ-206).
+- Section 9 says how values are given, which options exclude each other, the
+  defaults and limits of `--threads`, `--memory` and `--io-concurrency` (OQ-205,
+  OQ-208), and that the pipeline is a local file or a pipe.
+- CL-1: a signal goes before every other status, and ends the program at once
+  while a run is planned. CL-2: a value that an option cannot take is not repeated.
+- EN-10 says that no check tells whether an output can be written, and EN-14 how
+  the cost of a hierarchy is reported.
+- New: OQ-205 to OQ-208, answered by D233 to D236.
+
 P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 
 - EN-24 says when an estimate is made again, and what a chunk counts that keeps
@@ -7211,18 +7273,24 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
   and decoded it once.
 - New: OQ-191 to OQ-193.
 
-P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
+P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 
-- EN-17 says what `lasr plan` does and gives the members of its JSON; `--json`
-  is in the usage of section 9 (OQ-206).
-- Section 9 says how values are given, which options exclude each other, the
-  defaults and limits of `--threads`, `--memory` and `--io-concurrency` (OQ-205,
-  OQ-208), and that the pipeline is a local file or a pipe.
-- CL-1: a signal goes before every other status, and ends the program at once
-  while a run is planned. CL-2: a value that an option cannot take is not repeated.
-- EN-10 says that no check tells whether an output can be written, and EN-14 how
-  the cost of a hierarchy is reported.
-- New: OQ-205 to OQ-208, answered by D233 to D236.
+- 6.5: the contract of a stage as built, one set of calls for both modes, in
+  place of `process` and the calls for streaming beside it. What a chunk without
+  points, a stopped one and a failed one give a stage is in a table.
+- EN-31: the parts of the chunks are added up as they come to their turn.
+- EN-10: the directory of each output is tried before anything is read.
+- EN-44: a failed chunk is told as it fails. A panic of a stage in the calls of
+  the run ends the run.
+- EN-48 and EN-49: the order of the result, the report and the 100 of the
+  progress, what the report does not know, and what does not depend on the
+  threads.
+- IO-5: a run warns of a bound of open files that the system lowered.
+- IO-17: the pages of a COPC hierarchy that were left out are in the report, and
+  told once for each file.
+- The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
+  (V18).
+- New: OQ-211 to OQ-213.
 
 P2a-8b, `lasr run` (2026-12-24):
 
