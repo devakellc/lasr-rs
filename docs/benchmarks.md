@@ -4467,6 +4467,24 @@ the code of 39e136c5. One run each, at a load of 230 to 480:
   with one arena of the allocator (`MALLOC_ARENA_MAX=1`): about half of that peak
   was memory that threads had given back and the process kept.
 
+Once beside lasR, on 2026-12-24: the tile 503379 as it is (44,847,974 points),
+in one chunk, one run each, lasR first and `lasr run` right after it. lasR is
+its experimental COPC writer at `4c33c16a`, built in the reference container,
+with `ncores` 1 and `density` 128; its time is that of the call that runs the
+pipeline. Ours is the release build of `d549c768` with
+`--memory=600M --threads 1`; its time is that of the whole process.
+
+| | Time | CPU time (user and system) | Peak memory | File | Load of the machine |
+|---|---|---|---|---|---|
+| lasR | 172.1 s | not recorded | 536 MiB | 274,301,069 bytes | 79 to 134 |
+| `lasr run` | 125.5 s | 95.2 s | 336 MiB | 274,358,608 bytes | 135 to 178 |
+
+Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
+each, and builds and test programs of other work ran beside both on the 36
+processors, more of them beside ours. More threads and the tiles with their
+points in another order were not compared with lasR; the series that D370 asks
+for is still to be run.
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
