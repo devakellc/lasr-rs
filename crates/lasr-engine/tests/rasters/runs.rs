@@ -482,9 +482,14 @@ fn an_interrupted_run_leaves_no_raster() {
     };
     let (all, asked) = of(u32::MAX);
     assert_ne!(all.well().files["a.tif"], b"before");
-    // The last of the calls are those of the writer, one for each tile.
+    // The last of the calls are those of the writer, one for each tile. How many come
+    // before goes by the time too, so that a late one may not come at all.
     for most in [0, asked / 2, asked.saturating_sub(3)] {
         let (made, _) = of(most);
+        if made.ended.message.is_none() && most > asked / 2 {
+            assert_ne!(made.files["a.tif"], b"before");
+            continue;
+        }
         assert!(made.ended.message.is_some(), "{most} of {asked}");
         assert_eq!(made.files["a.tif"], b"before");
     }

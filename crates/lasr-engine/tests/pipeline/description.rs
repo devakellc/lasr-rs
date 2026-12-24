@@ -354,7 +354,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("summarise", json!({}), 0.0, false),
         ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
         ("rasterize", json!({"method": ["max"]}), 24.0, false),
-        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
     ] {
         let found = memory(name, more.clone());
