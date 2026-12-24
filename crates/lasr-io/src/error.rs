@@ -381,6 +381,8 @@ pub enum Error {
         x: f64,
         /// Its Y.
         y: f64,
+        /// Whether the index is inside the file and not beside it.
+        is_inside: bool,
     },
     /// The inputs of a run make no catalog (IO-43): kinds that do not mix,
     /// nothing to read, or what no catalog can hold.
@@ -1096,12 +1098,20 @@ impl fmt::Display for Error {
                 record,
                 x,
                 y,
+                is_inside,
             } => write!(
                 f,
-                "the spatial index of {location} does not fit its points: record {record}, at \
+                "the spatial index {}{location} does not fit its points: record {record}, at \
                  {x}, {y}, lies outside the cell the index puts it in; what was read through it \
-                 may lack points: delete the `.lax` file beside it, or write it again, with the \
-                 stage `write_lax` and its key `overwrite`"
+                 may lack points: {}",
+                if *is_inside { "inside " } else { "of " },
+                if *is_inside {
+                    "write the index again, with the stage `write_lax` and its keys `embedded` \
+                     and `overwrite`"
+                } else {
+                    "delete the `.lax` file beside it, or write it again, with the stage \
+                     `write_lax` and its key `overwrite`"
+                }
             ),
             Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
             Self::SameFile { first, second } if first == second => write!(

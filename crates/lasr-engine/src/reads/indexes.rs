@@ -2,8 +2,7 @@
 //! catalog that has none, or for each with `overwrite`. What cannot be done is refused
 //! here, before anything is written.
 
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::HashMap;
 
 use lasr_io::{Location, SourceKind, SpatialIndex, Warning, WarningKind};
 
@@ -85,13 +84,22 @@ pub(super) fn planned(
     let owner = name(plan.pipeline, stage).to_string();
     plan.catalog.fill_those(plan.sources, |_| true)?;
     let mut files = Vec::new();
-    let mut beside: HashSet<&Path> = HashSet::new();
     let paths: Vec<_> = (plan.catalog.sources().iter())
         .map(|source| match source.location() {
             Location::Local(path) => Some(path.with_extension("lax")),
             _ => None,
         })
         .collect();
+    // A reader of either would take the `.lax` for its own, whatever is inside a file.
+    let names: Vec<_> = (paths.iter())
+        .map(|lax| lax.as_ref().and_then(|lax| claims.named(lax)))
+        .collect();
+    let mut sharing: HashMap<_, Vec<usize>> = HashMap::new();
+    for (index, name) in names.iter().enumerate() {
+        if let Some(name) = name {
+            sharing.entry(name).or_default().push(index);
+        }
+    }
     for ((index, source), lax) in plan.catalog.sources().iter().enumerate().zip(&paths) {
         let location = source.location();
         if let Some(SourceKind::Copc | SourceKind::Ept) = source.kind() {
@@ -132,11 +140,14 @@ pub(super) fn planned(
             place.map_err(|error| refused(error.to_string()))?;
             claims.claim_input(&owner, path)?
         } else {
-            if !beside.insert(lax) {
+            let of_name = names[index].as_ref().and_then(|name| sharing.get(name));
+            let other = of_name.and_then(|all| all.iter().find(|&&other| other != index));
+            if let Some(&other) = other {
                 let reason = format!(
-                    "{} would be the index of {location} and of another file of that name: put \
+                    "{} would be the index of {location} and of {}, whose points are others: put \
                      them in two directories",
-                    crate::output::shown(lax)
+                    crate::output::shown(lax),
+                    plan.catalog.sources()[other].location()
                 );
                 return Err(refused(reason));
             }

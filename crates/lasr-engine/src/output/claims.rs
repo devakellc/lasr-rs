@@ -119,6 +119,8 @@ pub struct Claims {
     tiles: Option<HashSet<FileId>>,
     /// The directories of the outputs, by the name they were given with.
     folders: HashMap<PathBuf, Folder>,
+    /// The directories of [`named`](Self::named), without links.
+    named_dirs: HashMap<PathBuf, PathBuf>,
 }
 
 impl Claims {
@@ -147,6 +149,7 @@ impl Claims {
             dataset_ids: HashSet::new(),
             tiles: None,
             folders: HashMap::new(),
+            named_dirs: HashMap::new(),
         };
         for input in inputs {
             let Location::Local(path) = input else {
@@ -289,6 +292,18 @@ impl Claims {
         };
         let asked = Asked { owner: "", path };
         self.check_id(asked, id, Holder::Input).is_err()
+    }
+
+    /// What tells the file at `path` from another by its name alone, be it there or not:
+    /// its directory without links, and the case folded where the system folds it. A link
+    /// that the file itself is counts as a file.
+    pub(crate) fn named(&mut self, path: &Path) -> Option<PathBuf> {
+        let (dir, name) = (path.parent()?, path.file_name()?);
+        if !self.named_dirs.contains_key(dir) {
+            let resolved = resolve(dir).ok()?;
+            self.named_dirs.insert(dir.to_owned(), resolved);
+        }
+        Some(self.key(&self.named_dirs[dir].join(name)))
     }
 
     fn add(

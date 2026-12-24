@@ -5773,17 +5773,21 @@ own requirements, and where the table names another.
     uncompressed file beside it, as in lasR.
   - A file that takes its index inside is replaced by a copy (EN-37): written
     beside it under another name, on the disk, opened again and looked at, and
-    only then renamed. It keeps its mode, and not its owner, its access lists, its
-    hard links or its time. At most as many copies as files are indexed at once
-    need room on the disk. Before a file is replaced, and before a `.lax` gets its
-    name, the source must be the file of the length and the time that was read,
-    else the run ends.
+    only then renamed. It keeps its mode, and not its owner, its access lists,
+    its hard links or its time. At most as many copies as files are indexed at
+    once need room on the disk. Before a file is replaced, and before a `.lax`
+    gets its name, the source must be the file that was read, by its identity,
+    its length and its times, else the run ends. Before a rename that look is
+    the last step, after all that takes time. What another program puts there
+    between these two calls of the system is lost: no other program may write
+    the files during the run.
   - Refused with the plan, `lasr plan` included, before anything is written: a
     remote source; a COPC file or an EPT dataset (OQ-415); two sources with one
-    `.lax`, such as `a.las` and `a.laz`; `embedded` with `overwrite` where a
-    `.lax` lies beside the LAZ file and would win over the one inside (OQ-416);
-    a file that cannot hold an index (IO-71) or that the user may not write to;
-    a second `write_lax`.
+    `.lax` that the run would write, such as `a.las` and `a.laz`, also with
+    `embedded`: a reader takes it before an index inside; `embedded` with
+    `overwrite` where a `.lax` lies beside the LAZ file and would win over the
+    one inside (OQ-416); a file that cannot hold an index (IO-71) or that the
+    user may not write to; a second `write_lax`.
   - An error in a file ends the run, also one that keeps going (EN-44), since what
     follows may be read with the indexes (OQ-418). The files that were done keep
     theirs, which are right.
@@ -7060,7 +7064,7 @@ they stay cheap:
 | OQ-416 | `embedded` with `overwrite` where a `.lax` lies beside the LAZ file. Every reader takes that one first, so that the new index would never be used. Options: (a) refused, with the advice to delete it; (b) the run deletes it once the new index is in its place; (c) as lasR, both stay (V468). Recommendation: (a), since a run deletes no file that it did not make (D206). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
 | OQ-417 | When the files that take their index inside are replaced. Options: (a) before the chunks, each by a complete copy, as lasR orders it; (b) at the end of the run, with the other outputs, the indexes held in memory until then. With (b) a run with `overwrite` would read with the old index, which may be the wrong one that the user replaces; with (a) a run that fails later has changed its inputs, though only by a right index. Recommendation: (a). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
 | OQ-418 | A file that cannot be indexed, for damaged points or a full disk, in a run that keeps going (EN-44). Options: (a) the run ends; (b) a warning, and the run goes on without that index: a run that only indexes would then end well with an index missing. Recommendation: (a). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
-| OQ-419 | Whether an index inside a LAZ file is used by every run, also of a pipeline without `write_lax`. Until now it was not (IO-48). Options: (a) yes, one more read of 60 bytes for a local file whose LASzip record names a record; (b) only once a setting asks. Recommendation: (a): lasR reads them, and what `embedded` writes would be of no use. Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
+| OQ-419 | Whether an index inside a LAZ file is used by every run, also of a pipeline without `write_lax`. Until now it was not (IO-48). Options: (a) yes, two more reads, of 60 and 4 bytes, for a local file whose LASzip record names a record; (b) only once a setting asks. Recommendation: (a): lasR reads them, and what `embedded` writes would be of no use. Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
 
 ## 15. References
 

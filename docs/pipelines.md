@@ -1510,13 +1510,16 @@ every pipeline has. Wherever it stands, the indexes are made first, of all files
 before any point is read for the other stages: these already use them. During that
 time the progress stays at 0.
 
-Without `embedded` the index of `a.laz` is `a.lax` in the same directory, and the
-file itself is not touched. **With `embedded` your LAZ files are replaced**, each
-by a copy with the index at its end, once that copy is complete; its points and
-its header stay as they are. There must be room on the disk for the copies of the
-files in work, up to two for each thread. A copy has the mode of the old file,
-but not its owner nor its hard links. A run that fails or is stopped leaves every
-file whole, with an index or without.
+Without `embedded` the index of `a.laz` is `a.lax` in the same directory, and
+the file itself is not touched. **With `embedded` your LAZ files are replaced**,
+each by a copy with the index at its end, once that copy is complete; its points
+and its header stay as they are. There must be room on the disk for the copies
+of the files in work, up to two for each thread. A copy has the mode of the old
+file, but not its owner nor its hard links. A run that fails or is stopped
+leaves every file whole, with an index or without. **No other program may write
+these files during the run**: one that changed is found and left as it is, and
+the run ends, but not when the change comes in the very moment in which the copy
+takes the name of the file.
 
 ```json
 {
@@ -1529,9 +1532,10 @@ file whole, with an index or without.
 ```
 
 These are refused before anything is written: files on a server; COPC files and
-EPT datasets, which have an index of their own; `a.las` beside `a.laz`, whose
-indexes would have one name; and `embedded` with `overwrite` for a file that
-has a `.lax` beside it, which every program would read first: delete it before.
+EPT datasets, which have an index of their own; `a.las` beside `a.laz`, also
+with `embedded`, since `a.lax` would be read for both; and `embedded` with
+`overwrite` for a file that has a `.lax` beside it, which every program would
+read first: delete it before.
 
 When a run ends with the error that an index is not that of its file, or warns
 that one is not used, `"overwrite": true` puts it right.

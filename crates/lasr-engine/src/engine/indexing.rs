@@ -5,6 +5,8 @@
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use std::time::Duration;
 use std::time::SystemTime;
 
 use lasr_core::cloud::PointCloud;
@@ -16,7 +18,7 @@ use lasr_io::las::{
 use super::contract::lock;
 use super::{Settings, of_output};
 use crate::output::{OutputError, OutputFiles};
-use crate::platform::{FileId, file_id};
+use crate::platform::FileId;
 use crate::printable;
 use crate::reads::indexes::{IndexOf, Indexes, pieces_of};
 use crate::reads::{FilePiece, ReadPlan};
@@ -39,17 +41,39 @@ const INDEX: u64 = 160 << 20;
 #[derive(PartialEq)]
 struct Seen {
     length: u64,
-    modified: Option<SystemTime>,
+    /// With nanoseconds: of the bytes, and of anything else, a name that it was given
+    /// among them; on Windows when it was made.
+    times: [Option<SystemTime>; 2],
     id: Option<FileId>,
 }
 
 impl Seen {
+    #[cfg(unix)]
+    fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        // In one call, so that all is of one file.
+        let found = std::fs::metadata(path).ok()?;
+        let since = Duration::new(
+            found.ctime().unsigned_abs(),
+            u32::try_from(found.ctime_nsec()).ok()?,
+        );
+        Some(Self {
+            length: found.len(),
+            times: [
+                found.modified().ok(),
+                SystemTime::UNIX_EPOCH.checked_add(since),
+            ],
+            id: FileId::of(&found),
+        })
+    }
+
+    #[cfg(not(unix))]
     fn of(path: &Path) -> Option<Self> {
         let found = std::fs::metadata(path).ok()?;
         Some(Self {
             length: found.len(),
-            modified: found.modified().ok(),
-            id: file_id(path),
+            times: [found.modified().ok(), found.created().ok()],
+            id: crate::platform::file_id(path),
         })
     }
 }
@@ -100,7 +124,8 @@ pub(super) fn make(
             index(chunk, of, &file, files, memory)
         },
     );
-    // Also after an error: some were replaced.
+    // Also after an error: some were replaced, and one that a chunk or the caller holds
+    // open would be read as it was.
     for of in &indexes.files {
         plan.replaced(of.source);
     }
@@ -298,8 +323,9 @@ fn write(
     let lasr_io::Location::Local(path) = file.location() else {
         return Err(Error::Misused("a remote file is indexed"));
     };
-    if Seen::of(path).as_ref() != Some(&opened.seen) {
+    let is_same = || Seen::of(path).as_ref() == Some(&opened.seen);
+    if !out.commit_if(is_same).map_err(of_output)? {
         return Err(changed(of));
     }
-    out.commit().map_err(of_output)
+    Ok(())
 }

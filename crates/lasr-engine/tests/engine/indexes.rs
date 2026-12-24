@@ -152,7 +152,7 @@ fn the_run_reads_with_them() {
             let input = of(json!([summary, stage(embedded, true)]));
             let plan = input.plan();
             // Something of the plan opened it.
-            let _ = plan.source(0).unwrap();
+            let _held = plan.source(0).unwrap();
             let files = no_files();
             let pool = pool(2);
             let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |_| {});
@@ -164,6 +164,28 @@ fn the_run_reads_with_them() {
             };
             assert!(plain.lax().is_some());
         }
+    }
+}
+
+/// A source that the plan opened is opened again once it has its index: here no chunk
+/// reads it, so that nothing else closes it.
+#[test]
+fn what_the_plan_opened_is_opened_again() {
+    for embedded in [false, true] {
+        let dir = Dir::new();
+        let files = copies(&dir, &[(LAZ_14, "a.laz")]);
+        let input = Input::new(&files, &json!({}), &json!([stage(embedded, false)]));
+        let plan = input.plan();
+        let is_indexed = || {
+            let source = plan.source(0).unwrap();
+            let Reader::Plain(plain) = source.reader() else {
+                panic!("no plain file")
+            };
+            plain.lax().is_some()
+        };
+        assert!(!is_indexed());
+        go(&plan);
+        assert!(is_indexed());
     }
 }
 
@@ -179,7 +201,25 @@ fn what_is_refused() {
         error
     };
     let error = of(&files, false, false);
-    assert!(error.contains("a.lax would be the index of") && error.contains("another file"));
+    assert!(error.contains("a.lax would be the index of") && error.contains("a.laz, whose"));
+    // Also inside: the `.lax` of the other would be read for the LAZ file too, one that
+    // has its index already and one that is named in another way.
+    let own = Dir::new();
+    let mut two = copies(&own, &[(LAS, "a.las"), (LAZ, "a.laz")]);
+    for round in 0..3 {
+        for embedded in [round < 2, true] {
+            let error = of(&two, embedded, false);
+            assert!(error.contains("a.lax would be the index of"), "{error}");
+        }
+        two.reverse();
+        if round == 1 {
+            let laz = [own.text("a.laz")];
+            go(&Input::new(&laz, &json!({}), &json!([stage(true, false)])).plan());
+            std::fs::create_dir(own.0.join("d")).unwrap();
+            two = vec![own.text("a.las"), own.text("d/../a.laz")];
+        }
+    }
+    assert_eq!(own.names(), ["a.las", "a.laz", "d"]);
     let copc = copies(&dir, &[("lasr/example.copc.laz", "o.copc.laz")]);
     assert!(of(&copc, false, false).contains("has an octree"));
     let ept = [data("lasr/ept-test-multi/ept.json")];
@@ -303,6 +343,98 @@ fn a_run_that_ends_early_leaves_whole_files() {
         assert!(std::fs::read(&path).unwrap() == bytes);
         assert_eq!(dir.names(), ["a.laz", "b.laz"]);
     }
+}
+
+/// A file that another program puts in the place of one, or writes to, while the copy of
+/// it goes to the disk stays as that program left it.
+#[cfg(unix)]
+#[test]
+fn a_file_that_changes_meanwhile_stays() {
+    let other = std::fs::read(data(LAZ_14)).unwrap();
+    for (embedded, replaced) in [(true, true), (true, false), (false, true)] {
+        let dir = Dir::new();
+        let files = copies(&dir, &[(LAZ, "a.laz")]);
+        let input = Input::new(&files, &json!({}), &json!([stage(embedded, false)]));
+        let plan = input.plan();
+        std::fs::write(dir.0.join("new"), &other).unwrap();
+        let (new, path) = (dir.0.join("new"), PathBuf::from(&files[0]));
+        let outputs = OutputFiles::syncing(move |_, _| {
+            if replaced {
+                std::fs::rename(&new, &path)
+            } else {
+                std::fs::copy(&new, &path).map(|_| ())
+            }
+        });
+        let pool = pool(1);
+        let ended = run(Engine::new(&plan).unwrap(), &pool, &outputs, |_| {});
+        let message = ended.message.expect("an error");
+        assert!(message.contains("the file changed while"), "{message}");
+        assert!(std::fs::read(&files[0]).unwrap() == other);
+        let _ = std::fs::remove_file(dir.0.join("new"));
+        assert_eq!(dir.names(), ["a.laz"]);
+    }
+}
+
+/// The copy is looked at before it takes the place of the file.
+#[cfg(unix)]
+#[test]
+fn a_copy_without_the_index_replaces_nothing() {
+    let dir = Dir::new();
+    let files = copies(&dir, &[(LAZ, "a.laz")]);
+    let original = std::fs::read(&files[0]).unwrap();
+    let input = Input::new(&files, &json!({}), &json!([stage(true, false)]));
+    let plan = input.plan();
+    // On the disk the copy loses a byte of its index, the last one.
+    let (at, spoilt) = (dir.0.clone(), Arc::new(AtomicUsize::new(0)));
+    let count = Arc::clone(&spoilt);
+    let outputs = OutputFiles::syncing(move |_, _| {
+        for entry in std::fs::read_dir(&at)? {
+            let path = entry?.path();
+            if path.file_name() != Some("a.laz".as_ref()) {
+                let mut bytes = std::fs::read(&path)?;
+                *bytes.last_mut().unwrap() ^= 1;
+                std::fs::write(&path, bytes)?;
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    });
+    let pool = pool(1);
+    let ended = run(Engine::new(&plan).unwrap(), &pool, &outputs, |_| {});
+    let message = ended.message.expect("an error");
+    assert!(message.contains("does not hold the index"), "{message}");
+    assert_eq!(spoilt.load(Ordering::Relaxed), 1);
+    assert!(std::fs::read(&files[0]).unwrap() == original);
+    assert_eq!(dir.names(), ["a.laz"]);
+}
+
+/// A signal ends the copying of a large file, not only what follows it.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_a_copy() {
+    let dir = Dir::new();
+    let files = copies(&dir, &[(LAZ, "a.laz")]);
+    // A hole at its end, which takes no room; the copy would take seconds.
+    let long = 2 << 30;
+    let file = std::fs::OpenOptions::new().write(true).open(&files[0]);
+    file.unwrap().set_len(long).unwrap();
+    let input = Input::new(&files, &json!({}), &json!([stage(true, false)]));
+    let plan = input.plan();
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&sent);
+    let outputs = OutputFiles::syncing(move |_, _| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let interrupted = || (dir.names().len() > 1).then_some(Signal::Interrupt);
+    let pool = pool(1);
+    let ended = run(Engine::new(&plan).unwrap(), &pool, &outputs, |settings| {
+        settings.interrupted = &interrupted;
+    });
+    assert!(ended.error.is_some());
+    assert_eq!(sent.load(Ordering::Relaxed), 0, "the copy was whole");
+    assert_eq!(std::fs::metadata(&files[0]).unwrap().len(), long);
+    assert_eq!(dir.names(), ["a.laz"]);
 }
 
 /// One that an index cannot help, and one whose points lie outside of its box.

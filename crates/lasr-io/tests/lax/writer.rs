@@ -210,7 +210,7 @@ fn trees_of_every_size() {
 }
 
 /// A copy of `name` in a directory of its own, and its index inside.
-fn embed(dir: &Path, file: &LasFile, index: &[u8], name: &str) -> PathBuf {
+pub(super) fn embed(dir: &Path, file: &LasFile, index: &[u8], name: &str) -> PathBuf {
     let place = file.lax_place().unwrap();
     let mut out = Vec::new();
     file.write_with_lax::<Error>(&place, index, &mut out, || Ok(()), |e| panic!("{e}"))
@@ -368,6 +368,19 @@ fn files_that_hold_no_index() {
     streamed[at..at + 8].fill(0xff);
     streamed.extend(table);
     assert!(refused(streamed).contains("last 8 bytes"));
+    // One that names an index and two other records, which a copy would not name.
+    let dir = scratch::fresh_dir(std::env::temp_dir(), "embedded-two");
+    let original = bytes(LAZ);
+    std::fs::write(dir.join("a.laz"), &original).unwrap();
+    let file = open(&dir.join("a.laz"));
+    let mut two = std::fs::read(embed(&dir, &file, &index_of(&file, 1000), "b.laz")).unwrap();
+    let named = (0..original.len())
+        .find(|&i| two[i] != original[i])
+        .unwrap();
+    two[named] = 3;
+    two.extend([0; 120]);
+    assert!(refused(two).contains("other records than an index"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The catalog tells of an index inside a file as of one beside it.

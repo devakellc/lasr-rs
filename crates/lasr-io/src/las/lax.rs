@@ -108,6 +108,8 @@ pub struct LaxIndex {
     places: Vec<Place>,
     cells: Vec<Cell>,
     intervals: Vec<Interval>,
+    /// Whether it was inside its file, for the errors.
+    is_inside: bool,
 }
 
 /// What an index gives for a region: the intervals of records to read, and
@@ -123,6 +125,8 @@ pub struct Candidates {
     /// cells to be all those the region can take points from; `None` when
     /// they must not have changed at all.
     moved: [Option<f64>; 2],
+    /// That of the index.
+    is_inside: bool,
 }
 
 /// What to read at once of the records an index gave: those of one read unit
@@ -380,6 +384,7 @@ impl LaxIndex {
             places: found.iter().map(|c| c.0).collect(),
             cells: found.into_iter().map(|c| c.2).collect(),
             intervals,
+            is_inside: false,
         })
     }
 
@@ -485,6 +490,7 @@ impl LaxIndex {
             members,
             bounds,
             moved,
+            is_inside: self.is_inside,
         }
     }
 }
@@ -554,6 +560,10 @@ impl LasFile {
         let index = bytes.and_then(|bytes| {
             self.fitting_index(&bytes)
                 .map_err(|fault| fault.to_string())
+        });
+        let index = index.map(|index| LaxIndex {
+            is_inside: true,
+            ..index
         });
         self.index_or_warning(index, self.location().clone())
     }
@@ -788,6 +798,7 @@ impl LasFile {
                 record,
                 x,
                 y,
+                is_inside: candidates.is_inside,
             }),
         }
     }

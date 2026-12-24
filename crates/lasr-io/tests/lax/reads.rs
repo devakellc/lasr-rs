@@ -829,9 +829,25 @@ fn an_index_that_does_not_fit_a_laz_file() {
     let side = (xmax - xmin) as f32 + 4.0;
     let (west, south) = (xmin as f32 - 2.0, ymin as f32 - 2.0);
     let index = Index::of(&places, 3, [west, west + side, south, south + side], 1, 0);
-    let index = LaxIndex::parse(&index.write()).unwrap();
+    let written = index.write();
+    let index = LaxIndex::parse(&written).unwrap();
     let (x, y) = places[40];
     let region = Region::Circle { x, y, radius: 1.0 };
+    // One inside the file: the advice is not to delete a file beside.
+    let dir = super::scratch::fresh_dir(std::env::temp_dir(), "misfit");
+    let inside = open(&super::writer::embed(&dir, &file, &written, "a.laz"));
+    let own = inside.lax_index().0.unwrap();
+    let all = inside.select(&Selection::all());
+    let candidates = inside.candidates(&own, &region, &all);
+    let reads = inside.candidate_reads(&candidates, &all).unwrap();
+    let error = reads
+        .iter()
+        .find_map(|r| inside.read_candidates(r, &candidates, &all).err())
+        .unwrap()
+        .to_string();
+    assert!(error.contains("index inside ") && error.contains("`embedded`"));
+    assert!(!error.contains("delete"), "{error}");
+    std::fs::remove_dir_all(&dir).unwrap();
     let candidates = file.candidates(&index, &region, &selected);
     let reads = file.candidate_reads(&candidates, &selected).unwrap();
     let mismatch = |r: Result<(), Error>| matches!(r, Err(Error::IndexMismatch { .. }));
