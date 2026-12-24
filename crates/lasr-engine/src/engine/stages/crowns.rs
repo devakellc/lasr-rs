@@ -21,7 +21,9 @@ use crate::runner::Error;
 use crate::trees::{Finals, MOST_TREES, TooManyTrees, Tree, Trees};
 
 /// What a cell without a crown holds until the end of the run, so that of the chunks that
-/// write it the same one decides whether it has a crown and which.
+/// write it the same one decides whether it has a crown and which. Only of chunks that see
+/// the same trees: of files that are run alone each has its own, and the crown of a later
+/// one wins over none (ST-30, DM-32).
 const NO_CROWN: f32 = -1.0;
 
 type Refusal = Box<dyn std::error::Error + Send + Sync>;
@@ -32,6 +34,8 @@ pub(super) struct Crowns {
     /// The name of the band, that of the raster in which they grow, as in lasR.
     name: Vec<String>,
     res: f64,
+    /// What the cells of a chunk hold that have no crown.
+    no_crown: f32,
     /// Where the cells of the chunks wait that have a file each, once prepared.
     waiting: Option<Waiting>,
 }
@@ -94,6 +98,10 @@ impl Crowns {
             parameters,
             name: pipeline.bands(setup.index()),
             res,
+            no_crown: match pipeline.catalog().independent_files {
+                true => NODATA,
+                false => NO_CROWN,
+            },
             waiting: None,
         }))
     }
@@ -162,6 +170,7 @@ impl Crowns {
             raster,
             trees,
             crowns,
+            no_crown: self.no_crown,
         })
     }
 
@@ -246,6 +255,7 @@ pub(super) struct Grown<'c> {
     trees: &'c [Tree],
     /// In the cells of the window of the raster.
     crowns: crowns::Crowns,
+    no_crown: f32,
 }
 
 impl Grown<'_> {
@@ -292,7 +302,7 @@ impl Grown<'_> {
         for (tree, number) in shown().zip(&given) {
             numbers[tree] = *number;
         }
-        let patch = values(layout, cells, labels, &numbers, NO_CROWN);
+        let patch = values(layout, cells, labels, &numbers, self.no_crown);
         Ok((patch, given))
     }
 
