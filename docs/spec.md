@@ -418,12 +418,13 @@ with evidence; the step is named.
 | D389 | A triangle where the boxes of three files meet | Replaced by D407: the points now say which chunk owns them. It said: by file, with `noprocess` sources or files that share points, a triangle can be missing or be written twice, and `chunk` with a size avoids it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. A file whose features carry no such numbers fails its chunk alone | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. So does any other file of a chunk (D419) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D407 | The chunk that owns a point of the buffer | It is known from the file that gave the point and the coordinates that it gave, and not from the boxes of files: a mark on each point, a byte, made when it is read, in runs of several chunks with a stage that writes the triangles of a chunk (ST-33). No triangle is missing or written twice where boxes overlap. Replaces D389 and answers OQ-347 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D408 | A tree that several queries own | It is one tree. It has one number, the first, in every chunk; a file of the run has it once, as lasR's GeoPackage skips the repeat; files for each chunk have it each, with the same number; and so do the crowns, in one raster or in many. It goes with D403, a point that several queries own counts once. With `independent_files` each file stays a world of its own, with its own trees; if a raster of the run is made of those, the first number holds in a cell (ST-30) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D419 | A file of a chunk that cannot be created, written or given its name | It ends the run, also with `--keep-going`, whatever its format: a disk that is full, or a directory that is gone, fails every later chunk as well, and hours of work would go into nothing. The files that are there stay, and the message names the one and says how many are there. An error of the points of a chunk stays that of the chunk (EN-44) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4699,8 +4700,10 @@ pub trait Execute: Sync {
   files that it had committed before it failed (OQ-212), in chunk order; the
   other chunks run, and the exit status is 1. A panic in the work of a chunk is
   such a failure (D213); one of an output, or of a stage outside of its chunks
-  (6.5), ends the run. So does a per-chunk vector file with numbers of the run
-  that cannot be written when its turn comes (D393). The result keeps the
+  (6.5), ends the run. So does a file of a chunk, whatever its format, that cannot
+  be created, written or given its name (D393, D419): what fails it, such as a
+  full disk, fails every later chunk as well. The files that are there stay, and
+  the message names the one and says how many are there. The result keeps the
   shape of EN-9: the elements of the
   stages hold what the other chunks produced, a failed chunk listing no file and
   giving the metric values of a chunk without core points (ST-3, D25). No
@@ -9833,6 +9836,13 @@ P4c-2, the stage `region_growing` (2026-12-24):
   product, for `transform_with` alone (D387).
 - FX-33 and D386: the limit of the distance is a millionth lower, so that a cell
   at it is outside from every origin.
+
+P4-2, whole runs of the stages for trees in chunks against one chunk
+(2026-12-24):
+
+- EN-44: a file of a chunk that cannot be written ends the run in every format
+  (D419). A full disk had failed the LAS chunks one after the other, and so a
+  vector file without numbers. D393 follows.
 
 P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
 

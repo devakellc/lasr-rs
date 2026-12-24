@@ -550,7 +550,7 @@ fn a_chunk_that_a_later_stage_fails_has_no_file() {
 }
 
 /// The run ends where a file with numbers of the run cannot be written, also when it keeps
-/// going (D393), and says what is there; without such numbers its chunk alone fails.
+/// going (D393), and says what is there; and so does one without (D419).
 #[test]
 fn a_file_of_a_chunk_that_cannot_be_written() {
     let blocked = |stage: &mut Tops| stage.blocked = Some(2);
@@ -572,9 +572,16 @@ fn a_file_of_a_chunk_that_cannot_be_written() {
 
         let dir = Dir::new();
         let ended = write(&dir, "*_t.geojson", threads, Numbers::None, true, blocked);
-        assert!(ended.error.is_none(), "{:?}", ended.message);
-        assert_eq!(ended.failed.len(), 1);
-        assert_eq!(dir.names().len(), listed(&ended).len() + 1);
+        assert!(ended.error.is_some() && ended.results.is_empty());
+        assert!(ended.failed.is_empty());
+        let (message, there) = (ended.message.unwrap(), dir.names().len() - 1);
+        let count = match there {
+            0 => "no file of a chunk is there".to_owned(),
+            1 => "one file of a chunk is there".to_owned(),
+            _ => format!("{there} files of chunks are there"),
+        };
+        assert!(message.contains("_2_t.geojson'"), "{message}");
+        assert!(message.ends_with(&count), "{message}, {there}");
     }
 }
 
