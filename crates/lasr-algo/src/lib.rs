@@ -48,6 +48,7 @@ pub mod ptd;
 pub mod removal;
 pub mod sampling;
 pub mod sorting;
+pub mod spikefree;
 mod voxels;
 
 pub use attributes::{AttributeError, Change, Descriptors};

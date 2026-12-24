@@ -283,8 +283,10 @@ fn the_estimate_of_a_chunk_has_the_triangulation() {
     };
     assert!(all(1.0) > 3002 * 200);
     // Of cells of 5,000 there is one or a few in one chunk.
+    // The room for the virtual points is in both.
     let less = of(0.001) - of(5000.0);
-    assert!(less > all(0.001) / 2 && less < all(0.001), "{less}");
+    let most = all(0.001) - all(1e9);
+    assert!(less > most / 10 * 9 && less <= most, "{less} of {most}");
 }
 
 /// What the parameters tell is refused before anything is read, and what the points tell

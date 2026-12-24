@@ -32,6 +32,7 @@ tests/golden/
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
+  delaunay/spikefree.txt   surfaces of lasR's spikefree
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
   delaunay/ptd_large.txt   the same of three whole clouds
   raster_filters/          what lasR's focal and pit_fill make of rasters
@@ -417,6 +418,26 @@ and the rule are at the head of
 `crates/lasr-algo/tests/frozen_golden.rs`: every triangle and which are frozen
 must be the same, but for the 8 points.
 
+`delaunay/spikefree.txt` is made by the same step with lasR's own `spikefree`:
+six generated clouds of a canopy, 3,768 points, with a fixed `freeze_distance`
+and with 0, some of whose points a filter leaves out. The last has points on the
+four sides of its box, which is one of whole cells. No two points have one height,
+so that lasR leaves nothing open. The format is at the head of
+[spikefree_cases.cpp](../../tools/reference/spikefree_cases.cpp). The tier 1 test
+is `crates/lasr-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
+relative, and the same cells without data.
+
+`delaunay/ptd.txt` is made by the same step with lasR's `PTD`: the classes of
+5,561 generated points in eight sets, and before them random numbers and orders
+of equal keys from the C++ library. The format is at the head of
+[ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
+`crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
+that of the first seed (V335), and those of
+`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
+of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
+of the large fixtures beside it, by D320.
+
 ## Filters of rasters
 
 `raster_filters/` is not made from a corpus run:
@@ -436,17 +457,6 @@ The tier 1 test is `golden_files_of_lasr` of
 `crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
 bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
 141 cells of V310.
-
-`delaunay/ptd.txt` is made by the same step with lasR's `PTD`: the classes of
-5,561 generated points in eight sets, and before them random numbers and orders
-of equal keys from the C++ library. The format is at the head of
-[ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
-`crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
-that of the first seed (V335), and those of
-`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
-of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
-[delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
-of the large fixtures beside it, by D320.
 
 ## The fixtures as PDAL reads them
 

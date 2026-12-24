@@ -1,42 +1,14 @@
-//! That `classify_with_ptd` holds no more than `ptd::memory` says (AL-10, EN-13), by an
-//! allocator that counts. One test in its own process, so that no other allocates.
+//! That `classify_with_ptd` holds no more than `ptd::memory` says (AL-10, EN-13), counted
+//! by the allocator of this program. One test only: another would allocate meanwhile.
 
 #![cfg(not(miri))]
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-
 use lasr_algo::ptd::{Parameters, classify, memory};
 use lasr_core::{BoundingBox, Scaling};
-
-struct Counting;
-
-static NOW: AtomicU64 = AtomicU64::new(0);
-static MOST: AtomicU64 = AtomicU64::new(0);
-
-fn more(bytes: usize) {
-    let now = NOW.fetch_add(bytes as u64, Relaxed) + bytes as u64;
-    MOST.fetch_max(now, Relaxed);
-}
-
-// SAFETY: every call goes to the system's allocator as it came.
-#[allow(unsafe_code)]
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        more(layout.size());
-        // SAFETY: the caller keeps the contract of this method, which is the same.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        NOW.fetch_sub(layout.size() as u64, Relaxed);
-        // SAFETY: as above.
-        unsafe { System.dealloc(at, layout) }
-    }
-}
+use peak_alloc::PeakAlloc;
 
 #[global_allocator]
-static ALLOCATOR: Counting = Counting;
+static ALLOCATOR: PeakAlloc = PeakAlloc;
 
 /// Points on a slope with a little noise, 0.5 m apart, each alone in its cell.
 fn cloud(side: i32) -> [Vec<i32>; 3] {
@@ -68,11 +40,11 @@ fn held(columns: &[Vec<i32>; 3], res: f64, buffer: f64) -> [u64; 2] {
         ..Parameters::default()
     };
     let [x, y, z] = columns;
-    let before = NOW.load(Relaxed);
-    MOST.store(before, Relaxed);
     let scaling = [Scaling::new(0.01, 0.0).unwrap(); 3];
+    let before = ALLOCATOR.current_usage();
+    ALLOCATOR.reset_peak_usage();
     let classes = classify([x, y, z], scaling, None, &parameters, &|| false);
-    let most = MOST.load(Relaxed) - before;
+    let most = (ALLOCATOR.peak_usage() - before) as u64;
     let classes = classes.unwrap();
     let vertices = classes.ground.len() + classes.outliers.len();
     assert!(vertices * 10 > x.len() * 9, "{vertices} of {}", x.len());
@@ -98,6 +70,7 @@ fn it_holds_no_more_than_it_says() {
         for &(res, buffer) in &all[..if slow { 1 } else { 4 }] {
             let [most, said] = held(&cloud, res, buffer);
             let of = format!("{side}², res {res}, ring {buffer}: {most} of {said}");
+            println!("{of}");
             assert!(most <= said, "{of}");
             assert!(side < 300 || most > said / 3, "{of}");
         }
