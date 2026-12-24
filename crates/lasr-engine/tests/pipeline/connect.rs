@@ -145,6 +145,7 @@ fn crowns_are_taken_as_labels_alone() {
         transform("c"),
         json!({"algoname": "transform_with", "connect": "c", "operator": "+", "bilinear": false}),
         json!({"algoname": "local_maximum", "ws": 3, "connect": "c"}),
+        json!({"algoname": "write_cog", "connect": "c", "output": "c.tif"}),
         json!({"algoname": "region_growing", "connect1": "c", "connect2": "s"}),
     ] {
         let message = refusal(&with(stage));
@@ -392,7 +393,10 @@ fn a_raster_that_is_taken_at_the_end_asks_for_nothing() {
     let cog = |from: &str| json!({"algoname": "write_cog", "connect": from, "output": "c.tif"});
     let piped = piped(&[raster("a"), matrix("m"), transform("m"), cog("a")]);
     assert_eq!(
-        (piped.connection(4, ConnectKey::Connect), piped.taken_at_end(1)),
+        (
+            piped.connection(4, ConnectKey::Connect),
+            piped.taken_at_end(1)
+        ),
         (Some(1), Some(4))
     );
     assert!(!piped.is_taken(1) && piped.is_taken(2) && piped.taken_at_end(2).is_none());

@@ -225,7 +225,7 @@ fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
         refused(json!({"algoname": "write_lax"})),
-        "stage 2, 'write_lax' is not supported yet: it is planned for phase 5 of lasr-rs"
+        "stage 2, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs"
     );
     for (key, value) in [
         ("window", json!(2)),
