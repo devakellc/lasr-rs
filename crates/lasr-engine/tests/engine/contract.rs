@@ -1,12 +1,13 @@
 //! The contract of a stage (`lasr_engine::engine::Execute`): which calls it gets, in
 //! which order and where.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use lasr_core::PointCloud;
-use lasr_engine::engine::{Engine, Execute, StageChunk, StageRun};
+use lasr_engine::engine::{Engine, Execute, Own, StageChunk, StageRun};
 use lasr_engine::plan;
-use lasr_engine::reads::Mode;
+use lasr_engine::reads::{Mode, ReadPlan};
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
@@ -125,6 +126,12 @@ impl Execute for Noted<'_> {
     }
 }
 
+/// An engine with these stages in these places of the pipeline.
+fn engine_with<'p, 'c>(plan: &'p ReadPlan<'c>, stages: [(usize, Noted<'p>); 2]) -> Engine<'p, 'c> {
+    let mut stages = BTreeMap::from(stages);
+    Engine::with(plan, |setup| stages.remove(&setup.index()).map(Own::new)).unwrap()
+}
+
 /// Two stages `a` and `b` in the places 1 and 2 of a pipeline over two chunks, with
 /// one after them that has the run loaded or not. Gives the calls of each chunk, those
 /// of the run, and what the stages took of each chunk.
@@ -153,16 +160,13 @@ fn calls(
     let mut stages = [new("a"), new("b")];
     change(&mut stages);
     let [a, b] = stages;
-    let engine = Engine::new(&plan)
-        .unwrap()
-        .with_stage(1, a)
-        .with_stage(2, b);
+    let engine = engine_with(&plan, [(1, a), (2, b)]);
     let (pool, files) = (pool(2), no_files());
     let ended = run(engine, &pool, &files, |s| s.keep_going = keep_going);
     if keep_going {
         assert!(ended.error.is_none());
         assert_eq!(ended.failed.len(), 1);
-        assert!(ended.failed[0].1.to_string().contains("filter"));
+        assert!(ended.failed[0].to_string().contains("filter"));
     } else if let Some(error) = &ended.error {
         panic!("{error:?}");
     }
@@ -266,8 +270,7 @@ fn a_stopped_chunk_does_not_exist_for_the_stages_behind() {
             empties: false,
             fails: None,
         };
-        let engine = Engine::new(&plan).unwrap();
-        let engine = engine.with_stage(1, new("a")).with_stage(3, new("b"));
+        let engine = engine_with(&plan, [(1, new("a")), (3, new("b"))]);
         let ended = run(engine, &pool(2), &no_files(), |_| {});
         assert!(ended.error.is_none());
         let [

@@ -31,6 +31,26 @@ impl std::error::Error for Refused {
     }
 }
 
+/// A stage of the caller of an [`Engine`](super::Engine).
+pub struct Own<'p>(Slot<'p>);
+
+impl<'p> Own<'p> {
+    /// This stage.
+    pub fn new(stage: impl Execute + 'p) -> Self {
+        Self(some(stage))
+    }
+
+    pub(super) fn into_slot(self) -> Slot<'p> {
+        self.0
+    }
+}
+
+impl fmt::Debug for Own<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Own").finish_non_exhaustive()
+    }
+}
+
 fn some<'p>(stage: impl Execute + 'p) -> Slot<'p> {
     Some(Box::new(stage))
 }

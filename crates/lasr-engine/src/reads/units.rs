@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use lasr_core::{BoundingBox, Scaling, Schema};
-use lasr_io::copc::{CopcFile, Node, Query, VoxelKey};
+use lasr_io::copc::{CopcFile, MissingPages, Node, Query, VoxelKey};
 use lasr_io::ept::{EptDataset, EptKey, EptNode, EptQuery};
 use lasr_io::las::{
     CandidateRead, Candidates, LasFile, LaxIndex, MAX_READ, Region, Selected, Selection, Unit,
@@ -357,6 +357,15 @@ impl<'c> OpenSource<'c> {
             allow_missing,
         };
         Ok((open, warnings))
+    }
+
+    /// The pages of the hierarchy that were left out, and the points of the header
+    /// that no page lists, of a COPC file (IO-17).
+    pub(super) fn missing(&self) -> Option<(MissingPages, u64)> {
+        let Reader::Copc(file) = &self.reader else {
+            return None;
+        };
+        Some(file.missing()).filter(|(pages, _)| pages.count() > 0)
     }
 
     /// What reads its points.
