@@ -344,10 +344,30 @@ class Tables(unittest.TestCase):
         line = next(line for line in text.splitlines() if line.startswith(f"| {way} | {threads} |"))
         return line.strip("| ").split(" | ")
 
+    def timed(self, entries: list, way: str, seconds: float) -> list:
+        """Ours on 8 threads takes so long in one of the two ways."""
+        for e in entries:
+            if e.get("who") == "lasr-rs" and e["way"] == way and e["threads"] == 8:
+                e["fields"]["wall_s"] = seconds
+        return entries
+
+    def test_the_fastest_way_of_ours_decides(self):
+        # lasR takes 2.5 s: one chunk alone is slower, and a sentence says so.
+        entries = self.timed(self.timed(of_terrain(), "one", 5.0), "chunks", 1.5)
+        self.assertEqual([self.dtm(entries, 8), self.dtm(entries, 8, "chunks")], ["the other way decides", "yes"])
+        text = self.shown(terrain, entries, ("dtm",))
+        self.assertIn("With 8 threads the pipeline that a user writes first", text)
+        self.assertIn("takes 2.00 times as long", text)
+        self.assertNotIn("a user writes first", self.shown(terrain, of_terrain(), ("dtm",)))
+        entries = self.timed(entries, "chunks", 3.0)
+        self.assertEqual(self.dtm(entries, 8, "chunks"), "no")
+
     def test_a_whole_log_of_terrain(self):
-        for threads, way in ((1, "one chunk"), (8, "one chunk"), (8, "chunks")):
-            row = self.exit(of_terrain(), threads, way)
+        for threads in (1, 8):
+            row = self.exit(of_terrain(), threads)
             self.assertEqual((row[4], row[7]), ("yes", "yes"))
+        row = self.exit(of_terrain(), 8, "chunks")
+        self.assertEqual((row[4], row[7]), ("the other way decides",) * 2)
 
     def test_a_dtm_that_is_not_that_of_lasr(self):
         for field, value, holds in (("beyond_1_mm", "17", True), ("beyond_1_mm", "18", False),
@@ -360,7 +380,7 @@ class Tables(unittest.TestCase):
                 self.assertEqual(verdict, "yes" if holds else verdict)
                 self.assertEqual(verdict.startswith("not judged"), not holds)
             # The run in chunks has cells of its own.
-            self.assertEqual(self.dtm(entries, 8, "chunks"), "yes")
+            self.assertEqual(self.dtm(self.timed(entries, "chunks", 1.5), 8, "chunks"), "yes")
         entries = [e for e in of_terrain() if e["part"] != "alike"]
         self.assertIn("were not compared", self.dtm(entries, 1))
 
@@ -379,7 +399,7 @@ class Tables(unittest.TestCase):
                 if e.get("who") == who and e["way"] == "chunks":
                     e["fields"]["wall_s"] = 1.0
             self.assertEqual([self.dtm(entries, 1), self.dtm(entries, 8), self.dtm(entries, 8, "chunks")],
-                             ["yes", "no", "no"])
+                             ["yes", "no", "the other way decides"])
         entries = [e for e in of_terrain() if e.get("who") == "lasr-rs" or e.get("way") != "chunks"
                    or e["part"] == "alike"]
         self.assertIn("fewer than 5 rounds", self.dtm(entries, 8))

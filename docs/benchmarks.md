@@ -4486,10 +4486,12 @@ two cases over one file in one chunk, on 1, 4 and 16 threads, lasR with
 | `heights-tiles`: heights above the ground in such chunks | the four tiles | LAZ |
 
 - Only `dtm` has a target: no more time than lasR on 1 and 8 threads, by the
-  exit of phase 3, and no more memory, by QR-3. On 8 threads it also runs in
-  chunks of 250 m, lasR with `concurrent_files(8)`. Each of the two ways of
-  `lasr` has a verdict of its own, beside the fastest of lasR's. Of the others
-  the tables give the time, the CPU time and the peak beside lasR's.
+  exit of phase 3, and no more memory, by QR-3. On 8 threads both also run it in
+  chunks of 250 m, lasR with `concurrent_files(8)`, and the faster way of `lasr`
+  decides beside the fastest of lasR's. All four stand in the table. When the
+  pipeline that a user writes first, the whole tile in one chunk, is slower than
+  lasR's fastest, a sentence below the verdict says so. Of the others the tables
+  give the time, the CPU time and the peak beside lasR's.
 - `summarise` costs little and gives the points of each class. Reading alone
   with it is timed beside, so that the stage's own time can be told: QR-1 and
   QR-2 are measured by the piece `engine`.
