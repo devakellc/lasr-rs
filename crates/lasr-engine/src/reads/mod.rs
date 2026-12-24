@@ -328,7 +328,8 @@ fn cells_beyond(
             stage.operation(),
             Operation::Focal { .. } | Operation::PitFill { .. }
         );
-        let is_merged = description.product == Product::Raster(Files::Merged);
+        let is_merged = description.product == Product::Raster(Files::Merged)
+            || pipeline.taken_at_end(index).is_some();
         // Behind a matrix a run has one chunk (D251).
         let is_moved = pipeline.moved_before(index).is_some();
         let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, cells[index]) else {

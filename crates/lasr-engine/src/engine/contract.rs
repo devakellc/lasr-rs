@@ -195,6 +195,13 @@ pub trait Execute: Sync {
         Needs::default()
     }
 
+    /// What the stage takes in [`finish`](Self::finish) in a run with so many threads, when
+    /// that much memory is [left](StageRun::spare) for it. It is asked after
+    /// [`needs`](Self::needs).
+    fn ending(&self, _threads: usize, _spare: u64) -> Ending {
+        Ending::default()
+    }
+
     /// Creates what is there for the whole run: the merged file, under its temporary
     /// name, the spill file of its [sink](Self::sink)
     /// ([`OutputFiles::scratch`]). Before anything is read, not on the pool.
@@ -404,6 +411,16 @@ pub struct Needs {
     /// The most that a chunk takes for its points, however many they are: those
     /// that a stage holds at once.
     pub at_most: u64,
+}
+
+/// What a stage takes when the last chunk has ended, and on the disk (EN-23), in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ending {
+    /// The memory beside [`Needs::run`]. The chunks are gone then and leave theirs, so it
+    /// is not taken off the budget; the stages end one after the other.
+    pub memory: u64,
+    /// The most that its scratch files take, whenever they are there.
+    pub scratch: u64,
 }
 
 impl Needs {
@@ -831,6 +848,7 @@ pub struct StageRun<'r> {
     pub(super) pool: &'r Pool,
     pub(super) files: &'r OutputFiles,
     pub(super) tell: &'r (dyn Fn(Message<'_>) + Sync),
+    pub(super) spare: u64,
     /// The raster that the stage takes at the end, there in [`Execute::finish`] alone.
     pub(super) raster: Option<&'r dyn ReadTiles>,
 }
@@ -845,6 +863,12 @@ impl<'r> StageRun<'r> {
     /// Creates the files of the run.
     pub fn files(&self) -> &'r OutputFiles {
         self.files
+    }
+
+    /// The memory for [`Execute::finish`], in bytes: what the chunks had, of which none is
+    /// left.
+    pub fn spare(&self) -> u64 {
+        self.spare
     }
 
     /// The raster of the run that the stage takes, which its maker has finished: in

@@ -64,6 +64,14 @@ impl Merged {
         }
     }
 
+    /// What its scratch file takes at most when the store has so much memory.
+    pub(super) fn scratch(&self, limit: u64) -> u64 {
+        match self.layout.spills(limit) {
+            true => self.layout.bytes(),
+            false => 0,
+        }
+    }
+
     /// Makes its store, of at most so much memory.
     pub(super) fn prepare(&mut self, files: &OutputFiles, limit: u64) -> Result<(), Error> {
         let layout = self.layout.clone();

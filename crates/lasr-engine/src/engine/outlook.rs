@@ -1,8 +1,10 @@
 //! What the stages say of a run before it starts, for `lasr plan` (EN-17), and how the
 //! budget is divided, as the run divides it (EN-23).
 
+use super::chunk::Slot;
 use super::stages::{Making, Refused, made};
-use super::{Needs, Setup, join};
+use super::{Ending, Needs, RunKind, Setup, contract, join};
+use crate::listing::size;
 use crate::reads::ReadPlan;
 use crate::run::{Beside, RunSettings};
 use crate::runner;
@@ -19,6 +21,9 @@ pub struct Outlook {
     pub chunk_memory: u64,
     /// What the stages take for a chunk beside its points.
     pub beside: Beside,
+    /// What the stages take when the last chunk has ended: the memory of the one that
+    /// takes most, and all of their scratch files.
+    pub ending: Ending,
 }
 
 impl Outlook {
@@ -31,17 +36,57 @@ impl Outlook {
     pub fn new(plan: &ReadPlan<'_>, budget: u64, threads: usize) -> Result<Self, Refused> {
         let mut making = Making::to_look();
         let mut needs = Needs::default();
+        let mut stages = Vec::new();
         for index in 0..plan.pipeline().stages().len() {
-            if let Some(stage) = made(&Setup::of(plan, index), &mut making)? {
+            let mut stage = made(&Setup::of(plan, index), &mut making)?;
+            if let Some(stage) = &mut stage {
+                stage.told(RunKind {
+                    budget,
+                    // It changes when they work, and not what they need.
+                    keep_going: false,
+                });
                 needs = needs.and(stage.needs(threads));
             }
+            stages.push(stage);
         }
+        let chunk_memory = memory(plan, budget, needs).1;
+        let (ending, warnings) = ending(plan, &stages, threads, chunk_memory);
+        making.warnings.extend(warnings);
         Ok(Self {
             warnings: making.warnings,
-            chunk_memory: memory(plan, budget, needs).1,
+            chunk_memory,
             beside: needs.beside(),
+            ending,
         })
     }
+}
+
+/// What the stages take when the last chunk has ended and leaves them so much, and a
+/// warning for each that needs more.
+pub(super) fn ending(
+    plan: &ReadPlan<'_>,
+    stages: &[Slot<'_>],
+    threads: usize,
+    spare: u64,
+) -> (Ending, Vec<String>) {
+    let mut all = Ending::default();
+    let mut warnings = Vec::new();
+    for (index, stage) in stages.iter().enumerate() {
+        let Some(stage) = stage else { continue };
+        let of = stage.ending(threads, spare);
+        if of.memory > spare {
+            warnings.push(format!(
+                "{}: writing its raster needs {} of memory once the chunks are done, and there \
+                 are {}: it may exceed the budget",
+                contract::name(plan.pipeline(), index),
+                size(of.memory),
+                size(spare)
+            ));
+        }
+        all.memory = all.memory.max(of.memory);
+        all.scratch = all.scratch.saturating_add(of.scratch);
+    }
+    (all, warnings)
 }
 
 /// How a run reads whose stages need so much, and the memory for its chunks: the

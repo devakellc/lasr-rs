@@ -19,8 +19,8 @@ use super::raster_files::{
     AUX, Files, Merged, memory_of_store, not_written, of_grid, of_output, while_running, write_aux,
 };
 use super::spikefree::{self, Spikefree};
-use crate::describe::Description;
-use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
+use crate::describe::{Description, cells_around};
+use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::Operation;
 use crate::plan;
@@ -41,7 +41,6 @@ pub(super) struct Rasterize<'p, 'c> {
     keep_going: bool,
     /// The memory of the store of the run.
     limit: u64,
-    threads: usize,
     /// Whether the cells go by the coordinates of the sources (DM-29): not behind a
     /// matrix.
     goes_by_sources: bool,
@@ -132,6 +131,48 @@ struct Mosaic {
     dir: String,
 }
 
+/// The size of the cells of the raster that a stage makes, and the window in which points
+/// count for them; `None` for a stage that makes none.
+fn cell_and_window(setup: &Setup<'_, '_>) -> Option<(f64, f64)> {
+    let res = setup.plan().cell(setup.index())?;
+    Some(match setup.stage().operation() {
+        Operation::Rasterize { window, .. } => (res, *window),
+        _ => (res, res),
+    })
+}
+
+/// The cells of the raster of the run that a stage makes, whatever makes it: the one
+/// place that knows them, for its file, for its windows and for a `write_cog`.
+fn cells_of_run(
+    plan: &ReadPlan<'_>,
+    stage: usize,
+    (res, window): (f64, f64),
+    moved: Option<Moved>,
+) -> Result<MergedCells, lasr_core::Error> {
+    let independent = plan.pipeline().catalog().independent_files;
+    let cells = MergedCells::behind(plan.chunks(), moved, res, window, independent)?;
+    let operation = plan.pipeline().stages()[stage].operation();
+    match cells_around(operation, res) {
+        Some(_) => cells.reaching(plan.cells_beyond(stage), plan.chunks()),
+        None => Ok(cells),
+    }
+}
+
+/// The cells of the raster of the run that the stage of `setup` makes, for another that
+/// takes it; `None` when it makes none.
+pub(super) fn raster_of_run(setup: &Setup<'_, '_>) -> Result<Option<MergedCells>, Refusal> {
+    let Some(cell) = cell_and_window(setup) else {
+        return Ok(None);
+    };
+    let moved = moved_before(setup)?;
+    Ok(Some(cells_of_run(
+        setup.plan(),
+        setup.index(),
+        cell,
+        moved,
+    )?))
+}
+
 /// The file of the run.
 struct OfRun {
     file: GeoTiffPlan,
@@ -167,17 +208,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         }
         let crs = setup.crs()?;
         let moved = moved_before(setup)?;
-        let window = match stage.operation() {
-            Operation::Rasterize { window, .. } => Some(*window),
-            _ => None,
-        };
         let filtered = Filtered::new(setup)?;
-        let res = match (stage.operation(), &filtered) {
-            (Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. }, _) => *res,
-            (_, Some(filtered)) => filtered.res(),
-            _ => return Ok(None),
+        let Some((res, window)) = cell_and_window(setup) else {
+            return Ok(None);
         };
-        let window = window.unwrap_or(res);
         let makes = match stage.operation() {
             Operation::Rasterize {
                 method,
@@ -219,14 +253,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
             Ok(file)
         };
-        let independent = plan.pipeline().catalog().independent_files;
-        let of_run = || {
-            let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
-            match makes {
-                Makes::Filtered(_) => cells.reaching(plan.cells_beyond(index), chunks),
-                _ => Ok(cells),
-            }
-        };
+        let of_run = || cells_of_run(plan, index, (res, window), moved);
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -345,7 +372,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             crs,
             keep_going: false,
             limit: 0,
-            threads: 1,
             goes_by_sources: moved.is_none(),
             windows,
             regions,
@@ -451,11 +477,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         !self.keep_going && self.plan.mode() == crate::reads::Mode::Streaming
     }
 
-    /// The tiles that are compressed at once.
-    fn at_once(&self) -> usize {
-        2 * self.threads
-    }
-
     /// Writes a raster, and the file beside it, under their temporary names.
     fn write(
         &self,
@@ -463,11 +484,12 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         cells: &dyn ReadTiles,
         (path, aux): (&OutputPath, Option<&OutputPath>),
         (files, pool): (&OutputFiles, &Pool),
+        at_once: usize,
         check: &(dyn Fn() -> Result<(), Error> + Sync),
     ) -> Result<(Files, u64), Error> {
         let raster = files.create(path).map_err(of_output)?;
         let (raster, summary) = while_running(cells, check, |cells| {
-            file.write(cells, pool.own(), self.at_once(), raster)
+            file.write(cells, pool.own(), at_once, raster)
         })?;
         let aux = write_aux(files, aux, file.aux_xml())?;
         Ok((Files { raster, aux }, summary.tiles))
@@ -876,6 +898,20 @@ impl Execute for Rasterize<'_, '_> {
         }
     }
 
+    fn ending(&self, threads: usize, spare: u64) -> Ending {
+        let merged = self.merged.as_ref();
+        Ending {
+            memory: match &self.to {
+                To::Run(of_run) => {
+                    let at_once = of_run.file.within(2 * threads, spare);
+                    of_run.file.memory(at_once)
+                }
+                _ => 0,
+            },
+            scratch: merged.map_or(0, |merged| merged.scratch(self.limit)),
+        }
+    }
+
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
         let limit = self.limit;
         let merged = self.merged.as_mut();
@@ -996,7 +1032,8 @@ impl Execute for Rasterize<'_, '_> {
         let runner = chunk.runner();
         let to = (chunk.files(), runner.pool());
         let check = || runner.check();
-        let (mut files, _) = self.write(&file, &store, (path, aux), to, &check)?;
+        let at_once = 2 * runner.pool().threads().get();
+        let (mut files, _) = self.write(&file, &store, (path, aux), to, at_once, &check)?;
         if vrt.is_some() {
             files.close()?;
         }
@@ -1065,7 +1102,10 @@ impl Execute for Rasterize<'_, '_> {
         };
         let to = (&of_run.path, of_run.aux.as_ref());
         let check = || run.check();
-        let (files, _) = self.write(&of_run.file, raster, to, (run.files(), run.pool()), &check)?;
+        let at_once = 2 * run.pool().threads().get();
+        let at_once = of_run.file.within(at_once, run.spare());
+        let by = (run.files(), run.pool());
+        let (files, _) = self.write(&of_run.file, raster, to, by, at_once, &check)?;
         sum.files = Some(files);
         Ok(())
     }

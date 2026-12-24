@@ -43,6 +43,7 @@ pub(super) struct OfRun<'e> {
     pub(super) pool: &'e Pool,
     pub(super) files: &'e OutputFiles,
     pub(super) tell: &'e (dyn Fn(Message<'_>) + Sync),
+    pub(super) spare: u64,
 }
 
 /// The sums of the stages.
@@ -75,6 +76,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            spare,
         } = self.run;
         StageRun {
             pipeline: self.plan.pipeline(),
@@ -84,6 +86,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            spare,
             raster: None,
         }
     }

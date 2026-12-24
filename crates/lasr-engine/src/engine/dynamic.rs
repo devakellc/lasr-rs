@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use lasr_core::{PointCloud, ReadTiles};
 
-use super::contract::{Connectable, Execute, Needs, RunKind, StageChunk, StageRun};
+use super::contract::{Connectable, Ending, Execute, Needs, RunKind, StageChunk, StageRun};
 use crate::output::OutputFiles;
 use crate::plan;
 use crate::result::StageResult;
@@ -19,6 +19,7 @@ pub(super) type Made = Box<dyn Any + Send>;
 pub(super) trait AnyStage: Sync {
     fn told(&mut self, run: RunKind);
     fn needs(&self, threads: usize) -> Needs;
+    fn ending(&self, threads: usize, spare: u64) -> Ending;
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error>;
     fn product(&self) -> Option<&dyn Connectable>;
     fn sink(&self) -> Option<&dyn Ordered>;
@@ -61,6 +62,10 @@ impl<S: Execute> AnyStage for S {
 
     fn needs(&self, threads: usize) -> Needs {
         Execute::needs(self, threads)
+    }
+
+    fn ending(&self, threads: usize, spare: u64) -> Ending {
+        Execute::ending(self, threads, spare)
     }
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {

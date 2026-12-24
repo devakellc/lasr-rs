@@ -12,8 +12,8 @@ use lasr_io::geotiff::{CogPlan, Scratch};
 use super::raster_files::{
     AUX, Files, Merged, memory_of_store, not_written, of_grid, of_output, while_running, write_aux,
 };
-use super::rasterize::moved_before;
-use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
+use super::rasterize::{moved_before, raster_of_run};
+use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputFiles, OutputPath, ScratchFile};
 use crate::pipeline::Operation;
 use crate::plan;
@@ -35,8 +35,6 @@ pub(super) struct WriteCog<'p, 'c> {
     of_file: Option<(usize, Merged)>,
     /// The memory of the store of the run.
     limit: u64,
-    /// The memory for the overviews that wait to be written.
-    keep: u64,
 }
 
 impl<'p, 'c> WriteCog<'p, 'c> {
@@ -64,12 +62,7 @@ impl<'p, 'c> WriteCog<'p, 'c> {
                 (cells, own.map_or_else(|| setup.crs(), |crs| Ok(Some(crs)))?)
             }
             None => {
-                let (res, window) = match maker.stage().operation() {
-                    Operation::Rasterize { res, window, .. } => (*res, *window),
-                    _ => return Err(missing()),
-                };
-                let moved = moved_before(&maker)?;
-                let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
+                let cells = raster_of_run(&maker)?.ok_or_else(missing)?;
                 (cells, maker.crs()?)
             }
         };
@@ -103,7 +96,6 @@ impl<'p, 'c> WriteCog<'p, 'c> {
             of_file: of_file.transpose()?,
             path,
             limit: 0,
-            keep: 0,
         })
     }
 }
@@ -181,8 +173,6 @@ impl Execute for WriteCog<'_, '_> {
 
     fn told(&mut self, run: RunKind) {
         self.limit = memory_of_store(self.plan, run);
-        // No chunk is left when it is used.
-        self.keep = run.budget / 8;
     }
 
     fn needs(&self, _: usize) -> Needs {
@@ -190,6 +180,16 @@ impl Execute for WriteCog<'_, '_> {
         Needs {
             run: merged.map_or(0, |(_, merged)| merged.layout.memory(self.limit)),
             ..Needs::default()
+        }
+    }
+
+    fn ending(&self, threads: usize, spare: u64) -> Ending {
+        let working = self.file.within(2 * threads, spare);
+        let merged = self.of_file.as_ref();
+        let of_store = merged.map_or(0, |(_, merged)| merged.scratch(self.limit));
+        Ending {
+            memory: self.file.memory(working),
+            scratch: of_store + self.file.scratch(working.keep),
         }
     }
 
@@ -262,11 +262,12 @@ impl Execute for WriteCog<'_, '_> {
             let file = run.files().scratch(&self.path);
             Ok(Box::new(OnDisk(file.map_err(io::Error::other)?)))
         };
-        let at_once = 2 * run.pool().threads().get();
+        let working = self
+            .file
+            .within(2 * run.pool().threads().get(), run.spare());
         let (raster, _) = while_running(raster, &|| run.check(), |cells| {
             let pool = run.pool().own();
-            self.file
-                .write(cells, pool, at_once, self.keep, &mut scratch, out)
+            self.file.write(cells, pool, working, &mut scratch, out)
         })?;
         let aux = write_aux(run.files(), self.aux.as_ref(), self.file.aux_xml())?;
         let mut files = Files { raster, aux };

@@ -12,8 +12,11 @@ use lasr_io::geotiff::GeoTiff;
 use serde_json::{Value, json};
 
 use super::corpus::Image;
+use super::gaps;
+use super::golden;
 use super::made::{Dir, Input, data, text, tiles};
-use super::runs::{Made, WAYS, image, made};
+use super::random::Rng;
+use super::runs::{Made, WAYS, image, made, odd_crs};
 
 fn raster(output: &str, methods: &[&str], res: f64) -> Value {
     json!({"algoname": "rasterize", "res": res, "window": res, "method": methods,
@@ -532,4 +535,247 @@ fn a_cog_has_the_crs_of_its_raster() {
     let text = document(&tiles(), &json!({}), &stages);
     let made = made(&text, &out, WAYS[0], &|| false).well();
     assert_eq!(crs(&made.files["cog.tif"]), Some(26917));
+}
+
+/// The stages of the table of 8.3 whose product is a raster, as the table names them.
+fn that_make_rasters() -> Vec<String> {
+    let text = std::fs::read_to_string(golden::path("docs/spec.md")).unwrap();
+    let table = text.split("\n### 8.3 ").nth(1).unwrap();
+    let table = table.split("\n### ").next().unwrap();
+    let rows = table.lines().filter(|line| line.starts_with("| `"));
+    let rows = rows.map(|line| line.trim_matches('|').split('|').map(str::trim).collect());
+    let rows = rows.filter(|row: &Vec<&str>| row[3].starts_with("raster"));
+    let names = rows.flat_map(|row| match row[0].contains(" with ") {
+        true => vec![row[0].to_owned()],
+        false => row[0].split(", ").map(ToOwned::to_owned).collect(),
+    });
+    names.map(|name| name.replace('`', "")).collect()
+}
+
+/// D377: of whatever stage makes a raster the COG is the file that it writes for the run,
+/// whether it writes that, another or none, also where files do not touch (D356, D357).
+/// A stage that is new in the table of 8.3 fails here until it has its case.
+#[test]
+fn every_stage_with_a_raster_has_a_cog() {
+    let source = Dir::new();
+    let mut r = Rng(7);
+    let files = gaps::written(
+        &source,
+        &[
+            gaps::tile(&mut r, [0.0, 0.0, 31.0, 40.0], 400),
+            gaps::tile(&mut r, [38.5, 0.0, 70.0, 40.0], 400),
+        ],
+    );
+    let loaded = source.text("loaded.tif");
+    // Without a window it has no value between the files, where no chunk reads one of a file.
+    let text = json!([raster(&loaded, &["z_mean", "max"], 2.0)]);
+    let text = document(&files, &json!({}), &text);
+    made(&text, &source, WAYS[0], &|| false).well();
+    let first = json!({"algoname": "rasterize", "res": 2, "window": 6, "method": "z_mean",
+        "uid": "first"});
+    let names = that_make_rasters();
+    let mut found = 0;
+    for name in &names {
+        let mut maker = match &name[..] {
+            "rasterize" => json!({"res": 2, "window": 6, "method": ["z_mean", "count"]}),
+            "spikefree" => json!({"res": 2}),
+            "focal" => json!({"connect": "first", "size": 10, "fun": "mean"}),
+            "pit_fill" => json!({"connect": "first"}),
+            "load_raster" => json!({"file": loaded, "band": 2}),
+            // This version has no triangulation, as is checked below.
+            "rasterize with connect" => continue,
+            other => panic!("no case for `{other}`, whose raster a `write_cog` can take"),
+        };
+        found += 1;
+        maker["algoname"] = name[..].into();
+        maker["uid"] = "r".into();
+        let is_file = name == "load_raster";
+        for catalog in [json!({}), json!({"chunk": 25})] {
+            let of = |output: &str, with: bool, way| {
+                let dir = Dir::new();
+                let mut maker = maker.clone();
+                if !is_file && !output.is_empty() {
+                    maker["output"] = dir.text(output).into();
+                }
+                let mut stages = vec![first.clone(), maker];
+                stages.extend(with.then(|| cog(&dir.text("cog.tif"))));
+                let text = document(&files, &catalog, &stages.into());
+                made(&text, &dir, way, &|| false).well()
+            };
+            let expected = match is_file {
+                false => of("a.tif", false, WAYS[0]).image("a.tif"),
+                true => {
+                    let mut of_file = image(&std::fs::read(&loaded).unwrap());
+                    of_file.bands = vec![(String::new(), of_file.bands[1].1.clone())];
+                    of_file
+                }
+            };
+            assert!(values(&expected) > 100, "{name}");
+            let outputs = match is_file {
+                true => &[""][..],
+                false => &["a.tif", "*_a.tif", ""],
+            };
+            for output in outputs {
+                for way in [WAYS[1], WAYS[2]] {
+                    let what = format!("{name}, {catalog}, {output}, {way:?}");
+                    let mut cog = full(&of(output, true, way).files["cog.tif"]);
+                    if is_file {
+                        cog.bands[0].0.clear();
+                    }
+                    assert_same(&cog, &expected, &what);
+                }
+            }
+        }
+    }
+    let others = names
+        .iter()
+        .filter(|name| *name == "rasterize with connect");
+    assert_eq!(found, names.len() - others.count());
+    let stage = json!([{"algoname": "triangulate", "uid": "t"}]);
+    let read = lasr_engine::pipeline::read(&super::made::text(&files, &json!({}), &stage));
+    assert!(read.is_err(), "a `rasterize` with `connect` needs its case");
+}
+
+/// A raster file lies where the points are at the stage: behind a matrix that is where it
+/// moved them to, and no cell is lost.
+#[test]
+fn a_loaded_raster_behind_a_matrix_is_whole() {
+    let moved = |stage: Value, dir: &Dir| {
+        let turn = 0.6_f64;
+        let (s, c) = (turn.sin(), turn.cos());
+        // About a place among the points.
+        let [x, y] = [1000.0, 2000.0];
+        let matrix = [
+            [c, -s, 0.0, x - c * x + s * y],
+            [s, c, 0.0, y - s * x - c * y],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let stages = json!([
+            {"algoname": "load_matrix", "uid": "m", "matrix": matrix.as_flattened()},
+            {"algoname": "transform_with", "connect": "m"},
+            stage,
+            cog(&dir.text("cog.tif"))
+        ]);
+        // A raster behind a matrix has one chunk.
+        let text = document(&tiles()[..1], &json!({}), &stages);
+        made(&text, dir, WAYS[1], &|| false).well()
+    };
+    let dir = Dir::new();
+    let first = moved(raster(&dir.text("a.tif"), &["max"], 1.0), &dir);
+    let expected = first.image("a.tif");
+    assert!(values(&expected) > 100);
+    let load = json!({"algoname": "load_raster", "file": dir.text("a.tif"), "uid": "r"});
+    let out = Dir::new();
+    let mut found = full(&moved(load, &out).files["cog.tif"]);
+    found.bands[0].0.clone_from(&expected.bands[0].0);
+    assert_same(&found, &expected, "behind a matrix");
+}
+
+/// IO-56: a CRS that no key holds lies beside a COG as beside another raster, and the
+/// user is told of both before the run.
+#[test]
+fn a_crs_beside_a_cog_is_written_and_told() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("cog.tif.aux.xml"), "old").unwrap();
+    let stages = json!([
+        odd_crs(),
+        raster(&dir.text("a.tif"), &["max"], 5.0),
+        cog(&dir.text("cog.tif"))
+    ]);
+    let text = document(&tiles(), &json!({}), &stages);
+    let made = made(&text, &dir, WAYS[0], &|| false).well();
+    let beside = &made.files["cog.tif.aux.xml"];
+    assert!(beside.starts_with(b"<PAMDataset>") && *beside == made.files["a.tif.aux.xml"]);
+    assert_eq!(made.files.len(), 4);
+    for name in ["a.tif.aux.xml", "cog.tif.aux.xml"] {
+        let told = made.warnings.iter();
+        let told = told.filter(|w| w.contains(&format!("{name} beside it")));
+        assert_eq!(told.count(), 1, "{:?}", made.warnings);
+    }
+}
+
+/// V421: what cannot be taken away is told.
+#[test]
+fn what_stays_beside_a_new_cog_is_told() {
+    let dir = Dir::new();
+    std::fs::create_dir(dir.0.join("cog.tif.ovr")).unwrap();
+    let stages = json!([raster("", &["max"], 5.0), cog(&dir.text("cog.tif"))]);
+    let text = document(&tiles(), &json!({}), &stages);
+    let made = made(&text, &dir, WAYS[0], &|| false).well();
+    let told = made.warnings.iter().filter(|w| w.contains("cog.tif.ovr"));
+    assert_eq!(told.count(), 1, "{:?}", made.warnings);
+    full(&made.files["cog.tif"]);
+}
+
+/// The file waits closed for its name: all of it is on the disk before the first file of
+/// the run gets one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cog_is_closed_before_the_run_ends() {
+    use lasr_core::PointCloud;
+    use lasr_engine::engine::{Execute, Own, StageChunk, StageRun};
+    use lasr_engine::output::OutputFiles;
+    use lasr_engine::plan;
+    use lasr_engine::runner::Error;
+
+    /// Looks for open files of a directory when the stages before it have finished.
+    struct Look<'a>(&'a Dir, &'a AtomicU32);
+
+    impl Execute for Look<'_> {
+        type State = ();
+        type Part = ();
+        type Output = ();
+        type Sum = ();
+
+        fn begin(&self, _: &StageChunk<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn points(&self, _: &StageChunk<'_>, _: &mut Arc<PointCloud>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn take(&self, _: &StageChunk<'_>, (): &mut (), (): ()) -> Result<(), Error> {
+            Ok(())
+        }
+        fn end(&self, _: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+            Ok(())
+        }
+        fn join(
+            &self,
+            _: &StageRun<'_>,
+            (): &mut (),
+            _: &plan::Chunk,
+            _: Option<()>,
+        ) -> Result<(), Error> {
+            Ok(())
+        }
+        fn finish(&self, _: &StageRun<'_>, (): &mut ()) -> Result<(), Error> {
+            assert_eq!(self.0.names().len(), 1, "the file is there");
+            let open = std::fs::read_dir("/proc/self/fd").unwrap();
+            let open = open.filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok());
+            let open = open.filter(|path| path.starts_with(&self.0.0));
+            self.1.store(1 + open.count() as u32, Ordering::Relaxed);
+            Ok(())
+        }
+        fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+            Ok(None)
+        }
+    }
+
+    let dir = Dir::new();
+    let stages = json!([
+        raster("", &["max"], 5.0),
+        cog(&dir.text("cog.tif")),
+        {"algoname": "nothing", "read": false, "stream": true}
+    ]);
+    let input = Input::new(&tiles(), &json!({}), &stages);
+    let plan = input.plan();
+    let found = AtomicU32::new(0);
+    let engine = Engine::with(&plan, |setup| {
+        (setup.index() == 3).then(|| Own::new(Look(&dir, &found)))
+    });
+    let files = OutputFiles::new(false, None).unwrap();
+    let ended = super::made::run(engine.unwrap(), &super::made::pool(2), &files, |_| {});
+    assert_eq!(ended.message, None);
+    assert_eq!(found.into_inner(), 1);
 }
