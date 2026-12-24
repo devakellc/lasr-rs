@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::Error;
-use crate::attribute::Attribute;
+use crate::attribute::{Attribute, Scaling};
 use crate::column::{Column, Values, ValuesMut};
 use crate::crs::Crs;
 use crate::flags::{self, Flag};
@@ -220,6 +220,12 @@ impl PointCloud {
     /// The schema.
     pub const fn schema(&self) -> &Schema {
         &self.schema
+    }
+
+    /// Gives the coordinates other scales and offsets, for one who has changed what
+    /// is stored for them ([`Schema::set_coordinates`]).
+    pub fn set_coordinates(&mut self, scalings: [Scaling; 3]) {
+        self.schema.set_coordinates(scalings);
     }
 
     /// The columns, in the order of [`Schema::attributes`].

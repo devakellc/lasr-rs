@@ -1,0 +1,53 @@
+{
+  "_comment": "Hand-written, not lasR's output: lasR's sort_points() has no argument for spatial.",
+  "_description": "sort with spatial false: the points stay in the order of the file.",
+  "_covers": "ST-20, sort with spatial false",
+  "_golden": "yes",
+  "_deviations": "none",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader",
+      "xmin": [
+        273400.0
+      ],
+      "ymin": [
+        5274400.0
+      ],
+      "xmax": [
+        273500.0
+      ],
+      "ymax": [
+        5274500.0
+      ]
+    },
+    {
+      "algoname": "sort",
+      "spatial": false
+    },
+    {
+      "algoname": "write_las",
+      "output": "@OUT@/unsorted.laz",
+      "keep_buffer": false
+    }
+  ]
+}

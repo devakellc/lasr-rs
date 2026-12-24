@@ -11,7 +11,8 @@ mod chunk;
 mod contract;
 mod dynamic;
 mod ended;
-pub(crate) mod join;
+mod join;
+mod outlook;
 mod stages;
 mod telling;
 
@@ -20,17 +21,18 @@ use std::fmt;
 use std::io::Write;
 use std::time::Instant;
 
-pub use contract::{Execute, Message, Needs, Points, Setup, StageChunk, StageRun};
+pub use contract::{
+    Connectable, Connection, Execute, Message, Needs, Points, Setup, StageChunk, StageRun,
+};
 pub use ended::{Ended, FailedChunk};
+pub use outlook::Outlook;
 pub use stages::{Own, Refused};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::platform::Signal;
 use crate::reads::ReadPlan;
-use crate::run::{RunSettings, run};
-use crate::runner::{
-    Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, chunk_memory, note_places,
-};
+use crate::run::run;
+use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
 use join::{Joined, OfRun};
@@ -40,6 +42,7 @@ use telling::Telling;
 pub struct Engine<'p, 'c> {
     plan: &'p ReadPlan<'c>,
     stages: Vec<Slot<'p>>,
+    warnings: Vec<String>,
 }
 
 impl fmt::Debug for Engine<'_, '_> {
@@ -83,7 +86,8 @@ pub struct Settings<'a> {
     pub report_file: Option<&'a OutputPath>,
     /// What the user was warned of before the run, for the report: of the pipeline,
     /// the settings, the catalog ([`Catalog::warnings`](lasr_io::Catalog::warnings))
-    /// and the plan ([`ReadPlan::warnings`]). The engine tells only what comes after.
+    /// the plan ([`ReadPlan::warnings`]) and the stages ([`Engine::warnings`]). The
+    /// engine tells only what comes after.
     pub warnings: Vec<String>,
 }
 
@@ -146,18 +150,27 @@ impl<'p, 'c> Engine<'p, 'c> {
         plan: &'p ReadPlan<'c>,
         mut own: impl FnMut(&Setup<'p, 'c>) -> Option<Own<'p>>,
     ) -> Result<Self, Refused> {
+        let mut making = stages::Making::default();
         let of = |index| {
             let setup = Setup::new(plan, index);
             match own(&setup) {
                 Some(own) => Ok(own.into_slot()),
-                None => stages::made(&setup),
+                None => stages::made(&setup, &mut making),
             }
         };
         let stages = (0..plan.pipeline().stages().len()).map(of);
         Ok(Self {
             stages: stages.collect::<Result<_, _>>()?,
+            warnings: making.warnings,
             plan,
         })
+    }
+
+    /// What the stages warn of before the run, such as what the files that they will
+    /// write cannot hold: for the caller to tell, as those of the plan, and to give
+    /// to [`Settings::warnings`].
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Runs the chunks, ends every file of the run, and gives the results of the
@@ -204,7 +217,16 @@ impl<'p, 'c> Engine<'p, 'c> {
             let Some(stage) = stage else { continue };
             let prepared = caught(|| {
                 let of = stage.needs(threads);
-                stage.prepare(settings.files).map(|()| of)
+                stage.prepare(settings.files)?;
+                let links = plan.pipeline().stages()[index].operation().links();
+                let product = stage.product();
+                let kind = product.map(|product| product.kind());
+                if links.of_run && plan.pipeline().is_taken(index) && kind != links.makes {
+                    return Err(Error::Misused("a stage does not make its product"));
+                }
+                let held = product.map_or(0, |product| product.held() as u64);
+                let run = of.run.max(held);
+                Ok(Needs { run, ..of })
             });
             let of = match prepared.flatten() {
                 Ok(of) => of,
@@ -213,19 +235,11 @@ impl<'p, 'c> Engine<'p, 'c> {
                     return Some(of_run(error));
                 }
             };
-            needs.run = needs.run.saturating_add(of.run);
-            needs.chunk = needs.chunk.saturating_add(of.chunk);
+            needs = needs.and(of);
         }
-        let mut reading = RunSettings::default().with_budget(settings.budget);
-        reading.beside = needs.chunk;
+        let (reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
         let waiting = join::memory(settings.budget);
-        let reserved = [
-            needs.run,
-            reading.reserved_bytes(plan),
-            plan.io_memory(),
-            waiting,
-        ];
-        let mut runner = Runner::new(settings.pool, chunk_memory(settings.budget, &reserved));
+        let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;
         runner.interrupted = settings.interrupted;
@@ -252,6 +266,11 @@ impl<'p, 'c> Engine<'p, 'c> {
                 }
             }
         }
+        let mut products = Vec::with_capacity(self.stages.len());
+        for stage in &self.stages {
+            // It was asked before, and did not panic.
+            products.push(stage.as_ref().and_then(|stage| stage.product()));
+        }
         let mut joined = Joined::new(plan, &self.stages, run_of);
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
@@ -261,6 +280,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 plan,
                 stages: &self.stages,
                 files: settings.files,
+                of_run: &products,
                 joined: &sink,
                 telling,
             };

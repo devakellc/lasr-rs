@@ -22,7 +22,9 @@ use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
+use lasr_engine::pipeline::{
+    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+};
 use lasr_io::Location;
 use serde_json::Value;
 
@@ -39,6 +41,7 @@ const PRINT: Budget = Budget::new(4).with_fixed(16 << 10);
 /// tests that go through it.
 pub const REFUSED: &[&str] = &[
     "filter_text_after_number",
+    "load_matrix_check",
     "processing_independent_files_query",
     "reader_flag_on_stage",
     "reader_head_on_stage",
@@ -49,14 +52,6 @@ pub const REFUSED: &[&str] = &[
 /// packages of `docs/plan.md` that bring them. Reading one says that a stage is
 /// planned for phase 3; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`load_matrix` and `transform_with` a matrix (P3a-2)",
-        &[
-            "load_matrix_check",
-            "transform_matrix_rotate",
-            "transform_matrix_translate",
-        ],
-    ),
     (
         "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
         &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
@@ -77,6 +72,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
     (
         "`transform_with` a raster or a triangulation (P3b-5)",
         &[
+            "normalize_add",
             "normalize_attribute",
             "normalize_bcts_chunks",
             "normalize_collinear",
@@ -84,7 +80,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "normalize_no_ground",
             "normalize_one_point",
             "normalize_raster",
-            "normalize_raster_nearest",
             "normalize_topography",
             "normalize_two_points",
         ],
@@ -97,9 +92,12 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "focal_window",
             "pit_fill_chm",
             "pit_fill_chunks",
+            "pit_fill_parameters",
             "pit_fill_topography",
             "spikefree_adaptive",
             "spikefree_distinct",
+            "spikefree_filter",
+            "spikefree_height_buffer",
             "spikefree_mixed",
         ],
     ),
@@ -107,12 +105,17 @@ pub const WAITING: &[(&str, &[&str])] = &[
         "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
         &[
             "classify_ivf",
+            "classify_ivf_filter",
             "filter_grid_filter",
             "filter_grid_max",
             "filter_grid_min",
+            "hw_sort_not_spatial",
             "sampling_pixel_max",
+            "sampling_pixel_min",
             "sampling_poisson",
+            "sampling_poisson_random",
             "sampling_voxel",
+            "sampling_voxel_filter",
             "sampling_voxel_random",
             "sort_spatial",
         ],
@@ -125,6 +128,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "classify_csf_smooth",
             "classify_ptd",
             "classify_ptd_filter",
+            "classify_ptd_parameters",
         ],
     ),
 ];
@@ -339,7 +343,14 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::LoadMatrix { .. }
+            | Operation::TransformWith { .. }
     );
+    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+        assert_eq!(stage.connect(), Some(text("connect")));
+    } else {
+        assert_eq!(stage.connect(), None);
+    }
     assert!(filter.is_empty() || !takes_none, "a filter without effect");
     // The parsers have targets of their own: here, that each got its texts.
     let parsed = stage.filter();
@@ -486,6 +497,31 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*radius, number("radius", 1.0));
             assert_eq!(*n as f64, number("n", 0.0));
             assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::LoadMatrix { matrix, check } => {
+            let rows = matrix.rows();
+            let numbers = list(&element["matrix"]).into_iter();
+            let numbers: Vec<_> = numbers.map(|v| v.as_f64().expect("a number")).collect();
+            assert_eq!(rows.as_flattened(), numbers);
+            assert_eq!(*check, element["check"].as_bool().unwrap_or(true));
+        }
+        Operation::TransformWith {
+            operator,
+            bilinear,
+            store_in,
+        } => {
+            let expected = match element["operator"].as_str() {
+                None | Some("-") => Operator::Subtract,
+                Some("+") => Operator::Add,
+                Some("=") => Operator::Set,
+                Some(other) => panic!("no operator: {other:?}"),
+            };
+            assert_eq!(*operator, expected);
+            assert_eq!(*bilinear, element["bilinear"].as_bool().unwrap_or(true));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

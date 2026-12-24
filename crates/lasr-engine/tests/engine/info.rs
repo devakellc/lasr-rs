@@ -430,6 +430,24 @@ fn the_crs_of_a_vpc_is_that_of_its_first_file() {
     assert!(alone.contains("NAD83 / UTM zone 17N"), "{alone}");
     assert_eq!(summary(&[info.clone(), summarise]), alone);
 
+    // And in the files, of the run and of the chunk.
+    for name in ["run.las", "*_chunk.las"] {
+        let input = of(&[json!({"algoname": "write_las", "output": folder.text(name)})]);
+        let plan = input.plan();
+        let ended = run(Engine::new(&plan).unwrap(), &pool(1), &no_files(), |_| {});
+        assert!(ended.message.is_none(), "{:?}", ended.message);
+    }
+    let written = folder.names();
+    let written = written.iter().filter(|name| name.ends_with(".las"));
+    let written: Vec<_> = written.collect();
+    assert_eq!(written.len(), 2);
+    for name in written {
+        let file = lasr_io::LocalFile::open(folder.0.join(name)).unwrap();
+        let file = lasr_io::las::LasFile::open(std::sync::Arc::new(file)).unwrap();
+        let crs = file.crs().unwrap().unwrap();
+        assert_eq!(crs.info().code, Some(26917), "{name}");
+    }
+
     // Also of a run that reads no point.
     let all = texts(&of(&[info]).plan(), 1);
     assert_eq!(all.len(), 1);
@@ -462,8 +480,12 @@ fn a_first_file_that_cannot_be_read() {
         );
         plan.map(|_| ()).map_err(|error| error.to_string())
     };
-    let error = plan(&[summarise.clone(), set.clone()]).unwrap_err();
-    assert!(error.contains("broken.las"), "{error}");
+    let write = json!({"algoname": "write_las", "output": folder.text("a.las")});
+    for stage in [&summarise, &write] {
+        let error = plan(&[stage.clone(), set.clone()]).unwrap_err();
+        assert!(error.contains("broken.las"), "{error}");
+    }
+    assert_eq!(plan(&[set.clone(), write]), Ok(()));
     assert_eq!(plan(&[set, summarise]), Ok(()));
     assert_eq!(plan(&[nothing]), Ok(()));
 }

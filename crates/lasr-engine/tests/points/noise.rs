@@ -361,6 +361,11 @@ fn the_buffer_of_a_run() {
     let raster = json!({"algoname": "rasterize", "res": 2, "method": ["z_mean"]});
     let summary = json!({"algoname": "summarise", "metrics": ["z_mean"]});
     let feet = 10.0 / 0.3048;
+    // By 45 degrees: what lies around a point goes as far as before (D323).
+    let half = 0.5f64.sqrt();
+    let turn = json!({"algoname": "load_matrix", "uid": "turn", "matrix": [
+        half, -half, 0, 0, half, half, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]});
+    let turned = json!({"algoname": "transform_with", "connect": "turn"});
     // With the radii whose part is the tolerance of EN-15: they add up too.
     for (stages, width, radii) in [
         (vec![sor(8, 6.0)], 10.0, 0.0),
@@ -371,6 +376,7 @@ fn the_buffer_of_a_run() {
         (vec![ipf(3.0, 1), sor(8, 6.0), ipf(1.5, 1)], 14.5, 4.5),
         (vec![ipf(3.0, 1), summary, raster.clone()], 5.0, 5.0),
         (vec![raster, ipf(1.0, 1)], 2.0, 2.0),
+        (vec![turn, turned, ipf(3.0, 1), ipf(1.0, 1)], 4.0, 4.0),
     ] {
         let text = json!({"pipeline": around(&files(&FILE, 0.0), &stages)}).to_string();
         let read = pipeline::read(text.as_bytes()).unwrap().pipeline;
@@ -477,7 +483,7 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
         let file = files.find(|file| *file != "result").unwrap();
         let points = &golden.summary(file)["points"];
         assert_eq!(points["count"].as_u64(), Some(cloud.len() as u64), "{id}");
-        if id == "hw_classify_ipf_filter" {
+        if id.ends_with("_filter") {
             // Of the points of class 2 alone, by the filter of the case.
             let before = try_run(&[&all[..2], &all[3..]].concat(), 4, &|| {}, &|| None);
             let before = classes(&before.unwrap().points[0]);
@@ -486,7 +492,8 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
                 assert!(class == before || (class, before) == (18, 2));
                 noise += usize::from(class != before);
             }
-            assert!(noise > 100, "{noise}");
+            println!("{id}: {noise}");
+            assert!(noise > 100, "{id}: {noise}");
             continue;
         }
         let attributes = points["attributes"].as_object().unwrap();

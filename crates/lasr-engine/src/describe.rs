@@ -18,7 +18,7 @@ use lasr_algo::{Function, MetricSet, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
+use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -27,7 +27,8 @@ pub struct Description {
     pub name: &'static str,
     /// Its identifier, always there for a stage of a pipeline (EN-2).
     pub uid: Option<String>,
-    /// The key of its element in the result of a run (EN-9): `None` for a
+    /// The key of its element in the result of a run (EN-9), which is bare for a
+    /// matrix: `None` for that and for a
     /// stage that returns nothing, a `rasterize` without `output` included.
     pub result_key: Option<&'static str>,
     /// What it makes.
@@ -62,6 +63,8 @@ pub enum Product {
     Text,
     /// One value for the run, from counts and metrics (ST-3).
     Summary,
+    /// A matrix, for later stages and for the result (ST-14).
+    Matrix,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
     /// A file of points: one for the run, or one for each chunk.
@@ -179,11 +182,13 @@ pub enum Loads {
     Asked,
     /// What becomes of a point goes by the others around it (FX-23, FX-24).
     Neighbours,
+    /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
+    Connection,
 }
 
-/// The buffer that a stage needs, in the unit of the coordinates but for
-/// [`metres`](Self::metres): a `rasterize` (FX-15), for which the ways of cutting a run
-/// differ, or one that goes by the points around a point.
+/// The buffer that a stage needs for itself, in the unit of the coordinates but for
+/// [`metres`](Self::metres). That of the stage whose product it takes comes on top of
+/// it (EN-15, ST-10).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
@@ -191,7 +196,10 @@ pub struct BufferNeed {
     /// For chunks made by file, by grid or by a split of a file: the larger
     /// one when the raster is merged and a window reaches beyond a cell (D142).
     pub by_area: f64,
-    /// The size of the cells, of which the tolerance of EN-15 is a part.
+    /// The size of the cells, of which the tolerance of EN-15 is a part. More than 0 says
+    /// that the need is one of cells, or of voxels: it is to hold the whole cells of a
+    /// point, squares along x and y, and grows by √2 where a matrix has turned the
+    /// points (D323). One of a distance around a point, with 0 here, does not.
     pub cell: f64,
     /// A length in metres, whatever the unit of the coordinates, which is added
     /// (D253).
@@ -231,6 +239,40 @@ pub enum KeepsChunks {
     StopIf,
     /// It keeps the first points of each chunk (FX-16, D208).
     Head,
+    /// It comes after a matrix that moves the points, and runs over one chunk alone
+    /// (D251).
+    Moved,
+}
+
+/// Why a stage after a matrix runs over one chunk alone (D251, ST-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneChunk {
+    /// It makes or reads a raster: the grid of the run is not known before all points
+    /// are moved.
+    Raster,
+    /// It needs a buffer, and the matrix does not keep distances in x and y: the
+    /// neighbours of a point may be beyond it.
+    Buffer,
+}
+
+/// Whether a stage asks for a run of one chunk because of a matrix before it, and the
+/// stage that moves the points by it.
+pub(crate) fn needs_one_chunk(
+    pipeline: &Pipeline,
+    all: &[Description],
+    stage: usize,
+) -> Option<(usize, OneChunk)> {
+    let is_raster = |of: usize| {
+        let makes = pipeline.stages()[of].operation().links().makes;
+        makes == Some(ProductKind::Raster)
+    };
+    let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
+    if is_raster(stage) || pipeline.connection(stage).is_some_and(is_raster) {
+        return before.next().map(|(at, _)| (at, OneChunk::Raster));
+    }
+    all[stage].buffer?;
+    let (at, _) = before.find(|(_, matrix)| !matrix.keeps_distances())?;
+    Some((at, OneChunk::Buffer))
 }
 
 /// An estimate of the memory that a stage needs for a chunk beside its cloud
@@ -244,8 +286,13 @@ pub struct Memory {
     /// Whether it removes points: the columns are then written anew, one after
     /// the other (DM-10).
     pub compacts: bool,
-    /// For each unit of area, in the square of the unit of the coordinates.
+    /// For each unit of area, in the square of the unit of the coordinates: of
+    /// rasters, which are there until the chunk ends, those it gives to later stages
+    /// included.
     pub per_area: f64,
+    /// For each point, the product that it gives to later stages, which stays until
+    /// the chunk ends: beside what every stage after it needs.
+    pub product_per_point: f64,
 }
 
 impl Memory {
@@ -263,7 +310,75 @@ impl Memory {
 
 /// The descriptions of the stages of a pipeline, in order.
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
-    pipeline.stages().iter().map(Description::of).collect()
+    let all = pipeline.stages().iter().enumerate();
+    let mut all: Vec<Description> = all
+        .map(|(index, stage)| {
+            let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
+            let taken = pipeline.connection(index);
+            let mut description = Description::of(stage);
+            let is_connected =
+                taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
+            if is_connected && description.loads.is_none() {
+                description.loads = Some(Loads::Connection);
+                // Alone, it streams, and leaves the cells at the edge to its neighbours.
+                if let Operation::Rasterize { res, window, .. } = stage.operation() {
+                    let files = Files::of(stage.output(), true);
+                    description.buffer = Some(buffer(*res, *window, files));
+                }
+            }
+            if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
+                if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
+                    let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                    description.attributes.reads = Names::these(coordinates);
+                    description.attributes.writes = set(coordinates);
+                }
+                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                    cell,
+                    ..BufferNeed::of(cell)
+                });
+            }
+            description
+        })
+        .collect();
+    for index in 0..all.len() {
+        if needs_one_chunk(pipeline, &all, index).is_some() {
+            all[index].keeps_chunks.get_or_insert(KeepsChunks::Moved);
+        }
+    }
+    all
+}
+
+/// The size of the cells of the raster that a stage makes, `None` when it makes none.
+///
+/// Every operation is named, so that one that is new and makes a raster cannot be
+/// forgotten here: whoever takes its raster would read no buffer, without an error.
+fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+    let operation = pipeline.stages()[stage].operation();
+    let cell = match operation {
+        Operation::Rasterize { res, .. } => Some(*res),
+        // None of these makes a raster.
+        Operation::Reader(_)
+        | Operation::Info
+        | Operation::Summarise { .. }
+        | Operation::DeletePoints
+        | Operation::EditAttribute { .. }
+        | Operation::AddAttribute(_)
+        | Operation::RemoveAttributes(_)
+        | Operation::KeepAttributes(_)
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::SetCrs { .. }
+        | Operation::StopIf(_)
+        | Operation::Nothing { .. }
+        | Operation::LoadMatrix { .. }
+        | Operation::TransformWith { .. }
+        | Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::WriteLas { .. } => None,
+    };
+    let is_raster = operation.links().makes == Some(ProductKind::Raster);
+    assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
+    cell
 }
 
 /// A mask of the points: one bit each.
@@ -400,6 +515,16 @@ impl Description {
                     d.needs_order = sums(method.set());
                 }
                 d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
+            }
+            Operation::LoadMatrix { .. } => {
+                d.product = Product::Matrix;
+            }
+            Operation::TransformWith { store_in, .. } => {
+                // Those of a raster or a triangulation; `describe` knows of a matrix.
+                let written = store_in.as_deref().unwrap_or(canonical::Z);
+                // A point without a value keeps what it has (ST-13).
+                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                d.attributes.writes = set([written]);
             }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);

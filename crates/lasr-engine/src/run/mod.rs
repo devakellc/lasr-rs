@@ -51,18 +51,21 @@
 mod chunk;
 mod damage;
 mod decode;
+mod first;
 mod join;
 mod memory;
+mod seen;
 mod shared;
 mod strays;
 mod supply;
 #[cfg(test)]
 mod tests;
+mod times;
 mod window;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_algo::ReaderFilter;
@@ -70,13 +73,16 @@ use lasr_core::{PointCloud, Schema};
 
 use crate::pipeline::Operation;
 use crate::plan;
-use crate::reads::{ReadError, ReadPlan, WindowLimits};
+use crate::reads::{Mode, ReadError, ReadPlan, WindowLimits};
 use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
+use first::First;
 use memory::Shortfalls;
+use seen::Seen;
 use strays::Tally;
 use window::WindowRun;
 
 pub use strays::Strays;
+pub use times::TileTimes;
 
 /// What is done with the points of a run. It is shared by all chunks; what
 /// changes while a chunk runs is its [`State`](Self::State).
@@ -151,6 +157,8 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    /// What [`TileTimes`] holds.
+    times: AtomicU8,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -180,6 +188,14 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset. In [`Stages::take`] they are those of the points
+    /// that it was called for so far, and in [`Stages::end`] of all; in a streaming
+    /// run [`Stages::points`] cannot tell.
+    pub fn tile_times(&self) -> TileTimes {
+        TileTimes(self.times.load(Ordering::Relaxed))
     }
 
     /// The seed of what is drawn at random for a batch, by the number that
@@ -217,6 +233,11 @@ pub struct RunSettings {
     /// read together; one with longer records is read in several batches, on which
     /// it bears as [`cursor_points`](Self::cursor_points) does.
     pub record_bytes: u64,
+    /// Below which part of a file, by the area of its box, that the chunks take which
+    /// a piece is decoded for, a job looks at X and Y of a piece of an unknown box
+    /// first, where they are stored apart: 0 for never. The points do not depend
+    /// on it.
+    pub look_below: f64,
     /// The bytes that every chunk which reads needs beside its estimate (EN-24).
     pub beside: u64,
 }
@@ -228,6 +249,7 @@ impl Default for RunSettings {
             window: WindowLimits::default(),
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
+            look_below: 0.4,
             beside: 0,
         }
     }
@@ -268,6 +290,9 @@ pub struct Decoded {
     pub units: u64,
     /// Their points, before any was dropped.
     pub points: u64,
+    /// The pieces of files of which X and Y were decoded first, to see where their
+    /// points lie (IO-49). Those that the chunk needs count among the units too.
+    pub looked: u64,
 }
 
 /// What the chunks of a run were expected to read, added up as each was about to
@@ -329,26 +354,34 @@ struct Run<'r, 'c, S> {
     settings: RunSettings,
     /// The memory for chunks.
     memory: u64,
+    /// The share of each chunk of it, when as many run as may.
+    little: u64,
     /// The most units of a chunk in work at once.
     batches: usize,
     filter: ReaderFilter,
-    /// The windows of the chunks that are about to start.
+    /// The windows of the chunks that run or are about to start.
     started: Mutex<BTreeMap<usize, Arc<WindowRun>>>,
     /// Which sources have the same attributes: a number for each, once asked for.
     alike: Vec<OnceLock<usize>>,
     kinds: Mutex<Vec<Arc<Schema>>>,
     tally: Tally,
     shortfalls: Mutex<Shortfalls>,
+    first: First,
+    /// Whether the units decoded are held against the boxes that the sources declare:
+    /// when several chunks keep points of one.
+    compares: bool,
     units: AtomicU64,
     points: AtomicU64,
+    looked: AtomicU64,
+    seen: Seen,
     expected: Mutex<Expected>,
 }
 
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
 /// outputs that the stages push to.
 ///
-/// [`Runner::release`], [`Runner::cut`] and [`Runner::revise`] are set here. The
-/// memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
+/// [`Runner::release`], [`Runner::cut`], [`Runner::revise`] and [`Runner::at_most`]
+/// are set here. The memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
 /// the outputs and, when a source is remote, the I/O layer
 /// ([`SchedulerSettings::reserved_bytes`](lasr_io::SchedulerSettings::reserved_bytes))
 /// take.
@@ -377,6 +410,7 @@ pub fn run<S: Stages>(
         stages,
         settings,
         memory: runner.memory,
+        little: runner.memory / runner.most.get() as u64,
         batches: runner.pool.threads().get() + 1,
         filter: filter.unwrap_or_default(),
         started: Mutex::default(),
@@ -389,8 +423,12 @@ pub fn run<S: Stages>(
         kinds: Mutex::default(),
         tally: Tally::default(),
         shortfalls: Mutex::default(),
+        first: First::default(),
+        compares: plan.mode() == Mode::Loaded && window::shares(plan),
         units: AtomicU64::new(0),
         points: AtomicU64::new(0),
+        looked: AtomicU64::new(0),
+        seen: Seen::default(),
         expected: Mutex::default(),
     };
     let release = || plan.sources().cancel();
@@ -398,11 +436,15 @@ pub fn run<S: Stages>(
     runner.release = &release;
     let revise = |place, known| state.revised(place).unwrap_or(known);
     runner.revise = &revise;
+    let at_most = |place| state.at_most(place);
+    runner.at_most = &at_most;
     runner.cut = plan
         .chunks()
         .iter()
         .next()
-        .is_some_and(|c| c.query().is_none());
+        .is_some_and(|c| c.query().is_none())
+        // What the stages take for each chunk does not shrink with it.
+        && settings.beside < runner.memory;
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),
@@ -410,12 +452,15 @@ pub fn run<S: Stages>(
         sinks,
         |chunk| state.chunk(chunk),
     );
+    // The lists of a window go with its last chunk, and not with the run.
+    debug_assert!(outcome.error.is_some() || lock(&state.started).is_empty());
     RunOutcome {
         outcome,
         strays: state.tally.sums(),
         decoded: Decoded {
             units: state.units.load(Ordering::Relaxed),
             points: state.points.load(Ordering::Relaxed),
+            looked: state.looked.load(Ordering::Relaxed),
         },
         expected: *lock(&state.expected),
     }
@@ -453,7 +498,8 @@ impl<S: Stages> Run<'_, '_, S> {
                     sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
                     sum.kept += estimate.reads.kept;
                     sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
-                    sum.memory = sum.memory.max(estimate.memory);
+                    let memory = estimate.memory.saturating_add(self.settings.beside);
+                    sum.memory = sum.memory.max(memory);
                 }
                 Ok(admission.estimate)
             }
@@ -475,6 +521,18 @@ impl<S> Run<'_, '_, S> {
         let (batches, memory) = (self.batches, self.memory);
         let revised = window.revised(self.plan, place, batches, memory, &self.shortfalls);
         revised.map(|admission| admission.estimate)
+    }
+
+    /// The most memory that a chunk may take which runs or is about to start. One
+    /// that streams holds batches, whose size is known.
+    fn at_most(&self, place: usize) -> u64 {
+        if self.plan.mode() != Mode::Loaded {
+            return 0;
+        }
+        let window = lock(&self.started).get(&place).cloned();
+        let most =
+            window.and_then(|w| w.at_most(place, self.little, &self.shortfalls, &self.first));
+        most.unwrap_or(0)
     }
 
     /// The number of the attributes that a source has, the same for all sources

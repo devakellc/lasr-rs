@@ -6,6 +6,8 @@
 //! message that says so, and is left out here; it joins once the stage is there.
 
 mod running;
+#[path = "../../lasr-io/tests/golden/sha256.rs"]
+mod sha256;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -18,22 +20,21 @@ use std::time::Duration;
 use running::Running;
 use serde_json::Value;
 
-/// What is said of a stage that is not built: by the run, and by the reader of the pipeline.
-const NOT_YET: [&str; 2] = [
-    "does not run this stage yet",
-    "is not supported yet: it is planned",
-];
-/// The cases that run when this was written: that none of them is lost.
-const LEAST: usize = 66;
-const LEAST_LARGE: usize = 53;
+/// The engine does not run a stage yet, or no phase before the third has it.
+const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+/// The cases that run when this was written, and the files whose points are compared:
+/// that none of them is lost.
+const LEAST: (usize, usize) = (105, 21);
+const LEAST_LARGE: (usize, usize) = (67, 9);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
-const REFUSED: [&str; 7] = [
+const REFUSED: [&str; 8] = [
     "filter_text_after_number",
     "reader_flag_on_stage",
     "reader_head_on_stage",
     "summarise_las15",
     "summarise_metrics_name_tail",
+    "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
@@ -200,9 +201,65 @@ impl Case<'_> {
         }
     }
 
-    /// Runs the case, and says whether this version has its stages.
-    fn runs(&self, text: &str) -> bool {
+    /// Whether a deviation names this field of a file, or the file.
+    fn names(&self, file: &str, field: &str) -> bool {
+        let fields = self.deviations.iter().map(|d| d["fields"].as_array());
+        let mut fields = fields.flat_map(|fields| fields.unwrap());
+        fields.any(|f| f == file || *f == format!("{file}#{field}"))
+    }
+
+    /// Compares the point records of a written file with what lasR wrote, and says
+    /// whether it did: where a deviation names the points it is left to the tests of
+    /// the engine, which compare each attribute that no deviation names.
+    fn compare_points(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if self.names(name, "points") {
+            return false;
+        }
         let id = self.id;
+        let golden = repository().join("tests/golden").join(id);
+        let points = &json(&golden.join(format!("{name}.json")))["points"];
+        let mut bytes = fs::read(path).unwrap();
+        // The bit that LASzip sets in the byte of the format.
+        if bytes[104] & 0x80 != 0 {
+            // By the program itself, as its records.
+            let scratch = Scratch::new();
+            let plain = scratch.0.join("plain.las");
+            let output = in_json(&plain);
+            let stage = format!(r#", {{"algoname": "write_las", "output": {output}}}"#);
+            let (status, _, error) = run(&["run", &scratch.pipeline(&[path], &stage)]);
+            assert_eq!(status, Some(0), "{id}: {name}: {error}");
+            bytes = fs::read(plain).unwrap();
+        }
+        let number = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let length = usize::from(u16::from_le_bytes([bytes[105], bytes[106]]));
+        let count = points["count"].as_u64().unwrap();
+        // Of LAS 1.4 the count of 64 bits, which every version has.
+        let counted = if bytes[25] >= 4 {
+            u64::from_le_bytes(bytes[247..255].try_into().unwrap())
+        } else {
+            u64::from(number(107))
+        };
+        assert_eq!(counted, count, "{id}: {name}");
+        let start = number(96) as usize;
+        let mut records = bytes[start..start + count as usize * length].to_vec();
+        let mut key = "records_sha256";
+        if self.names(name, "order") {
+            let mut sorted: Vec<&[u8]> = records.chunks_exact(length).collect();
+            sorted.sort_unstable();
+            records = sorted.concat();
+            key = "records_sha256_sorted";
+        }
+        let found = sha256::hex(&sha256::sha256(&records));
+        assert_eq!(points[key], found, "{id}: {name}: its points");
+        true
+    }
+
+    /// Runs the case, and says whether this version has its stages, and of how many
+    /// files it compared the points.
+    fn runs(&self, text: &str) -> Option<usize> {
+        let id = self.id;
+        let mut compared = 0;
         let scratch = Scratch::new();
         let out = scratch.0.join("out");
         fs::create_dir(&out).unwrap();
@@ -216,7 +273,7 @@ impl Case<'_> {
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
         if NOT_YET.iter().any(|text| error.contains(text)) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
-            return false;
+            return None;
         }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
@@ -233,13 +290,19 @@ impl Case<'_> {
                 assert!(deviates, "{id}: lasR fails");
             }
             for stage in found.as_array().unwrap() {
-                let files = stage
+                // One of `load_matrix` is the bare matrix.
+                let values = stage
                     .as_object()
-                    .unwrap()
-                    .values()
-                    .filter_map(Value::as_array);
+                    .into_iter()
+                    .flat_map(|stage| stage.values());
+                let files = values.filter_map(Value::as_array);
                 for file in files.flatten().filter_map(Value::as_str) {
-                    assert!(Path::new(file).is_file(), "{id}: {file}");
+                    let file = Path::new(file);
+                    assert!(file.is_file(), "{id}: {}", file.display());
+                    let is_cloud = file.extension().is_some_and(|e| e == "las" || e == "laz");
+                    if is_cloud && self.of["expect"]["outcome"] == "ok" {
+                        compared += usize::from(self.compare_points(file));
+                    }
                 }
             }
         } else {
@@ -253,17 +316,19 @@ impl Case<'_> {
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
         assert!(part.is_empty(), "{id}: {part:?}");
-        true
+        Some(compared)
     }
 }
 
 /// Runs the cases of the corpus, those on the data directory or the others,
-/// several at a time, and gives how many this version has the stages for.
-fn corpus(large: Option<&Path>) -> usize {
+/// several at a time, and gives how many this version has the stages for, and of how
+/// many files the points were compared.
+fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
-    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let next = AtomicUsize::new(0);
+    let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -281,20 +346,21 @@ fn corpus(large: Option<&Path>) -> usize {
                     let of_manifest = manifest["cases"][id]["deviations"].as_array();
                     let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
                     let case = Case { id, of, deviations };
-                    if case.runs(&text) {
+                    if let Some(files) = case.runs(&text) {
                         done.fetch_add(1, Ordering::Relaxed);
+                        compared.fetch_add(files, Ordering::Relaxed);
                     }
                 }
             });
         }
     });
-    done.into_inner()
+    (done.into_inner(), compared.into_inner())
 }
 
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
-    assert!(done >= LEAST, "{done}");
+    assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
 #[test]
@@ -302,7 +368,10 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
-    assert!(done >= LEAST_LARGE, "{done}");
+    assert!(
+        done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
+        "{done:?}"
+    );
 }
 
 /// The texts of `info` go to standard error, in the order of the chunks, and an
