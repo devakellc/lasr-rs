@@ -170,19 +170,45 @@ fn a_complete_cell_is_that_of_one_chunk() {
         "xmin": [x0 + 0.1 * w, x + 0.1 * w], "ymin": [y0 + 0.2 * h, y],
         "xmax": [x, x1 + 1.0], "ymax": [y - 0.1 * h, y1 - 0.2 * h]});
     let mut partial = 0;
-    for raster in [
-        json!({"res": 1, "method": ["max", "count"]}),
-        json!({"res": 1.5, "method": ["z_mean", "count"]}),
-        json!({"res": 1, "window": 3, "method": ["z_mean", "count", "max"]}),
+    let focal = json!({"algoname": "focal", "size": 4, "fun": "sum"});
+    let filled = json!({"algoname": "pit_fill"});
+    for (raster, filters) in [
+        (json!({"res": 1, "method": ["max", "count"]}), vec![]),
+        (json!({"res": 1.5, "method": ["z_mean", "count"]}), vec![]),
+        (
+            json!({"res": 1, "window": 3, "method": ["z_mean", "count", "max"]}),
+            vec![],
+        ),
+        (
+            json!({"res": 1, "window": 3, "method": ["z_mean", "count"]}),
+            vec![&focal],
+        ),
+        (json!({"res": 0.5, "method": "max"}), vec![&focal, &filled]),
     ] {
         let mut raster = raster;
         raster["algoname"] = json!("rasterize");
-        raster["uid"] = json!("r");
-        let raster = [raster];
+        let mut raster = vec![raster];
+        raster.extend(filters.into_iter().cloned());
+        let last = raster.len() - 1;
+        for (at, stage) in raster.iter_mut().enumerate() {
+            stage["uid"] = json!(if at == last {
+                "r".into()
+            } else {
+                format!("r{at}")
+            });
+            if at > 0 {
+                stage["connect"] = json!(format!("r{}", at - 1));
+            }
+        }
         // A query over all of it, whose window reaches beyond the raster.
         let one = windows(&json!({"buffer": 8}), &around, &raster);
         let one = one.into_values().next().unwrap();
         assert!(one.values.values().all(|(_, is_complete)| *is_complete));
+        // Without a query a raster ends with the box of the run, and a filter of its
+        // cells takes none beyond.
+        let of_box = windows(&json!({"chunk": 1e6}), &whole, &raster);
+        let of_box = of_box.into_values().next().unwrap();
+        assert!(of_box.values.values().all(|(_, is_complete)| *is_complete));
         for (catalog, reader) in [
             (json!({"chunk": 0}), &whole),
             (json!({"chunk": 7}), &whole),
@@ -201,12 +227,17 @@ fn a_complete_cell_is_that_of_one_chunk() {
                         continue;
                     }
                     let empty = (vec![None; values.len()], true);
+                    let one = if *reader == whole { &of_box } else { &one };
                     let expected = one.values.get(place).unwrap_or(&empty);
                     assert_eq!(values, &expected.0, "{catalog} {reader} {name} {place:?}");
                     compared += usize::from(values[0].is_some());
                 }
             }
-            assert!(compared > 10, "{catalog} {reader}");
+            // At the rim of a small circle a filter lacks the points beside the corners of
+            // its window, as `rasterize` does those of its cells (D143), and where another file is in its reach all of them.
+            let lacks = *reader == circle || catalog["independent_files"] == true;
+            let is_small = last > 0 && lacks;
+            assert!(compared > 10 || is_small, "{catalog} {reader}");
         }
     }
     assert!(partial > 100);

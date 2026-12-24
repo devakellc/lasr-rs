@@ -4011,6 +4011,24 @@ target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
 target/release/examples/spikefree flat 1000 10 1
 ```
 
+These are the figures of the kernel, a cell being that of the chunk with its
+centre. The stage writes 1,466 and 153 with 20 m, and 281 with data in the run of
+one chunk only, none in the other only: the row of cells beside a line between
+chunks is written by both, and the earlier one's stay (DM-32). Its rasters are
+those of `lasr run` with this pipeline and a `chunk` of 0 and of 100, compared
+cell by cell after `gdal_translate -of ENVI`:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "Topography.las", "chunk": 100},
+    {"algoname": "reader"},
+    {"algoname": "spikefree", "res": 0.5, "freeze_distance": 1,
+     "height_buffer": 0.5, "output": "chunks.tif"}
+  ]
+}
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum

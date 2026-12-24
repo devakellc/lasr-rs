@@ -1,5 +1,6 @@
-//! `rasterize` (ST-8): one raster for the run, or one for each chunk, which a VRT may
-//! show as one (IO-58).
+//! `rasterize` (ST-8), and the rasters of the other stages that make their cells from
+//! the points of a chunk or from another raster ([`Makes`]): one for the run, or one for each chunk, which a
+//! VRT may show as one (IO-58).
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -8,10 +9,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lasr_algo::StageFilter;
+use lasr_algo::spikefree::{Parameters, Surface};
 use lasr_core::{Crs, Grid, PointCloud, ReadTiles, Tile};
 use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
+use super::filtered::Filtered;
+use super::spikefree::{self, Spikefree};
 use crate::describe::Description;
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
@@ -19,8 +23,8 @@ use crate::pipeline::Operation;
 use crate::plan;
 use crate::printable;
 use crate::raster::{
-    ChunkCells, Cloud, FileCells, Layout, MergedCells, Metrics, Moved, Patch, RasterWindow, Store,
-    store_memory,
+    ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Moved, Patch, RasterWindow,
+    Regions, Store, store_memory,
 };
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
@@ -43,14 +47,22 @@ pub(super) struct Rasterize<'p, 'c> {
     goes_by_sources: bool,
     /// The windows of the chunks, when a later stage takes the raster.
     windows: Option<MergedCells>,
+    /// The cells of these that a surface has values in: `None` for all.
+    regions: Option<Regions>,
+    /// What a filter of cells needs for a chunk beside what goes by its area.
+    working: u64,
     to: To,
 }
 
-/// What makes the cells of the points: one variant for each kind of stage that writes
+/// What makes the cells: one variant for each kind of stage that writes
 /// its raster as `rasterize` does.
 enum Makes<'c> {
     /// `rasterize`: metrics, of the points that the filter has.
     Metrics(Metrics, Option<&'c StageFilter>),
+    /// `spikefree`.
+    Surface(Spikefree<'c>),
+    /// `focal` and `pit_fill`, from the raster that the stage takes.
+    Filtered(Filtered),
 }
 
 impl Makes<'_> {
@@ -58,14 +70,40 @@ impl Makes<'_> {
     fn names(&self) -> &[String] {
         match self {
             Self::Metrics(metrics, _) => metrics.names(),
+            // lasR gives its band no name.
+            Self::Surface(_) => {
+                static ONE: [String; 1] = [String::new()];
+                &ONE
+            }
+            Self::Filtered(filtered) => filtered.names(),
         }
     }
 
     fn layout(&self, grid: Grid) -> Result<Layout, lasr_core::Error> {
         match self {
             Self::Metrics(metrics, _) => metrics.layout(grid),
+            Self::Surface(_) | Self::Filtered(_) => {
+                let bands = self.names().iter().cloned();
+                Layout::new(grid, bands.map(|name| (name, Merge::First)))
+            }
         }
     }
+
+    /// How far around a cell its value goes by the points, beyond the window of
+    /// `rasterize`.
+    fn reach(&self) -> f64 {
+        match self {
+            Self::Metrics(..) => 0.0,
+            Self::Surface(surface) => surface.reach(),
+            Self::Filtered(filtered) => filtered.reach(),
+        }
+    }
+}
+
+/// What the points of a chunk give to its cells.
+enum Values<'a> {
+    Metrics(&'a Metrics, Option<&'a StageFilter>),
+    Surface(Box<Surface>),
 }
 
 /// Where the cells go.
@@ -111,15 +149,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         warnings: &mut Vec<String>,
     ) -> Result<Option<Self>, Refusal> {
         let (plan, index, stage) = (setup.plan(), setup.index(), setup.stage());
-        let Operation::Rasterize {
-            res,
-            window,
-            method,
-            default_value,
-        } = stage.operation()
-        else {
-            return Ok(None);
-        };
         if stage.output().is_none() && !setup.is_taken() {
             return Ok(None);
         }
@@ -136,16 +165,48 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 return Err(reason.into());
             }
         }
-        // Also where a connection has the points loaded: the file is the same.
-        let streams = Description::of(stage).streams();
-        let metrics = Metrics::new(
-            method.names(),
-            method.set().clone(),
-            streams,
-            *default_value,
-        );
-        let makes = Makes::Metrics(metrics, stage.filter().of_stage());
         let crs = setup.crs()?;
+        let moved = moved_before(setup)?;
+        let window = match stage.operation() {
+            Operation::Rasterize { window, .. } => Some(*window),
+            _ => None,
+        };
+        let filtered = Filtered::new(setup)?;
+        let res = match (stage.operation(), &filtered) {
+            (Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. }, _) => *res,
+            (_, Some(filtered)) => filtered.res(),
+            _ => return Ok(None),
+        };
+        let window = window.unwrap_or(res);
+        let makes = match stage.operation() {
+            Operation::Rasterize {
+                method,
+                default_value,
+                ..
+            } => {
+                // Also where a connection has the points loaded: the file is the same.
+                let streams = Description::of(stage).streams();
+                let set = method.set().clone();
+                let metrics = Metrics::new(method.names(), set, streams, *default_value);
+                Makes::Metrics(metrics, stage.filter().of_stage())
+            }
+            Operation::Spikefree {
+                freeze_distance,
+                height_buffer,
+                ..
+            } => {
+                let parameters = Parameters {
+                    freeze_distance: *freeze_distance,
+                    height_buffer: *height_buffer,
+                };
+                let moved = moved.as_ref();
+                Makes::Surface(Spikefree::new(setup, parameters, moved)?)
+            }
+            _ => match filtered {
+                Some(filtered) => Makes::Filtered(filtered),
+                None => return Ok(None),
+            },
+        };
         let owner = setup.name().to_string();
         let chunks = plan.chunks();
         let mut planned = |path: &OutputPath, grid: &Grid| -> Result<_, Refusal> {
@@ -159,8 +220,13 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Ok(file)
         };
         let independent = plan.pipeline().catalog().independent_files;
-        let moved = moved_before(setup)?;
-        let of_run = || MergedCells::behind(chunks, moved, *res, *window, independent);
+        let of_run = || {
+            let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
+            match makes {
+                Makes::Filtered(_) => cells.reaching(plan.cells_beyond(index), chunks),
+                _ => Ok(cells),
+            }
+        };
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -168,6 +234,20 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 Some(windows)
             }
             false => None,
+        };
+        // What a surface has between files goes by the points that its chunk has, and is
+        // not in the raster of the run either (D357).
+        let regions = match &windows {
+            Some(windows)
+                if matches!(makes, Makes::Surface(_)) && !chunks.by_query() && moved.is_none() =>
+            {
+                Some(Regions::new(windows, chunks)?)
+            }
+            _ => None,
+        };
+        let working = match &makes {
+            Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
+            _ => 0,
         };
         let to = if stage.output().is_none() {
             To::Nothing
@@ -188,7 +268,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 store: None,
             }))
         } else {
-            let cells = FileCells::new(chunks.buffer(), *res, *window).behind(moved);
+            let cells = FileCells::new(chunks.buffer(), res, window).behind(moved);
             // Whether a raster can be written goes by its sides and its tiles.
             let mut widest: Option<(u32, OutputPath, Grid)> = None;
             let mut largest: Option<(u64, OutputPath, Grid)> = None;
@@ -264,6 +344,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             threads: 1,
             goes_by_sources: moved.is_none(),
             windows,
+            regions,
+            working,
             to,
         }))
     }
@@ -284,26 +366,33 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     }
 
     /// What points give to these cells. `of_core` leaves those of the buffer out where
-    /// the raster streams.
+    /// the raster streams; `spare` is what a chunk of others may use besides.
     fn patches(
         &self,
         cells: &ChunkCells,
         points: &PointCloud,
-        of_core: bool,
-        chunk: &StageChunk<'_>,
+        values: &Values<'_>,
+        (of_core, regions): (bool, Option<&Regions>),
+        (spare, check): (u64, &(dyn Fn() -> Result<(), Error> + Sync)),
     ) -> Result<Vec<Patch>, Error> {
-        let Makes::Metrics(metrics, filter) = &self.makes;
+        let layout = &self.layout(cells)?;
+        let (metrics, filter) = match values {
+            Values::Metrics(metrics, filter) => (metrics, *filter),
+            Values::Surface(surface) => {
+                return Ok(vec![spikefree::patch(surface, layout, cells, regions)]);
+            }
+        };
         let cloud = Cloud {
             points,
-            filter: *filter,
+            filter,
             metrics,
-            layout: &self.layout(cells)?,
+            layout,
             cells,
         };
         if metrics.streams() {
             return Ok(cloud.streamed(of_core));
         }
-        Ok(vec![cloud.whole(chunk.spare(), || chunk.runner().check())?])
+        Ok(vec![cloud.whole(spare, check)?])
     }
 
     /// The raster of a chunk for the stages that take it.
@@ -314,10 +403,33 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         patches: Vec<Patch>,
     ) -> Result<RasterWindow, Error> {
         let cells = windows.around(chunk).map_err(of_grid)?;
-        let complete = windows.complete(self.plan.chunks(), chunk, 0.0);
+        let complete = windows.complete(self.plan.chunks(), chunk, self.makes.reach());
         let complete = complete.map_err(of_grid)?;
         let layout = self.layout(&cells)?;
         Ok(RasterWindow::new(&cells, complete, &layout, patches))
+    }
+
+    /// What a filter makes of the raster that the stage takes.
+    fn filtered(
+        &self,
+        filtered: &Filtered,
+        chunk: &StageChunk<'_>,
+        cells: Option<&ChunkCells>,
+    ) -> Result<Part, Error> {
+        let raster = chunk.connected_raster()?;
+        let image = filtered.of(raster, &|| chunk.runner().check())?;
+        let patches = cells.map(|cells| -> Result<_, Error> {
+            Ok(vec![image.patch(raster, &self.layout(cells)?, cells)])
+        });
+        let window = self.windows.as_ref().map(|windows| {
+            let cells = windows.around(chunk.plan()).map_err(of_grid)?;
+            let patch = image.patch(raster, &self.layout(&cells)?, &cells);
+            self.window(windows, chunk.plan(), vec![patch])
+        });
+        Ok(Part {
+            patches: patches.transpose()?.unwrap_or_default(),
+            window: window.transpose()?,
+        })
     }
 
     /// Whether chunks add their cells to the raster of the run as they come: in a run
@@ -793,6 +905,7 @@ pub(super) struct State {
 }
 
 /// What the points of a call give.
+#[derive(Default)]
 pub(super) struct Part {
     patches: Vec<Patch>,
     /// For later stages: that of the whole chunk, whose points come in one call.
@@ -831,15 +944,14 @@ impl Execute for Rasterize<'_, '_> {
         let outputs = self.plan.outputs();
         let stages = self.plan.pipeline().stages().iter().enumerate();
         let rasters = stages.filter(|(index, stage)| {
-            matches!(stage.operation(), Operation::Rasterize { .. })
-                && outputs.of_run(*index).is_some()
+            stage.operation().makes_raster() && outputs.of_run(*index).is_some()
         });
         self.limit = store_memory(run.budget, rasters.count());
         self.keep_going = run.keep_going;
     }
 
     fn needs(&self, threads: usize) -> Needs {
-        match &self.to {
+        let needs = match &self.to {
             To::Nothing => Needs::default(),
             To::Run(merged) => Needs {
                 run: merged.layout.memory(self.limit),
@@ -853,6 +965,11 @@ impl Execute for Rasterize<'_, '_> {
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
                 ..Needs::default()
             },
+        };
+        Needs {
+            // One after the other.
+            chunk: needs.chunk.max(self.working),
+            ..needs
         }
     }
 
@@ -887,12 +1004,32 @@ impl Execute for Rasterize<'_, '_> {
         if self.goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
             return Err(Error::Misused("points without the places of their sources"));
         }
+        let check = || chunk.runner().check();
         let of_core = matches!(self.to, To::Run(_));
+        let spare = chunk.spare();
         let cells = self.cells(chunk.plan())?;
-        let patches = cells.map(|cells| self.patches(&cells, points, of_core, chunk));
+        if cells.is_none() && self.windows.is_none() {
+            return Ok(Part::default());
+        }
+        let values = match &self.makes {
+            Makes::Metrics(metrics, filter) => Values::Metrics(metrics, *filter),
+            Makes::Surface(surface) => {
+                Values::Surface(Box::new(surface.of(chunk, points, self.goes_by_sources)?))
+            }
+            // At the end, also of a chunk without points.
+            Makes::Filtered(_) => return Ok(Part::default()),
+        };
+        let patches = cells
+            .map(|cells| self.patches(&cells, points, &values, (of_core, None), (spare, &check)));
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
-            let patches = self.patches(&cells, points, false, chunk)?;
+            let patches = self.patches(
+                &cells,
+                points,
+                &values,
+                (false, self.regions.as_ref()),
+                (spare, &check),
+            )?;
             self.window(windows, chunk.plan(), patches)
         });
         Ok(Part {
@@ -924,7 +1061,11 @@ impl Execute for Rasterize<'_, '_> {
         Ok(())
     }
 
-    fn end(&self, chunk: &StageChunk<'_>, state: State) -> Result<Made, Error> {
+    fn end(&self, chunk: &StageChunk<'_>, mut state: State) -> Result<Made, Error> {
+        if let Makes::Filtered(filtered) = &self.makes {
+            let part = self.filtered(filtered, chunk, state.cells.as_ref())?;
+            self.take(chunk, &mut state, part)?;
+        }
         let State {
             cells,
             store,
@@ -1049,7 +1190,11 @@ impl Execute for Rasterize<'_, '_> {
             })
             .map(|name| sum.names.push(name))?;
         }
-        Ok(Some(StageResult::Rasterize(sum.names)))
+        Ok(Some(match &self.makes {
+            Makes::Metrics(..) => StageResult::Rasterize(sum.names),
+            Makes::Surface(_) => StageResult::Spikefree(sum.names),
+            Makes::Filtered(filtered) => filtered.result(sum.names),
+        }))
     }
 }
 
@@ -1284,12 +1429,12 @@ mod tests {
                     "{name}"
                 );
                 match &stage.to {
+                    To::Nothing => panic!("a raster without a file"),
                     To::Run(merged) => assert_eq!(needs.run, merged.layout.bytes()),
                     To::Chunks { largest, .. } => {
                         let file = largest.as_ref().unwrap();
                         assert_eq!(needs.chunk, file.memory(8));
                     }
-                    To::Nothing => panic!("{name}"),
                 }
             });
         }

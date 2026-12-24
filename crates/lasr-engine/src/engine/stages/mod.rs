@@ -6,11 +6,13 @@ mod cells;
 mod cloth;
 mod delete;
 mod densify;
+mod filtered;
 mod info;
 mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
+mod spikefree;
 mod summarise;
 mod write_las;
 
@@ -103,7 +105,10 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
-        Operation::Rasterize { .. } => {
+        Operation::Rasterize { .. }
+        | Operation::Spikefree { .. }
+        | Operation::Focal { .. }
+        | Operation::PitFill { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),

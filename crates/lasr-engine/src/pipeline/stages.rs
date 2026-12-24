@@ -26,6 +26,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use lasr_algo::focal::Function;
+use lasr_algo::pit_fill::Parameters;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
@@ -148,6 +150,74 @@ pub fn rasterize(
         default_value,
     };
     Stage::new(operation, owned(filter), ofile)
+}
+
+/// Makes a raster of the canopy without pits (ST-16), of all points or of the first
+/// returns. lasR's `res` is 0.5, its `freeze_distance` 1, where 0 takes it from the
+/// density, and its `height_buffer` 0.5; without `ofile`, empty, the raster is not
+/// written.
+///
+/// In a run of several chunks, triangles of a chunk can differ from those of the whole
+/// near its edges, and with them some cells: a larger `buffer` of the run brings them
+/// closer. Between files that do not touch such a run has no data, where one chunk has
+/// what its triangles span.
+///
+/// Behind a matrix the raster has values in the whole box around the moved region: beside
+/// a query that was turned it goes on as far as the buffer.
+///
+/// # Errors
+///
+/// A `res` or a `height_buffer` that is not above 0, a `freeze_distance` below 0.
+pub fn spikefree(
+    res: f64,
+    freeze_distance: f64,
+    height_buffer: f64,
+    filter: &[&str],
+    ofile: &str,
+) -> Result {
+    let operation = Operation::Spikefree {
+        res,
+        freeze_distance,
+        height_buffer,
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// Makes a raster of the values around each cell of that of the stage whose identifier is
+/// `connect` (ST-21): of the cells whose centres are within half of `size` of its own,
+/// in the unit of the coordinates. Each of its bands is filtered. A cell without data
+/// gets a value when there is one around it. Without `ofile`, empty, the raster is not
+/// written.
+///
+/// Behind a matrix the raster has values in the whole box around the moved region: beside
+/// a query that was turned it goes on as far as the buffer.
+///
+/// # Errors
+///
+/// A `size` below 0.
+pub fn focal(connect: &str, size: f64, fun: Function, ofile: &str) -> Result {
+    let function = fun;
+    let stage = Stage::new(Operation::Focal { size, function }, Vec::new(), ofile)?;
+    Ok(stage.with_connect(connect))
+}
+
+/// Fills the pits and takes off the spikes of the canopy raster of the stage whose
+/// identifier is `connect` (ST-22), which has one band. Without `ofile`, empty, the
+/// raster is not written.
+///
+/// The cells along the edge of the data and around each larger gap in it are taken for
+/// spikes and lose their value: one line of them with a `dil_radius` of 0, and far more
+/// with a larger one, more than half of a small raster with 2.
+///
+/// Behind a matrix the raster has values in the whole box around the moved region: beside
+/// a query that was turned it goes on as far as the buffer.
+///
+/// # Errors
+///
+/// None.
+pub fn pit_fill(connect: &str, parameters: Parameters, ofile: &str) -> Result {
+    let stage = Stage::new(Operation::PitFill { parameters }, Vec::new(), ofile)?;
+    Ok(stage.with_connect(connect))
 }
 
 /// Reads the whole catalog (ST-1). A `depth` limits that of octree sources

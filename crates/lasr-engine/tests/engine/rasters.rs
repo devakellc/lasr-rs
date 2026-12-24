@@ -415,6 +415,15 @@ fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
     plan.map(told).map_err(|error| error.to_string())
 }
 
+/// The west and the north edge of the tiles.
+fn tiles_corner() -> [f64; 2] {
+    let input = Input::new(&tiles(), &json!({}), &json!([{"algoname": "nothing"}]));
+    let boxes = input.catalog.sources().iter().map(|source| source.bounds());
+    boxes.fold([f64::INFINITY, f64::NEG_INFINITY], |[x, y], b| {
+        [x.min(b.xmin()), y.max(b.ymax())]
+    })
+}
+
 /// EN-10: what is wrong with a file is found before anything is read.
 #[test]
 fn a_file_that_cannot_be_used_is_refused() {
@@ -451,6 +460,47 @@ fn a_file_that_cannot_be_used_is_refused() {
         planned(&tiles(), json!([stop, load(&data(BESIDE), 1)])),
         Ok(vec![])
     );
+}
+
+/// The rasters of a run have one grid (DM-26): a file on none is an error where a stage
+/// makes a raster of it, and only there (ST-15).
+#[test]
+fn a_filter_takes_only_cells_on_a_grid_of_the_run() {
+    let folder = Dir::new();
+    let of = |name: &str, sides: [f64; 2], corner: [f64; 2]| {
+        let (name, cells) = (folder.text(name), [0; 256 * 256 * 4]);
+        std::fs::write(&name, tiff(4, sides, corner, 1, &cells)).unwrap();
+        name
+    };
+    // Around the tiles, with cells of 2 m.
+    let [x, y] = tiles_corner().map(|v| 2.0 * (v / 2.0).round());
+    let on = of("on.tif", [2.0, 2.0], [x, y]);
+    let shifted = of("shifted.tif", [2.0, 2.0], [x + 0.5, y]);
+    let long = of("long.tif", [2.0, 1.0], [x, y]);
+    for (file, reason) in [
+        (&on, None),
+        (&shifted, Some("do not lie on multiples of their size")),
+        (&long, Some("are not square")),
+    ] {
+        assert_eq!(
+            planned(&tiles(), json!([load(file, 1), take()])),
+            Ok(vec![])
+        );
+        for (name, size) in [("focal", json!(6)), ("pit_fill", Value::Null)] {
+            let mut stage = json!({"algoname": name, "connect": "r"});
+            if !size.is_null() {
+                stage["size"] = size;
+            }
+            let found = planned(&tiles(), json!([load(file, 1), stage]));
+            let expected = reason.map_or(Ok(vec![]), |reason| {
+                Err(format!(
+                    "stage 4, '{name}' makes a raster out of {file}, whose cells {reason}: the \
+                     rasters of a run have one grid"
+                ))
+            });
+            assert_eq!(found, expected);
+        }
+    }
 }
 
 /// ST-15: nothing is converted, and a CRS that is known to be another is told once, that
