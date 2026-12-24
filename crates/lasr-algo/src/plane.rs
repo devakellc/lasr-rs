@@ -173,7 +173,8 @@ impl Plane {
             };
             let steps = steps.clamp(-BEYOND, BEYOND);
             // The products, sums and the quotient that lead from a stored number
-            // to its coordinate and back are each wrong by half of this or less.
+            // to its coordinate and back are together wrong by half of this or
+            // less.
             let wrong = 4.0 * f64::EPSILON * ((v.abs() + axis.offset().abs()) / axis.scale().abs());
             let whole = steps.round();
             if (steps - whole).abs() <= wrong.min(0.25) {

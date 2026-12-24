@@ -3335,7 +3335,14 @@ compared. The memory is what the resident set grew by, without the input.
   through all its stages (the least of eight runs, side by side).
 - Finding the triangle of a place and the value there took 0.4 µs for places in
   the order of the ground points and 1.2 µs for places at random among 2,000,000
-  triangles, which is the time of the caches.
+  triangles, which is the time of the caches. With one point 100 widths away from
+  the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
+  not count for the grid, beside 1.4 without that point. The cells of a raster
+  row by row took 0.6 to 1.0 µs in all of these.
+- Not remedied: points on two lines far apart, where nearly all cells of the grid
+  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+  that jumps from one line to the other. A tree over the triangles in place of the
+  grid took more there, 1.6 ms, and 1.7 times as long for usual points.
 
 ```sh
 cargo build --release -p lasr-algo --example delaunay

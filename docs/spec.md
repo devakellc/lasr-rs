@@ -4808,9 +4808,9 @@ The stages are parts of phase 3.
   (D281). lasR moves every point at random instead (V296). Where the scales of
   X and Y differ the circles are those of the coordinates, their ratio rounded
   to 22 binary digits; scales of which one is 2²² times the other or more are an
-  error (OQ-275).
+  error (D282).
 - **AL-2.** Of several points at one place one is a corner of triangles: the
-  highest, and of these the first of the cloud (OQ-249). The others can be asked
+  highest, and of these the first of the cloud (D249). The others can be asked
   for. No triangle is flat, and points along a straight border are on the hull.
   Fewer than three places, and places on one line, give no triangulation, which
   is not an error. More than 715,827,882 points are one.
@@ -4818,7 +4818,7 @@ The stages are parts of phase 3.
   circle lies within the region: a function says so, and says no when less than
   a step of the scale is missing. The need of EN-15 does not ensure it: beside
   gaps wider than the buffer, and along the edge of what was read, triangles can
-  differ from chunk to chunk (OQ-276).
+  differ from chunk to chunk (D283); ST-11 says when a place is sure.
 - **AL-4.** The value at a place is that of the plane through the corners of the
   triangle that holds it. A place given by coordinates is rounded along each
   axis: to a whole step of the scale when it lies as near to one as `f64` can
@@ -7547,7 +7547,7 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
 P3b-1, the triangulation of a cloud (2026-12-24), in `lasr_algo::delaunay` and
 `lasr_algo::plane`:
 
-- New: 8.4 with AL-1 to AL-5; V318; OQ-274 to OQ-276.
+- New: 8.4 with AL-1 to AL-5; V318; OQ-274 to OQ-276, answered by D281 to D283.
 - QR-13 says what the triangulation is a port of and what its tests compute on;
   `robust` is no longer a dependency of the product (QR-12).
 
