@@ -2,7 +2,7 @@
 """Writes tests/golden/delaunay/triangles.txt: triangulations made by lasR's
 own delaunator (spec AL-1), and frozen.txt beside it: triangulations with frozen
 triangles made by lasR's incremental code (AL-6), and ptd.txt: the classes of
-lasR's classify_with_ptd (AL-9), for the tier 1 tests of lasr-algo; and
+lasR's classify_with_ptd (AL-10), for the tier 1 tests of lasr-algo; and
 ptd_large.txt: those of three whole clouds, for its test of the large fixtures. For
 each cloud it has a line `S <name> <points> <distance> <angle> <res> <spacing>`, and
 lines `C` with two points in each hexadecimal digit, the first in the higher bits: 1

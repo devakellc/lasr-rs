@@ -1,4 +1,4 @@
-// The classes of lasR's own classify_with_ptd (spec AL-9), for
+// The classes of lasR's own classify_with_ptd (spec AL-10), for
 // tests/golden/delaunay/ptd.txt. Compiled and run by delaunay_cases.py, without
 // OpenMP: on one thread.
 //

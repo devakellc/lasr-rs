@@ -201,7 +201,7 @@ the same way, and writes the triangles that it makes of ground points of
 `Topography.las` and of generated points, 1,480 in six sets (spec AL-1); and
 `frozen_cases.cpp` against its vendored hporro, for triangulations with frozen
 triangles (AL-6), and `ptd_cases.cpp` against its vendored PTD, for the classes
-of `classify_with_ptd` (AL-9). It needs no run of the corpus either.
+of `classify_with_ptd` (AL-10). It needs no run of the corpus either.
 
 `filters` compiles `raster_filter_cases.cpp` with the same compiler and flags,
 links it with the `lasR.so` of the R package of the image, and calls

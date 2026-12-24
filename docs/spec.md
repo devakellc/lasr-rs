@@ -5160,13 +5160,13 @@ the filters of cells, whose needs are in their own requirements.
   which lasR forgets (V335). `spacing` is a length: triangles whose longest edge
   is shorter are not refined. OQ-257 has its random numbers.
 
-  The ring of virtual points (AL-9) lies `buffer_size` around the points of the
+  The ring of virtual points (AL-10) lies `buffer_size` around the points of the
   chunk, in the unit of the coordinates; without that key 30 m, as the need of
   the stage, converted by the CRS where the stage stands (D253, D309, V346). The
   other lengths are in the unit of the coordinates, and the 0.75 that a point must
   stand out by to be an outlier is a bare number, as in lasR (OQ-307). The
   parameters are taken in single precision, as lasR reads them, and those that
-  AL-9 does not allow are refused at plan time; so is a pipeline that removed
+  AL-10 does not allow are refused at plan time; so is a pipeline that removed
   `Classification` before.
 
   Every chunk has a triangulation of its own, over its core and its buffer, as in
@@ -5176,10 +5176,10 @@ the filters of cells, whose needs are in their own requirements.
   outliers in one only, and which of the two they are differs on 1,022
   (`docs/benchmarks.md`). The points of a chunk come in the order of FX-16, for
   any number of threads. Of points of one cell at one height, of which the first
-  counts (AL-9), two sources can so give another where a chunk by file reads its
+  counts (AL-10), two sources can so give another where a chunk by file reads its
   own source first. A run that is stopped (EN-45) ends the triangulation
   within some milliseconds, or the time of a sort. The estimate of a chunk
-  (EN-13) has the memory of AL-9.
+  (EN-13) has the memory of AL-10.
 - **ST-20.** `sort` with `spatial` false changes nothing, as in lasR. The cells
   of a spatial sort have sides of 50 m, converted to the unit of the CRS as in
   D253: 164.04 feet, where lasR has 15.24 (V316, which P3c-1a writes). A stage
@@ -5258,7 +5258,7 @@ The stages are parts of phase 3.
   over all of them, whatever the size of the cells in which the changes are
   noted. The memory is known beforehand (EN-13): at most 156 bytes for each
   point, of which 64 are for the cells.
-- **AL-9.** `lasr_algo::ptd` finds the ground for `classify_with_ptd`, step by
+- **AL-10.** `lasr_algo::ptd` finds the ground for `classify_with_ptd`, step by
   step as lasR: the lowest point of each cell of `spacing` is a candidate; the
   lowest candidates of the cells of `res`, in two grids half a cell apart, are
   the seeds; around them lies a ring of virtual points, whose places are random
@@ -8109,7 +8109,7 @@ P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
 
 P3c-3b, the kernel of `classify_with_ptd` (2026-12-24), in `lasr_algo::ptd`:
 
-- New: AL-9; V343 to V345; OQ-306.
+- New: AL-10; V343 to V345; OQ-306.
 
 P2a-7a, what `write_las` writes, before it is a stage of the engine
 (2026-12-24), in `lasr_engine::write_las`:
@@ -8335,8 +8335,8 @@ P3-1, the corpus of phase 3 (2026-12-24):
 P3c-3c, the stage `classify_with_ptd` (2026-12-24):
 
 - ST-19 says in what unit the ring is, what a chunk changes and what is checked
-  at plan time. AL-9 counts its memory by the candidates and can be stopped.
-- After the review of the kernel AL-9 says what points at one height and at
+  at plan time. AL-10 counts its memory by the candidates and can be stopped.
+- After the review of the kernel AL-10 says what points at one height and at
   regular places do to the classes, and counts the ring in the memory.
 - New: V346; OQ-307, the 0.75 of outliers in feet; OQ-308, geographic
   coordinates.

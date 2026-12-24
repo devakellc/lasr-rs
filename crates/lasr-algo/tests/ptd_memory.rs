@@ -1,4 +1,4 @@
-//! That `classify_with_ptd` holds no more than `ptd::memory` says (AL-9, EN-13), by an
+//! That `classify_with_ptd` holds no more than `ptd::memory` says (AL-10, EN-13), by an
 //! allocator that counts. One test in its own process, so that no other allocates.
 
 #![cfg(not(miri))]
