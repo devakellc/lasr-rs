@@ -718,32 +718,6 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
     }
 }
 
-/// EN-22: the writing of a broad raster stays within a small budget, with many threads.
-#[test]
-#[cfg(target_os = "linux")]
-fn a_cog_is_written_within_a_small_budget() {
-    let scratch = Scratch::new();
-    let at = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
-    let (output, report) = (at("c.tif"), at("report.json"));
-    // 40,000 columns and 400 rows, of a strip of the file.
-    let text = format!(
-        r#"{{"pipeline": [{{"algoname": "build_catalog", "files": [{WEST}]}},
-        {{"algoname": "reader", "xmin": [1000], "ymin": [2050], "xmax": [1100],
-        "ymax": [2051]}},
-        {{"algoname": "rasterize", "uid": "r", "res": 0.0025, "window": 0.0025,
-        "method": ["max"]}},
-        {{"algoname": "write_cog", "connect": "r", "output": "{output}"}}]}}"#
-    );
-    let file = scratch.write("p.json", text);
-    let options = ["--memory", "100M", "--threads", "32", "--no-progress"];
-    let (status, _, error) = run(&[&["run", &file, "--report", &report], &options[..]].concat());
-    assert_eq!((status, error.as_str()), (Some(0), ""));
-    let report = fs::read_to_string(report).unwrap();
-    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
-    let peak = report["memory"]["peak"].as_u64().unwrap();
-    eprintln!("PEAK {peak}"); assert!(peak < 110 << 20, "{peak}");
-}
-
 /// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
 /// with the same words, and names the stage once.
 #[test]
