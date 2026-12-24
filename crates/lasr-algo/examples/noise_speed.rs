@@ -77,7 +77,7 @@ fn main() {
     println!(
         "  {} found, {} bytes at most",
         found.count(),
-        sor::bytes(n, n)
+        sor::bytes(n, n, 8, rayon::current_num_threads())
     );
     let few = timed("ipf, radius 1, n 6", || {
         ipf::isolated(&points, 1.0, 6).unwrap()

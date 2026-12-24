@@ -522,6 +522,31 @@ fn a_spot_outside_a_shape_is_not_looked_at() {
     }
 }
 
+/// A fan of thin triangles from one place to each piece of a dense line: a tree that
+/// is cut along the longer axis alone looks at a part of the line for each.
+#[test]
+fn thin_triangles_along_a_slanted_line_look_at_few_points() {
+    const N: i32 = 20_000;
+    for (dx, dy) in [(2, 1), (1, 2), (-7, 1), (1, -7)] {
+        let far = [dx * N, 2 * dy * N];
+        let line = (0..N).map(|i| [dx * i, dy * i]).chain([far]);
+        let c = [0, 1].map(|axis| line.clone().map(|p| p[axis]).collect::<Vec<_>>());
+        let partition =
+            Partition::new(&Points::new([&c[0], &c[1]], [steps(0.01); 2], None).unwrap());
+        assert!(partition.is_tree());
+        let mut found = Vec::new();
+        for i in (0..N - 1).step_by(1999) {
+            LOOKED_AT.set(0);
+            partition.in_triangle(
+                [[dx * i, dy * i], [dx * (i + 1), dy * (i + 1)], far],
+                &mut found,
+            );
+            assert!(found.len() >= 3, "{found:?}");
+            assert!(LOOKED_AT.get() < 2000, "{dx} {dy}: {}", LOOKED_AT.get());
+        }
+    }
+}
+
 #[test]
 fn a_point_is_within_any_radius_of_itself() {
     let x = [0, 1, 2, 1];

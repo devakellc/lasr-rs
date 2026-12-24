@@ -28,13 +28,23 @@ use crate::mask::Mask;
 /// (D254).
 ///
 /// The mask is of as many points as the cloud. Beside it the work takes the
-/// memory that [`bytes`] says, and a small buffer for each thread, of `k`
-/// neighbours.
+/// memory that [`bytes`] says.
 pub fn outliers(points: &Points<'_, 3>, k: usize, m: f64) -> Mask {
+    outliers_while(points, k, m, || true).expect("nothing stops it")
+}
+
+/// As [`outliers`], as long as `go_on` says so: `None` when it no longer does. It is
+/// asked before each point, on any thread, and not while the index is built.
+pub fn outliers_while(
+    points: &Points<'_, 3>,
+    k: usize,
+    m: f64,
+    go_on: impl Fn() -> bool + Sync,
+) -> Option<Mask> {
     let mut means = vec![f64::NAN; points.cloud_len()];
     {
         let tree = KdTree::new(points);
-        tree.for_each_point(&mut means, |at, _, found| {
+        let all = tree.for_each_point_while(&mut means, go_on, |at, _, found| {
             // The point itself is at 0, or `k` others are and it is not among
             // them: the sum is that of `k` others in both cases.
             tree.k_nearest(at, k.saturating_add(1), found);
@@ -42,10 +52,13 @@ pub fn outliers(points: &Points<'_, 3>, k: usize, m: f64) -> Mask {
             // Not a number when there is no other.
             sum / (found.len() - 1) as f64
         });
+        if !all {
+            return None;
+        }
     }
     let above = threshold(&means, m);
     // Comparing with what is not a number is false.
-    Mask::from_fn(means.len(), |point| means[point] > above)
+    Some(Mask::from_fn(means.len(), |point| means[point] > above))
 }
 
 /// The mean of `values` and `m` times their deviation, by Welford's method and
@@ -63,9 +76,13 @@ fn threshold(values: &[f64], m: f64) -> f64 {
 }
 
 /// The memory that [`outliers`] takes at most for `points` points in a cloud of
-/// `cloud`, in bytes: up to 34 for each when all count.
-pub const fn bytes(cloud: usize, points: usize) -> u64 {
-    8 * cloud as u64 + KdTree::<3>::bytes(points) + KdTree::<3>::bytes_for_each(points, 8)
+/// `cloud`, in bytes: up to 34 for each when all count, and a buffer of `k`
+/// neighbours for each of the `threads`.
+pub const fn bytes(cloud: usize, points: usize, k: usize, threads: usize) -> u64 {
+    let buffer = KdTree::<3>::bytes_to_search(points, k.saturating_add(1));
+    let buffers = buffer.saturating_mul(threads as u64);
+    let each = KdTree::<3>::bytes_for_each(points, 8);
+    (8 * cloud as u64 + KdTree::<3>::bytes(points) + each).saturating_add(buffers)
 }
 
 #[cfg(test)]
@@ -85,5 +102,34 @@ mod tests {
         assert!(threshold(&[1.0], 0.0).is_nan());
         assert!(threshold(&[nan, 1.0], 0.0).is_nan());
         assert_eq!(threshold(&[0.1; 1000], 3.0), 0.1);
+    }
+
+    /// One after the other in the order of the points (D254), in `f64`: the bits
+    /// are those that lasR has on one thread.
+    #[test]
+    fn the_threshold_is_added_up_in_the_order_of_the_values() {
+        let values: Vec<f64> = (1..=100).map(|i| 1.0 / f64::from(i)).collect();
+        let (mut mean, mut squares, mut n) = (0.0, 0.0, 0.0);
+        for value in &values {
+            n += 1.0;
+            let delta = value - mean;
+            mean += delta / n;
+            squares += delta * (value - mean);
+        }
+        let expected: f64 = mean + 6.0 * f64::sqrt(squares / (n - 1.0));
+        assert_eq!(threshold(&values, 6.0).to_bits(), expected.to_bits());
+        let reversed: Vec<f64> = values.iter().rev().copied().collect();
+        assert_ne!(threshold(&reversed, 6.0).to_bits(), expected.to_bits());
+    }
+
+    /// Two pairs, whose distances differ by one step in a thousand million.
+    #[test]
+    fn distances_are_not_rounded() {
+        const FAR: i32 = 1_000_000_000;
+        let (x, y) = ([0, FAR, 0, FAR + 1], [-2 * FAR, -2 * FAR, 2 * FAR, 2 * FAR]);
+        let steps = [lasr_core::Scaling::IDENTITY; 3];
+        let points = Points::new([&x, &y, &[0; 4]], steps, None).unwrap();
+        let found = outliers(&points, 1, 0.0);
+        assert_eq!(found, Mask::from_fn(4, |point| point >= 2));
     }
 }

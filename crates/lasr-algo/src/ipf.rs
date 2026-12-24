@@ -29,6 +29,22 @@ use crate::mask::Mask;
 ///
 /// When the radius is not above 0, as in lasR, or not a number.
 pub fn isolated(points: &Points<'_, 3>, radius: f64, n: usize) -> Result<Mask, BadRadius> {
+    let all = isolated_while(points, radius, n, || true)?;
+    Ok(all.expect("nothing stops it"))
+}
+
+/// As [`isolated`], as long as `go_on` says so: `None` when it no longer does. It is
+/// asked before each point, on any thread, and not while the index is built.
+///
+/// # Errors
+///
+/// Those of [`isolated`].
+pub fn isolated_while(
+    points: &Points<'_, 3>,
+    radius: f64,
+    n: usize,
+    go_on: impl Fn() -> bool + Sync,
+) -> Result<Option<Mask>, BadRadius> {
     if radius.is_nan() || radius <= 0.0 {
         return Err(BadRadius(radius));
     }
@@ -36,10 +52,10 @@ pub fn isolated(points: &Points<'_, 3>, radius: f64, n: usize) -> Result<Mask, B
     let tree = KdTree::new(points);
     // The point itself is counted too.
     let enough = n.saturating_add(2);
-    tree.for_each_point(&mut isolated, |at, _, _| {
+    let all = tree.for_each_point_while(&mut isolated, go_on, |at, _, _| {
         tree.count_within(at, radius, enough) < enough
     });
-    Ok(Mask::from_fn(isolated.len(), |point| isolated[point]))
+    Ok(all.then(|| Mask::from_fn(isolated.len(), |point| isolated[point])))
 }
 
 /// The memory that [`isolated`] takes at most for `points` points in a cloud of
