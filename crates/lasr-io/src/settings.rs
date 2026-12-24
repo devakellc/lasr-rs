@@ -206,6 +206,65 @@ impl SchedulerSettings {
 mod tests {
     use super::*;
 
+    /// The numbers of the specification, each beside its requirement. A new
+    /// setting does not compile here until it has one.
+    #[test]
+    fn the_defaults_are_those_of_the_specification() {
+        let HttpSettings {
+            resolve_timeout,
+            connect_timeout,
+            read_timeout,
+            headers_timeout,
+            min_body_rate,
+            body_rate_window,
+            answer_overhead,
+            max_vpc_bytes,
+            max_tile_bytes,
+            scheduler,
+        } = HttpSettings::default();
+        // IO-8, D33.
+        assert_eq!(resolve_timeout.as_millis(), 10_000);
+        assert_eq!(connect_timeout.as_millis(), 10_000);
+        assert_eq!(read_timeout.as_millis(), 30_000);
+        assert_eq!(headers_timeout.as_millis(), 30_000);
+        assert_eq!(min_body_rate, 1_024);
+        assert_eq!(body_rate_window.as_millis(), 60_000);
+        // IO-15, D109: 1 MiB, 512 MiB and 64 MiB.
+        assert_eq!(answer_overhead, 1_048_576);
+        assert_eq!(max_vpc_bytes, 536_870_912);
+        assert_eq!(max_tile_bytes, 67_108_864);
+
+        let SchedulerSettings {
+            initial_limit,
+            ceiling,
+            interval,
+            growth_percent,
+            rate_margin_percent,
+            failure_percent,
+            hold_after_halving,
+            retries,
+            backoff,
+            max_backoff,
+            merge_gap,
+            merge_max,
+            max_held_bytes,
+        } = scheduler;
+        // IO-6, D80, D81.
+        assert_eq!((initial_limit, ceiling), (8, 64));
+        assert_eq!(interval.as_millis(), 1_000);
+        assert_eq!((growth_percent, rate_margin_percent), (150, 200));
+        assert_eq!(failure_percent, 5);
+        assert_eq!(hold_after_halving.as_millis(), 5_000);
+        // IO-9.
+        assert_eq!(retries, 5);
+        assert_eq!(backoff.as_millis(), 200);
+        assert_eq!(max_backoff.as_millis(), 20_000);
+        // IO-10: 64 KiB and 8 MiB.
+        assert_eq!((merge_gap, merge_max), (65_536, 8_388_608));
+        // IO-14: 512 MiB.
+        assert_eq!(max_held_bytes, 536_870_912);
+    }
+
     /// No body is cut without a minimum rate or without a window to measure
     /// it over (D33), so none is too slow for the limit (IO-6).
     #[test]

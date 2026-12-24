@@ -323,8 +323,8 @@ fn a_file_without_chunk_table_reads_with_a_warning() {
         let cut = original[..table + 9].to_vec();
         for (what, data, reason) in [
             ("interrupted", interrupted, "interrupted"),
-            ("missing", missing, "lies outside"),
-            ("beyond", beyond, "lies outside"),
+            ("missing", missing, "LazCutShort"),
+            ("beyond", beyond, "LazCutShort"),
             ("zero", zero, "lies outside"),
             ("version", version, "version is 1"),
             ("cut", cut, "ends within its chunk table"),
@@ -334,10 +334,15 @@ fn a_file_without_chunk_table_reads_with_a_warning() {
             assert_eq!(units.len(), 1, "{name} {what}");
             assert!(units[0].is_sequential());
             assert_eq!(read_all(&f), expected, "{name} {what}");
-            let [WarningKind::LazSequential { reason: r }] = &warnings(&f)[..] else {
-                panic!("{name} {what}: {:?}", warnings(&f))
+            let found = match &warnings(&f)[..] {
+                [WarningKind::LazSequential { reason }] => reason.clone(),
+                [
+                    kind @ WarningKind::LazCutShort { .. },
+                    WarningKind::LazSequential { .. },
+                ] => kind.name().to_owned(),
+                other => panic!("{name} {what}: {other:?}"),
             };
-            assert!(r.contains(reason), "{name} {what}: {r}");
+            assert!(found.contains(reason), "{name} {what}: {found}");
             // Any range: the chunks are decoded from the first.
             let all = f.select(&Selection::all());
             let n = f.point_count();

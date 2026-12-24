@@ -7,10 +7,10 @@
 //! `c16f7aa9` (`lasreader_las.cpp`, LGPL-2.1; `lasattributer.hpp`,
 //! Apache-2.0).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lasr_core::alias::canonical_of_alias;
-use lasr_core::attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, StorageType};
+use lasr_core::attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, StorageType, extra_bytes_size};
 use lasr_core::crs::{
     Crs, CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOGRAPHIC_TYPE,
     GEOKEY_DIRECTORY, LASF_PROJECTION, MAX_PARSED_WKT, MODEL_TYPE, PROJECTED_CS_TYPE, USER_DEFINED,
@@ -18,7 +18,7 @@ use lasr_core::crs::{
 };
 use lasr_core::record::{Payload, Record};
 
-use super::super::extra_bytes::text;
+use super::super::extra_bytes::{Described, LISTED, is_bare_from, is_made_of, text, until_nul};
 use super::super::laz::{LASZIP_RECORD, LASZIP_USER};
 use super::super::records::{EXTRA_BYTES, LASF_SPEC};
 use crate::warning::WarningKind;
@@ -273,10 +273,6 @@ fn keys(
 /// in its order, as their bytes: they are not always UTF-8.
 type SourceText<'a> = HashMap<String, Vec<(&'a [u8], &'a [u8])>>;
 
-fn until_nul(bytes: &[u8]) -> &[u8] {
-    &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]
-}
-
 fn source_text(source: &[Record]) -> SourceText<'_> {
     let mut out = SourceText::new();
     for payload in source
@@ -314,6 +310,150 @@ fn is_aliased(attribute: &Attribute) -> bool {
     own != attribute.name() && canonical_of_alias(own).is_some()
 }
 
+/// The extra-bytes records of a written file.
+#[derive(Debug)]
+pub(super) enum Extra {
+    /// Those of the source, as they are and where they are.
+    Source,
+    /// These, in their place.
+    Made(Vec<Record>),
+}
+
+/// The extra-bytes records of a file whose points hold the attributes
+/// `described` and after them `bare`, the bytes that no descriptor covers.
+///
+/// They are made from the attributes ([`descriptors`]), but for a source of
+/// which not all descriptors were read (D166), as long as the bytes that the
+/// others describe are among the points. When its extra bytes are all there as
+/// they were, its records are copied; else the descriptors that were not read
+/// follow those made, as their bytes follow. An extended record that was not
+/// read cannot be cut so: it is left out, with a warning.
+///
+/// Nor are they written, with a warning, when the points come from several
+/// sources, `source` being the records of the first: two whose schemas are
+/// equal may differ in what was not read (D174).
+///
+/// `most` descriptors were read: [`MAX_DESCRIPTORS`](super::MAX_DESCRIPTORS),
+/// but in tests.
+pub(super) fn extra(
+    most: usize,
+    described: &[&Attribute],
+    bare: &[&Attribute],
+    source: &[Record],
+    single_source: bool,
+    warnings: &mut Vec<WarningKind>,
+) -> Result<Extra, String> {
+    let found = Described::of(source.iter());
+    let read: Vec<_> = found.all().take(most).collect();
+    let mut rest = found.all().skip(most).peekable();
+    let at = read.iter().map(|d| extra_bytes_size(d)).sum();
+    let has_rest = (rest.peek().is_some() || found.unread)
+        && matches!(bare, [bytes] if is_bare_from(bytes, at));
+    let mut others = Vec::new();
+    if has_rest && !single_source {
+        let end = at + bare.iter().map(|b| b.storage().size()).sum::<usize>();
+        warnings.extend(not_written(true, held(rest, at, end), found.unread));
+    } else if has_rest {
+        let of_bytes = read.iter().filter(|d| extra_bytes_size(d) > 0);
+        if of_bytes.clone().count() == described.len()
+            && of_bytes.zip(described).all(|(d, a)| is_made_of(a, d))
+        {
+            return Ok(Extra::Source);
+        }
+        if found.unread {
+            warnings.extend(not_written(false, std::iter::empty(), true));
+        }
+        others.extend(rest);
+    }
+    // A name of a descriptor that was not read, which one of an attribute that
+    // a stage added would hide.
+    let name = |d: &[u8; EXTRA_BYTES_DESCRIPTOR]| text(&d[4..36]);
+    let mut hidden: HashSet<String> = others.iter().copied().map(name).collect();
+    read.iter().for_each(|d| {
+        hidden.remove(&name(d));
+    });
+    if let Some(a) = described
+        .iter()
+        .find(|a| a.descriptor().is_none() && hidden.contains(&text(cut(a.name_in_file()))))
+    {
+        return Err(format!(
+            "the attribute '{}' would be written under the name of one that its source describes \
+             after the first {most}, the most that are read, and whose bytes are \
+             copied: give it another name",
+            a.name()
+        ));
+    }
+    let records = descriptors(described, source, warnings)?;
+    let count = described.len() + others.len();
+    if described.len() > most {
+        // Attributes of the points that a reader will not find.
+        let read = &described[..most];
+        let at: usize = read.iter().map(|a| a.storage().size()).sum();
+        warnings.push(WarningKind::ExtraBytesNotRead {
+            count: count as u64,
+            carried_as: Some(format!("extrabytes_{at}")),
+        });
+    }
+    if others.is_empty() {
+        return Ok(Extra::Made(records));
+    }
+    let mut all: Vec<u8> = Vec::with_capacity(count * EXTRA_BYTES_DESCRIPTOR);
+    records
+        .iter()
+        .filter_map(|r| r.payload.bytes())
+        .for_each(|p| all.extend(p));
+    others.iter().for_each(|d| all.extend(*d));
+    let records = all.chunks(DESCRIPTORS_PER_RECORD * EXTRA_BYTES_DESCRIPTOR);
+    Ok(Extra::Made(records.map(extra_record).collect()))
+}
+
+/// Those of the descriptors, which describe the extra bytes from byte `at`,
+/// that describe any byte, all of them before byte `end`.
+fn held<'a>(
+    descriptors: impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]>,
+    mut at: usize,
+    end: usize,
+) -> impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]> {
+    descriptors.filter(move |d| {
+        let size = extra_bytes_size(d);
+        at += size;
+        size > 0 && at <= end
+    })
+}
+
+/// The warning that these descriptors are not written, and when `record`, nor
+/// an extended record of them that was not read; none when there is neither.
+fn not_written<'a>(
+    merged: bool,
+    descriptors: impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]>,
+    record: bool,
+) -> Option<WarningKind> {
+    let (mut names, mut count) = (Vec::new(), 0);
+    for d in descriptors {
+        if names.len() < LISTED {
+            names.push(text(&d[4..36]));
+        }
+        count += 1;
+    }
+    (count > 0 || record).then_some(WarningKind::ExtraBytesNotWritten {
+        merged,
+        names,
+        count,
+        record,
+    })
+}
+
+/// An extra-bytes record of these descriptors.
+fn extra_record(payload: &[u8]) -> Record {
+    made(
+        LASF_SPEC,
+        EXTRA_BYTES,
+        false,
+        "Extra Bytes",
+        payload.to_vec(),
+    )
+}
+
 /// The extra-bytes records of the attributes `described`, in their order, as
 /// many records as their descriptors need, none for no attribute. Each is
 /// written under the name it has in its file, which is not always its name in
@@ -331,7 +471,7 @@ fn is_aliased(attribute: &Attribute) -> bool {
 /// gives each a name of its own again, in whatever order they stand, and no
 /// value goes to another (D127). One that has the name of the alias in the
 /// schema is none of them, and is refused beside them.
-pub(super) fn descriptors(
+fn descriptors(
     described: &[&Attribute],
     source: &[Record],
     warnings: &mut Vec<WarningKind>,
@@ -402,7 +542,7 @@ pub(super) fn descriptors(
             names.entry(written).or_insert((attribute, is_cut));
             payload.extend_from_slice(&typed(attribute, name, description));
         }
-        out.push(made(LASF_SPEC, EXTRA_BYTES, false, "Extra Bytes", payload));
+        out.push(extra_record(&payload));
     }
     Ok(out)
 }
@@ -465,7 +605,7 @@ fn is_dropped(r: &Record) -> bool {
 /// LASzip.
 pub(super) fn assemble(
     source: &[Record],
-    extra: Vec<Record>,
+    extra: Extra,
     projection: Projection,
     laszip: Option<Record>,
 ) -> (Vec<Record>, Vec<Record>) {
@@ -496,7 +636,11 @@ pub(super) fn assemble(
     };
     let (crs_at, mut crs_vlrs) = split(false);
     let (crs_extended_at, mut crs_evlrs) = split(true);
-    let mut extra = extra;
+    let extra_in_place = matches!(extra, Extra::Source);
+    let mut extra = match extra {
+        Extra::Source => Vec::new(),
+        Extra::Made(records) => records,
+    };
     let mut laszip = laszip;
     let mut vlrs = Vec::new();
     let mut evlrs = Vec::new();
@@ -511,7 +655,9 @@ pub(super) fn assemble(
                 out.append(&mut crs_evlrs);
             }
         } else if r.is(LASF_SPEC, EXTRA_BYTES) {
-            if !r.extended {
+            if extra_in_place {
+                out.push(r.clone());
+            } else if !r.extended {
                 out.append(&mut extra);
             }
         } else if !r.extended && r.is(LASZIP_USER, LASZIP_RECORD) {

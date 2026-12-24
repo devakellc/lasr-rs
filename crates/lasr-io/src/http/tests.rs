@@ -267,6 +267,11 @@ impl Observer for Seen {
         self.sent.fetch_add(1, Ordering::SeqCst);
     }
 
+    fn replied(&self) {}
+    fn not_sent(&self) {}
+
+    fn led_on(&self) {}
+
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::SeqCst);
         self.reads.fetch_add(1, Ordering::SeqCst);
@@ -357,6 +362,38 @@ fn shutdown_interrupts_a_request_in_flight() {
     let before = server.seen().len();
     assert!(client.get(&url, 0..10).is_err());
     assert_eq!(server.seen().len(), before);
+}
+
+/// What the client says before the headers of an answer were read is of a
+/// server that did not answer, but for an answer that is no HTTP and for what
+/// is wrong with the request (D168).
+#[test]
+fn an_error_that_is_no_answer() {
+    use ureq::Error as E;
+    for error in [
+        E::Timeout(ureq::Timeout::RecvResponse),
+        E::Io(io::ErrorKind::UnexpectedEof.into()),
+        E::HostNotFound,
+        E::ConnectionFailed,
+        E::ConnectProxyFailed("proxy server did not respond".into()),
+        E::Rustls(rustls::Error::HandshakeNotComplete),
+        E::Tls("no"),
+    ] {
+        assert!(is_silence(&error), "{error}");
+    }
+    for error in [
+        E::LargeResponseHeader(2, 1),
+        E::BadUri("x".into()),
+        E::RequireHttpsOnly("x".into()),
+        E::Other("x".into()),
+        E::Io(io::Error::from_raw_os_error(if cfg!(windows) {
+            10024
+        } else {
+            24
+        })),
+    ] {
+        assert!(!is_silence(&error), "{error}");
+    }
 }
 
 /// A server that holds a body and does not close when the client is shut

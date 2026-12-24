@@ -3,12 +3,11 @@
 //! parser (`fuzz/src/vpc.rs`), which compares what is read with a tree of the
 //! same JSON.
 
-use std::time::Instant;
-
 use lasr_io::catalog::vpc::{self, Vpc};
 use lasr_io::{MAX_WARNINGS_PER_KIND, WarningKind};
 
 use super::budget::unmetered;
+use super::cost::assert_linear;
 use super::{Scratch, build, fixture, fuzz_vpc};
 
 /// The body of the fuzz target, then what it read.
@@ -109,57 +108,53 @@ fn collection(features: &str) -> String {
 }
 
 /// Text that would cost a tree of values, a stack or a square of its length:
-/// each is parsed in time linear in its length. The limit is far above what
-/// a debug build takes, and far below what a quadratic pass over megabytes
-/// or a hang would.
+/// each is parsed in time linear in its length, by the time that a text of the
+/// same form takes that is a sixteenth as long.
 #[test]
 fn texts_made_to_cost() {
-    let n = 1 << 20;
     let good = feature("a", "");
-    let deep = "[".repeat(n) + &"]".repeat(n);
-    let zeros = "0,".repeat(n) + "0";
-    let started = Instant::now();
-    for (text, readable) in [
-        // What is not asked for, beside and inside a feature.
-        (collection(&feature("a", &format!(",\"x\":{deep}"))), true),
-        (
-            collection(&feature("a", &format!(",\"x\":[{zeros}]"))),
-            true,
-        ),
-        (collection(&feature("a", &",\"x\":0".repeat(n))), true),
-        (collection(&feature("a", &",\"\\u0070\":0".repeat(n))), true),
-        (format!("{{\"x\":{deep},{}", &collection(&good)[1..]), true),
-        // Where a value is asked for.
-        (collection(&deep), false),
-        (collection(&zeros), false),
-        (
-            collection(&feature("a", &format!(",\"proj:bbox\":[{zeros}]"))),
-            false,
-        ),
-        (
-            collection(&feature("a", &format!(",\"pc:count\":{}", "9".repeat(n)))),
-            false,
-        ),
-        // Kept as text, not parsed (D75).
-        (
-            collection(&feature(
-                "a",
-                &format!(",\"proj:wkt2\":\"{}\"", "A[".repeat(n)),
-            )),
-            true,
-        ),
-        (collection(&good.replace("{\"href\":\"a\"}", &deep)), false),
-        ("[".repeat(n), false),
-        ("\"".repeat(n), false),
-        (format!("\"{}", "\\".repeat(n)), false),
-        // An href as long as the text.
-        (collection(&feature(&"../".repeat(n), "")), false),
-        (collection(&feature(&"a/".repeat(n), "")), false),
-    ] {
-        let vpc = exercise(text.as_bytes());
-        assert_eq!(vpc.is_some(), readable, "{}", &text[..text.len().min(200)]);
-    }
-    assert!(started.elapsed().as_secs() < 120, "{:?}", started.elapsed());
+    let texts = |n: usize| {
+        let deep = "[".repeat(n) + &"]".repeat(n);
+        let zeros = "0,".repeat(n) + "0";
+        [
+            // What is not asked for, beside and inside a feature.
+            (collection(&feature("a", &format!(",\"x\":{deep}"))), true),
+            (
+                collection(&feature("a", &format!(",\"x\":[{zeros}]"))),
+                true,
+            ),
+            (collection(&feature("a", &",\"x\":0".repeat(n))), true),
+            (collection(&feature("a", &",\"\\u0070\":0".repeat(n))), true),
+            (format!("{{\"x\":{deep},{}", &collection(&good)[1..]), true),
+            // Where a value is asked for.
+            (collection(&deep), false),
+            (collection(&zeros), false),
+            (
+                collection(&feature("a", &format!(",\"proj:bbox\":[{zeros}]"))),
+                false,
+            ),
+            (
+                collection(&feature("a", &format!(",\"pc:count\":{}", "9".repeat(n)))),
+                false,
+            ),
+            // Kept as text, not parsed (D75).
+            (
+                collection(&feature(
+                    "a",
+                    &format!(",\"proj:wkt2\":\"{}\"", "A[".repeat(n)),
+                )),
+                true,
+            ),
+            (collection(&good.replace("{\"href\":\"a\"}", &deep)), false),
+            ("[".repeat(n), false),
+            ("\"".repeat(n), false),
+            (format!("\"{}", "\\".repeat(n)), false),
+            // An href as long as the text.
+            (collection(&feature(&"../".repeat(n), "")), false),
+            (collection(&feature(&"a/".repeat(n), "")), false),
+        ]
+    };
+    assert_linear(1 << 14, texts, |text| exercise(text.as_bytes()).is_some());
 }
 
 /// A CRS for every feature: each is shared by the features that declare it,

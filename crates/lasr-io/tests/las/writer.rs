@@ -12,7 +12,8 @@
 //!   and what the specification asks for where they name a field.
 //!
 //! The rules of the writer one by one are in `writer_rules`, random schemas
-//! and points in `writer_random`.
+//! and points in `writer_random`, and what the readers of COPC files and EPT
+//! datasets give in `writer_sources`.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -200,7 +201,7 @@ fn is_projection(r: &Record) -> bool {
 /// The records of a source that IO-23 passes through unchanged: all but
 /// those rebuilt, LAStools' own, those of COPC, and the `liblas` copy of the
 /// WKT beside a WKT record.
-fn passed_through(source: &[Record], wkt: bool) -> Vec<Record> {
+pub(super) fn passed_through(source: &[Record], wkt: bool) -> Vec<Record> {
     source
         .iter()
         .filter(|r| {

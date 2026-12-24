@@ -293,6 +293,31 @@ fn the_limit_grows_by_half_on_each_proof() {
     assert_eq!(counts.connections, rig.server.connections() as u64);
 }
 
+/// Without a minimum rate every body counts in full (IO-6), also those of a
+/// server that sends nothing after its headers: the limit grows by half at the
+/// end of every interval, each time proven by the requests that the last raise
+/// started, and nothing takes it down.
+#[test]
+fn without_a_minimum_rate_silent_bodies_raise_the_limit() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let reads = rig.read_all(&rig.objects(100, 100));
+    let mut limits = Vec::new();
+    for _ in 0..7 {
+        rig.settle();
+        wait_for("the headers of every request", || {
+            let state = rig.scheduler.shared.lock();
+            state.core.shown_now().iter().all(|a| a.body.is_some())
+        });
+        rig.advance(SECOND);
+        limits.push(rig.scheduler.limit());
+        assert_eq!(rig.server.waiting(), rig.scheduler.limit());
+    }
+    assert_eq!(limits, [12, 18, 27, 41, 62, 64, 64]);
+    rig.scheduler.cancel();
+    assert!(within(&reads).iter().all(Result::is_err));
+}
+
 /// A throttling answer among few others halves the limit and holds it for
 /// 5 s (IO-6): at 2 s the limit grows to 18 and the answer 503 to one of the
 /// new requests halves it to 9; the ends at 3 to 6 s leave it at 9, though the
@@ -906,7 +931,7 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
         let message = error.to_string();
         assert!(message.contains("internal error"), "{message}");
         assert!(
-            message.contains("a panic injected for /boom.json"),
+            message.contains("the request panicked: a message that is not shown"),
             "{message}"
         );
         assert!(message.contains("(1 attempt)"), "{message}");

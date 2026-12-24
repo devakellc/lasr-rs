@@ -5,7 +5,9 @@
 //! and sends them with every request (IO-3), including those for the
 //! locations derived from it with [`Location::resolve`] (IO-41); its
 //! `Display` and `Debug` print neither (IO-4), and a location that cannot be
-//! parsed is printed without any character that could belong to either.
+//! parsed is printed without any character that could belong to either. So
+//! `Debug` prints a local path too, which may be a URL that lost its scheme;
+//! `Display` prints it whole, as that of a file that is there.
 //! References are resolved as RFC 3986 section 5.2 says, dot segments
 //! removed. Parsing does not depend on the feature `remote`: a build without
 //! network access still recognises a remote location and refuses to open it.
@@ -18,7 +20,7 @@ use crate::error::Error;
 
 /// Where a source is (IO-2): a local path, an `http` or `https` URL, or an
 /// object of an S3 bucket.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Location {
     /// A path of the local file system.
     Local(PathBuf),
@@ -200,6 +202,26 @@ impl fmt::Display for Location {
             Self::Local(path) => write!(f, "{}", path.display()),
             Self::Http(url) => write!(f, "{url}"),
             Self::S3 { bucket, key } => write!(f, "s3://{bucket}/{key}"),
+        }
+    }
+}
+
+/// Prints no query string and no credentials either (IO-4), also when a local
+/// path is a URL that lost its scheme: nothing here says whether the file is
+/// there, so that its path is printed as a message prints that of a file that
+/// is not.
+impl fmt::Debug for Location {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Local(path) => {
+                let shown = redact(&path.to_string_lossy());
+                f.debug_tuple("Local").field(&shown).finish()
+            }
+            Self::Http(url) => f.debug_tuple("Http").field(url).finish(),
+            Self::S3 { bucket, key } => (f.debug_struct("S3"))
+                .field("bucket", bucket)
+                .field("key", key)
+                .finish(),
         }
     }
 }
@@ -448,9 +470,9 @@ impl fmt::Debug for Url {
 /// change none of this; that text is printed as `...` when it holds a `:`, an
 /// `@` or a `%40`, and may be a password itself.
 ///
-/// A local path that cannot be opened is printed so too: it may be a URL
-/// without its scheme. There a `%40` without an `@` hides nothing: files have
-/// such names (D107).
+/// A local path that cannot be opened is printed so too, and any by the `Debug`
+/// of its [`Location`]: it may be a URL without its scheme. There a `%40`
+/// without an `@` hides nothing: files have such names (D107).
 pub(crate) fn redact(text: &str) -> String {
     let (head, rest) = url_head(text);
     // An @ written %40 may end a password too, also after another @. In a name

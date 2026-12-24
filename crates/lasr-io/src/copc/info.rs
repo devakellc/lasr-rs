@@ -3,9 +3,11 @@
 
 use std::ops::Range;
 
+use lasr_core::record::Record;
+
 use super::hierarchy::{ENTRY, VoxelKey};
 use crate::error::Error;
-use crate::las::LasFile;
+use crate::las::{LasFile, LasHeader};
 
 /// The user ID of the records of COPC.
 const USER: &str = "copc";
@@ -21,11 +23,15 @@ const HEADER: u16 = 375;
 /// info record. A file that has that record elsewhere, or that is not
 /// compressed, is a LAS or LAZ file like any other.
 pub fn is_copc(file: &LasFile) -> bool {
-    let header = file.header();
+    has_info(file.header(), file.records())
+}
+
+/// [`is_copc`], of a file whose header and variable-length records are these.
+pub(crate) fn has_info(header: &LasHeader, records: &[Record]) -> bool {
     header.version() == (1, 4)
         && header.header_size() == HEADER
         && header.is_compressed()
-        && file.records().first().is_some_and(|r| r.is(USER, INFO))
+        && records.first().is_some_and(|r| r.is(USER, INFO))
 }
 
 /// What the COPC info record says.

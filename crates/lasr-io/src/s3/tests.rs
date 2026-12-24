@@ -103,7 +103,8 @@ fn check_signature(seen: &Seen, region: &str) {
     }
 }
 
-/// Sends a request as the byte source of the second half of P1-6 will.
+/// Sends a request as [`S3Object`](super::object::S3Object) does: no redirect is
+/// followed, and its headers are those that were signed.
 fn send(request: S3Request) -> Result<Vec<u8>, Error> {
     let client = HttpClient::new(&HttpSettings::default(), &Environment::default()).unwrap();
     let (url, asked) = (request.url().clone(), request.asked().clone());
