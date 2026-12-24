@@ -878,6 +878,14 @@ The name of `output` says how many files there are:
   that shows them as one. All get their names together when the run ends. A run
   that is killed at that moment can leave new files and no `.vrt`.
 
+A file for each chunk has cells of its own, as in lasR: a point on the edge of a
+chunk counts by the edges of that file. So along the edges of chunks a `.vrt` can
+differ from the same raster in one file, in which a point on a line between two
+cells is always in the one to the south or to the east. With chunks of a size and
+no buffer a point on an edge that two chunks share counts in the files of both;
+with a buffer one on a south or an east edge can be in no file. Where each point
+has to count once, write one file.
+
 The files are read by GDAL and QGIS, and have the CRS of the points as far as a
 GeoTIFF can say it, else a warning.
 
