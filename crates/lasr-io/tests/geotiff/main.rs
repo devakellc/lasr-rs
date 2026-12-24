@@ -32,7 +32,6 @@ mod reader;
 #[path = "../scratch/mod.rs"]
 mod scratch;
 #[cfg(feature = "remote")]
-#[allow(dead_code)]
 #[path = "../test_server/mod.rs"]
 mod test_server;
 
