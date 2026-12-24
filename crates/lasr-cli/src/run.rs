@@ -327,8 +327,8 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
 ///    are checked, then the stages are made: whatever is refused until here is
 ///    refused with 2 and leaves nothing on the disk (EN-10).
 /// 6. The pool is started. A log, a progress or a timings file that is a pipe is
-///    opened, which waits for its reader, and held, so that the engine does not
-///    wait.
+///    opened, which waits for its reader, and held until the engine has run, so that
+///    the engine does not wait.
 /// 7. From here on a signal is the run's, which cleans up after it. The directories
 ///    of the result and the report are tried: a name that cannot be written costs
 ///    no run.
@@ -355,7 +355,7 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
         let in_place = |text: &'_ &OutputPath| text.in_place();
         let logs = [&texts.log, &texts.progress, &texts.profile];
         let logs = logs.into_iter().flatten().filter(in_place);
-        let _held = (logs.map(held_open).collect::<Result<Vec<_>, _>>()).map_err(failed)?;
+        let held = (logs.map(held_open).collect::<Result<Vec<_>, _>>()).map_err(failed)?;
         let interrupt = watch.end();
         let signal = || interrupt.as_ref().and_then(|interrupt| interrupt.signal());
         for text in [&texts.result, &texts.report].into_iter().flatten() {
@@ -384,6 +384,8 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
         of_run.report_file = texts.report.as_ref().filter(|text| !text.in_place());
         of_run.warnings = told;
         let mut ran = engine.run(of_run);
+        // Whoever reads one of them to its end may read the result after it.
+        drop(held);
 
         let ending = ending(&ran);
         let mut status = ended(&ending);

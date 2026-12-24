@@ -294,7 +294,7 @@ with evidence; the step is named.
 | D245 | A chunk whose first file has its name when the second cannot get one | The chunk has failed, its first file stays, whole, and the entry of the chunk in the report names the files that were given their names. The file that it replaced is gone either way, and only the renaming itself can fail so late. Answers OQ-212 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D246 | The bytes read from local files in the report | `null`: nobody counts them. A counter that every thread writes to with every read waits until something needs the number. Answers OQ-213 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D247 | The exit status when a file of the run cannot be made | 1: the pipeline and the command line are right, and the same command may do another time, on a disk that has room. It is found before the first point is read (EN-48). Answers OQ-229 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D248 | A signal while a result, report or log waits for its reader | It ends the program at once with the status of the signal, and nothing more is written: whoever reads a pipe or standard output may never come. Every file of the run has its name by then. With files alone a signal after the last chunk changes nothing (EN-45). Answers OQ-230 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D248 | A signal while a result, report or log waits for its reader | It ends the program at once with the status of the signal, and nothing more is written: whoever reads a pipe or standard output may never come. A log or a timings file whose reader is there and stops reading is the exception of EN-45: it holds the run until the second Ctrl-C. Every file of the run has its name by then. With files alone a signal after the last chunk changes nothing (EN-45). Answers OQ-230 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D280 | The unit that `info` prints when the CRS gives none | `units`: the file does not say, and an area in square degrees is none in square metres. Answers OQ-224 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -4219,7 +4219,8 @@ pub trait Execute: Sync {
   writes no report to a pipe or a device. A log, a progress or a timings file
   that is a pipe waits for its reader before the run starts, when a signal ends
   the program too; one whose reader stops reading holds the run until the second
-  Ctrl-C.
+  Ctrl-C. It is closed when the run has ended, before a result or a report goes
+  to a pipe, so that one script can read one after the other.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
