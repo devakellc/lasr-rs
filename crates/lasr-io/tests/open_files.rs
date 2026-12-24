@@ -8,6 +8,9 @@ use std::thread;
 
 use lasr_io::{ByteSource, LocalFile, MAX_OPEN_FILES};
 
+/// Set for a process that has few descriptors.
+const FEW: &str = "LASR_TEST_FEW_DESCRIPTORS";
+
 /// The descriptors of this process that lead into `dir`. `None` where the system
 /// does not list them, or has none left to do it.
 fn held(dir: &std::path::Path) -> Option<usize> {
@@ -24,6 +27,8 @@ fn five_thousand_files_are_open_at_once() {
     const SOURCES: usize = 5000;
     let made = if cfg!(windows) { 1000 } else { SOURCES };
     let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-open-files");
+    // As the system names the open files, whatever links lead there.
+    let dir = dir.canonicalize().unwrap();
     let path = |i: usize| dir.join(format!("{}.bin", i % made));
     let bytes = |i: usize| ((i % made) as u64 * 0x9E37_79B9).to_le_bytes();
     for i in 0..made {
@@ -52,8 +57,9 @@ fn five_thousand_files_are_open_at_once() {
             });
         }
     });
-    // All that may be are in use, and the count sees them.
-    if let Some(held) = held(&dir) {
+    // All that may be are in use, and the count sees them. The system gives the
+    // child below fewer.
+    if let (Some(held), None) = (held(&dir), std::env::var_os(FEW)) {
         assert_eq!(held, MAX_OPEN_FILES);
     }
     drop(sources);
@@ -72,6 +78,7 @@ fn a_process_with_few_descriptors_reads_them_too() {
     child.arg(std::env::current_exe().unwrap());
     child.args(["--exact", "--nocapture", "--test-threads=1"]);
     child.arg("five_thousand_files_are_open_at_once");
+    child.env(FEW, "1");
     let output = child.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{output:?}");

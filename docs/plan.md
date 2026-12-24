@@ -1235,11 +1235,17 @@ What P2a-4g leaves:
   thread that reads may wait for reads of others that are in progress, once more
   than 96 files are read at the same moment. The probe `cost_of_many_files` of
   the review of P2a-3b is to be run again with both.
-- P2a-5b, P2a-7 and P2a-8. The outputs are not bounded: one file for each running
-  chunk, of which there are two for each thread at most (EN-24), and each writer,
-  and one spill file for each merged output. With `MAX_OPEN_FILES` and the 64
-  connections they pass 256 at 96 files, and 1,024 at 864. OQ-188 has the limit
-  that the program could raise.
+- P2a-5b and P2a-7. The outputs are not bounded: one file for each running
+  chunk, of which there are two for each thread at most (EN-24), and each
+  writer, and one spill file for each merged output. No idle local file is
+  closed for an output or a connection that finds no descriptor: only the reads
+  of local files know of the bound. With 2,000 sources held, a limit of 256
+  leaves 157 for everything else, and one of 64 nothing: what is opened before
+  the sources gets its descriptors. With `MAX_OPEN_FILES` and the 64
+  connections, 96 outputs reach 256, and 864 reach 1,024.
+- P2a-8b. The program, and not the library, raises its soft limit of open files
+  to the hard one when it starts, in the `platform` module (OQ-188), before the
+  first file is opened: `LocalFile` does not ask again once it was refused.
 
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.

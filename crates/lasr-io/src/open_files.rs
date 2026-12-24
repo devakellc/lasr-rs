@@ -7,9 +7,12 @@
 //! It holds the lock of its own file for reading, so that the file is not
 //! closed under it, and looks at a counter that is written only when more files
 //! are being read at once than may be open. Then alone reads wait, in the order
-//! in which they came, for one of the reads in progress to end; each of these
-//! holds one descriptor and waits for no other, so that the wait has an end.
+//! in which they came, for a descriptor. Whoever holds one, to open, read or
+//! close a file, holds no other and waits for none, and nobody holds a lock
+//! that others need while the system works: one file that hangs keeps its
+//! descriptor, and stops nobody else.
 
+use std::collections::VecDeque;
 use std::fs::{File, Metadata};
 use std::io;
 use std::ops::Deref;
@@ -21,12 +24,18 @@ use std::sync::{
 };
 use std::time::SystemTime;
 
+use crate::error::is_of_the_file;
+
 /// The most local files that the process holds open for reading at once,
 /// whatever the number of [`LocalFile`](crate::LocalFile)s, and so the most that
 /// are read at the same moment. A process may open 256 files on macOS and 1,024
 /// on Linux unless it is told otherwise: of the 256 this leaves 160, 64 of them
 /// for the connections of IO-6 and the others for the outputs, the spill files
 /// and the libraries.
+///
+/// It is less once the system refused a descriptor: as many as it gave until
+/// then, for the rest of the process, whatever becomes free later. To ask again
+/// now and then would take from the outputs what they are left.
 pub const MAX_OPEN_FILES: usize = 96;
 
 /// The open files of the process.
@@ -34,32 +43,30 @@ pub(crate) static OPEN_FILES: OpenFiles = OpenFiles::new(MAX_OPEN_FILES);
 
 /// Files that share a number of descriptors.
 pub(crate) struct OpenFiles {
-    most: usize,
     /// The clock by which a file knows when it was read last. Only the opening
     /// of a file moves it, by two: the file takes the time between, after the
     /// reads before it and before those that follow. So reads of open files
     /// do not write to what they share, and only those between two openings
     /// are not told apart.
     clock: AtomicU64,
-    /// How many threads wait for their turn or have it. It follows `State`, for
-    /// the reads that do not lock that.
+    /// The length of `State::waiting`, for the reads that do not lock that.
     queued: AtomicUsize,
     state: Mutex<State>,
-    /// Told when a turn ends, a place is given back or, while somebody is
-    /// queued, a read ends.
-    changed: Condvar,
 }
 
 struct State {
+    /// The most `places`: fewer than at first once the system refused one.
+    most: usize,
     /// The files that are open. Each of them has a place.
     open: Vec<Arc<Slot>>,
     /// The descriptors that are held, or about to be: those of `open`, of files
     /// being opened and of files being closed.
     places: usize,
-    /// The ticket of the next thread that queues, and of the one whose turn it
-    /// is.
-    next: u64,
-    serving: u64,
+    /// The threads that wait, in the order in which they came. While there is
+    /// one, no other thread begins to open or to read a file before it had its
+    /// turn. The first is told when a place is given back, a read ends or the
+    /// one before it leaves; the others are not.
+    waiting: VecDeque<Arc<Condvar>>,
 }
 
 /// Where the descriptor of one file is while it is open.
@@ -74,11 +81,11 @@ struct Slot {
 
 /// A descriptor that may be held. Given back when dropped, unless the file that
 /// is opened with it keeps it.
-struct Place<'p>(&'p OpenFiles);
-
-/// The turn of a thread that found no descriptor. While somebody is queued, no
-/// other thread begins a read before it had its turn.
-struct Turn<'p>(&'p OpenFiles);
+struct Place<'p> {
+    files: &'p OpenFiles,
+    /// The `State::places` when it was given, itself included.
+    among: usize,
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -96,56 +103,69 @@ fn none_left(error: &io::Error) -> bool {
 impl OpenFiles {
     pub(crate) const fn new(most: usize) -> Self {
         Self {
-            most,
             clock: AtomicU64::new(0),
             queued: AtomicUsize::new(0),
             state: Mutex::new(State {
+                most,
                 open: Vec::new(),
                 places: 0,
-                next: 0,
-                serving: 0,
+                waiting: VecDeque::new(),
             }),
-            changed: Condvar::new(),
         }
     }
 
-    fn wait<'s>(&self, state: MutexGuard<'s, State>) -> MutexGuard<'s, State> {
-        self.changed
-            .wait(state)
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Tells those that are queued that something changed.
-    fn tell(&self, state: &State) {
-        if state.next != state.serving {
-            self.changed.notify_all();
-        }
-    }
-
-    /// Queues, and waits until everybody who queued before had their turn.
-    fn turn(&self) -> Turn<'_> {
-        let mut state = lock(&self.state);
-        let ticket = state.next;
-        state.next += 1;
+    /// Queues, and waits until `ready` gives something and everybody who came
+    /// before has left.
+    fn queue<'s, T>(
+        &self,
+        mut state: MutexGuard<'s, State>,
+        mut ready: impl FnMut(&mut State) -> Option<T>,
+    ) -> (MutexGuard<'s, State>, T) {
+        let own = Arc::new(Condvar::new());
+        state.waiting.push_back(Arc::clone(&own));
         self.queued.fetch_add(1, Ordering::SeqCst);
         // Against the one in `Reading::drop`: either the read that ends sees
         // that somebody is queued, or whoever is queued sees that it ended.
         fence(Ordering::SeqCst);
-        while state.serving != ticket {
-            state = self.wait(state);
+        loop {
+            if (state.waiting.front()).is_some_and(|first| Arc::ptr_eq(first, &own))
+                && let Some(got) = ready(&mut state)
+            {
+                state.waiting.pop_front();
+                self.queued.fetch_sub(1, Ordering::SeqCst);
+                // There may be enough for the next one too.
+                state.tell();
+                return (state, got);
+            }
+            state = own.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
-        Turn(self)
+    }
+
+    /// Lets those that wait go first.
+    fn after_the_others(&self) {
+        let state = lock(&self.state);
+        if !state.waiting.is_empty() {
+            drop(self.queue(state, |_| Some(())));
+        }
     }
 
     /// A free descriptor, or that of the file read longest ago, which the caller
     /// closes once it has let go of `state`. `None` when all are in use.
     fn take(&self, state: &mut State) -> Option<(Place<'_>, Option<File>)> {
-        if state.places < self.most {
+        if state.places < state.most {
             state.places += 1;
-            return Some((Place(self), None));
+            return Some((self.given(state), None));
         }
         let idle = state.idle()?;
-        Some((Place(self), Some(idle)))
+        Some((self.given(state), Some(idle)))
+    }
+
+    /// One of the places that `state` counts.
+    fn given(&self, state: &State) -> Place<'_> {
+        Place {
+            files: self,
+            among: state.places,
+        }
     }
 
     /// Opens a file with `open` into its slot, which is empty, and keeps it
@@ -155,29 +175,11 @@ impl OpenFiles {
         slot: &'s Arc<Slot>,
         open: impl Fn() -> io::Result<File>,
     ) -> io::Result<Reading<'s>> {
-        let mut state = lock(&self.state);
-        // Who is queued comes first.
-        let taken = if state.next == state.serving {
-            self.take(&mut state)
-        } else {
-            None
-        };
-        drop(state);
-        if let Some((place, idle)) = taken {
-            drop(idle);
-            match open() {
-                Err(error) if none_left(&error) => {}
-                opened => return Ok(place.keep(slot, opened?)),
-            }
-        }
-        // All are in use, or the system has fewer than this counts on.
-        let turn = self.turn();
         loop {
-            let place = turn.place();
+            let place = self.place();
             match open() {
                 Err(error) if none_left(&error) => {
-                    drop(place);
-                    if !turn.close_one() {
+                    if !place.refused() {
                         return Err(error);
                     }
                 }
@@ -185,9 +187,34 @@ impl OpenFiles {
             }
         }
     }
+
+    /// A descriptor, waited for when all are in use.
+    fn place(&self) -> Place<'_> {
+        let mut state = lock(&self.state);
+        // Who waits comes first.
+        let taken = if state.waiting.is_empty() {
+            self.take(&mut state)
+        } else {
+            None
+        };
+        let (state, (place, idle)) = match taken {
+            Some(taken) => (state, taken),
+            None => self.queue(state, |state| self.take(state)),
+        };
+        drop(state);
+        drop(idle);
+        place
+    }
 }
 
 impl State {
+    /// Tells the first of those that wait that something changed.
+    fn tell(&self) {
+        if let Some(first) = self.waiting.front() {
+            first.notify_one();
+        }
+    }
+
     /// Takes the file read longest ago, among those that nobody reads now, out
     /// of its slot. Its place is the caller's.
     fn idle(&mut self) -> Option<File> {
@@ -219,7 +246,7 @@ impl<'p> Place<'p> {
     where
         'p: 's,
     {
-        let files = self.0;
+        let files = self.files;
         let mut empty = slot.file.write().unwrap_or_else(PoisonError::into_inner);
         *empty = Some(file);
         let now = files.clock.fetch_add(2, Ordering::Relaxed) + 1;
@@ -233,55 +260,31 @@ impl<'p> Place<'p> {
             file: Some(file),
         }
     }
+
+    /// Gives back a place for which the system had no descriptor: it gives no
+    /// more than the other places have, and no more are asked for from now on.
+    /// The next place is then that of an idle file, which is closed for it. The
+    /// others are counted as they were before the system was asked or as they
+    /// are now, whichever is more: some may have been given back since, and a
+    /// bound that is too high is lowered by the next refusal.
+    /// `false` when no other is held: the descriptors are used up by others than
+    /// these files.
+    fn refused(self) -> bool {
+        let mut state = lock(&self.files.state);
+        state.places -= 1;
+        let others = state.places.max(self.among - 1);
+        state.most = state.most.min(others).max(1);
+        state.tell();
+        std::mem::forget(self);
+        state.places > 0
+    }
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
-        let mut state = lock(&self.0.state);
+        let mut state = lock(&self.files.state);
         state.places -= 1;
-        self.0.tell(&state);
-    }
-}
-
-impl<'p> Turn<'p> {
-    /// Waits until a descriptor can be had.
-    fn place(&self) -> Place<'p> {
-        let mut state = lock(&self.0.state);
-        loop {
-            if let Some((place, idle)) = self.0.take(&mut state) {
-                drop(state);
-                drop(idle);
-                return place;
-            }
-            state = self.0.wait(state);
-        }
-    }
-
-    /// Closes one file, once one is idle. `false` when none is held: the
-    /// descriptors are used up by others than these files.
-    fn close_one(&self) -> bool {
-        let mut state = lock(&self.0.state);
-        loop {
-            if let Some(idle) = state.idle() {
-                drop(state);
-                drop(idle);
-                drop(Place(self.0));
-                return true;
-            }
-            if state.places == 0 {
-                return false;
-            }
-            state = self.0.wait(state);
-        }
-    }
-}
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        let mut state = lock(&self.0.state);
-        state.serving += 1;
-        self.0.queued.fetch_sub(1, Ordering::SeqCst);
-        self.0.changed.notify_all();
+        state.tell();
     }
 }
 
@@ -308,7 +311,7 @@ impl Drop for Reading<'_> {
         fence(Ordering::SeqCst);
         if self.files.queued.load(Ordering::Relaxed) != 0 {
             // Under the lock: whoever looked before the read ended waits now.
-            self.files.tell(&lock(&self.files.state));
+            lock(&self.files.state).tell();
         }
     }
 }
@@ -318,6 +321,10 @@ pub(crate) struct SharedFile {
     files: &'static OpenFiles,
     /// Absolute: the process may change its directory while the file is closed.
     path: PathBuf,
+    /// The path as it was given, when it is relative. It leads to the file where
+    /// the absolute one does not: below a directory that may not be searched, or
+    /// that was renamed.
+    given: Option<PathBuf>,
     seen: Seen,
     slot: Arc<Slot>,
 }
@@ -337,6 +344,7 @@ impl SharedFile {
         let mut file = Self {
             files,
             path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+            given: path.is_relative().then(|| path.to_path_buf()),
             seen: Seen::default(),
             slot,
         };
@@ -358,7 +366,7 @@ impl SharedFile {
     pub(crate) fn reading(&self) -> io::Result<Reading<'_>> {
         if self.files.queued.load(Ordering::Relaxed) != 0 {
             // Behind those that wait, else they might wait for ever.
-            drop(self.files.turn());
+            self.files.after_the_others();
         }
         if let Some(reading) = self.if_open() {
             return Ok(reading);
@@ -383,16 +391,35 @@ impl SharedFile {
         })
     }
 
-    /// Opens the file that was closed. It is looked at before too: a named pipe
-    /// in its place would wait for ever.
+    /// That an open file is as it was when it was opened first, asked after its
+    /// bytes were read.
+    pub(crate) fn check(&self, file: &File) -> io::Result<()> {
+        self.seen.unchanged(&Seen::of(&file.metadata()?))
+    }
+
+    /// Opens the file that was closed.
     fn open_again(&self) -> io::Result<File> {
-        let gone = |error: io::Error| match error.kind() {
-            io::ErrorKind::NotFound => changed("it is no longer there"),
-            _ => error,
-        };
-        self.seen
-            .check(&std::fs::metadata(&self.path).map_err(gone)?)?;
-        let file = File::open(&self.path).map_err(gone)?;
+        let opened = self.open_at(&self.path, || ());
+        match (&opened, &self.given) {
+            (Err(error), Some(given)) if !none_left(error) => {
+                // The first error tells more, unless only the second may pass.
+                let again = self.open_at(given, || ());
+                if again.as_ref().err().is_none_or(none_left) {
+                    again
+                } else {
+                    opened
+                }
+            }
+            _ => opened,
+        }
+    }
+
+    /// Opens the file at `path`, if it is there. It is looked at before too: a
+    /// named pipe in its place would wait for ever. `between` is for the tests.
+    fn open_at(&self, path: &Path, between: impl FnOnce()) -> io::Result<File> {
+        self.seen.check(&std::fs::metadata(path).map_err(gone)?)?;
+        between();
+        let file = File::open(path).map_err(gone)?;
         self.seen.check(&file.metadata()?)?;
         Ok(file)
     }
@@ -406,10 +433,11 @@ impl Drop for SharedFile {
             return;
         };
         open.swap_remove(index);
+        let place = self.files.given(&state);
         drop(state);
         let mut slot = (self.slot.file.write()).unwrap_or_else(PoisonError::into_inner);
         drop(slot.take());
-        drop(Place(self.files));
+        drop(place);
     }
 }
 
@@ -450,6 +478,11 @@ impl Seen {
         if !same || !metadata.is_file() {
             return Err(changed("another file is in its place"));
         }
+        self.unchanged(&now)
+    }
+
+    /// That what may change of an open file did not.
+    fn unchanged(&self, now: &Self) -> io::Result<()> {
         if self.length != now.length {
             return Err(changed(&format!(
                 "it was {} bytes long and is now {}",
@@ -460,6 +493,16 @@ impl Seen {
             return Err(changed("it was written to after it was opened"));
         }
         Ok(())
+    }
+}
+
+/// The error of a file that cannot be found again. Not that of a share or a drive
+/// of Windows that is away, which its error calls not found too.
+fn gone(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::NotFound && is_of_the_file(&error, true) {
+        changed("it is no longer there")
+    } else {
+        error
     }
 }
 

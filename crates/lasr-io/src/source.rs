@@ -81,20 +81,20 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
 }
 
 /// A local file, read with positional reads from the calling thread (IO-5):
-/// any number of threads read it at once, and none waits for another nor moves
-/// a shared file position.
+/// any number of threads read it at once, without moving a shared file position.
 ///
 /// Any number of these live at once, more than the process may open files: at
 /// most [`MAX_OPEN_FILES`](crate::MAX_OPEN_FILES) of them are open, and one that
 /// was closed is opened again when it is read. That many files are read at the
-/// same moment. A thread that comes to read one more waits until one of those
-/// reads ends, in the order in which the threads came.
+/// same moment, and no read waits for another until then. A thread that comes to
+/// read one more waits until one of those reads ends, in the order in which the
+/// threads came.
 ///
-/// A file that was closed and is then no longer there, is another one, or has
-/// another length or time of modification gives an error of the run at its next
-/// read ([`Error::concerns_run`]). One that stayed open is read as it is: to its
-/// end when it was deleted or another took its name, and with the bytes that
-/// were written into it.
+/// A file that has another length or time of modification than when it was opened
+/// first gives an error of the run ([`Error::concerns_run`]) at every read, and
+/// so does one that was closed and is then no longer there or is another one.
+/// One that was deleted, or whose name another took, while it stayed open is
+/// read to its end.
 pub struct LocalFile {
     location: Location,
     path: PathBuf,
@@ -103,8 +103,7 @@ pub struct LocalFile {
 }
 
 impl LocalFile {
-    /// Opens a file. Its length is that of the file when it is opened: bytes
-    /// added later are not read.
+    /// Opens a file. Its length is that of the file when it is opened.
     ///
     /// # Errors
     ///
@@ -158,7 +157,8 @@ impl LocalFile {
     }
 
     /// Fills `buf` from `offset` on, and returns how many bytes it read: fewer
-    /// than asked only at the end of the file.
+    /// than asked only at the end of the file. The file is looked at after that:
+    /// what was written to it since it was opened may be among the bytes.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
@@ -173,6 +173,7 @@ impl LocalFile {
                 Err(e) => return Err(e),
             }
         }
+        self.file.check(&file)?;
         Ok(filled)
     }
 }
@@ -234,7 +235,8 @@ impl ByteSource for LocalFile {
         let mut bytes = vec![0; size];
         let filled = self.read_at(&mut bytes, start).map_err(error)?;
         if filled < size {
-            // It shrank since it was opened, as a remote object may (IO-1).
+            // It ends early and has its length and its time all the same, on a
+            // disk that is wrong about one of them.
             return Err(error(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 format!(

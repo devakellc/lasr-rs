@@ -579,7 +579,7 @@ impl Failure {
 /// no descriptor or memory left, a disk that fails, a network mount that went
 /// away, a file that changed while it was read (IO-17, D162). A kind that the
 /// standard library does not name is among them.
-fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
+pub(crate) fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
     use io::ErrorKind as K;
     /// What Windows says of a share or a drive that is away, some of which the
     /// standard library takes for a file that is not found, and of a file that
