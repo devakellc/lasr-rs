@@ -1489,7 +1489,9 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
 - In chunks of 50 and 100 m, with any thread count, the same trees with the same
   number of features, and the same crowns by place, as in one chunk.
 - `svd` with `k` 10 on `MixedConifer.las`: within 10⁻⁵ relative, directions up
-  to their sign.
+  to their sign, but for points whose tenth and eleventh neighbour are equally
+  far (16 of 37,657). Where a λ is 0 but for rounding, as for neighbours in a
+  plane, it compares within 10⁻⁵ of λ1.
 - Full pipeline from the remote benchmark (2.3) to tree tops, recorded with
   requests, bytes, memory and time: `triangulate` of the ground,
   `transform_with`, `rasterize` with `max` at 1 m, `local_maximum` with `ws` 5.
