@@ -91,8 +91,12 @@ impl Made {
             StageResult::Rasterize(names) => Some(names),
             _ => None,
         });
-        let before = dir.text("");
-        let name = |name: &String| name.strip_prefix(&before).unwrap().to_owned();
+        let before = dir.0.to_str().unwrap();
+        // Windows takes both between the two.
+        let name = |name: &String| {
+            let name = name.strip_prefix(before).unwrap();
+            name.trim_start_matches(['/', '\\']).to_owned()
+        };
         results
             .map(|names| names.iter().map(name).collect())
             .collect()
