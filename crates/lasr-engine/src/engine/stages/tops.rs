@@ -292,7 +292,7 @@ impl<'p> Raster<'p> {
             } => {
                 let others = others.map(|all| all.of(chunk, self.chunks, cells));
                 Owner::Writer {
-                    writer: Writer::new(cells.of(chunk).map_err(failed)?, chunk),
+                    writer: Box::new(Writer::new(cells.of(chunk).map_err(failed)?, chunk)),
                     others: others.transpose()?.unwrap_or_default(),
                     is_interpolated: *is_interpolated,
                     moved: self.moved,
@@ -317,7 +317,7 @@ impl<'p> Raster<'p> {
 enum Owner {
     /// The first that writes a cell has it.
     Writer {
-        writer: Writer,
+        writer: Box<Writer>,
         others: Vec<Writer>,
         is_interpolated: bool,
         moved: Option<Matrix>,

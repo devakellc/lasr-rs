@@ -18,7 +18,7 @@ use lasr_engine::runner::Error;
 use lasr_engine::trees::{Tree, TreeKey, Trees};
 use serde_json::{Value, json};
 
-use super::corpus::{self, Image, is_as_lasr};
+use super::corpus::{self, Image};
 use super::golden::Manifest;
 use super::made::{Dir, Input, pool, run, text, tiles};
 use super::runs::{FAR, Made, WAYS, Way, files_of};
@@ -890,6 +890,16 @@ fn of_case(id: &str, chunk: f64, dir: &Dir) -> String {
     document.to_string()
 }
 
+/// The cells that lasR wrote in a case.
+fn cells_of_lasr(case: &str, file: &str) -> Vec<f32> {
+    let cells = Manifest::load().case(case).dir.join(format!("{file}.f32"));
+    let cells = std::fs::read(cells).unwrap();
+    let cells = cells.chunks_exact(4);
+    cells
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect()
+}
+
 /// From lasR's tops the crowns are those of lasR in every cell, with its numbers.
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
@@ -900,9 +910,11 @@ fn large_fixtures_crowns_are_those_of_lasr() {
             let dir = Dir::new();
             let runs = Runs::new(From::Points, &tops, way);
             let made = runs.made(&of_case(id, 0.0, &dir), &dir).well();
-            let case = Manifest::load().case(id);
-            let skipped = is_as_lasr(&case, "crowns.tif", &made.image("crowns.tif"));
-            assert_eq!(skipped, [0], "{id}");
+            // The numbers too, since each tree has that of lasR here.
+            assert!(
+                made.image("crowns.tif").bands[0].1 == cells_of_lasr(id, "crowns.tif"),
+                "{id}"
+            );
         }
     }
 }
@@ -949,21 +961,18 @@ fn large_fixtures_crowns_of_found_tops_are_those_of_lasr() {
         ("crowns_raster", "crowns.tif", 0),
         ("crowns_megaplot", "crowns_megaplot.tif", 205),
     ] {
-        let tops = tops_of_lasr(id);
-        let run = |finds| {
-            let dir = Dir::new();
-            let mut document: Value = serde_json::from_str(&of_case(id, 0.0, &dir)).unwrap();
-            for stage in document["pipeline"].as_array_mut().unwrap() {
-                if stage["algoname"] == "local_maximum" {
-                    stage["output"] = json!("");
-                }
+        let dir = Dir::new();
+        let mut document: Value = serde_json::from_str(&of_case(id, 0.0, &dir)).unwrap();
+        for stage in document["pipeline"].as_array_mut().unwrap() {
+            if stage["algoname"] == "local_maximum" {
+                stage["output"] = json!("");
             }
-            let mut runs = Runs::new(From::Points, &tops, WAYS[1]);
-            runs.finds = finds;
-            let made = runs.made(&document.to_string(), &dir).well();
-            made.image(file).bands.remove(0).1
-        };
-        let (lasr, ours) = (run(false), run(true));
+        }
+        let mut runs = Runs::new(From::Points, &[], WAYS[1]);
+        runs.finds = true;
+        let made = runs.made(&document.to_string(), &dir).well();
+        let (ours, lasr) = (made.image(file).bands.remove(0).1, cells_of_lasr(id, file));
+        assert_eq!(ours.len(), lasr.len());
         // How many cells the crowns of the two share.
         let mut shared = BTreeMap::<(i32, i32), usize>::new();
         for (a, b) in lasr.iter().zip(&ours) {
