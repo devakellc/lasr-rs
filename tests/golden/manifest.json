@@ -24732,7 +24732,46 @@
     "rasterize_rectangles_rim": {
       "description": "max, min, count and z_mean at 1 m on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m, in two rasters.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose points on the south edge y = 5017900 are lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:min",
+            "rectangles_rim.tif#band:count",
+            "rectangles_rim_mean.tif#band:z_mean"
+          ],
+          "cells": {
+            "rectangles_rim.tif#band:max": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:min": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:count": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim_mean.tif#band:z_mean": [
+              [
+                19,
+                1
+              ]
+            ]
+          }
+        }
+      ],
       "files": [
         "result.json",
         "rectangles_rim.tif.json",
@@ -24746,7 +24785,32 @@
     "rasterize_rectangles_rim_streaming": {
       "description": "max, min and count at 1 m, of first returns alone, on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose point on the south edge y = 5017900 is lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:count"
+          ],
+          "cells": {
+            "rectangles_rim.tif#band:max": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:count": [
+              [
+                19,
+                1
+              ]
+            ]
+          }
+        }
+      ],
       "files": [
         "result.json",
         "rectangles_rim.tif.json",

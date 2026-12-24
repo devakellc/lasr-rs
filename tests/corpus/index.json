@@ -4060,7 +4060,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose points on the south edge y = 5017900 are lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:min",
+            "rectangles_rim.tif#band:count",
+            "rectangles_rim_mean.tif#band:z_mean"
+          ]
+        }
+      ]
     },
     {
       "id": "rasterize_rectangles_rim_streaming",
@@ -4074,7 +4087,18 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose point on the south edge y = 5017900 is lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:count"
+          ]
+        }
+      ]
     },
     {
       "id": "rasterize_scales_chunks",
