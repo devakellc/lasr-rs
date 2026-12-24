@@ -1,0 +1,325 @@
+//! `svd` (FX-35, ST-35) on the engine of the product: in one chunk and in many, with what
+//! it says of neighbours that a chunk does not see, and against what lasR wrote. The
+//! shapes themselves are tested in `lasr-algo`.
+
+use lasr_core::PointCloud;
+use lasr_core::flags::BUFFERED;
+use serde_json::{Value, json};
+
+use super::cases::SHAPES;
+use super::golden;
+use super::noise::{Done, FILE, ONE, TILES, around, core, files, run, try_run};
+use super::pipeline::corpus;
+use super::stages::sorted;
+
+fn svd(k: usize, r: f64, features: &str) -> Value {
+    json!({"algoname": "svd", "k": k, "r": r, "features": features})
+}
+
+/// What a run says of points that may have nearer neighbours.
+fn open(done: &Done) -> Vec<u64> {
+    let told = done.told.iter();
+    let texts = told.filter(|text| text.contains("may have nearer neighbours"));
+    let numbers = texts.map(|text| {
+        let words = text.split_once(": ").unwrap().1;
+        words.split(' ').next().unwrap().parse().unwrap()
+    });
+    numbers.collect()
+}
+
+/// The values of an attribute of the points of the core of all chunks.
+fn values(clouds: &[PointCloud], name: &str) -> Vec<f64> {
+    let of = |cloud: &PointCloud| {
+        let values = golden::attribute_values(cloud, name).unwrap_or_else(|| panic!("no {name}"));
+        let values = values.map_or_else(|v| v, |v| v.into_iter().map(|v| v as f64).collect());
+        let all = values.into_iter().zip(cloud.flags());
+        let core = all.filter(|(_, flags)| **flags & BUFFERED == 0);
+        core.map(|(value, _)| value).collect::<Vec<_>>()
+    };
+    clouds.iter().flat_map(of).collect()
+}
+
+/// Every attribute to the bit, in chunks by file, by squares and by pieces that are
+/// turned, with any number of threads.
+#[test]
+fn many_chunks_give_the_shapes_of_one() {
+    let half = 0.5f64.sqrt();
+    let turn = json!({"algoname": "load_matrix", "uid": "turn", "matrix": [
+        half, -half, 0, 0, half, half, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]});
+    let turned = json!({"algoname": "transform_with", "connect": "turn"});
+    let mut filtered = svd(6, 0.0, "Ei");
+    filtered["filter"] = json!(["ReturnNumber == 1"]);
+    for (stages, buffer) in [
+        (vec![svd(10, 0.0, "*")], 10.0),
+        (vec![svd(0, 2.5, "Csn")], 2.5),
+        (vec![svd(7, 2.5, "aplo")], 2.5),
+        (vec![filtered], 10.0),
+        (vec![turn, turned, svd(5, 0.0, "En")], 10.0),
+    ] {
+        let of = |chunk, threads| run(&files(&FILE, chunk), &stages, threads);
+        let one = of(ONE, 1);
+        let points = sorted(core(&one.points));
+        assert_eq!(points.len(), 3002);
+        for (chunk, threads) in [(17.0, 4), (31.0, 1)] {
+            let many = of(chunk, threads);
+            assert!(many.points.len() > 3 && many.buffer == buffer);
+            assert!(sorted(core(&many.points)) == points, "{stages:?} {chunk}");
+            assert_eq!(open(&many), [0; 0]);
+        }
+        assert_eq!(open(&one), [0; 0]);
+    }
+}
+
+/// Where the buffer does not hold the neighbours, the run counts the points, and no other
+/// has other neighbours than in one chunk.
+#[test]
+fn neighbours_beyond_the_buffer_are_told() {
+    // The tiles have 225 points, some meters apart.
+    let stage = [svd(30, 0.0, "E")];
+    let one = run(&files(&TILES, ONE), &stage, 2);
+    assert_eq!(open(&one), [0; 0]);
+    let points = sorted(core(&one.points));
+    let mut told = Vec::new();
+    for buffer in [0.0, 25.0, 1000.0] {
+        for chunk in [0.0, 45.0] {
+            let mut catalog = files(&TILES, chunk);
+            catalog["buffer"] = json!(buffer);
+            let many = run(&catalog, &stage, 2);
+            let others = sorted(core(&many.points));
+            let same = |row: &Vec<u8>| points.binary_search(row).is_ok();
+            let differ = others.iter().filter(|row| !same(row)).count() as u64;
+            let open = open(&many).first().copied().unwrap_or(0);
+            assert!(
+                differ <= open && open <= 225,
+                "{buffer} {chunk}: {differ} {open}"
+            );
+            told.push((differ, open));
+        }
+    }
+    assert!(told[0].0 > 0 && told[1].0 > 0, "{told:?}");
+    assert!(told[2].1 < told[0].1 && told[3].1 < told[1].1, "{told:?}");
+    assert_eq!(told[4..], [(0, 0); 2]);
+    // A radius is the need. Files that are alone have nothing beyond them.
+    let within = run(&files(&TILES, 45.0), &[svd(30, 9.0, "E")], 2);
+    let mut alone = files(&TILES, 0.0);
+    alone["independent_files"] = json!(true);
+    let alone = run(&alone, &stage, 2);
+    assert_eq!((open(&within), open(&alone)), (vec![], vec![]));
+}
+
+/// The points that the filter leaves out have 0, or what they had before; they are no
+/// neighbours either.
+#[test]
+fn a_filter_leaves_points_out() {
+    let mut first = svd(8, 0.0, "si");
+    first["filter"] = json!(["ReturnNumber == 1"]);
+    let of = |stages: &[Value]| run(&files(&FILE, ONE), stages, 3).points;
+    let some = of(&[first.clone()]);
+    let returns = values(&some, "ReturnNumber");
+    let [found, slopes] = ["sphericity", "inclination"].map(|name| values(&some, name));
+    let left_out = returns.iter().filter(|&&number| number != 1.0).count();
+    assert!(left_out > 100 && left_out < 2900);
+    for ((number, a), b) in returns.iter().zip(&found).zip(&slopes) {
+        assert_eq!(*number != 1.0, *a == 0.0 && *b == 0.0);
+    }
+    // As if the others were not there.
+    let gone = json!({"algoname": "filter", "filter": ["ReturnNumber != 1"]});
+    let alone = values(&of(&[gone, svd(8, 0.0, "s")]), "sphericity");
+    let kept = returns
+        .iter()
+        .zip(&found)
+        .filter(|(number, _)| **number == 1.0);
+    assert!(kept.map(|(_, value)| *value).eq(alone));
+    // A second stage writes over the first, for its points alone.
+    let mut second = svd(12, 0.0, "s");
+    second["filter"] = json!(["ReturnNumber == 2"]);
+    let both = values(&of(&[first, second.clone()]), "sphericity");
+    let last = values(&of(&[second]), "sphericity");
+    let expected = returns.iter().zip(found.iter().zip(&last));
+    let expected = expected.map(|(number, (a, b))| if *number == 2.0 { *b } else { *a });
+    assert!(expected.eq(both));
+}
+
+#[test]
+fn what_the_points_have_and_what_is_told_before_a_run() {
+    // One of another type is not written over (ST-5).
+    let other = json!({"algoname": "add_attribute", "name": "lambda2", "data_type": "double",
+                       "description": "of mine"});
+    let all = around(&files(&FILE, ONE), &[other, svd(8, 0.0, "E")]);
+    let error = try_run(&all, 1, &|| {}, &|| None).err().unwrap();
+    assert!(
+        error.contains("already have an attribute 'lambda2'"),
+        "{error}"
+    );
+    // Nothing is asked for.
+    let none = run(&files(&FILE, 25.0), &[svd(8, 4.0, "")], 1);
+    assert_eq!((none.buffer, none.warnings.len()), (0.0, 0));
+    // D288: lasR looks as far as the root of `r`.
+    let warnings = |r| run(&files(&FILE, ONE), &[svd(0, r, "s")], 1).warnings;
+    let [text] = &warnings(4.0)[..] else {
+        panic!("one warning")
+    };
+    assert!(text.contains("within its `r`, 4, where") && text.ends_with("found here with 2"));
+    assert_eq!(warnings(1.0), [""; 0]);
+}
+
+/// The document of a case.
+fn case(id: &str) -> Vec<Value> {
+    let quoted = |path: String| {
+        let text = json!(path).to_string();
+        text[1..text.len() - 1].to_owned()
+    };
+    let mut text = std::fs::read_to_string(corpus(id)).unwrap();
+    if text.contains("@DATA@") {
+        let data = std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA");
+        text = text.replace("@DATA@", &quoted(data));
+    }
+    let tests = golden::path("tests/data").to_str().unwrap().to_owned();
+    let tests = tests.strip_prefix(r"\\?\").unwrap_or(&tests).to_owned();
+    let text = text.replace("@TESTDATA@", &quoted(tests));
+    let out = std::env::temp_dir().to_str().unwrap().to_owned();
+    let document: Value = serde_json::from_str(&text.replace("@OUT@", &quoted(out))).unwrap();
+    document["pipeline"].as_array().unwrap().clone()
+}
+
+/// What two numbers may differ in, as a share.
+const TOLERANCE: f64 = 1e-5;
+
+/// Compares a case with the file that lasR wrote. Returns how many points have a shape,
+/// and how many have fewer than three neighbours, where lasR has other numbers (V445).
+fn agrees(id: &str) -> [usize; 2] {
+    let ours = try_run(&case(id), 3, &|| {}, &|| None).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let file = golden::path(&format!("tests/golden/{id}/features.las"));
+    let file = file.to_str().unwrap().to_owned();
+    let file = file.strip_prefix(r"\\?\").unwrap_or(&file);
+    let theirs = json!({"algoname": "build_catalog", "files": [file]});
+    let theirs = run(&theirs, &[], 1);
+    let schema = theirs.points[0].schema().clone();
+    let names: Vec<&str> = schema.attributes().iter().map(|a| a.name()).collect();
+    assert!(names.len() > 15);
+    let found = ours.points[0].schema();
+    // As lasR has them, in its order.
+    let features = lasr_algo::shape::Features::parse("*").unwrap();
+    let is_feature = |name: &&str| features.names().any(|of| of == *name);
+    let given: Vec<&str> = names.iter().copied().filter(is_feature).collect();
+    let mine = found
+        .attributes()
+        .iter()
+        .map(|a| a.name())
+        .filter(is_feature);
+    assert!(mine.eq(given.iter().copied()), "{id}");
+    for name in ["X", "Y", "Z", "Intensity"] {
+        assert_eq!(
+            values(&ours.points, name),
+            values(&theirs.points, name),
+            "{id}"
+        );
+    }
+    let of = |clouds: &[PointCloud]| -> Vec<Vec<f64>> {
+        given.iter().map(|name| values(clouds, name)).collect()
+    };
+    let (ours, theirs) = (of(&ours.points), of(&theirs.points));
+    let place = |name: &str| given.iter().position(|of| *of == name);
+    let mut counts = [0; 2];
+    for point in 0..ours[0].len() {
+        // What is not a number tells that there is no shape.
+        let is_none = place("sphericity").or(place("linearity"));
+        if ours[is_none.unwrap()][point].is_nan() {
+            for (name, column) in given.iter().zip(&ours) {
+                let is_sum =
+                    name.starts_with("lambda") || ["eigensum", "omnivariance"].contains(name);
+                let value = column[point];
+                assert!(
+                    if is_sum { value == 0.0 } else { value.is_nan() },
+                    "{id}: {name}"
+                );
+            }
+            counts[1] += 1;
+            continue;
+        }
+        counts[0] += 1;
+        let first = place("lambda1").or(place("eigensum"));
+        let first = first.map_or(1.0, |place| ours[place][point]);
+        // Whether λ3 is 0 but for the rounding of lasR.
+        let third = ["sphericity", "curvature"].into_iter().find_map(place);
+        let is_flat = third.is_some_and(|place| ours[place][point] < 1e-12);
+        for (at, name) in given.iter().enumerate() {
+            let (a, b) = (ours[at][point], theirs[at][point]);
+            let is_direction = name.starts_with("coeff") || name.starts_with("normal");
+            let (off, of) = match *name {
+                // Up to the sign of the whole, below.
+                _ if is_direction => (a.abs() - b.abs(), 1.0),
+                // The root of what is nearly 0, or below it.
+                "omnivariance" if is_flat && b.is_nan() => (0.0, 0.0),
+                "omnivariance" if is_flat => (b, 10.0 * first),
+                "lambda1" | "lambda2" | "lambda3" if a < 1e-12 * first => (b, first),
+                "lambda1" | "lambda2" | "lambda3" | "omnivariance" | "eigensum" => (a - b, a),
+                "sphericity" | "curvature" if !is_flat => (a - b, a),
+                "inclination" => (a - b, 90.0),
+                _ => (a - b, 1.0),
+            };
+            let holds = off.abs() <= TOLERANCE * of;
+            assert!(holds, "{id}, {point}, {name}: {a} {b}");
+        }
+        for of in [
+            ["coeff00", "coeff10", "coeff20"],
+            ["coeff01", "coeff11", "coeff21"],
+            ["coeff02", "coeff12", "coeff22"],
+            ["normalX", "normalY", "normalZ"],
+        ] {
+            let Some(places) = of
+                .iter()
+                .map(|name| place(name))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let along: f64 = places
+                .iter()
+                .map(|&at| ours[at][point] * theirs[at][point])
+                .sum();
+            assert!(
+                (along.abs() - 1.0).abs() < TOLERANCE,
+                "{id}, {point}: {of:?}"
+            );
+            // With `always_up` lasR's looks up too.
+            assert!(id != "svd_letters" || along > 0.0, "{id}, {point}");
+        }
+    }
+    println!("{id}: {counts:?}");
+    counts
+}
+
+#[test]
+fn few_neighbours_beside_lasr() {
+    let [shapes, few] = agrees("svd_few");
+    assert!(shapes > 0 && few > 0 && shapes + few == 30);
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_shapes_are_those_of_lasr() {
+    for id in SHAPES {
+        assert!(agrees(id)[0] > 0);
+    }
+}
+
+/// The exit of P4c-4: 37,657 points in chunks of 50 m, every attribute to the bit.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_many_chunks_give_the_shapes_of_one() {
+    let mut all = case("svd_nearest");
+    // The whole file.
+    all[1] = json!({"algoname": "reader"});
+    all[0]["buffer"] = json!(0);
+    let mut of = |chunk: f64| {
+        all[0]["chunk"] = json!(chunk);
+        try_run(&all, 4, &|| {}, &|| None).unwrap()
+    };
+    let (one, many) = (of(0.0), of(50.0));
+    assert_eq!((one.points.len(), many.buffer), (1, 10.0));
+    assert!(many.points.len() > 3);
+    let [a, b] = [&one, &many].map(|done| sorted(core(&done.points)));
+    assert!(a.len() == 37_657 && a == b);
+    println!("{:?}", open(&many));
+}

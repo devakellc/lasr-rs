@@ -48,6 +48,9 @@ const OF_PHASE_3: [&str; 13] = [
     "sort",
 ];
 
+/// The same of phase 4.
+const OF_PHASE_4: [&str; 1] = ["svd"];
+
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
@@ -64,6 +67,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
         "sampling_poisson" => json!({"distance": 1}),
         "load_raster" => json!({"file": "a.tif"}),
+        "svd" => json!({"k": 8}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
@@ -112,7 +116,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" || OF_PHASE_3.contains(&name) {
+            if phase == "2" || OF_PHASE_3.contains(&name) || OF_PHASE_4.contains(&name) {
                 if name != "build_catalog" {
                     read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
                 }
@@ -144,10 +148,10 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 31,
-        "the stages of phase 2 and thirteen of phase 3"
+        supported, 32,
+        "the stages of phase 2, thirteen of phase 3 and one of phase 4"
     );
-    assert_eq!(refused.len(), 18, "{refused:?}");
+    assert_eq!(refused.len(), 17, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -158,7 +162,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "neighborhood_metrics",
         "pit_fill",
         "spikefree",
-        "svd",
         "triangulate",
         "write_cog",
         "write_vpc",
@@ -259,7 +262,10 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !phase2.contains(&stage) && !OF_PHASE_3.contains(&stage) {
+            if ![&phase2[..], &OF_PHASE_3, &OF_PHASE_4]
+                .concat()
+                .contains(&stage)
+            {
                 continue;
             }
             let words = ticks(row[1]).into_iter();

@@ -1132,6 +1132,64 @@ gives, on two tiles without a CRS:
 | `metrics` | For each metric an array with a value for each chunk, in the order of the chunks |
 | `crs` | The EPSG code, 0 when there is none, and the WKT, empty when there is none |
 
+### `svd`
+
+Gives each point attributes for the shape that its neighbours have: a line, a
+plane, a cloud. They come from the three eigenvalues of the covariance of the
+places of the neighbours, λ1 ≥ λ2 ≥ λ3, and from their directions. lasR's
+function for it is `geometry_features()`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `k` | 0 | How many of the nearest points are the neighbours, the point itself among them; 0 for all within `r` |
+| `r` | 0 | How near a neighbour is, in the units of the coordinates; 0 for any distance |
+| `features` | none | What is recorded: the letters of the next table in any order, or `*` for all |
+| `always_up` | `false` | Turns `normalX`, `normalY` and `normalZ` so that they never point down |
+| `filter` | none | The points that count as neighbours and that get the values |
+
+| Letter | Attributes |
+|---|---|
+| `C` | `coeff00` to `coeff22`: the first digit is the axis, X, Y or Z, the second the direction, of λ1, λ2 or λ3 |
+| `E` | `lambda1`, `lambda2`, `lambda3` |
+| `a` | `anisotropy`, (λ1 - λ3) / λ1 |
+| `p` | `planarity`, (λ2 - λ3) / λ1 |
+| `s` | `sphericity`, λ3 / λ1 |
+| `l` | `linearity`, (λ1 - λ2) / λ1 |
+| `o` | `omnivariance`, the cube root of λ1 λ2 λ3 |
+| `c` | `curvature`, λ3 / (λ1 + λ2 + λ3) |
+| `e` | `eigensum`, λ1 + λ2 + λ3 |
+| `i` | `inclination`, the angle between the normal and the vertical, 0 to 90 degrees |
+| `n` | `normalX`, `normalY`, `normalZ`: the direction of λ3 |
+
+It needs a reader before it, and `k`, `r` or both: with both, the nearest `k` of
+those within `r`. Without `features` it does nothing. The attributes are 32-bit
+numbers with a decimal point. Points that the filter leaves out have 0, or what
+an earlier `svd` gave them. An attribute of the same name and another type is an
+error.
+
+It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
+there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
+warning counts them; a larger `buffer` helps.
+
+With fewer than three neighbours, or all at one place, there is no shape: λ1 to
+λ3, `omnivariance` and `eigensum` are 0, and the others are not a number. The
+sign of a direction has no meaning: its largest component is positive.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "svd", "k": 10, "features": "pin", "always_up": true},
+    {"algoname": "write_las", "output": "shapes.laz"}
+  ]
+}
+```
+
+Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
+square root, points at the edge of a chunk have their neighbours, and a point
+without a shape does not get the normal of a wall.
+
 ### `transform_with`
 
 Moves the points by the matrix of an earlier [`load_matrix`](#load_matrix).
@@ -1308,7 +1366,7 @@ that names the stage.
 |---|---|
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
 | `focal`, `pit_fill`, `spikefree`, `triangulate` | planned, phase 3 |
-| `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
+| `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |

@@ -198,6 +198,29 @@ fn cases_that_are_refused() {
     }
 }
 
+/// ST-35: the file that `svd` gives its attributes to is planned with them, and says of
+/// each what lasR says. The values are compared in the tests of `points`.
+#[test]
+fn the_attributes_of_shapes_are_those_of_lasr() {
+    let out = Dir::new();
+    let on = On {
+        loaded: true,
+        ..On::default()
+    };
+    let gave = on_engine(&document("svd_few", &out), on).unwrap();
+    assert_eq!(gave.ended.message, None);
+    let ours = out.0.join("features.las");
+    let golden = golden::path("tests/golden/svd_few/features.las");
+    let [ours, lasr] = [ours, golden].map(|path| {
+        let file = LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap();
+        let cloud = file.read(0..file.point_count(), &file.select(&Selection::all()));
+        cloud.unwrap()
+    });
+    assert_eq!((ours.len(), lasr.len()), (30, 30));
+    assert_eq!(ours.schema().attributes(), lasr.schema().attributes());
+    assert!(ours.schema().find("normalZ").is_some());
+}
+
 /// ST-14: the header of a file behind a matrix has the scales, the moved offsets and
 /// the bounds of the moved points. lasR's coordinates are cut off (V297), so its bounds
 /// are within a step.

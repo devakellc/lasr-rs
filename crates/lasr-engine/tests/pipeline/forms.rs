@@ -563,6 +563,23 @@ fn values_that_are_refused() {
             "`radius` must be a number above 0",
         ),
         (
+            json!({"algoname": "svd", "features": "n"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": -1}),
+            "`k` must be a number of neighbours from 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": 8, "r": -1}),
+            "`r` must be a number from 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": 8, "features": "nA"}),
+            "`features` must hold letters of `CEapslocein`, or `*` for all: no feature has the \
+             letter 'A'",
+        ),
+        (
             json!({"algoname": "classify_with_ipf", "n": -1}),
             "`n` must be a number of points from 0",
         ),

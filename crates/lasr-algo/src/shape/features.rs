@@ -6,9 +6,12 @@ use lasr_core::{Attribute, Scaling, StorageType};
 
 use super::Shape;
 
+/// A letter, the names of its attributes, and their description.
+type Feature = (char, &'static [&'static str], &'static str);
+
 /// The letters in the order in which lasR records them, each with the names of its
 /// attributes and the description that lasR gives them.
-const ALL: [(char, &[&str], &str); 11] = [
+const ALL: [Feature; 11] = [
     (
         'C',
         &[
@@ -74,7 +77,7 @@ impl Features {
         })
     }
 
-    fn each(self) -> impl Iterator<Item = &'static (char, &'static [&'static str], &'static str)> {
+    fn each(self) -> impl Iterator<Item = &'static Feature> {
         let all = ALL.iter().enumerate();
         all.filter(move |(place, _)| self.0 >> place & 1 == 1)
             .map(|(_, feature)| feature)
@@ -103,7 +106,7 @@ impl Features {
 
     /// The attributes, of type `f32` and in lasR's order.
     pub fn attributes(self) -> Vec<Attribute> {
-        let of_letter = |&(letter, names, of_all): &(char, &'static [&str], &str)| {
+        let of_letter = |&(letter, names, of_all): &'static Feature| {
             names.iter().enumerate().map(move |(place, name)| {
                 let description = description(letter, place, of_all);
                 Attribute::new(*name, StorageType::F32, Scaling::IDENTITY, description)

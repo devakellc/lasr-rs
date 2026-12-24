@@ -464,6 +464,40 @@ fn stages_that_classify_noise() {
     }
 }
 
+/// ST-35: what a stage that finds the shape of neighbours reads, writes and needs.
+#[test]
+fn stages_that_find_shapes() {
+    let ten = BufferNeed::of_metres(10.0);
+    let radius = |r: f64| BufferNeed {
+        cell: r,
+        ..BufferNeed::of(r)
+    };
+    for (more, need, needs_order) in [
+        (json!({"k": 8}), ten, true),
+        (json!({"k": 0, "r": 2.5}), radius(2.5), false),
+        (json!({"k": 8, "r": 2.5}), radius(2.5), true),
+    ] {
+        let mut more = more;
+        more["features"] = json!("ns");
+        let all = form("svd", more.clone());
+        assert_eq!(all.loads, Some(Loads::Neighbours));
+        assert_eq!((all.buffer, all.needs_order), (Some(need), needs_order));
+        assert_eq!((all.one_per_chunk, all.keeps_chunks), (None, None));
+        let given = ["normalX", "normalY", "normalZ", "sphericity"];
+        assert!(all.attributes.writes.iter().eq(given));
+        assert_eq!(all.attributes.adds.len(), 4);
+        assert_eq!(all.attributes.reads, names(&["X", "Y", "Z"]));
+        // The others keep what an earlier stage or the source gave them.
+        more["filter"] = json!(["UserData > 1"]);
+        let mut read = vec!["X", "Y", "Z", "UserData"];
+        read.extend(given);
+        assert_eq!(form("svd", more).attributes.reads, names(&read));
+    }
+    // Without features nothing is done.
+    let none = form("svd", json!({"k": 8}));
+    assert!(none.streams() && none.buffer.is_none());
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [

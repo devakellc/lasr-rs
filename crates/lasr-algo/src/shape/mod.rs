@@ -322,7 +322,7 @@ where
         };
         let k = match near {
             Near::Within(radius) => {
-                tree.each_within(at, radius, add);
+                tree.each_within(at, radius, &mut add);
                 None
             }
             Near::Nearest(k) => {

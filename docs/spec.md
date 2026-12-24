@@ -5958,6 +5958,13 @@ vectors (DM-34, IO-61).
     is 0 is 10 m (D253), which held the 10 nearest of every point of
     `MixedConifer.las`; lasR has none (V394). Points whose `k`-th neighbour is
     farther than the edge of what the chunk read are counted in a warning.
+    What lies beyond the box of the catalog is no edge, and a run with
+    `independent_files` has none.
+  - The points of the buffer get their values like those of the core. Points
+    that the filter leaves out keep the values of an attribute that is there
+    already with the same type; one of another type is an error (ST-5). With no
+    `features` the stage does nothing. A run with an `r` other than 1 warns once
+    that lasR looks as far as the square root of the number (D288).
 - **ST-36.** `neighborhood_metrics`. The metrics (7.3) of the neighbours of each
   tree that the chunk owns, of the points that pass the filter, chosen as in
   ST-35 and under its need and warning. A feature is the point of the tree with
@@ -7135,8 +7142,10 @@ its stage's parameter needs (phase 3 onwards).
 | `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
+| `svd`: `r` | number |
+| `svd`: `features` | string |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `force_map` | boolean |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `force_map`, `always_up` | boolean |
 | `matrix` | array of numbers |
 
 ## Appendix C. Changes since draft 1
@@ -9340,5 +9349,9 @@ P4a-5, the shape of neighbours (2026-12-24), in `lasr_algo::shape`:
   neighbours or on where the cloud lies.
 - The cube root and the arc cosine are our own, so that omnivariance and the
   inclination have the same bits on every processor too.
-- New: V445. FX-35 says of fewer than three neighbours that lasR gives 0 as
-  well; it does so only for points that are all at one place.
+- New: V445, what lasR gives with one neighbour and with two (D384).
+
+P4c-4, the stage `svd` (2026-12-24):
+
+- ST-35 says what has no edge, what the points that a filter leaves out keep, and
+  what the warnings are. Appendix B has the shapes of its keys.

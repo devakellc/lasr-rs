@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use lasr_algo::ptd;
 use lasr_algo::quote;
+use lasr_algo::shape::Features;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
