@@ -292,11 +292,12 @@ class Bench:
                                      ROOT / "tools/bench/doubled.py", *files])]
         return self.process(command, 4, who="las2las", case="doubled", part="check")["fields"]
 
-    def index(self) -> None:
+    def index(self, tiles=None, cut="buffer") -> None:
         """Has lasR make its index of each tile, which it does in the first run with a
         buffer, so that no timed run does."""
-        self.lasr("index", self.tiles, "stream", "buffer", 8, part="index")
-        if missing := [path for path in map(Path, self.tiles)
+        tiles = tiles or self.tiles
+        self.lasr("index", tiles, "stream", cut, 8, part="index")
+        if missing := [path for path in map(Path, tiles)
                        if not (self.work / "lasr" / path.name).with_suffix(".lax").exists()]:
             sys.exit(f"lasR made no index of {missing}")
 

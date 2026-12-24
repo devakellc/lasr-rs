@@ -246,9 +246,10 @@ def do_part(bench: Terrain, part: str) -> None:
             cases[f"read-{file}"] = (file, [SUMMARISE])
         cases[name] = (file, stages)
     if part == "tiles" and cases or "dtm" in cases:
-        # lasR makes its index in the first run with a buffer.
-        tiles = bench.tiles if part == "tiles" else bench.tiles[:1]
-        bench.lasr("index", tiles, "stream", "buffer", 8, part="index")
+        # lasR makes its index in the first run with a buffer, and of a file alone in the
+        # first in chunks.
+        tiles, cut = (bench.tiles, "buffer") if part == "tiles" else (bench.tiles[:1], "grid")
+        bench.index(tiles, cut)
     compared = set()
 
     def both(n: int, name: str, threads: int, way: str) -> None:
