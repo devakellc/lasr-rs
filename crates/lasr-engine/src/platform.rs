@@ -1,12 +1,13 @@
 //! Calls to the operating system that the standard library does not offer:
-//! memory available and used, the memory limit of a control group, interrupt
-//! signals, and what tells one file from another (AR-5).
+//! memory available and used, what a control group leaves, the signals that ask
+//! a program to stop, and what tells one file from another (AR-5).
 //!
 //! - [`available_memory`] is what a budget is made from (EN-22), the smaller of
 //!   what the system reports and what the control groups leave;
 //! - [`process_memory`] is what the process holds now and held at most (EN-28);
-//! - [`Interrupt`] says that a signal asked the program to stop (EN-45).
-//! - [`file_id`] is what a disk calls a file (EN-35).
+//! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
+//! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
+//!   what `File::sync_all` does not fall back to (EN-37).
 //!
 //! Every number is one of bytes. A number that the system does not tell is
 //! `None`, never a guess.
@@ -775,7 +776,7 @@ mod tests {
                     runner.interrupted = &signal;
                     runner.release = &release;
                     let outcome = runner.run(&[1, 1], &[], |chunk| {
-                        say(&format!("chunk {}", chunk.index()));
+                        say(&format!("chunk {}", chunk.place()));
                         // A read that only the release ends.
                         while !released.load(Ordering::SeqCst) {
                             thread::sleep(Duration::from_millis(1));

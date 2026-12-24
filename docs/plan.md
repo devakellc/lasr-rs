@@ -1195,11 +1195,12 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
   (exit status 2). Chunks that `stop_if` stops are not claimed.
 - P2a-4b, P2a-5b and P2a-7. One `OutputFiles` for a run, which its threads
   share: `create`, `OutputFile::commit` and `scratch` wait for the disk, so
-  coordinators call them, not the pool. `end` is called when the run is
-  cancelled and at its end, before the report is written, and gives what was
-  kept and what could not be removed, to be told; its drop does the same. An
-  `OutputFile` has no buffer, and its write errors do not name the file, which
-  `LasWriter` does.
+  coordinators call them, not the pool. `scratch` is called for the spill file
+  of each ordered output before anything is read, and later for other files.
+  `end` is called when the run is cancelled and at its end, before the report is
+  written, and gives what was kept and what could not be removed, to be told;
+  its drop does the same. An `OutputFile` has no buffer, and its write errors do
+  not name the file, which `LasWriter` does.
 - P2a-7. A `.lax` file beside an output that takes the place of an existing file
   stays, and a warning names it (D206).
 - P2a-5b. `Progress`, `LogFile` and `ProfileFile` give their first error once,
@@ -1227,10 +1228,11 @@ closure for each chunk; its module text says what the closure may do.
   into a `Result` with rayon gives any of the errors, not the first. `head n` is
   taken in `take`, on one thread. The numbers of D214 are checked there.
   `Chunk::seed` takes the index of the chunk before a split and the number of
-  the piece, which the chunk of P2a-3a knows, not `Chunk::index`.
-- P2a-5a and P2a-5b. A spill file is made with `Spill::create` once the
-  directory of its output is there, before anything is read. Per-chunk files are
-  committed at the end of the closure, after `Chunk::check`.
+  the piece, both from the chunk of the plan; `Chunk::place` of the runner is
+  that of the plan, when the estimates are given in that order.
+- P2a-5a and P2a-5b. A spill file is made with `Spill::new` of what
+  `OutputFiles::scratch` gives for its output, before anything is read (EN-10).
+  Per-chunk files are committed at the end of the closure, after `Chunk::check`.
   `Runner::keep_going` and `Outcome::failed` do what `--keep-going` needs of the
   runner; the option, the names of the chunks and the report are left. A stage
   gives its error as `Error::Stage`.

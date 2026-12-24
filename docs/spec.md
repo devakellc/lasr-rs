@@ -317,7 +317,8 @@ lasr-core     schema, columns, point cloud, regions, raster grid, CRS, errors
   features, since Cargo has no optional development dependency.
 - **AR-5.** Calls to the operating system that the standard library does not
   offer (memory available and used, what a control group leaves, the signals
-  that ask a program to stop) live in one module, `platform`, of `lasr-engine`.
+  that ask a program to stop, what tells one file from another) live in one
+  module, `platform`, of `lasr-engine`.
 
 ## 4. Data model
 
@@ -3571,19 +3572,18 @@ pub trait StreamingStage: Stage {
   `sampling_*` stages and by `filter_grid`.
 - **EN-30.** An ordered sink receives pieces keyed by the place of the chunk in
   the order of chunks, which unlike its index (DM-17, EN-12) has no gaps and is
-  that of one chunk only, and, in
-  streaming mode, by the index of the batch in its chunk. The engine commits
-  pieces in key order. A piece that arrives early waits in its final encoded
-  form, in memory up to a limit that is part of the budget (EN-23), then in a
-  spill file (EN-37), whose list of pieces counts in the same limit and has a
-  quarter of it to itself; when both are full the producer is held back. The
-  limits are 64 MiB and 16 GiB for each sink (D214). A spill file that cannot
-  be written, as on a full disk, counts as full. The piece whose turn it is
-  needs no room and is never held back, and a chunk gives its pieces in their
-  order: the chunk that all others wait for thus always goes on, since it is the
-  first that has not ended and was started before them (EN-24). The sink is told
-  when a chunk has ended. One that failed in a run that keeps going (EN-44) is
-  taken back out of the output (D212).
+  that of one chunk only and, in streaming mode, by the index of the batch in
+  its chunk. The engine commits pieces in key order. A piece that arrives early
+  waits in its final encoded form, in memory up to a limit that is part of the
+  budget (EN-23), then in a spill file (EN-37), whose list of pieces counts in
+  the same limit and has a quarter of it to itself; when both are full the
+  producer is held back. The limits are 64 MiB and 16 GiB for each sink (D214).
+  A spill file that cannot be written, as on a full disk, counts as full. The
+  piece whose turn it is needs no room and is never held back, and a chunk gives
+  its pieces in their order: the chunk that all others wait for thus always goes
+  on, since it is the first that has not ended and was started before them
+  (EN-24). The sink is told when a chunk has ended. One that failed in a run
+  that keeps going (EN-44) is taken back out of the output (D212).
 - **EN-31.** A reducer receives one partial result per chunk and combines
   them in chunk order in `finish`. Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
@@ -6710,7 +6710,7 @@ P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
 - EN-24 bounds the chunks that run at once and says what a refused thread does,
   EN-25 gives one warning for a run, EN-28 says which peak is reported, and
   EN-30 why the producer that is waited for is never held back.
-- EN-37: a spill file has no name.
+- EN-37: a spill file has no name. It is a scratch file of P2a-5a.
 - OQ-151 to OQ-155 are answered (D212 to D216): failed chunks in merged
   outputs, panics with `--keep-going`, the numbers of the runner, control groups
   that others share, and the signals beside the interrupt.

@@ -5,7 +5,6 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::panic;
-use std::path::PathBuf;
 use std::sync::{Mutex, Once, PoisonError};
 use std::thread::{self, ThreadId};
 
@@ -29,13 +28,9 @@ pub enum Error {
         /// The text of the panic, when it is a literal of the code.
         message: String,
     },
-    /// The spill file of an ordered output (EN-37) could not be made or read.
-    Spill {
-        /// The directory that it is in.
-        directory: PathBuf,
-        /// Why.
-        error: io::Error,
-    },
+    /// The spill file of an ordered output (EN-37) could not be read. The cause
+    /// names its directory.
+    Spill(io::Error),
     /// The system gives no thread.
     Threads(io::Error),
     /// The runner was called as it may not be, a defect of lasr-rs.
@@ -55,7 +50,7 @@ impl Error {
         match self {
             Self::Io(error) => error.concerns_run(),
             Self::Stage(_) | Self::Panicked { .. } => false,
-            Self::Spill { .. }
+            Self::Spill(_)
             | Self::Threads(_)
             | Self::Misused(_)
             | Self::Interrupted(_)
@@ -90,11 +85,9 @@ impl fmt::Display for Error {
                 "internal error, a defect of lasr-rs to be reported: a panic at {}: {message}",
                 place.as_deref().unwrap_or("an unknown place")
             ),
-            Self::Spill { directory, error } => write!(
-                f,
-                "the spill file in {} cannot be used: {error}",
-                directory.display()
-            ),
+            Self::Spill(error) => {
+                write!(f, "what waited for its turn in an output is lost: {error}")
+            }
             Self::Threads(error) => write!(f, "no thread can be started: {error}"),
             Self::Misused(how) => {
                 write!(
@@ -117,7 +110,7 @@ impl std::error::Error for Error {
         match self {
             Self::Io(error) => error.source(),
             Self::Stage(error) => error.source(),
-            Self::Spill { error, .. } | Self::Threads(error) => Some(error),
+            Self::Spill(error) | Self::Threads(error) => Some(error),
             _ => None,
         }
     }

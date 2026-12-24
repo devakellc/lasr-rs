@@ -2,150 +2,42 @@
 //! them is full (EN-30, EN-37).
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::error::Error;
+use crate::output::ScratchFile;
 
-/// A file for the pieces that wait, without a name: on Unix it is removed from
-/// its directory as soon as it is open, on Windows the system removes it when
-/// it is closed. Nothing is left of it, however the program ends.
+/// A file for the pieces that wait.
 #[derive(Debug)]
 pub struct Spill {
-    file: File,
-    directory: PathBuf,
+    file: ScratchFile,
     most: u64,
 }
 
 impl Spill {
-    /// Makes the file in `directory`, that of the output or the one that the
-    /// user gives (EN-37), for at most `most` bytes. It is made before anything
-    /// is read, so that a directory that cannot be used is an error then
-    /// (EN-10), and not in a run that happens to need it.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be made.
-    pub fn create(directory: &Path, most: u64) -> Result<Self, Error> {
-        static NUMBER: AtomicU64 = AtomicU64::new(0);
-        let failed = |error| Error::Spill {
-            directory: directory.to_path_buf(),
-            error,
-        };
-        loop {
-            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".lasr-spill-{}-{number}.tmp", std::process::id());
-            match open(&directory.join(name)) {
-                // Of a process that had the same number and was killed between
-                // the two calls, or of another machine that shares the disk.
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(failed(error)),
-                Ok(file) => {
-                    return Ok(Self {
-                        file,
-                        directory: directory.to_path_buf(),
-                        most,
-                    });
-                }
-            }
-        }
-    }
-
-    /// A file that every write fails to, as one on a full disk.
-    #[cfg(test)]
-    pub(super) fn unwritable(directory: &Path) -> Self {
-        let path = directory.join("unwritable");
-        std::fs::write(&path, "").unwrap();
-        Self {
-            file: File::open(path).unwrap(),
-            directory: directory.to_path_buf(),
-            most: u64::MAX,
-        }
+    /// Pieces wait in at most `most` bytes of `file`, which
+    /// [`OutputFiles::scratch`](crate::output::OutputFiles::scratch) makes for
+    /// the output. It is made before anything is read, so that a directory that
+    /// cannot be used is an error then (EN-10), and not in a run that happens to
+    /// need it.
+    pub fn new(file: ScratchFile, most: u64) -> Self {
+        Self { file, most }
     }
 
     pub(super) fn write(&self, place: &Extent, bytes: &[u8]) -> io::Result<()> {
-        write_all_at(&self.file, bytes, place.start)
+        self.file.write_all_at(bytes, place.start)
     }
 
     pub(super) fn read(&self, place: &Extent) -> Result<Vec<u8>, Error> {
         let mut bytes = vec![0; place.length];
-        read_exact_at(&self.file, &mut bytes, place.start).map_err(|error| Error::Spill {
-            directory: self.directory.clone(),
-            error,
-        })?;
+        let read = self.file.read_exact_at(&mut bytes, place.start);
+        read.map_err(Error::Spill)?;
         Ok(bytes)
     }
 
     pub(super) fn most(&self) -> u64 {
         self.most
     }
-}
-
-#[cfg(unix)]
-fn open(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    std::fs::remove_file(path)?;
-    Ok(file)
-}
-
-#[cfg(windows)]
-fn open(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    /// `FILE_FLAG_DELETE_ON_CLOSE` and `FILE_ATTRIBUTE_TEMPORARY`.
-    const FLAGS: u32 = 0x0400_0000 | 0x0000_0100;
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .share_mode(0)
-        .custom_flags(FLAGS)
-        .open(path)
-}
-
-#[cfg(unix)]
-fn write_all_at(file: &File, bytes: &[u8], at: u64) -> io::Result<()> {
-    std::os::unix::fs::FileExt::write_all_at(file, bytes, at)
-}
-
-#[cfg(unix)]
-fn read_exact_at(file: &File, bytes: &mut [u8], at: u64) -> io::Result<()> {
-    std::os::unix::fs::FileExt::read_exact_at(file, bytes, at)
-}
-
-// On Windows these move the position of the handle, which nothing uses: every
-// call says where it starts.
-#[cfg(windows)]
-fn write_all_at(file: &File, mut bytes: &[u8], mut at: u64) -> io::Result<()> {
-    while !bytes.is_empty() {
-        match std::os::windows::fs::FileExt::seek_write(file, bytes, at) {
-            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-            Ok(n) => (bytes, at) = (&bytes[n..], at + n as u64),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn read_exact_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> io::Result<()> {
-    while !bytes.is_empty() {
-        match std::os::windows::fs::FileExt::seek_read(file, bytes, at) {
-            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(n) => (bytes, at) = (&mut bytes[n..], at + n as u64),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
 }
 
 /// The place of a piece in the file.
@@ -270,7 +162,7 @@ mod tests {
     #[test]
     fn the_file_holds_the_pieces_and_leaves_nothing() {
         let directory = crate::runner::tests::Directory::new("spill");
-        let spill = Spill::create(&directory.0, 1 << 20).unwrap();
+        let spill = directory.spill(1 << 20);
         if cfg!(unix) {
             assert_eq!(directory.names(), [""; 0]);
         }
@@ -290,11 +182,11 @@ mod tests {
             start: 1 << 19,
             length: 1,
         };
-        assert!(matches!(spill.read(&beyond), Err(Error::Spill { .. })));
+        let error = spill.read(&beyond).unwrap_err();
+        assert!(matches!(error, Error::Spill(_)) && error.concerns_run());
+        let named = format!("a scratch file in '{}'", directory.0.display());
+        assert!(error.to_string().contains(&named), "{error}");
         drop(spill);
         assert_eq!(directory.names(), [""; 0]);
-        let missing = Spill::create(&directory.0.join("missing"), 1).unwrap_err();
-        assert!(missing.to_string().contains("missing"), "{missing}");
-        assert!(missing.concerns_run());
     }
 }

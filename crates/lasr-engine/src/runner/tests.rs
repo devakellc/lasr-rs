@@ -9,6 +9,7 @@ use std::time::Duration;
 use rayon::prelude::*;
 
 use super::*;
+use crate::output::{Claims, OutputFiles, OutputName, ScratchFile};
 
 /// A directory of a test, removed at its end, or by [`ends`] when it hangs.
 pub(super) struct Directory(pub PathBuf);
@@ -27,6 +28,17 @@ impl Directory {
         entries
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
+    }
+}
+
+impl Directory {
+    /// A file of at most `most` bytes for the pieces of an output there.
+    pub fn spill(&self, most: u64) -> Spill {
+        let output = self.0.join("a.las");
+        let output = OutputName::new("test", output.to_str().unwrap()).unwrap();
+        let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
+        let files = OutputFiles::new(false, None).unwrap();
+        Spill::new(files.scratch(&output).unwrap(), most)
     }
 }
 
@@ -153,7 +165,7 @@ fn a_pool_of_one_thread_completes_with_waits_and_an_ordered_output() {
         });
         let pool = pool(1);
         let directory = Directory::new("one-thread");
-        let spill = Spill::create(&directory.0, 300).unwrap();
+        let spill = directory.spill(300);
         let mut log = Log::default();
         let sink = OrderedSink::new(&mut log, 100, Some(spill));
         let mut runner = Runner::new(&pool, 100);
@@ -202,7 +214,7 @@ fn chunks_start_in_order_and_within_the_memory() {
         let running = Mutex::new(Vec::new());
         let started = Mutex::new(Vec::new());
         let outcome = Runner::new(&pool, 100).run(&estimates, &[], |chunk| {
-            let index = chunk.index();
+            let index = chunk.place();
             started.lock().unwrap().push(index);
             let mut now = running.lock().unwrap();
             now.push(estimates[index]);
@@ -278,7 +290,7 @@ fn no_piece_is_written_after_an_interrupt() {
             ..Runner::new(&pool, 2)
         };
         let outcome = runner.run(&[1; 2], &[&sink], |chunk| {
-            if chunk.index() == 0 {
+            if chunk.place() == 0 {
                 wait(&all_given);
                 return Ok(());
             }
@@ -307,10 +319,10 @@ fn the_places_in_the_file_stay_within_the_memory() {
         let entry = OrderedSink::<Vec<u8>>::ENTRY;
         let memory = 20 * entry;
         let mut log = Log::default();
-        let spill = Spill::create(&directory.0, 1 << 20).unwrap();
+        let spill = directory.spill(1 << 20);
         let sink = OrderedSink::new(&mut log, memory, Some(spill));
         let outcome = Runner::new(&pool, 2).run(&[1; 2], &[&sink], |chunk| {
-            if chunk.index() == 0 {
+            if chunk.place() == 0 {
                 // Until there is room for no other.
                 while sink.held() + entry <= memory {
                     thread::yield_now();
@@ -481,10 +493,10 @@ fn panics_of_one_text_keep_their_places() {
             let both = Barrier::new(2);
             let lines = [const { AtomicU64::new(0) }; 2];
             let outcome = runner.run(&[1; 2], &[], |chunk| {
-                let line = &lines[chunk.index()];
+                let line = &lines[chunk.place()];
                 chunk.compute(|| {
                     both.wait();
-                    if chunk.index() == 0 {
+                    if chunk.place() == 0 {
                         line.store(u64::from(line!()) + 1, SeqCst);
                         nothing().unwrap();
                     } else {
@@ -570,13 +582,13 @@ fn pieces_wait_in_memory_and_then_in_the_file() {
         for (memory, spill, in_file) in [(1 << 20, None, false), (20_000, Some(1 << 20), true)] {
             let pool = pool(2);
             let directory = Directory::new("wait");
-            let spill = spill.map(|most| Spill::create(&directory.0, most).unwrap());
+            let spill = spill.map(|most| directory.spill(most));
             let mut log = Log::default();
             let sink = OrderedSink::new(&mut log, memory, spill);
             let (given, all_given) = signal();
             let spilled = AtomicBool::new(false);
             let outcome = Runner::new(&pool, 2).run(&[1, 1], &[&sink], |chunk| {
-                if chunk.index() == 0 {
+                if chunk.place() == 0 {
                     wait(&all_given);
                     spilled.store(sink.spilled(), SeqCst);
                     return chunk.push(&sink, b"first".to_vec());
@@ -609,8 +621,11 @@ fn a_producer_waits_when_everything_is_full() {
         let directory = Directory::new("full");
         let spills = [
             None,
-            Some(Spill::create(&directory.0, 5).unwrap()),
-            Some(Spill::unwritable(&directory.0)),
+            Some(directory.spill(5)),
+            Some(Spill::new(
+                ScratchFile::unwritable(&directory.0.join("unwritable")),
+                u64::MAX,
+            )),
         ];
         for spill in spills {
             let pool = pool(1);
@@ -624,7 +639,7 @@ fn a_producer_waits_when_everything_is_full() {
                 ..Runner::new(&pool, 3)
             }
             .run(&[1; 3], &[&sink], |chunk| {
-                let index = chunk.index();
+                let index = chunk.place();
                 if index == 0 {
                     wait(&both_ready);
                     wait(&both_ready);
@@ -678,10 +693,10 @@ fn the_first_error_is_the_first_in_the_order_of_the_chunks() {
             let started = Barrier::new(4);
             let outcome = runner.run(&[1; 50], &[], |chunk| {
                 // Chunk 4 starts when chunk 0 ends, if nothing failed by then.
-                if chunk.index() < 4 {
+                if chunk.place() < 4 {
                     started.wait();
                 }
-                match chunk.index() {
+                match chunk.place() {
                     0 => Ok(()),
                     1 => {
                         wait(&has_failed);
@@ -728,7 +743,7 @@ fn an_error_of_an_output_comes_before_what_followed_it() {
                 keep_going,
                 ..Runner::new(&pool, 9)
             };
-            let outcome = runner.run(&[1; 9], &[&sink], |chunk| match chunk.index() {
+            let outcome = runner.run(&[1; 9], &[&sink], |chunk| match chunk.place() {
                 0 => {
                     wait(&has_failed);
                     chunk.push(&sink, b"a".to_vec())
@@ -906,7 +921,7 @@ fn a_run_that_keeps_going_lists_the_chunks_that_failed() {
             };
             let outcome = runner.run(&[1; 6], &[&sink], |chunk| {
                 chunk.push(&sink, b"a".to_vec())?;
-                match chunk.index() {
+                match chunk.place() {
                     2 => Err(stage("bad points")),
                     4 => panic!("a stage"),
                     index => Ok(index),
@@ -926,7 +941,7 @@ fn a_run_that_keeps_going_lists_the_chunks_that_failed() {
             assert_eq!(log.lines.join(" "), lines);
 
             // An error of the run ends it all the same.
-            let outcome = runner.run(&[1; 6], &[], |chunk| match chunk.index() {
+            let outcome = runner.run(&[1; 6], &[], |chunk| match chunk.place() {
                 1 => Err(stage("bad points")),
                 3 => Err(Error::Threads(std::io::Error::other("none"))),
                 5 => Err(stage("later")),
@@ -957,7 +972,7 @@ fn an_interrupt_ends_the_run() {
         let started = Barrier::new(3);
         let outcome = runner.run(&[1; 9], &[&sink], |chunk| {
             started.wait();
-            match chunk.index() {
+            match chunk.place() {
                 // Waits for a server, then would go on.
                 0 => {
                     interrupted.set(Signal::Terminate).unwrap();
@@ -1164,7 +1179,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
 
     let [first, second] = &mut logs;
     let sink = |log| {
-        let spill = (draw(2) == 0).then(|| Spill::create(&directory.0, draw(3000)).unwrap());
+        let spill = (draw(2) == 0).then(|| directory.spill(draw(3000)));
         OrderedSink::new(log, draw(4) * 900, spill)
     };
     let sinks = [sink(first), sink(second)];
@@ -1190,7 +1205,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
         }
     };
     let outcome = runner.run(&estimates, &[&sinks[0], &sinks[1]], |chunk| {
-        let c = chunk.index();
+        let c = chunk.place();
         let estimate = estimates[c];
         {
             let mut running = running.lock().unwrap();

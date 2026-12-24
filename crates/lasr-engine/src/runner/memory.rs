@@ -71,7 +71,7 @@ pub enum Warning {
     ChunksTooLarge {
         /// How many.
         count: usize,
-        /// The index of the first.
+        /// The place of the first in the order of the run.
         first: usize,
         /// The largest estimate.
         largest: u64,

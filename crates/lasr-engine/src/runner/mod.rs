@@ -3,8 +3,7 @@
 //!
 //! What is done with a chunk is a closure of the caller, so that this module
 //! knows nothing of reading or of stages. [`Runner::run`] starts the chunks in
-//! the order of their indexes, as far as their estimates fit the memory
-//! (EN-24). Each has a thread of its own, its coordinator, outside the
+//! their order, as far as their estimates fit the memory (EN-24). Each has a thread of its own, its coordinator, outside the
 //! [`Pool`] of threads that compute (EN-19). The closure runs there: it may wait
 //! for a source or for its turn in an output, and gives what is to be computed
 //! to the pool through its [`Chunk`]:
@@ -16,8 +15,8 @@
 //! - [`Chunk::push`] gives a piece to an [`OrderedSink`], which writes the
 //!   pieces of all chunks in their order (EN-30).
 //!
-//! No result depends on the threads: the results of the chunks come back by
-//! index, sums are made in a fixed order (EN-21), and the error of a run that
+//! No result depends on the threads: the results of the chunks come back in
+//! their order, sums are made in a fixed order (EN-21), and the error of a run that
 //! fails is the one that a single thread would meet first (EN-43). For that the
 //! chunks before one that failed run to their ends, since one of them may fail
 //! too; those after it stop.
@@ -42,7 +41,7 @@
 //! let sink = OrderedSink::new(&mut text, 1 << 20, None);
 //! let estimates = [600, 300, 100];
 //! let outcome = Runner::new(&pool, 1000).run(&estimates, &[&sink], |chunk| {
-//!     let line = chunk.compute(|| format!("chunk {}\n", chunk.index()))?;
+//!     let line = chunk.compute(|| format!("chunk {}\n", chunk.place()))?;
 //!     let length = line.len();
 //!     chunk.push(&sink, line.into_bytes())?;
 //!     Ok(length)
@@ -322,11 +321,11 @@ impl fmt::Debug for Runner<'_> {
 /// How a run ended.
 #[derive(Debug)]
 pub struct Outcome<T> {
-    /// What the work gave for each chunk, by index: `None` for a chunk that
+    /// What the work gave for each chunk, by its place: `None` for a chunk that
     /// failed, or that did not run to its end. A reducer combines them in this
     /// order (EN-31).
     pub results: Vec<Option<T>>,
-    /// The chunks that failed in a run that keeps going, by index (EN-44). When
+    /// The chunks that failed in a run that keeps going, by their places (EN-44). When
     /// the run ended with the error of a chunk, those before it; when it was
     /// interrupted, all that failed until then.
     pub failed: Vec<(usize, Error)>,
@@ -372,7 +371,7 @@ impl Shared<'_> {
         work: impl Fn(&Chunk<'_>) -> Result<T, Error>,
     ) -> Option<Result<T, Error>> {
         let chunk = Chunk {
-            index,
+            place: index,
             shared: self,
             steps: AtomicU64::new(0),
         };
@@ -446,22 +445,23 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A chunk that runs: what its work asks of the runner.
 pub struct Chunk<'r> {
-    index: usize,
+    place: usize,
     shared: &'r Shared<'r>,
     /// The pieces that it gave so far, to any output.
     steps: AtomicU64,
 }
 
 impl Chunk<'_> {
-    /// Its place in the order of the run, and of the outputs.
-    pub fn index(&self) -> usize {
-        self.index
+    /// Its place in the order of the run and of the outputs, from 0, that of its
+    /// estimate: [`Chunk::place`](crate::plan::Chunk::place) of the plan, and
+    /// not the index of the chunk there.
+    pub fn place(&self) -> usize {
+        self.place
     }
 
-    /// The seed of what is drawn at random (EN-41), from that of the run and the
-    /// three numbers that [`seed`](fn@seed) describes. The index is that of the
-    /// chunk before an automatic split, and not [`index`](Self::index), its place
-    /// in the order of the run.
+    /// The seed of what is drawn at random (EN-41): [`seed`](fn@seed) of the
+    /// seed of the run and of these. The index and the piece are those that the
+    /// plan gives the chunk, not its [`place`](Self::place).
     pub fn seed(&self, index: u64, piece: u64, batch: u64) -> u64 {
         seed(self.shared.seed, index, piece, batch)
     }
@@ -469,7 +469,7 @@ impl Chunk<'_> {
     /// Whether it is to stop. A long job asks this from time to time, on any
     /// thread, and gives [`Error::Stopped`].
     pub fn is_stopped(&self) -> bool {
-        self.shared.stop.stops(self.index)
+        self.shared.stop.stops(self.place)
     }
 
     /// Asks whether it is to stop. The other calls do so first; work asks
@@ -606,7 +606,7 @@ impl Chunk<'_> {
 
     fn step(&self) -> Place {
         Place {
-            chunk: self.index,
+            chunk: self.place,
             step: self.steps.fetch_add(1, Ordering::SeqCst),
         }
     }
@@ -615,7 +615,7 @@ impl Chunk<'_> {
 impl fmt::Debug for Chunk<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Chunk")
-            .field("index", &self.index)
+            .field("place", &self.place)
             .finish_non_exhaustive()
     }
 }
