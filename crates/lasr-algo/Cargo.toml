@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
+# QR-12: the loops over a large cloud run on the pool of the engine (EN-18).
+rayon = "1.12"
 
 [lints]
 workspace = true

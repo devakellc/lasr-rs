@@ -3746,6 +3746,17 @@
             "example_removed.las#header:number_of_vlrs",
             "example_removed.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V17"
+          ],
+          "touches": "every flag of the byte of Withheld removed, of which ScanDirectionFlag and EdgeOfFlightline are set in the source",
+          "fields": [
+            "example_removed.las#attribute:ScanDirectionFlag",
+            "example_removed.las#attribute:EdgeOfFlightline",
+            "example_removed.las#points"
+          ]
         }
       ]
     },

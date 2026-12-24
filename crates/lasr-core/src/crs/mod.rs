@@ -16,12 +16,15 @@ use crate::record::{Record, until_nul};
 
 pub mod epsg;
 mod geokeys;
+mod given;
 mod wkt;
 
 pub use geokeys::{
     GEOGRAPHIC_TYPE, GeoKey, GeoKeyDirectory, MODEL_TYPE, PROJ_LINEAR_UNITS, PROJECTED_CS_TYPE,
     USER_DEFINED, VERTICAL_CS_TYPE,
 };
+
+pub use given::{CodeDisagreement, Given};
 
 /// The user ID of the records of a LAS file that hold its CRS.
 pub const LASF_PROJECTION: &str = "LASF_Projection";
@@ -150,10 +153,10 @@ pub struct Crs {
 }
 
 /// Two CRS are equal when they were read in the same form with the same
-/// content.
+/// content, and have the same code: `set_crs` may give a WKT another.
 impl PartialEq for Crs {
     fn eq(&self, other: &Self) -> bool {
-        self.source == other.source
+        self.source == other.source && self.info.code == other.info.code
     }
 }
 

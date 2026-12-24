@@ -13,9 +13,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use lasr_algo::counts::COUNTED;
 use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
-use lasr_core::flags::Flag;
 use lasr_core::{Attribute, StorageType};
 
 use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
@@ -283,7 +283,7 @@ impl Description {
             Operation::Summarise { metrics, .. } => {
                 d.product = Product::Summary;
                 d.result_key = Some("summary");
-                d.attributes.reads = filtered(&SUMMARISED);
+                d.attributes.reads = filtered(&COUNTED);
                 read_metrics(d, metrics);
                 if !metrics.is_empty() {
                     d.loads = Some(Loads::Metrics);
@@ -367,21 +367,6 @@ impl Description {
     }
 }
 
-/// What `summarise` reads of every point (ST-3).
-const SUMMARISED: [&str; 7] = [
-    canonical::Z,
-    INTENSITY,
-    RETURN_NUMBER,
-    NUMBER_OF_RETURNS,
-    CLASSIFICATION,
-    Flag::Withheld.name(),
-    Flag::Synthetic.name(),
-];
-
-const INTENSITY: &str = "Intensity";
-const RETURN_NUMBER: &str = "ReturnNumber";
-const NUMBER_OF_RETURNS: &str = "NumberOfReturns";
-const CLASSIFICATION: &str = "Classification";
 const RGB: [&str; 3] = ["R", "G", "B"];
 
 /// Adds what these metrics read.

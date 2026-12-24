@@ -381,7 +381,10 @@ type, a scale, an offset and a description. The value of an attribute is
   lasR, and MUST produce one warning per run and attribute. So does reading
   one of opaque bytes in a condition or a metric, which has no value: lasR
   does not load it (DM-3), and reads 0 as well. The metric `count` reads no
-  attribute, and warns of none.
+  attribute, and warns of none. Of a source with extra-bytes descriptors that
+  were not read (D166), an attribute that is not there may be one of these:
+  naming it is an error at plan time, unless the name is that of a built-in
+  attribute or its alias.
 
 ### 4.2 Point cloud in memory
 
@@ -899,7 +902,11 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   V58). With both a code and a WKT, the WKT is the CRS and is written as
   given; the code of the CRS, which ST-3 reports and IO-56 writes, is the
   given code, and a warning is printed when the root of the WKT carries
-  another code. lasR uses the code and ignores the WKT (V57).
+  another code, or carries none and is a CRS of another kind than that of the
+  code. lasR uses the code and ignores the WKT (V57). A WKT that cannot be
+  parsed, or is longer than is parsed (D75), is an error at plan time too, as
+  lasR fails on one that GDAL cannot import, and so is a code outside the table
+  beside a WKT (OQ-172).
 - **DM-38.** A writer that needs a WKT string (a LAS file of format 6 or more,
   a COPC file) when none is known MUST fail before reading with a message
   that says so and asks for `set_crs` with WKT. No WKT is known for a CRS
@@ -3951,17 +3958,20 @@ is an execution detail and does not change results.
   missing attribute is an error in both modes, as in lasR since v0.23 (lasR
   issue 243, `edit_attribute_missing`; until then lasR ignored it in loaded
   mode); `X`, `Y`, `Z` are refused. lasR truncates
-  `value` to an integer first; this engine does not (V17). A value that the
-  storage type holds but the field of the output format does not (a return
-  number of 20 in format 6) fails when the point is written (IO-25).
-- **ST-5.** `add_attribute`. Refuses a name that is an alias of an existing
-  attribute, and a name that exists already with another type, scale, offset
-  or description, as in lasR, whether a source or an earlier stage made it;
-  an attribute identical to an existing one is accepted and changes
-  nothing, as in lasR (`add_attribute_twice`, `add_attribute_conflict`,
-  `add_attribute_conflict_source`). Since v0.23 lasR's message asks to
-  remove the attribute first (lasR issue 332). Types are those of lasR's
-  builder.
+  `value` to an integer first; this engine does not (V17). A flag is set by a
+  value that does not round to 0, a negative one included as in lasR, and
+  cleared by another. Opaque bytes (DM-3) have no value, and editing them is an
+  error. A value that the storage type holds but the field of the output format
+  does not (a return number of 20 in format 6) fails when the point is written
+  (IO-25).
+- **ST-5.** `add_attribute`. Refuses a name that is an alias (DM-5), whether
+  the points have its attribute or not (V231), and a name that exists already
+  with another type, scale, offset or description, as in lasR, whether a source
+  or an earlier stage made it; an attribute identical to an existing one is
+  accepted and changes nothing, as in lasR (`add_attribute_twice`,
+  `add_attribute_conflict`, `add_attribute_conflict_source`). Since v0.23
+  lasR's message asks to remove the attribute first (lasR issue 332). Types are
+  those of lasR's builder.
 - **ST-6.** `remove_attribute(s)`. Unknown names are ignored, as in lasR.
   Removing `X`, `Y` or `Z` (`x`, `y`, `z`) with `name` or `names` is an
   error at plan time, as in lasR. `keep` keeps `X`, `Y`, `Z` in addition to
@@ -3969,8 +3979,8 @@ is an execution detail and does not change results.
   clears that flag only; lasR removes every flag stored in the same byte
   (V17).
 - **ST-7.** `add_rgb` does nothing when `R`, `G`, `B` exist; otherwise it adds
-  them as `u16` with a scale of 1 (lasR adds 16-bit signed integers with a
-  scale of 0, V38).
+  those that are missing as `u16` with a scale of 1 (lasR adds 16-bit signed
+  integers with a scale of 0, V38).
 - **ST-8.** `rasterize`. Cells are computed from the points of DM-32 or
   DM-33; a `.vrt` output follows IO-58.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
@@ -4581,6 +4591,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
 | V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
+| V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`) | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -4720,6 +4731,8 @@ they stay cheap:
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
 | OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. EN-12 names neither. Options: (a) both prevent the split, as built; (b) `head n` alone does, and the engine prints the text once for the pieces of a chunk; (c) neither. Recommendation: (a): the points and the texts are then those of lasR, as EN-12 wants for files and values, and a pipeline with `info` over a large octree source is rare | Before P2a-3b |
+| OQ-172 | What `set_crs` does with a WKT that cannot be parsed, or that is longer than is read, and with a code outside the EPSG table that comes with a WKT. DM-37 names neither. lasR fails on a WKT that GDAL cannot import, and on such a code before it looks at the WKT. Options: (a) errors at plan time, as built; (b) the text is taken as it is, with a warning, as the WKT of a file is, and the code is reported as given. Recommendation: (a): a text typed into a pipeline can be corrected, one in a file cannot | Before P2a-6b |
+| OQ-173 | What a stage does with a name that the points lack when the source has extra-bytes descriptors that were not read (D166, more than are read). The plan asks for an error where a condition, a metric or a stage names one. `add_attribute`, `remove_attribute(s)` and `keep_attributes` accept an unknown name otherwise. Options: (a) an error for all of them, as built: an attribute would be there twice, stay, or be lost without a word; (b) an error only where a value is read or written, a warning for the others. Recommendation: (a): such a file is damaged or made to do harm, and the message names the cause | Before P2a-6b |
 
 ## 15. References
 
@@ -6399,3 +6412,18 @@ that its packages need were answered: OQ-53
 (D190, the box of a VPC stands, IO-47), OQ-44 (D191, an index found wrong ends
 the run, IO-48, EN-44) and OQ-15 (D192, the chunks that count in the area, ST-3,
 EN-46).
+
+P2a-6a: what a stage says of itself, and what the point stages do to one point
+cloud (2026-12-24):
+
+- DM-37 says which WKT and which codes `set_crs` refuses, and when it warns of
+  a WKT without a code of its own. OQ-172 asks about the two refusals.
+- DM-6 says when naming an attribute that is not there is an error (D166), and
+  OQ-173 asks how far that goes.
+- ST-4 says what sets a flag and that opaque bytes cannot be edited, ST-5 that
+  an alias is refused whatever the points have (V231), and ST-7 that `add_rgb`
+  adds the missing ones of the three.
+- OQ-171 asks whether `head n` and `info` prevent the automatic split (EN-12),
+  as built.
+- The corpus names V17 for the two flags that lasR clears with `Withheld` in
+  `remove_attributes`, which its header had left out.

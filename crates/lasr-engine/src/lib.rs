@@ -6,6 +6,7 @@
 //!
 //! [`pipeline`] holds the model of a pipeline, its constructors and the reader
 //! of lasR's JSON; [`describe`] says what each stage needs of a run (6.5), and
+//! [`summarise`] makes the result of that stage from the parts of the chunks, and
 //! [`result`] writes what a run returns.
 
 #![deny(unsafe_code)]
@@ -20,6 +21,7 @@ pub mod info;
 pub mod pipeline;
 mod printable;
 pub mod result;
+pub mod summarise;
 
 pub use describe::Description;
 pub use info::Info;
