@@ -124,6 +124,8 @@ pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
         extended_source: false,
         single_source: true,
         timed_sources: timed.as_slice(),
+        most_points: None,
+        changed: &[],
     };
     let plan = LasPlan::new(&options, &content).unwrap_or_else(|e| panic!("{e}"));
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
@@ -289,9 +291,15 @@ pub fn write_in_chunks(
     cube: Cube,
     chunk: Option<u32>,
 ) -> PathBuf {
-    let laz = |data: Vec<u8>, pdrf| match chunk {
-        Some(points) => laz_in_chunks(&data, points),
-        None => laz(data, pdrf),
+    let laz = |data: Vec<u8>, pdrf| {
+        let mut out = match chunk {
+            Some(points) => laz_in_chunks(&data, points),
+            None => laz(data.clone(), pdrf),
+        };
+        // The writer declares the box of the points: here it is that of the file,
+        // right or wrong.
+        out[179..211].copy_from_slice(&data[179..211]);
+        out
     };
     let path = |ending: &str| directory.0.join(format!("{name}{ending}"));
     let (path, bytes) = match kind {

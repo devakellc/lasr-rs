@@ -479,7 +479,16 @@ pub fn strips(count: u32, per_strip: u32) -> Vec<u8> {
 #[test]
 fn later_chunks_leave_out_the_pieces_beside_them() {
     let directory = directory();
-    let data = strips(110_000, 50_000);
+    let mut data = strips(110_000, 50_000);
+    // The box of the points, 27.9 m by 97.6 m.
+    for (at, value) in [
+        (179, 1028.9_f64),
+        (187, 1001.0),
+        (195, 2097.6),
+        (203, 2000.0),
+    ] {
+        data[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
     let file = write(&directory, "strips", &data, Kind::Laz, ([0.0; 3], 1.0));
     let count = json!([{"algoname": "summarise", "metrics": ["count"]}]);
     let run = Run::of(pipeline(&[file], json!({"chunk": 10.0}), json!({}), count));

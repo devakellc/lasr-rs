@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Schema};
+use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
@@ -110,6 +111,13 @@ pub struct ChunkEstimate {
     /// The bytes that hold one unit while it is decoded, the largest: as they are
     /// in the file, and its points.
     pub decoding: u64,
+    /// The bytes of [`memory`](Self::memory) that each further batch of a chunk
+    /// that streams needs too: a unit, decoded, with the stage that needs most
+    /// beside it. The rasters of the chunk are there once.
+    pub batch: u64,
+    /// The bytes that it needs for each point that a loaded chunk keeps, with the
+    /// stage that needs most.
+    pub per_point: f64,
 }
 
 /// What a chunk reads.
@@ -146,6 +154,15 @@ struct Slot<'c> {
     is_plain: bool,
     /// Why it cannot be opened, when that is of the source itself.
     failed: Option<Arc<lasr_io::Error>>,
+    /// Those of a COPC file, once it was closed.
+    missing: Option<(MissingPages, u64)>,
+}
+
+impl Slot<'_> {
+    fn close(&mut self) {
+        let missing = self.open.take().and_then(|open| open.missing());
+        self.missing = missing.or(self.missing.take());
+    }
 }
 
 /// The most sources that stay open from the time the run is planned, so that
@@ -354,7 +371,7 @@ impl<'c> ReadPlan<'c> {
                     self.source(index)?;
                     opened += 1;
                     if opened > KEPT_OPEN {
-                        lock(&self.slots[index]).open = None;
+                        lock(&self.slots[index]).close();
                     }
                 }
             }
@@ -381,7 +398,7 @@ impl<'c> ReadPlan<'c> {
             if slot.readers > 0 && kept < KEPT_OPEN {
                 kept += usize::from(slot.open.is_some());
             } else {
-                slot.open = None;
+                slot.close();
             }
         }
     }
@@ -456,7 +473,7 @@ impl<'c> ReadPlan<'c> {
                     if opened > KEPT_OPEN
                         && let Some((before, _)) = &listed
                     {
-                        lock(&self.slots[*before]).open = None;
+                        lock(&self.slots[*before]).close();
                     }
                 }
                 if !known || region.is_some() {
@@ -498,6 +515,21 @@ impl<'c> ReadPlan<'c> {
             }
         }
         Ok(density)
+    }
+
+    /// The pipeline.
+    pub fn pipeline(&self) -> &'c Pipeline {
+        self.pipeline
+    }
+
+    /// The catalog, whose sources the chunks name by their places.
+    pub fn catalog(&self) -> &'c Catalog {
+        self.catalog
+    }
+
+    /// What opens the sources.
+    pub fn sources(&self) -> &'c ByteSources {
+        self.sources
     }
 
     /// The mode of the run.
@@ -545,6 +577,26 @@ impl<'c> ReadPlan<'c> {
         let mut late = lock(&self.late).clone();
         late.sort_by_key(|(source, _)| *source);
         late.into_iter().map(|(_, warning)| warning).collect()
+    }
+
+    /// The pages of the hierarchies of COPC files that were left out so far
+    /// (`--allow-missing`, IO-17), by the place of the file in the catalog, and the
+    /// points of its header that no page lists. For the end of a run.
+    pub fn missing_pages(&self) -> Vec<(usize, MissingPages, u64)> {
+        let slots = self.slots.iter().enumerate();
+        let missing = slots.filter_map(|(index, slot)| {
+            let slot = lock(slot);
+            let open = slot.open.as_ref().and_then(|open| open.missing());
+            let (pages, points) = open.or_else(|| slot.missing.clone())?;
+            Some((index, pages, points))
+        });
+        missing.collect()
+    }
+
+    /// The place of the reader among the stages.
+    pub fn reader(&self) -> Option<usize> {
+        let mut stages = self.pipeline.stages().iter();
+        stages.position(|stage| matches!(stage.operation(), Operation::Reader(_)))
     }
 
     /// The stage, by its index, from which on a chunk is stopped (EN-47); `None`
@@ -684,9 +736,15 @@ impl<'c> ReadPlan<'c> {
             let mut slot = lock(&self.slots[source.index]);
             slot.readers = slot.readers.saturating_sub(1);
             if slot.readers == 0 {
-                slot.open = None;
+                slot.close();
             }
         }
+    }
+
+    /// The source that decides the schema of a chunk, by its place in the catalog
+    /// ([`SchemaOfChunk::first`]), without making the schema.
+    pub(crate) fn decides(&self, chunk: &Chunk) -> usize {
+        self.of_run.unwrap_or_else(|| Self::first_of(chunk))
     }
 
     /// The source that decides the schema of a chunk by itself (DM-9).
@@ -790,11 +848,14 @@ impl<'c> ReadPlan<'c> {
         } else {
             0.0
         };
-        let memory = points * per_point + cells + decoding;
+        let batch = points * per_point + decoding;
+        let memory = batch + cells;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),
             decoding: whole_number(decoding),
+            batch: whole_number(batch),
+            per_point,
         })
     }
 }
