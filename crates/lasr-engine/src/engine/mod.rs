@@ -267,7 +267,16 @@ impl<'p, 'c> Engine<'p, 'c> {
                 Some(signal) => Err(Error::Interrupted(signal)),
                 None => Ok(()),
             };
-            match caught(|| joined.finish(check)).flatten() {
+            let finished = caught(|| joined.finish(check)).flatten();
+            let mut files = (0..self.stages.len()).filter_map(|k| plan.outputs().of_run(k));
+            let is_forgotten = files.any(|file| settings.files.is_unnamed(file));
+            let finished = finished.and_then(|results| match is_forgotten {
+                true => Err(Error::Misused(
+                    "a stage neither commits nor discards its file of the run",
+                )),
+                false => Ok(results),
+            });
+            match finished {
                 Ok(results) => closing.results = results,
                 Err(failed) => error = Some(of_run(failed)),
             }

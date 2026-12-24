@@ -371,7 +371,15 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 })?;
             }
         }
-        self.telling.stages(chunk.plan().place(), &counted);
+        // Else the result would list a file that is not there.
+        let place = chunk.plan().place();
+        let mut files = (0..states.len()).filter_map(|k| self.plan.outputs().of_chunk(k, place));
+        if files.any(|file| self.files.is_unnamed(file)) {
+            return Err(Error::Misused(
+                "a stage neither commits nor discards the file of a chunk",
+            ));
+        }
+        self.telling.stages(place, &counted);
         let warnings = std::mem::take(&mut *lock(&warnings));
         // Asked here, once: at the output it is asked for under a lock.
         let mut held = warnings.iter().map(String::capacity).sum::<usize>();
