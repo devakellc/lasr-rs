@@ -190,7 +190,16 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         }
         let crs = setup.crs()?;
         let moved = moved_before(setup)?;
-        let window = match stage.operation() {
+        // The crowns have the cells of the raster in which they grow (ST-32), those included
+        // that lie in the region of no chunk (D142, D356).
+        let cells_of = match stage.operation() {
+            Operation::RegionGrowing { .. } => {
+                let raster = plan.pipeline().connection(index, ConnectKey::Connect1);
+                raster.unwrap_or(index)
+            }
+            _ => index,
+        };
+        let window = match plan.pipeline().stages()[cells_of].operation() {
             Operation::Rasterize { window, .. } => Some(*window),
             _ => None,
         };
@@ -254,9 +263,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let independent = plan.pipeline().catalog().independent_files;
         let of_run = || {
             let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
-            match makes {
-                Makes::Filtered(_) => cells.reaching(plan.cells_beyond(index), chunks),
-                _ => Ok(cells),
+            match plan.cells_beyond(cells_of) {
+                0 => Ok(cells),
+                beyond => cells.reaching(beyond, chunks),
             }
         };
         let windows = match setup.is_taken() {
