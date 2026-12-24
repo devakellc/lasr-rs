@@ -87,8 +87,8 @@ impl Octree {
 pub struct CopcPlan(LasPlan);
 
 impl CopcPlan {
-    /// Plans a file. Of the options, a `pdrf` of 0 to 5 stands for the format
-    /// of 6 to 8 with its fields (IO-69), and without one the format is chosen
+    /// Plans a file. Of the options, a `pdrf` of 0 to 3 stands for the format
+    /// of 6 to 8 with its fields (IO-69, OQ-381), and without one the format is chosen
     /// from the attributes among those three. COPC records of the source are
     /// not passed through.
     ///
@@ -226,7 +226,7 @@ pub struct CopcWriter<W> {
     plan: CopcPlan,
     out: LasWriter<W>,
     nodes: BTreeMap<VoxelKey, WrittenNode>,
-    /// The smallest and largest GPS time.
+    /// The smallest and largest GPS time that is not 0.
     gps_time: Option<(f64, f64)>,
 }
 
