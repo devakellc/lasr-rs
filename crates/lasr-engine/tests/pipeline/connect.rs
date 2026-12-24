@@ -93,6 +93,34 @@ fn a_connection_that_cannot_be_is_refused() {
     }
 }
 
+/// ST-31, D374: what only points have is refused where the cells of a raster are looked at.
+#[test]
+fn tops_of_cells_take_nothing_of_points() {
+    let tops = |more: Value| {
+        let mut stage = json!({"algoname": "local_maximum", "ws": 3, "connect": "a"});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        [raster("a"), stage]
+    };
+    for (more, named) in [
+        (json!({"filter": "Z > 2"}), "`min_height`"),
+        (json!({"use_attribute": "Intensity"}), "`use_attribute`"),
+        (json!({"record_attributes": true}), "`record_attributes`"),
+        (json!({"store_in_attribute": "A"}), "`store_in_attribute`"),
+    ] {
+        let message = refusal(&after_reader(&tops(more)));
+        assert!(
+            message.contains("'local_maximum': with `connect`"),
+            "{message}"
+        );
+        assert!(message.contains(named), "{message}");
+    }
+    // As lasR's writes them, with nothing in them.
+    let empty = json!({"filter": [""], "use_attribute": "Z", "record_attributes": false,
+        "store_in_attribute": ""});
+    assert_eq!(piped(&tops(empty)).stages().len(), 3);
+}
+
 /// EN-1, ST-32: each of the two connections of a stage is told by its key.
 #[test]
 fn each_of_two_connections_is_checked() {

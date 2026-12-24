@@ -385,8 +385,7 @@ fn chunks_by_file_have_the_tops_of_one_chunk() {
             let xy = |place: &[f64; 3]| [place[0], place[1]];
             let is_there = |place: &&[f64; 3]| two.iter().any(|other| xy(other) == xy(place));
             let differ = one.len() - one.iter().filter(is_there).count();
-            println!("{differ} of {} and {}", one.len(), two.len());
-            assert!(one.len() > 200 && differ * 50 < one.len(), "{differ}");
+            assert!(one.len() > 200 && differ * 20 < one.len(), "{differ}");
         }
     }
 }

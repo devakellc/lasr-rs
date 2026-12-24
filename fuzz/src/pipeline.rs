@@ -73,8 +73,8 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`region_growing` whose raster gives points their tree (P4c-2); `crowns_tutorial` `pit_fill` (P3b-6)",
-        &["crowns_label", "crowns_tutorial"],
+        "`region_growing` whose raster gives points their tree (P4c-2); `crowns_pit_fill` `pit_fill` (P3b-6)",
+        &["crowns_label", "crowns_pit_fill"],
     ),
     (
         "`hulls`, and `triangulate` with `output` (P4c-3)",

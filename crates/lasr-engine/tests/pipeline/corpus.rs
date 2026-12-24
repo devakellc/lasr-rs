@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
     CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
-    Pipeline, PixelMethod, Query, Stage, StopCondition, stages,
+    Pipeline, PixelMethod, Query, Stage, StopCondition, Windows, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -40,11 +40,10 @@ const REFUSED: [(&str, &str); 6] = [
 ];
 
 /// Whether a case has a stage of which not all keys are read yet, and that has no
-/// constructor: P4c-1 and P4c-2 bring them, and take this out.
+/// constructor: P4c-2 brings them, and takes this out.
 fn is_partly_read(case: &Value) -> bool {
     let mut stages = case["pipeline"].as_array().unwrap().iter();
-    stages
-        .any(|stage| stage["algoname"] == "local_maximum" || stage["algoname"] == "region_growing")
+    stages.any(|stage| stage["algoname"] == "region_growing")
 }
 
 #[test]
@@ -231,6 +230,29 @@ fn construct(json: &Value) -> Stage {
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
         }
+        "local_maximum" => {
+            let ws = number(take("ws"));
+            let windows = match json.get("ws_lut") {
+                Some(_) => {
+                    let [min, step] = ["ws_lut_min", "ws_lut_step"].map(|k| number(take(k)));
+                    Windows::table(min, step, numbers(take("ws_lut")))
+                }
+                None => Windows::fixed(ws),
+            };
+            let (windows, min_height) = (windows.unwrap(), number(take("min_height")));
+            if json.get("connect").is_some() {
+                assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+                let connect = string(take("connect"));
+                stages::local_maximum_raster(connect, windows, min_height, output)
+            } else {
+                let [attribute, store] =
+                    ["use_attribute", "store_in_attribute"].map(|k| string(take(k)));
+                let record = boolean(take("record_attributes"));
+                let store = Some(store).filter(|name| !name.is_empty());
+                let ws = windows;
+                stages::local_maximum(ws, min_height, &filter, output, attribute, record, store)
+            }
+        }
         "sampling_voxel" => {
             assert_eq!(take("method"), "random");
             stages::sampling_voxel(number(take("res")), &filter, whole(take("shuffle_size")))
@@ -353,8 +375,8 @@ fn constructors_make_what_the_reader_reads() {
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
     // Every stage of phase 2 but the names that lasR's builders never write, and fourteen
-    // of phase 3.
-    assert_eq!(seen.len(), 29, "{seen:?}");
+    // of phase 3, and one of phase 4.
+    assert_eq!(seen.len(), 30, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
