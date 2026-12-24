@@ -1,0 +1,376 @@
+//! `info` (ST-2) and `nothing` (ST-1): the texts, and how often they are printed.
+
+use std::sync::Mutex;
+
+use lasr_core::PointCloud;
+use lasr_engine::engine::{Engine, Message, Own, Points, StageChunk};
+use lasr_engine::plan;
+use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
+use lasr_engine::runner::Error;
+use serde_json::{Value, json};
+
+use super::golden;
+use super::made::{Input, data, no_files, pool, run, tiles};
+
+/// The texts that a run prints, in their order.
+fn texts(plan: &ReadPlan<'_>, threads: usize) -> Vec<String> {
+    let texts = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Text(text) = message {
+            texts.lock().unwrap().push(text.to_owned());
+        }
+    };
+    let (pool, files) = (pool(threads), no_files());
+    let engine = Engine::new(plan).unwrap();
+    let ended = run(engine, &pool, &files, |settings| settings.tell = &tell);
+    assert!(ended.message.is_none(), "{:?}", ended.message);
+    texts.into_inner().unwrap()
+}
+
+/// The texts of a pipeline over files of the repository.
+fn info(files: &[&str], catalog: &Value, stages: &Value) -> Vec<String> {
+    let files: Vec<String> = files.iter().map(|name| data(name)).collect();
+    let input = Input::new(&files, catalog, stages);
+    texts(&input.plan(), 2)
+}
+
+fn one(file: &str, stages: &Value) -> String {
+    let mut all = info(&[file], &json!({}), stages);
+    assert_eq!(all.len(), 1);
+    all.remove(0)
+}
+
+fn just_info() -> Value {
+    json!([{"algoname": "info"}])
+}
+
+/// What follows the name of a line of the header.
+fn header<'t>(text: &'t str, name: &str) -> &'t str {
+    let mut lines = text.lines().filter_map(|line| line.split_once(':'));
+    let found = lines.find(|(start, _)| start.trim_end() == name);
+    found
+        .unwrap_or_else(|| panic!("no {name}: {text}"))
+        .1
+        .trim()
+}
+
+/// The names and the types of the attributes.
+fn attributes(text: &str) -> Vec<(&str, &str)> {
+    let lines = text.lines().filter_map(|line| line.strip_prefix(" Name: "));
+    lines
+        .map(|line| {
+            let mut parts = line.split('|').map(str::trim);
+            (parts.next().unwrap(), parts.next().unwrap())
+        })
+        .collect()
+}
+
+/// `info_example`: the text of lasR but for its internal `flags`, which counts among
+/// its attributes and stands beside a byte for the flags of the file (V275), the type
+/// of `PointSourceID` (V15), and the words of the descriptions, which are of this
+/// engine (ST-2).
+#[test]
+fn the_text_is_that_of_lasr_but_for_what_is_named() {
+    let ours = one("lasr/Example.las", &just_info());
+    let lasr = std::fs::read_to_string(golden::path("tests/golden/info_example/stdout.txt"));
+    let lasr = lasr.unwrap();
+    let head = |text: &str| -> Vec<String> {
+        let lines = text
+            .lines()
+            .take_while(|line| !line.contains("attributes |"));
+        lines.map(|line| line.trim_end().to_owned()).collect()
+    };
+    let (found, mut expected) = (head(&ours), head(&lasr));
+    assert_eq!(expected[1], "Size         : 930.00 B");
+    expected[1] = "Size         : 900.00 B".into();
+    assert_eq!(found, expected);
+    assert!(lasr.contains("17 attributes | 31 bytes"));
+    assert!(ours.contains("\n16 attributes | 30 bytes per point\n"));
+
+    let mut expected = attributes(&lasr);
+    assert_eq!(expected.remove(0), ("flags", "uchar"));
+    let id = expected
+        .iter_mut()
+        .find(|(name, _)| *name == "PointSourceID");
+    let id = id.unwrap();
+    assert_eq!(id.1, "short");
+    id.1 = "ushort";
+    assert_eq!(attributes(&ours), expected);
+    assert!(ours.lines().all(|line| line == line.trim_end()));
+}
+
+/// The schema is that of the source with what the stages before did to it, though the
+/// run decodes hardly any of it.
+#[test]
+fn the_schema_is_that_of_the_source_at_the_place_of_the_stage() {
+    let stages = json!([
+        {"algoname": "info"},
+        {"algoname": "remove_attributes", "names": ["Intensity", "Withheld"]},
+        {"algoname": "add_rgb"},
+        {"algoname": "add_attribute", "name": "h", "description": "of a tree\u{1b}[31m",
+         "data_type": "float", "scale": 1.0, "offset": 0.0},
+        {"algoname": "info"},
+        {"algoname": "filter"},
+        {"algoname": "remove_attributes", "keep": ["gpstime"]},
+        {"algoname": "info"},
+    ]);
+    let texts = info(&["lasr/Example.las"], &json!({}), &stages);
+    let all = texts
+        .iter()
+        .map(|text| attributes(text))
+        .collect::<Vec<_>>();
+    assert_eq!(all[0], attributes(&one("lasr/Example.las", &just_info())));
+    let mut expected = all[0].clone();
+    expected.retain(|(name, _)| !["Intensity", "Withheld"].contains(name));
+    let flags = expected
+        .iter()
+        .position(|(_, kind)| *kind == "bit")
+        .unwrap();
+    let new = [
+        ("R", "ushort"),
+        ("G", "ushort"),
+        ("B", "ushort"),
+        ("h", "float"),
+    ];
+    expected.splice(flags..flags, new);
+    assert_eq!(all[1], expected);
+    assert!(
+        texts[1].contains(r"Desc: of a tree\u{1b}[31m"),
+        "{}",
+        texts[1]
+    );
+    // Also where no point is left.
+    let coordinates = ["X", "Y", "Z"].map(|name| (name, "int"));
+    assert_eq!(all[2][..3], coordinates);
+    assert_eq!(all[2][3..], [("gpstime", "double")]);
+    // A point has 20 bytes and its flags.
+    assert_eq!(header(&texts[2], "Size"), "630.00 B");
+    // The rest is of the source.
+    assert_eq!(header(&texts[2], "Points"), "30.00");
+}
+
+/// Of each chunk in the order of the chunks, whatever the threads.
+#[test]
+fn every_chunk_has_its_text() {
+    let input = Input::new(
+        &tiles(),
+        &json!({"chunk": 10.0, "buffer": 5.0}),
+        &json!([
+        {"algoname": "info"}, {"algoname": "summarise"}]),
+    );
+    let plan = input.plan();
+    let first = texts(&plan, 1);
+    assert!(plan.chunks().len() > 20);
+    assert_eq!(first.len(), plan.chunks().len());
+    assert_eq!(texts(&plan, 8), first);
+    // Of the first source that it owns points of.
+    let extents: Vec<&str> = first.iter().map(|text| header(text, "Extent")).collect();
+    let by_file = info(
+        &[
+            "synthetic/edges/tiles/west.las",
+            "synthetic/edges/tiles/east.las",
+        ],
+        &json!({}),
+        &just_info(),
+    );
+    let [west, east] = &by_file[..] else {
+        panic!("{by_file:?}")
+    };
+    let (west, east) = (header(west, "Extent"), header(east, "Extent"));
+    assert_ne!(west, east);
+    for (chunk, extent) in plan.chunks().iter().zip(extents) {
+        let sources = chunk.sources();
+        // One that owns no point reads some for its buffer.
+        let first = sources
+            .iter()
+            .find(|source| source.core)
+            .unwrap_or(&sources[0]);
+        assert_eq!(extent, [west, east][first.index], "{}", chunk.name());
+    }
+}
+
+/// EN-12, D208: once for the pieces of a chunk, which `info` lets be cut, also when the
+/// first piece fails.
+#[test]
+fn the_pieces_of_a_chunk_have_one_text() {
+    let files = [
+        "synthetic/pdrf6/dataset.copc.laz",
+        "synthetic/edges/scales/fine.copc.laz",
+    ];
+    let files = files.map(data);
+    let stages = json!([
+        {"algoname": "filter", "filter": ["Z < -1000"]},
+        {"algoname": "nothing", "read": true},
+        {"algoname": "info"},
+    ]);
+    let input = Input::new(&files, &json!({}), &stages);
+    let mut settings = ReadSettings::default();
+    settings.split.target = 20;
+    let plan = ReadPlan::new(
+        &input.pipeline,
+        &input.catalog,
+        &input.sources,
+        settings,
+        &[],
+    );
+    let plan = plan.unwrap();
+    assert_eq!(plan.mode(), Mode::Loaded);
+    let pieces = |index| {
+        let of = |chunk: &plan::Chunk| chunk.index() == index && chunk.piece().is_some();
+        plan.chunks().iter().filter(of).count()
+    };
+    assert!(
+        pieces(0) > 1 && pieces(1) > 1,
+        "{} {}",
+        pieces(0),
+        pieces(1)
+    );
+    let whole = texts(&plan, 8);
+    assert_eq!(whole.len(), 2);
+    assert_ne!(whole[0], whole[1]);
+
+    let told = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Text(text) = message {
+            told.lock().unwrap().push(text.to_owned());
+        }
+    };
+    let engine = Engine::with(&plan, |setup| {
+        (setup.index() == 1).then(|| {
+            Own::new(Points(
+                |chunk: &StageChunk<'_>, _: &mut PointCloud| match chunk.plan().place() {
+                    0 => Err(Error::Stage("it fails".into())),
+                    _ => Ok(()),
+                },
+            ))
+        })
+    });
+    let (pool, files) = (pool(2), no_files());
+    let ended = run(engine.unwrap(), &pool, &files, |settings| {
+        settings.keep_going = true;
+        settings.tell = &tell;
+    });
+    assert_eq!(ended.failed.len(), 1);
+    assert_eq!(*told.lock().unwrap(), whole);
+}
+
+/// EN-47.
+#[test]
+fn a_chunk_that_is_stopped_has_none() {
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    let files = [
+        "synthetic/edges/tiles/west.las",
+        "synthetic/edges/tiles/east.las",
+    ];
+    let all = info(&files, &json!({}), &just_info());
+    let last = info(&files, &json!({}), &json!([stop, {"algoname": "info"}]));
+    assert_eq!(last, all[1..]);
+    let first = info(&files, &json!({}), &json!([{"algoname": "info"}, stop]));
+    assert_eq!(first, all);
+}
+
+/// DM-37, DM-39, DM-40, and an `info` before the reader (V147).
+#[test]
+fn the_crs_is_that_of_the_place_of_the_stage() {
+    let name = |text: &String| header(text, "Coord. ref.").to_owned();
+    let of = |file: &str| name(&one(&format!("synthetic/crs/{file}.las"), &just_info()));
+    assert_eq!(of("none"), "none");
+    assert_eq!(of("wkt2_compound"), "NAD83 / UTM zone 17N + NAVD88 height");
+    assert_eq!(of("geotiff_projected"), "NAD83 / UTM zone 17N");
+    // No WKT is known of these: the codes, or nothing.
+    assert_eq!(of("geotiff_projected_vertical"), "EPSG:26917 + EPSG:5703");
+    assert_eq!(of("geotiff_user_defined"), "not known");
+
+    let text = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [data("lasr/Example.las")]},
+        {"algoname": "info"},
+        {"algoname": "set_crs", "epsg": 2263},
+        {"algoname": "reader"},
+        {"algoname": "info"},
+    ]});
+    let input = Input::of(text.to_string().as_bytes());
+    let texts = texts(&input.plan(), 1);
+    assert_eq!(name(&texts[0]), "NAD83 / UTM zone 17N");
+    assert_eq!(header(&texts[0], "Area"), "15.2 m²");
+    assert_eq!(name(&texts[1]), "NAD83 / New York Long Island (ftUS)");
+    assert_eq!(header(&texts[1], "Density"), "2.0 pts/ft²");
+}
+
+/// The depths of a COPC file, of all of its nodes whatever the reader reads (VF-3).
+#[test]
+fn the_depths_of_a_copc_file() {
+    let file = "synthetic/pdrf6/dataset.copc.laz";
+    let text = one(file, &just_info());
+    let depths = |text: &str| -> Vec<String> {
+        let from = text.lines().skip_while(|line| !line.starts_with("COPC"));
+        let lines = from.take_while(|line| !line.starts_with("Schema"));
+        lines.map(str::to_owned).collect()
+    };
+    let expected = [
+        "COPC structure  : octree with 2 levels",
+        "    Level 0: 2914 points in 1 voxels",
+        "       - Point spacing: 0.22 m",
+        "       - Estimated local density: 2.85 pts/m²",
+        "       - Estimated cumulated density: 2.85 pts/m²",
+        "    Level 1: 88 points in 4 voxels",
+        "       - Point spacing: 0.11 m",
+        "       - Estimated local density: 0.09 pts/m²",
+        "       - Estimated cumulated density: 2.94 pts/m²",
+    ];
+    assert_eq!(depths(&text), expected);
+    let of_reader = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [data(file)]},
+        {"algoname": "reader", "filter": ["-depth 0"]},
+        {"algoname": "info"},
+        {"algoname": "summarise"},
+    ]});
+    let input = Input::of(of_reader.to_string().as_bytes());
+    assert_eq!(depths(&texts(&input.plan(), 1)[0]), depths(&text));
+    let las = one("synthetic/pdrf6/dataset.laz", &just_info());
+    assert!(depths(&las).is_empty());
+}
+
+/// A dataset says less of itself, and a VPC less than its files, which a run without
+/// points opens for `info` alone.
+#[test]
+fn other_kinds_of_sources() {
+    let ept = one("synthetic/pdrf6/ept/ept.json", &just_info());
+    assert_eq!(header(&ept, "Source"), "EPT");
+    let vpc = info(&["synthetic/edges/tiles.vpc"], &json!({}), &just_info());
+    let files = [
+        "synthetic/edges/tiles/west.las",
+        "synthetic/edges/tiles/east.las",
+    ];
+    let files = info(&files, &json!({}), &just_info());
+    assert_eq!(vpc.len(), 2);
+    for (vpc, file) in vpc.iter().zip(&files) {
+        for line in ["Source", "Points", "Coord. ref."] {
+            assert_eq!(header(vpc, line), header(file, line));
+        }
+        assert_eq!(attributes(vpc), attributes(file));
+    }
+}
+
+/// ST-1: `nothing` has the points read when it is told to, without one attribute, and
+/// changes none.
+#[test]
+fn nothing_costs_nothing() {
+    for (read, stream) in [(false, false), (true, false), (true, true), (false, true)] {
+        let stages = json!([{"algoname": "nothing", "read": read, "stream": stream}]);
+        let input = Input::new(&tiles(), &json!({}), &stages);
+        let plan = input.plan();
+        let expected = match (read, stream) {
+            (false, false) => Mode::NoPoints,
+            (_, true) => Mode::Streaming,
+            (true, false) => Mode::Loaded,
+        };
+        assert_eq!(plan.mode(), expected);
+        let engine = Engine::new(&plan).unwrap();
+        let ended = run(engine, &pool(2), &no_files(), |_| {});
+        assert!(ended.message.is_none() && ended.results.is_empty());
+        let all = input.catalog.point_count().unwrap();
+        let points = if read || stream { all } else { 0 };
+        let nothing = ended.report.stages.last().unwrap();
+        assert_eq!((nothing.points_in, nothing.points_out), (points, points));
+    }
+}

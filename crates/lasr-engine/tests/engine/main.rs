@@ -14,4 +14,5 @@ mod golden;
 
 mod contract;
 mod ending;
+mod info;
 mod made;

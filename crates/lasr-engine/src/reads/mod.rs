@@ -22,6 +22,7 @@
 mod attributes;
 mod boxes;
 mod checks;
+mod depths;
 mod error;
 mod pieces;
 mod share;
@@ -48,6 +49,8 @@ use share::{Density, edges};
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
+pub(crate) use checks::change;
+pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use pieces::{FilePiece, MAX_PIECES};
 pub use units::{
@@ -748,7 +751,7 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The source that decides the schema of a chunk by itself (DM-9).
-    fn first_of(chunk: &Chunk) -> usize {
+    pub(crate) fn first_of(chunk: &Chunk) -> usize {
         let sources = chunk.sources();
         let first = sources.iter().find(|s| s.core).or(sources.first());
         // A chunk reads a source at least: that of its file, square or query.

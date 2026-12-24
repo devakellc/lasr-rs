@@ -63,7 +63,7 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
 }
 
 /// What a stage does to the attributes of points of this schema.
-fn change(
+pub(crate) fn change(
     stage: &Stage,
     schema: &Schema,
     descriptors: Descriptors,
