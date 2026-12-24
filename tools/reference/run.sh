@@ -6,6 +6,10 @@
 #   tools/reference/run.sh cells [--check]    list the cells lasr-rs changes
 #   tools/reference/run.sh golden [--check]   regenerate tests/golden from a run
 #   tools/reference/run.sh grid [--check]     tests/golden/grid from lasR's Grid
+#   tools/reference/run.sh delaunay [--check] tests/golden/delaunay from lasR's
+#                                             delaunator
+#   tools/reference/run.sh filters [--check]  tests/golden/raster_filters: what
+#                                             lasR's focal and pit_fill make
 #   tools/reference/run.sh index [--check]    tests/golden/index: neighbours and
 #                                             points of shapes, from lasR's
 #                                             indexes
@@ -26,6 +30,8 @@
 #   tools/reference/run.sh written [--check]  tests/golden/written: what lasR,
 #                                             PDAL and LAStools read from the
 #                                             files that lasr-rs wrote
+#   tools/reference/run.sh voxels [--check]   tests/golden/voxels: what lasR's
+#                                             stages on voxels and cells keep
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -33,10 +39,12 @@
 #
 # Mounts: the repository read-only at /work, except the directory the step
 # writes (tests/corpus for corpus, tests/corpus/cells for cells, tests/golden
-# for golden, tests/golden/grid for grid, tests/golden/index for index,
+# for golden, tests/golden/grid for grid, tests/golden/delaunay for delaunay,
+# tests/golden/raster_filters for filters, tests/golden/index for index,
 # tests/golden/noise for noise,
 # tests/golden/inputs for inputs, tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for
 # copc, tests/golden/info for info, tests/golden/written for written,
+# tests/golden/voxels for voxels,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data directory (LASR_RS_DATA, default
 # data/ in the repository) read-only at /data; the directory of runs
 # (LASR_RS_RUNS, default <data directory>/reference/runs) at /runs. The
@@ -52,7 +60,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,31p' "$0" >&2
+    sed -n '2,38p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -65,6 +73,8 @@ case $step in
     cells) cmd="python3 tools/reference/deviation_cells.py"; writable=tests/corpus/cells ;;
     golden) cmd="python3 tools/reference/golden.py"; writable=tests/golden ;;
     grid) cmd="python3 tools/reference/grid_cases.py"; writable=tests/golden/grid ;;
+    delaunay) cmd="python3 tools/reference/delaunay_cases.py"; writable=tests/golden/delaunay ;;
+    filters) cmd="python3 tools/reference/raster_filter_cases.py"; writable=tests/golden/raster_filters ;;
     index) cmd="python3 tools/reference/index_cases.py"; writable=tests/golden/index ;;
     noise) cmd="python3 tools/reference/noise.py"; writable=tests/golden/noise ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
@@ -73,6 +83,7 @@ case $step in
     copc) cmd="python3 tools/reference/copc.py"; writable=tests/golden/copc ;;
     info) cmd="python3 tools/reference/info.py"; writable=tests/golden/info ;;
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
+    voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;

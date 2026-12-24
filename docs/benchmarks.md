@@ -3354,6 +3354,213 @@ g++ -O2 -std=c++17 -fopenmp -I <lasR>/src/vendor \
 `xyz.bin` holds the first 12 bytes of each record, X, Y and Z, of the tile
 decompressed. Without a file the program makes scan lines by a formula.
 
+## P3c-1a: the kernels on voxels and cells
+
+The first 10,000,000 points of the benchmark tile `502378`, whole in memory, on
+2026-12-24, on the development machine (36 logical CPUs) while other builds
+loaded it with 29 to 160 runnable threads: the times are rough, the best of
+three for lasr-rs and one run for lasR, and only large differences mean
+something. Those of lasR are of the stage in its profile, one thread; at eight
+its `filter_grid` and `sampling_poisson` took as long. Those of lasr-rs are of
+the kernel, without marking or moving points. "First" is the order of the cloud,
+a `shuffle_size` of 0. The points kept are equal in number but for
+`sampling_poisson` in a random order.
+
+| Kernel | lasr-rs, 1 thread | 8 threads | lasR | Points kept, lasr-rs | lasR |
+|---|---|---|---|---|---|
+| `sampling_voxel` 0.5 m, random | 1.56 s | 0.60 s | 3.33 s | 3,598,555 | 3,598,555 |
+| the same, first | 1.21 s | 0.30 s | 0.98 s | 3,598,555 | 3,598,555 |
+| `sampling_voxel` 2 m, random | 1.77 s | 0.27 s | 2.52 s | 332,079 | 332,079 |
+| `sampling_pixel` 0.5 m, random | 1.42 s | 0.24 s | 2.65 s | 813,970 | 813,970 |
+| `filter_grid` 0.5 m, `max` | 1.15 s | 0.18 s | 0.75 s | 813,970 | 813,970 |
+| `sampling_poisson` 0.5 m, random | 10.6 s | 2.13 s | 34.1 s | 1,759,126 | 1,759,284 |
+| the same, first | 8.4 s | 2.13 s | 15.0 s | 1,722,851 | 1,722,851 |
+| `sampling_poisson` 2 m, random | 3.2 s | 0.72 s | 7.2 s | 150,972 | 151,107 |
+| the same, first | 2.7 s | 0.80 s | 1.66 s | 167,341 | 167,341 |
+| `classify_with_ivf` 1 m | 1.25 s | 0.28 s | 2.35 s | | |
+| `sort`, the order alone; lasR's moves the points too | 0.63 s | 0.14 s | 2.23 s | | |
+
+- On one thread lasR is faster where it looks at the points in their order and
+  its registry of all voxels of the box fits in memory: `filter_grid`, 0.75
+  against 1.15 s, `sampling_voxel` at 0.5 m, 0.98 against 1.21 s, and
+  `sampling_poisson` at 2 m, 1.66 against 2.7 s.
+- The numbers of lasR's voxels collide in `sampling_poisson` alone, where they are
+  C `int`s: a box of more than 2³¹ voxels wraps, and points far from each other
+  are compared, which costs time and changes nothing. Those of `sampling_voxel`
+  have 64 bits since v0.23, `classify_with_ivf` compares the three numbers, and
+  a grid of more cells than an `int` counts is refused (V63). Here none collide.
+- The table is older than two changes of the same day. `filter_grid` now takes an
+  array of the cells of the box where it has at most four for each point and
+  thread: beside the older kernel, each run in turn with 140 to 190 runnable
+  threads, 0.69 against 1.35 s at 0.5 m and 0.78 against 1.14 s at 2 m on one
+  thread, 0.32 against 0.41 s and 0.19 against 0.40 s on eight. The rank that a
+  conversion without loss keeps (FX-18) costs time: `sampling_voxel` at 0.5 m,
+  random, 3.2 against 2.9 s on one thread and 0.76 against 0.52 s on eight. The
+  points kept in a random order are others, 1,759,461 for `sampling_poisson` at
+  0.5 m.
+- A map of voxels filled one point after the other, the obvious way, took
+  1.44 s for the first point of each voxel of 0.5 m, about as long as the kernel
+  on one thread, and 4.9 s for `sampling_poisson` at 2 m, where the kernel took
+  2.7 s in the same minute.
+
+```sh
+cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
+```
+
+## The triangulation (P3b-1)
+
+`lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
+-O2`, without the noise of the stage), on 2026-12-24, both pinned to one and the
+same CPU and one after the other. The machine was very busy (a load of 60 to 170
+on 36 CPUs), so the seconds are rough, and only those of one line can be
+compared. The memory is what the resident set grew by, without the input.
+
+| Points | lasr-rs, s | MB | lasR, s | MB |
+|---|---|---|---|---|
+| 1,000,000 ground points of a benchmark tile, in file order | 0.74 to 0.82 | 65 | 0.86 to 1.00 | 136 |
+| 10,000,000 at random, one for each square metre | 12.5, 14.0 | 640 | 57.8, 33.2 | 1,360 |
+| 1,000,000 on a square grid | 0.89 to 1.83 | 65 | 1.28 to 2.08 | 136 |
+| 1,000,000 nearly on one circle | 3.7, 4.1 | 58 | 48 to 57 | 121 |
+
+- Three more pairs, measured while the load was highest, are not in the table:
+  2.58 against 3.48 s and 1.41 against 2.22 s for the ground points, and 67.9
+  against 85.8 s for those at random.
+- The points are numbered in the order in which they are added, so that the
+  neighbours of a point are near it in memory. That is most of the difference
+  for points that come at random.
+- The tests on whole numbers against the same code on the predicates of `robust`
+  1.2.0, in `f64`: 1.06 against 1.23 s for 1,000,000 points at random, and 1.41
+  against 2.23 s for a grid, where the circles come out even and `robust` goes
+  through all its stages (the least of eight runs, side by side).
+- Finding the triangle of a place and the value there took 0.4 µs for places in
+  the order of the ground points and 1.2 µs for places at random among 2,000,000
+  triangles, which is the time of the caches. With one point 100 widths away from
+  the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
+  not count for the grid, beside 1.4 without that point. The cells of a raster
+  row by row took 0.6 to 1.0 µs in all of these.
+- Not remedied: points on two lines far apart, where nearly all cells of the grid
+  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+  that jumps from one line to the other. A tree over the triangles in place of the
+  grid took more there, 1.6 ms, and 1.7 times as long for usual points.
+
+```sh
+cargo build --release -p lasr-algo --example delaunay
+RAYON_NUM_THREADS=1 taskset -c 9 target/release/examples/delaunay spread 10000000
+```
+
+## P3-0: terrain
+
+Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
+8124M) that about a dozen other jobs kept at a load of 40 to 170. Times are
+therefore rough: only series of the same round are compared, and P3-2 measures
+again on a quiet machine. Counts and memory do not depend on the load.
+
+### OQ-8: the triangulation
+
+A port of lasR's `delaunator` (`spikes/src/delaunay.rs`), `spade` 2.15.1
+(`bulk_load`) and lasR's own C++ (GCC 15.2, `-O2`), each on one pinned thread.
+Results: [p3-0-triangulation.log](../spikes/results/p3-0-triangulation.log).
+Seconds in the rounds 2 and 3; round 1 fell into a time when the disk held the
+machine up, and is in the log. Memory is what the call adds to the peak.
+
+| Points | Port | `spade` | lasR | Port, MB | `spade`, MB | lasR, MB |
+|---|---|---|---|---|---|---|
+| 1,000,000 ground points of a tile | 1.03, 0.81 | 1.58, 1.23 | 1.21, 0.89 | 57 | 145 | 130 |
+| 10,000,000 ground points | 14.8, 18.1 | 17.3, 22.1 | 13.1, 15.1 | 572 | 1,450 | 1,297 |
+| 10,000,000 random points, to the centimetre | 27.5, 19.6 | 19.4, 18.6 | 28.0, 24.3 | 572 | 1,450 | 1,297 |
+
+Triangles that differ, on sets of 10,000 points and the 8,159 ground points of
+`Topography.las`. "Port, order kept" has no rule for four points on one circle,
+as lasR's code. lasR adds its noise with two seeds. "Order" shuffles the points,
+and "cut" leaves out those in the east and compares the triangles well inside.
+
+| Set | Triangles | Port and `spade` | Port and lasR without noise | Two seeds of lasR | Port: order, cut | Port, order kept: order, cut |
+|---|---|---|---|---|---|---|
+| Random | 19,977 | 0 | 0 | 0 | 0, 0 | 0, 0 |
+| Random, to the centimetre | 19,975 | 0 | 0 | 0 | 0, 0 | 0, 0 |
+| Grid of 100 by 100 | 19,602 | 9,802 | 9,802 | 10,204 | 0, 0 | 396, 6,396 |
+| Rows of points | 19,569 | 4 | 6 | 258 | 0, 0 | 0, 0 |
+| Several points at each place | 4,718 | 2,292 | 2,294 | 2,342 | 0, 0 | 536, 1,681 |
+| On one circle | 9,998 | 0 | 0 | 8,003 | 0, 1 | 0, 1 |
+| `Topography.las` | 16,297 | 0 | 0 | 0 | 0, 0 | 0, 0 |
+
+- The columns that compare two programs count the triangles of the first that the
+  second lacks; "order" and "cut" count those of either.
+- The one difference of the circle is a triangle that the points left out change.
+- `spade` was measured with the same program, but is no dependency of `spikes/`:
+  it brings `foldhash`, whose license, Zlib, is not in the list of `deny.toml`.
+  Its part was a `DelaunayTriangulation` of `bulk_load` over positions of `f64`,
+  whose `inner_faces` were counted.
+- None of the three has `unsafe` in Rust; `robust` and `spade` are MIT or
+  Apache-2.0, `delaunator` is MIT.
+
+### OQ-9: edge strips
+
+`spikes/src/bin/strips.rs`, for the four benchmark tiles. For each buffer: the
+points of the LAZ chunks whose box meets the strips that the eight neighbours of
+a file read, and the points in these strips, as shares of the points of the file.
+
+| Tile | Points | 2 m | 5 m | 10 m | 20 m | 30 m |
+|---|---|---|---|---|---|---|
+| 502378 | 45,243,335 | 17 / 0.8 % | 17 / 2.1 % | 22 / 4.1 % | 22 / 8.2 % | 29 / 12.5 % |
+| 502379 | 59,552,763 | 16 / 0.7 % | 16 / 1.8 % | 16 / 3.7 % | 16 / 7.5 % | 23 / 11.3 % |
+| 503378 | 46,207,076 | 18 / 0.8 % | 18 / 2.0 % | 18 / 4.1 % | 23 / 8.3 % | 29 / 12.8 % |
+| 503379 | 44,847,974 | 19 / 0.8 % | 19 / 1.9 % | 19 / 3.9 % | 19 / 7.8 % | 31 / 11.7 % |
+
+- This holds once the boxes are known (IO-49). A file that a neighbour reads
+  before its own chunk is decoded whole for its strip, so a run pays that once
+  for each such file; a cache would save it too. How often it happens depends on
+  the order and the number of chunks at a time, and was not measured.
+- At the 32 million points per second of P0-4 with 8 threads, 20 % of 45 million
+  points are 0.3 s.
+
+### lasR against itself
+
+`spikes/terrain/run.sh` in the reference image: two runs with 1 thread and two
+with 8. Results: [p3-0-lasr.log](../spikes/results/p3-0-lasr.log). The largest
+difference among the pairs 1 and 1, 1 and 8, 8 and 8 threads; "square" is 200 by
+200 m of the tile 502378, 1,601,917 points.
+
+| Pipeline | `Topography.las` | `MixedConifer.las` | Square |
+|---|---|---|---|
+| DTM, 1 m | 0 | 0 | 4 of 40,000, 0.0176 m |
+| DTM, 0.5 m | 2 of 326,151, 0.000366 m | 4 of 32,270, 0.00635 m | 5 of 159,995, 0.00427 m |
+| Normalised heights | 1, 1 step | 0 | 9, 2 steps |
+| CHM from a triangulation of first returns, 0.5 m | 6 of 326,914, 0.000244 m | 11 of 32,375, 3.45 m | 515 of 160,000, 26 m |
+| `max` of 0.5 m and `pit_fill` | 0 | 0 | 0 |
+| That CHM and `pit_fill` | 7 of 323,972, 0.000244 m | 51 of 31,375, 2.03 m | 3,419 of 157,257, 16.5 m |
+| `spikefree`, 0.5 m | 0 | 0 | 0 |
+| `classify_with_csf` | 118 | 7 | 6,802 |
+| `classify_with_ptd` | 25 | 0 | 0 |
+| `classify_with_sor` | 0 | 0 | 0 |
+
+- With 1 thread the classes were the same in every run. With 8, those of CSF
+  differ from those of 1 thread and, in the second series, from each other (106
+  and 2 points); those of PTD differ on `Topography.las`, also between runs.
+
+- `spikefree` on the square takes 11 to 19 s, on 1 and on 8 threads, and `ptd` 6
+  to 13 s: the two most to gain.
+
+What the order of the points changes in lasR on one thread
+(`spikes/terrain/order.py`, [p3-0-order.log](../spikes/results/p3-0-order.log)):
+three shuffles against the order of the file, the largest difference. "Distinct"
+keeps the first point of each height.
+
+| Cloud | Points | `spikefree`, 0.5 m: cells | PTD: ground | PTD: outliers |
+|---|---|---|---|---|
+| `Topography.las` | 73,403 | 0 of 326,940 | 0 of 24,460 | 0 of 1,023 |
+| `MixedConifer.las` | 37,657 | 15 of 32,375, 13.5 m | 110 of 7,652 | 45 of 60 |
+| Square | 1,601,917 | 458 of 160,000, 26.7 m | 15,839 of 422,154 | 22 of 9 |
+| `Topography.las`, distinct | 46,779 | 0 of 326,920 | 0 of 14,284 | 0 of 1,061 |
+| `MixedConifer.las`, distinct | 2,804 | 0 of 31,896 | 0 of 168 | 0 of 188 |
+| Square, distinct | 12,381 | 0 of 115,351 | 0 of 1,429 | 0 of 222 |
+
+- Differences count the points or cells of either; two of the 9 points of class
+  7 of the square have it in the file.
+- `max` leaves 61,942 of the 327,184 cells of 0.5 m of `Topography.las` with
+  data, `pit_fill` after it 89. At 2 m it is 17,182 and 15,717 of 20,736, and on
+  `MixedConifer.las` at 0.5 m 23,156 and 23,472 of 32,400.
+
 ## P3c-2: the points of noise
 
 Measured on 2026-12-24 on 200 by 200 m of the first benchmark tile, 1,832,772
