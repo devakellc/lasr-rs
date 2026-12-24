@@ -7,17 +7,20 @@ import os
 import subprocess
 import sys
 
-LASR = os.environ.get("LASR", "/scratch/lasr")
+LASR = os.environ.get("LASR", "/lasr/lasr")
 LOG = os.environ.get("CALLS")
 
 
 def run(path):
     """The status, the result and what was told on standard error."""
-    ran = subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=300)
+    try:
+        ran = subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        ran = subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
     names = [s["algoname"] for s in json.load(open(path)).get("pipeline", [])]
     if LOG:
         with open(LOG, "a") as log:
-            log.write(json.dumps([os.environ.get("TEST", ""), names, ran.returncode, ran.stderr[-600:]]) + "\n")
+            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr]) + "\n")
     return ran.returncode, json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout else [], ran.stderr
 
 
@@ -38,9 +41,7 @@ def named(pairs):
 
 def histogram(bins, width):
     """Every bin between the first and the last, named by its lower edge, as in `to_R`."""
-    counts = {b["bin"]: b["count"] for b in bins}
-    if not counts:
-        return "numeric(0)"
+    counts = {b["bin"]: b["count"] for b in bins} or {0: 0}
     return named((f"{k * width:.6f}", counts.get(k, 0)) for k in range(min(counts), max(counts) + 1))
 
 

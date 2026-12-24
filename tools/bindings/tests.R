@@ -1,0 +1,64 @@
+# Runs one file of lasR's own R tests, through lasR or through lasr-rs:
+#   Rscript tests.R lasr|ours test-x.R
+# Appends to $RESULTS a line for each test: file, name, status, why.
+suppressMessages({library(testthat); library(lasR)})
+args <- commandArgs(TRUE); of <- args[2]
+suite <- "/opt/lasr/src/tests/testthat"
+ns <- asNamespace("lasR")
+
+# The call that a binding replaces, and nothing else.
+if (args[1] == "ours") {
+  before <- ns$.APIOPERATIONS
+  reads_back <- function(json) {  # the tests look at points with `callback`: lasR reads our files there
+    names <- regmatches(json, gregexpr('"algoname": *"[^"]*"', json))[[1]]
+    all(grepl("build_catalog|reader|callback", names)) && any(grepl("callback", names))
+  }
+  operations <- new.env()
+  for (name in c("generate_json", "merge_pipeline", "print_pipeline", "get_address", "get_stage_info",
+                 "get_stage_by_index", "get_pipeline_info", "make_stage",
+                 "cast_pipeline_to_dataframe_compatible", "cast_pipeline_to_xptr_compatible"))
+    assign(name, do.call("$", list(before, name)), operations)
+  operations$excecute_pipeline <- function(json) {
+    if (reads_back(paste(readLines(json, warn = FALSE), collapse = "\n"))) {
+      cat('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, ""]\n', sep = "", file = Sys.getenv("CALLS"), append = TRUE)
+      return(before$excecute_pipeline(json))
+    }
+    out <- tempfile(fileext = ".R"); told <- tempfile()
+    status <- system2("python3", c("/work/tools/bindings/call.py", json, out), stderr = told)
+    told <- readLines(told, warn = FALSE)
+    if (status != 0) stop(paste(told, collapse = "\n"), call. = FALSE)
+    writeLines(told, stderr())  # warnings, where lasR prints its own
+    source(out, local = TRUE)$value
+  }
+  unlockBinding(".APIOPERATIONS", ns); assign(".APIOPERATIONS", operations, ns); lockBinding(".APIOPERATIONS", ns)
+}
+
+# The name of the test goes to call.py, which writes it beside each run.
+# Some names occur twice in a file.
+Named <- R6::R6Class("Named", inherit = ListReporter, public = list(
+  seen = character(),
+  start_test = function(context, test) {
+    self$seen <- c(self$seen, test); n <- sum(self$seen == test)
+    Sys.setenv(TEST = paste0(of, ": ", test, if (n > 1) paste0(" #", n)))
+    super$start_test(context, test)
+  }))
+reporter <- Named$new()
+# lasR's functions that it does not export are in reach, as in a check of the package.
+stopped <- tryCatch({
+  test_file(file.path(suite, of), reporter = reporter, env = new.env(parent = ns),
+            package = "lasR", load_package = "none", stop_on_failure = FALSE)
+  NULL
+}, error = conditionMessage)
+
+one <- function(text) gsub("[\t\n ]+", " ", paste(text, collapse = " | "))
+for (test in reporter$get_results()) {
+  if (is.null(test$test)) next
+  kind <- function(what) Filter(function(r) inherits(r, paste0("expectation_", what)), test$results)
+  bad <- c(kind("failure"), kind("error")); skipped <- kind("skip")
+  status <- if (length(bad)) "fail" else if (length(skipped)) "skip" else "pass"
+  why <- vapply(if (length(bad)) bad else skipped, function(r)
+    paste0(if (inherits(r, "expectation_error")) "ERROR ", conditionMessage(r)), "")
+  cat(paste(c(of, one(test$test), status, one(why)), collapse = "\t"), "\n", sep = "",
+      file = Sys.getenv("RESULTS"), append = TRUE)
+}
+if (!is.null(stopped)) cat(of, "\t(the file)\tfail\tERROR ", one(stopped), "\n", sep = "", file = Sys.getenv("RESULTS"), append = TRUE)
