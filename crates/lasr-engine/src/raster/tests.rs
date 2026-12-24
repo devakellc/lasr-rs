@@ -28,7 +28,7 @@ impl Drop for Directory {
 }
 
 /// Chunks by file of these boxes.
-fn chunks(boxes: &[[f64; 4]]) -> Chunks {
+pub(super) fn chunks(boxes: &[[f64; 4]]) -> Chunks {
     let of = |&[xmin, ymin, xmax, ymax]: &[f64; 4]| Source {
         stem: "f".into(),
         bounds: BoundingBox::new(xmin, ymin, xmax, ymax).unwrap(),
@@ -441,7 +441,7 @@ fn a_patch_takes_another_in() {
 }
 
 /// A cloud of points at these places, all of which count and have a Z of their own.
-fn cloud_of(places: &[[f64; 2]]) -> lasr_core::PointCloud {
+pub(super) fn cloud_of(places: &[[f64; 2]]) -> lasr_core::PointCloud {
     use lasr_core::{Column, PointCloud, Scaling, Schema};
 
     let step = Scaling::new(0.001, 0.0).unwrap();
@@ -466,7 +466,7 @@ fn whole(
     place: usize,
     cloud: &lasr_core::PointCloud,
     (res, window): (f64, f64),
-    threads: usize,
+    (threads, spare): (usize, u64),
 ) -> (Vec<(Cell, [u32; 2])>, usize) {
     let merged = MergedCells::new(chunks, res, window, false).unwrap();
     let cells = merged.of(&chunks.get(place).unwrap()).unwrap();
@@ -490,7 +490,7 @@ fn whole(
     let patch = pool
         .build()
         .unwrap()
-        .install(|| cloud.whole(check).unwrap());
+        .install(|| cloud.whole(spare, check).unwrap());
     let found = cells.block().cells().filter_map(|cell| {
         let slot = patch.slot(cell)?;
         let bits = [0, 1].map(|band| patch.bits(band)[slot]);
@@ -553,8 +553,8 @@ fn a_window_counts_each_point_in_each_cell_that_it_meets() {
                         (Cell { row, col }, points.len() as f32, mean as f32)
                     })
                     .collect();
-                for threads in [1, 3] {
-                    let (found, _) = whole(&chunks, place, &cloud, (res, window), threads);
+                for (threads, spare) in [(1, 0), (3, 0), (3, 4_000)] {
+                    let (found, _) = whole(&chunks, place, &cloud, (res, window), (threads, spare));
                     assert_eq!(found.len(), expected.len(), "{res} {window} {place}");
                     for ((cell, bits), (of, count, mean)) in found.iter().zip(&expected) {
                         let [n, z] = bits.map(f32::from_bits);
@@ -578,7 +578,7 @@ fn a_large_window_can_be_stopped() {
     let places: Vec<[f64; 2]> = (0..3_200)
         .map(|i| [0, 1].map(|k| (seed(7, i, k, 0) % 20_000) as f64 / 1e3))
         .collect();
-    let (cells, asked) = whole(&chunks, 0, &cloud_of(&places), (1.0, 41.0), 1);
+    let (cells, asked) = whole(&chunks, 0, &cloud_of(&places), (1.0, 41.0), (1, 0));
     // Each cell has most of the points: more than a million looks, in 21 rows.
     assert!(cells.len() >= 400);
     let looks: f32 = cells.iter().map(|(_, bits)| f32::from_bits(bits[0])).sum();

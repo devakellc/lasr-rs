@@ -109,6 +109,10 @@ struct Near {
     off: u32,
 }
 
+/// The bytes of a [`Work`] for each point: its number, its value, and the value once more
+/// where they are sorted.
+const OF_POINT: u64 = 20;
+
 /// The points that all threads together may have the values of in hand, so that what
 /// the cells of a large window need does not grow with the threads.
 struct Room {
@@ -125,10 +129,35 @@ struct Rest {
     kept: Vec<(usize, Work)>,
 }
 
+/// Room for so many points, given back when it is dropped, also by a panic: else the
+/// threads that wait for it would wait for ever.
+struct Held<'r> {
+    room: &'r Room,
+    points: usize,
+    work: Work,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.room.give(self.points, std::mem::take(&mut self.work));
+    }
+}
+
 impl Room {
+    fn new(points: usize) -> Self {
+        Self {
+            of: Mutex::new(Rest {
+                points,
+                kept: Vec::new(),
+            }),
+            freed: Condvar::new(),
+            looks: AtomicUsize::new(0),
+        }
+    }
+
     /// Waits for room for so many points, no more than there are in all. Whoever has
     /// room gives it back without waiting for another thread.
-    fn take(&self, points: usize) -> Work {
+    fn take(&self, points: usize) -> Held<'_> {
         let rest = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         let rest = self.freed.wait_while(rest, |rest| rest.points < points);
         let mut rest = rest.unwrap_or_else(PoisonError::into_inner);
@@ -138,7 +167,12 @@ impl Room {
         while rest.kept.iter().map(|(of, _)| of).sum::<usize>() > rest.points {
             rest.kept.pop();
         }
-        work
+        drop(rest);
+        Held {
+            room: self,
+            points,
+            work,
+        }
     }
 
     fn give(&self, points: usize, work: Work) {
@@ -224,10 +258,18 @@ impl Cloud<'_> {
     /// included (DM-32), on the pool of rayon. `check` is asked whether to go on, by
     /// several threads and as often as they have done some work.
     ///
+    /// The cells that hold a large part of the points take memory for no more points than
+    /// there are, all threads together, and for those that fit in `spare` bytes: with
+    /// more, more of these cells are computed at once.
+    ///
     /// # Errors
     ///
     /// That of `check`.
-    pub fn whole<E: Send>(&self, check: impl Fn() -> Result<(), E> + Sync) -> Result<Patch, E> {
+    pub fn whole<E: Send>(
+        &self,
+        spare: u64,
+        check: impl Fn() -> Result<(), E> + Sync,
+    ) -> Result<Patch, E> {
         let (near, met_cells) = self.near(&check)?;
         check()?;
         let all = self.cells.block();
@@ -248,14 +290,8 @@ impl Cloud<'_> {
         };
         let mut patch = self.patch(all.clone(), met_cells, cells);
         let passing = self.passing();
-        let room = Room {
-            of: Mutex::new(Rest {
-                points: self.points.len(),
-                kept: Vec::new(),
-            }),
-            freed: Condvar::new(),
-            looks: AtomicUsize::new(0),
-        };
+        let more = usize::try_from(spare / OF_POINT).unwrap_or(usize::MAX);
+        let room = Room::new(self.points.len().saturating_add(more));
         let threads = rayon::current_num_threads();
         let wide = CELLS / all.cols.len().max(1);
         let at_once = wide.clamp(threads, ROWS * threads) as u32;
@@ -386,7 +422,7 @@ impl Cloud<'_> {
             }
             let is_large = count > self.points.len() / (4 * rayon::current_num_threads());
             let mut large = is_large.then(|| room.take(count));
-            let work = large.as_mut().unwrap_or(&mut *work);
+            let work = large.as_mut().map_or(&mut *work, |held| &mut held.work);
             let reaches = |p: &&Placed| {
                 at_row - p.row < least + u32::from(p.more[0])
                     && at - p.col < least + u32::from(p.more[1])
@@ -401,9 +437,6 @@ impl Cloud<'_> {
                 self.evaluate(passing, work, &mut made, |metric, point| {
                     values[metric].point(point)
                 });
-            }
-            if let Some(work) = large {
-                room.give(count, work);
             }
         }
         Ok((cells, made))
@@ -464,4 +497,66 @@ struct Work {
     /// The points of a cell.
     points: Vec<u32>,
     sample: Sample,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::time::Duration;
+
+    use super::super::MergedCells;
+    use super::super::tests::{chunks, cloud_of};
+    use super::*;
+
+    /// A panic at a cell that holds room gives the room back: the threads that wait for
+    /// it end, and with them the run.
+    #[test]
+    #[cfg_attr(miri, ignore = "it takes too long")]
+    fn a_panic_gives_the_room_back() {
+        let rows = |threads: usize| {
+            let chunks = chunks(&[[0.0, 0.0, 20.0, 20.0]]);
+            let merged = MergedCells::new(&chunks, 1.0, 41.0, false).unwrap();
+            let cells = merged.of(&chunks.get(0).unwrap()).unwrap();
+            let names = ["z_mean".to_owned()];
+            let metrics = Metrics::new(&names, MetricSet::parse(&names).unwrap(), false, None);
+            let places: Vec<_> = (0..200).map(|i| [f64::from(i) / 10.0; 2]).collect();
+            let points = cloud_of(&places);
+            let cloud = Cloud {
+                points: &points,
+                filter: None,
+                metrics: &metrics,
+                cells: &cells,
+                layout: &metrics.layout(*merged.grid()).unwrap(),
+            };
+            let check = || Ok::<_, ()>(());
+            let (near, _) = cloud.near(&check).unwrap();
+            // Whether the last point passes cannot be asked: every cell has it.
+            let (passing, room) = (Mask::all(199), Room::new(200));
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            let ended = catch_unwind(AssertUnwindSafe(|| {
+                pool.build().unwrap().install(|| {
+                    cells.block().rows.clone().into_par_iter().for_each(|row| {
+                        let mut work = Work::default();
+                        let made = cloud.row(row, &near, &passing, &room, &check, &mut work);
+                        assert!(made.is_ok());
+                    });
+                });
+            }));
+            assert!(ended.is_err());
+            assert_eq!(room.of.into_inner().unwrap().points, 200);
+        };
+        for threads in [1, 4] {
+            let (done, wait) = std::sync::mpsc::channel();
+            let run = std::thread::spawn(move || {
+                rows(threads);
+                done.send(()).unwrap();
+            });
+            let ended = wait.recv_timeout(Duration::from_secs(60));
+            assert!(
+                ended.is_ok(),
+                "{threads} threads: {ended:?}, {}",
+                run.is_finished()
+            );
+        }
+    }
 }

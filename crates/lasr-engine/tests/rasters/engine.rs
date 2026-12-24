@@ -316,7 +316,7 @@ fn give_by_product(
         let patches = if raster.streams() {
             cloud.streamed(true)
         } else {
-            vec![cloud.whole(|| Ok::<_, ()>(())).unwrap()]
+            vec![cloud.whole(0, || Ok::<_, ()>(())).unwrap()]
         };
         for patch in patches {
             store.merge(cells, &patch).unwrap();

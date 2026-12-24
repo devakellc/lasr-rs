@@ -4078,10 +4078,12 @@ Before reading any point the planner decides what to read and how.
   once one of them has ended, and the run gives one warning, as that chunk
   starts; when none runs any more, it is asked again for half a second, since a
   thread leaves the system a moment after its chunk ended.
-- **EN-25.** A chunk whose estimate exceeds what EN-23 leaves runs alone. The
-  first of them is told before it starts, with its estimate and the memory that
-  there is, since the system may end the run for it; the warning suggests the
-  `chunk` option when it applies. When there were more, a second warning at the
+- **EN-25.** A chunk that needs more than EN-23 leaves, with one unit at a time
+  (EN-26) and 2.5 MiB for its decoder, runs alone. `lasr plan` tells the same
+  chunks; the memory that it lists for each is without the decoder. The first of
+  them is told before it starts, with its estimate and the memory that there is,
+  since the system may end the run for it; the warning suggests the `chunk`
+  option when it applies. When there were more, a second warning at the
   end of the run gives their number and the largest estimate. When the error of
   a chunk ended the run, the chunks after that one do not count; when a signal
   did, those count that the run had come to, which depends on time.
@@ -4089,7 +4091,8 @@ Before reading any point the planner decides what to read and how.
   assembled into one point cloud in unit order, then the stages run in order. As
   many units are in work at once as the memory for chunks allows, one at least;
   of a chunk that is beyond it with one (EN-25), as many as take an eighth of
-  what the rest of the chunk does.
+  what the rest of the chunk does. What they took a stage may use once all are
+  decoded: `rasterize` does for cells that hold a large part of the points.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -8494,6 +8497,8 @@ The reviews of P2b-1b and P2b-3 (2026-12-24):
   second text of IO-59, for one band alone, is gone.
 - EN-46 names the raster of a run without a chunk, which is written.
 - 6.5: what goes wrong once a chunk merges ends the run.
+- EN-25: a plan and a run tell the same chunks as too large. EN-26: what a stage
+  may use of the memory of the units.
 
 P3-1, the corpus of phase 3 (2026-12-24):
 
