@@ -339,7 +339,7 @@ with evidence; the step is named.
 | D290 | A point exactly at the radius | It is outside: circles and spheres are open, boxes and triangles closed. Answers OQ-261 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D295 | How GeoTIFF files are read | By a reader of our own for the header, the directory and the tables, with `miniz_oxide` for Deflate, `weezl` for LZW and `ruzstd` for ZSTD; the crate `tiff` is not used. Without its native feature `tiff` does not unpack ZSTD, which lasR's own rasters are written with, so that the tiles of the commonest files would need a second path beside it, with the predictors, the bands and the byte orders done again. One path serves every compression, checks each length of a file before anything is allocated (QR-8), and reads the tables in pieces. The cost is some 1,400 lines to keep, which GDAL's files and a fuzz target test | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D295 | How GeoTIFF files are read | By a reader of our own for the header, the directory and the tables, with `miniz_oxide` for Deflate, `weezl` for LZW and `ruzstd` for ZSTD; the crate `tiff` is not used. Without its native feature `tiff` does not unpack ZSTD, which lasR's own rasters are written with, so that the tiles of the commonest files would need a second path beside it, with the predictors, the bands and the byte orders done again. One path serves every compression, checks each length of a file before anything is allocated (QR-8), and reads the tables in pieces. The cost is some 2,100 lines to keep, comments included, which GDAL's files and a fuzz target test | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D296 | The order in which the points of a COPC file are written | By the keys of the nodes, as FX-16 reads them, for every run: one order for COPC and EPT, whichever program wrote the file. lasR writes them as they lie in the file (V283); the points are the same. Answers OQ-234 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D297 | The chunk that is refused for an EPT tile whose GPS times have another encoding than the dataset's | Every chunk that gives the file a point and for which a point of such a tile was read, also when a stage dropped the tile's points before `write_las`. The error names the tile, and `gps_time_type` writes the file. Answers OQ-235 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D298 | When a job looks at X and Y before it decodes a piece whose box is not known | When the chunks that the piece is decoded for take less than 0.4 of the area of the file, and at every eighth piece alone once the looks in vain lead by four. Reading few attributes can cost some 20 % more where about half of the looks pay; squares of 20 m took 403 s of CPU time in place of 469. Answers OQ-220 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -8430,22 +8430,6 @@ P2a-4h, the engine tuned, and the means to measure it (2026-12-24):
 - New: V269, OQ-219 to OQ-223. The measurement of record is still to be made, with
   `tools/bench/engine.sh`.
 
-P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
-
-- IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
-  the last row and column, and which rasters are refused. IO-56 says what is
-  changed in keys that are copied and which are not, that no WKT longer than
-  GDAL reads is written, and when there is no warning. IO-58 says which CRS a
-  VRT carries, how it names its files and when it is refused.
-- `miniz_oxide`, which QR-12 lists, is a dependency of `lasr-io` now, with
-  `adler2` (0BSD, MIT or Apache-2.0), the one crate it brings, and so is `rayon`.
-- After the answers to its questions: what lies beside a raster that is replaced
-  goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
-- New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
-- After the review: keys with a count or a text that GDAL refuses are not
-  copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
-  vertical code that GDAL does not know (IO-58).
-
 P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
 
 - Section 7.5 is new, SX-1 to SX-6: the k-d tree, the partition of the plane and
@@ -8480,6 +8464,22 @@ P2b-1, rasters before `rasterize` is a stage (2026-12-24):
   what ends it. EN-23 counts that memory also when there is a scratch file.
 - EN-12 and EN-27 name what a run with `--keep-going` gathers (D269).
 - New: V287, OQ-239 to OQ-241, answered with OQ-22 by D266 to D269.
+
+P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
+
+- IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
+  the last row and column, and which rasters are refused. IO-56 says what is
+  changed in keys that are copied and which are not, that no WKT longer than
+  GDAL reads is written, and when there is no warning. IO-58 says which CRS a
+  VRT carries, how it names its files and when it is refused.
+- `miniz_oxide`, which QR-12 lists, is a dependency of `lasr-io` now, with
+  `adler2` (0BSD, MIT or Apache-2.0), the one crate it brings, and so is `rayon`.
+- After the answers to its questions: what lies beside a raster that is replaced
+  goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
+- New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
+- After the review: keys with a count or a text that GDAL refuses are not
+  copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
+  vertical code that GDAL does not know (IO-58).
 
 P2a-8b, `lasr run` (2026-12-24):
 

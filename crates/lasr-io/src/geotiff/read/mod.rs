@@ -36,7 +36,7 @@ pub use self::beside::aux_xml_crs;
 
 use self::block::{Block, Codec, NoData, Sample};
 use self::directory::{Entry, File};
-use self::store::{Claim, ENTRY, Store, Task};
+use self::store::{Claim, ENTRY, Hand, Store, Task};
 use crate::error::Error;
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources};
@@ -453,7 +453,8 @@ impl GeoTiff {
             width,
             cells,
         };
-        let mut wanted = Wanted::default();
+        let mut hand = self.store.hand();
+        let mut wanted = Wanted::new(&hand);
         let mut room = Block::new(self.codec);
         for down in down {
             let top = down * b.height;
@@ -482,34 +483,37 @@ impl GeoTiff {
                     }
                     continue;
                 }
-                self.want(part, false, &mut wanted, &mut room, &mut to)?;
+                self.want(part, &mut wanted, &mut room, &mut to)?;
             }
         }
         self.read_wanted(&mut wanted, &mut room, &mut to)?;
-        // Those that other threads were unpacking: the first is waited for, when
-        // this one has no task of its own.
-        while !wanted.busy.is_empty() {
-            for (i, part) in std::mem::take(&mut wanted.busy).into_iter().enumerate() {
-                self.want(part, i == 0, &mut wanted, &mut room, &mut to)?;
+        let mut busy = std::mem::take(&mut wanted.busy);
+        drop(wanted);
+        // Those that other threads were unpacking.
+        while let Some(part) = busy.first() {
+            hand.wait(part.index);
+            let mut wanted = Wanted::new(&hand);
+            for part in busy {
+                self.want(part, &mut wanted, &mut room, &mut to)?;
             }
             self.read_wanted(&mut wanted, &mut room, &mut to)?;
+            busy = wanted.busy;
         }
         Ok(())
     }
 
     /// Takes a part of a block from the store, or notes what is to be read for it,
     /// and reads what was noted when it is enough.
-    fn want<'s>(
-        &'s self,
+    fn want(
+        &self,
         part: Part,
-        wait: bool,
-        wanted: &mut Wanted<'s>,
+        wanted: &mut Wanted<'_>,
         room: &mut Block,
         to: &mut Window<'_>,
     ) -> Result<(), Error> {
         let mut task = None;
         if self.store.most() > 0 {
-            match self.store.claim(part.index, wait) {
+            match wanted.hand.claim(part.index) {
                 Claim::Held(bytes) => {
                     self.take_unpacked(&part, &bytes, to);
                     return Ok(());
@@ -735,8 +739,8 @@ struct Piece {
 
 /// What is read together: of a remote file, whose ranges the scheduler merges and
 /// asks for side by side (IO-10); of another, one piece.
-#[derive(Default)]
 struct Wanted<'s> {
+    hand: &'s Hand<'s>,
     /// With the task to hold the block, when there is a store.
     pieces: Vec<(Piece, Option<Task<'s>>)>,
     bytes: u64,
@@ -745,6 +749,15 @@ struct Wanted<'s> {
 }
 
 impl<'s> Wanted<'s> {
+    const fn new(hand: &'s Hand<'s>) -> Self {
+        Self {
+            hand,
+            pieces: Vec::new(),
+            bytes: 0,
+            busy: Vec::new(),
+        }
+    }
+
     /// Whether these are read before another piece is added.
     fn is_full(&self, tiff: &GeoTiff, piece: &Piece) -> bool {
         let most = if tiff.is_remote() { TOGETHER } else { 0 };
