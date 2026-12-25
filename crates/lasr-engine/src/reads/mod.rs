@@ -1766,6 +1766,13 @@ impl<'c> ReadPlan<'c> {
         cells
     }
 
+    /// The most that one of the stages before `stopped` works in for a chunk.
+    fn working(&self, chunk: &Chunk, stopped: usize) -> f64 {
+        let stages = self.descriptions.iter().enumerate().take(stopped);
+        let each = stages.map(|(at, d)| self.of_area(at, chunk, d.memory.working_per_area));
+        each.fold(0.0, f64::max)
+    }
+
     /// The bytes of each window of a raster file that a chunk has before it is stopped,
     /// and of one while it is read.
     fn windows(&self, chunk: &Chunk, stopped: usize) -> f64 {
@@ -1786,7 +1793,9 @@ impl<'c> ReadPlan<'c> {
         let stages = 0..self.descriptions.len().min(stopped);
         let cells: f64 = stages.map(|stage| self.cells_of(stage, chunk)).sum();
         ChunkEstimate {
-            memory: whole_number(cells + self.windows(chunk, stopped)),
+            memory: whole_number(
+                cells + self.working(chunk, stopped) + self.windows(chunk, stopped),
+            ),
             ..ChunkEstimate::default()
         }
     }
@@ -1928,6 +1937,7 @@ impl<'c> ReadPlan<'c> {
         let batch = points * per_point + decoding;
         // Each goes with its stage: two are never there together.
         let laid = self.cloth_memory(chunk).max(triangulated);
+        let cells = cells + self.working(chunk, stopped);
         let memory = batch + cells + self.windows(chunk, stopped) + laid as f64;
         Ok(ChunkEstimate {
             reads,
