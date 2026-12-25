@@ -6226,6 +6226,13 @@ vectors (DM-34, IO-61).
   a run with more trees fails with an error that names the limit (OQ-352). Trees
   without a crown, because another has their cell or it has no data, are counted
   in a warning, one that several queries own once (D408).
+  - Trees and crowns are found in the window of the raster (DM-30), which has
+    the points around a query in its cells too, and a query writes the crowns of
+    every cell that DM-30 gives it for a metric that does not stream. In a cell
+    on its edge, or in the row south of its south edge when that lies on a cell
+    line, the only points can be those of others: the tree has a feature and a
+    crown there (ST-30), and the file of a `rasterize` whose metric streams has
+    no data.
   - `transform_with` with `=` can take the raster, to give each point the number
     of its tree, in a run of one chunk (D387); `bilinear` is then an error,
     since a mean of numbers is the number of another tree. With several chunks
