@@ -75,7 +75,9 @@ use std::time::Duration;
 
 pub use self::error::Error;
 pub(crate) use self::error::note_places;
-pub use self::memory::{Given, UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
+pub use self::memory::{
+    Given, SmallerChunks, UNKNOWN_BUDGET, Warning, chunk_memory, default_budget,
+};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
 pub(crate) use self::sink::chunks_written;
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
@@ -128,9 +130,8 @@ pub struct Runner<'a> {
     pub keep_going: bool,
     /// The seed of the run (EN-41).
     pub seed: u64,
-    /// Whether the option `chunk` would make smaller chunks, which
-    /// [`Warning::ChunkTooLarge`] then suggests.
-    pub cut: bool,
+    /// What would make smaller chunks, which [`Warning::ChunkTooLarge`] then suggests.
+    pub smaller: SmallerChunks,
     /// The signal that asks the run to stop, once there is one (EN-45), asked
     /// again and again: [`Interrupt::signal`](crate::platform::Interrupt::signal)
     /// in a program.
@@ -188,7 +189,7 @@ impl<'a> Runner<'a> {
             most: at_once(pool.threads()),
             keep_going: false,
             seed: 0,
-            cut: false,
+            smaller: SmallerChunks::None,
             interrupted: &|| None,
             release: &|| {},
             warn: &|_| {},
@@ -494,7 +495,7 @@ impl<'a> Runner<'a> {
                             chunk: next,
                             estimate: bytes,
                             memory: self.memory,
-                            cut: self.cut,
+                            smaller: self.smaller,
                         };
                         shared.tell_with(next, warning);
                     }
@@ -609,7 +610,7 @@ impl fmt::Debug for Runner<'_> {
             .field("most", &self.most)
             .field("keep_going", &self.keep_going)
             .field("seed", &self.seed)
-            .field("cut", &self.cut)
+            .field("smaller", &self.smaller)
             .finish_non_exhaustive()
     }
 }
@@ -853,6 +854,8 @@ impl Chunk<'_> {
     /// Whether it is to stop. A long job asks this from time to time, on any
     /// thread, and gives [`Error::Stopped`].
     pub fn is_stopped(&self) -> bool {
+        #[cfg(test)]
+        tests::hear(self);
         self.shared.stop.stops(self.place)
     }
 

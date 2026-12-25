@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::engine::{On, on_engine};
 use super::golden;
+use super::lax_index::Index;
 use super::made::{Cube, KINDS, Kind, directory, write_in_chunks};
 use super::random::made;
 use super::run::Dir;
@@ -212,6 +213,12 @@ fn large_fixtures_a_laz_file_with_an_index_of_laslib_gives_what_it_gives_without
     let bounds = super::random::open(&laz).header().bounds();
     let middle = [0, 1].map(|axis| f64::midpoint(bounds[axis], bounds[axis + 3]));
     an_index_changes_nothing(&laz, &lax, middle, (bounds[3] - bounds[0]) / 2.0);
+
+    // Its cells 20 m further east.
+    let mut wrong = Index::read(&lax);
+    wrong.edges[0] += 20.0;
+    wrong.edges[1] += 20.0;
+    a_wrong_index_is_found(&laz, &wrong.write(), middle);
 }
 
 /// The exit of phase 2a: all that a run writes, point clouds, rasters, vectors and its

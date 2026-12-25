@@ -38,7 +38,8 @@ use crate::progress::Step;
 use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
 use crate::runner::{
-    Error, Failure, Ordered, OrderedSink, Peak, Pool, Runner, Warning, caught, note_places,
+    Error, Failure, Ordered, OrderedSink, Peak, Pool, Runner, SmallerChunks, Warning, caught,
+    note_places,
 };
 use crate::trees::{Numbers, Owners};
 use chunk::{Slot, Work};
@@ -287,9 +288,10 @@ impl<'p, 'c> Engine<'p, 'c> {
         let warn = |warning: Warning| {
             // Where no point is read the plan knows which chunks are small enough (D433).
             let such = match &warning {
-                Warning::ChunkTooLarge { cut: true, .. } => {
-                    outlook::smaller(plan, run_kind, threads)
-                }
+                Warning::ChunkTooLarge {
+                    smaller: SmallerChunks::ByChunk,
+                    ..
+                } => outlook::smaller(plan, run_kind, threads),
                 _ => Smaller::Unknown,
             };
             let is_large = matches!(warning, Warning::ChunkTooLarge { .. });

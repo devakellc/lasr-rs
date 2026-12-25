@@ -60,7 +60,7 @@ impl<'c> Owners<'c> {
         let number = of.piece().map_or(0, |piece| piece.number as u32);
         let mut pieces = Vec::new();
         if of.piece().is_some() {
-            let kept = grown(of.cell.without_end(), chunks.buffer.reach());
+            let kept = grown(of.cell.without_end(), chunks.buffer_of(of).reach());
             // The pieces of a chunk follow one another, in the order of their numbers.
             let (before, after) = chunks.entries.split_at(of.place());
             let all = before.iter().rev().take_while(|e| e.index == index);

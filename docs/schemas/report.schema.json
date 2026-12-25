@@ -109,6 +109,7 @@
       "type": "object",
       "required": [
         "buffer",
+        "buffer_of_pieces",
         "chunks",
         "estimated",
         "measured",
@@ -125,6 +126,13 @@
         },
         "buffer": {
           "type": "number",
+          "minimum": 0
+        },
+        "buffer_of_pieces": {
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0
         },
         "estimated": {

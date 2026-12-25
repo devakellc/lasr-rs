@@ -96,6 +96,8 @@ jobs:
       # there.
       - run: python3 fuzz/seeds.py --check
       - run: python3 fuzz/targets.py check
+      # No target of a benchmark is met by a log with something wrong in it.
+      - run: python3 tools/bench/test_tables.py
       # Every part of the tests is a job below, on every system.
       - run: python3 tools/ci/tests.py check
 

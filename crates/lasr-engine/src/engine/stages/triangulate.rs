@@ -587,8 +587,10 @@ pub(super) struct Made {
 /// matter of the buffer, and differs in cells that are called sure (ST-11).
 pub(super) fn by_chunk(setup: &Setup<'_, '_>) -> Option<String> {
     let pipeline = setup.plan().pipeline();
-    if !setup.is_taken() || pipeline.catalog().independent_files || setup.plan().chunks().len() < 2
-    {
+    let chunks = setup.plan().chunks();
+    // Files that are run alone have several only when they were split.
+    let is_alone = pipeline.catalog().independent_files && !chunks.has_pieces();
+    if !setup.is_taken() || is_alone || chunks.len() < 2 {
         return None;
     }
     let mut names: Vec<_> = pipeline.stages()[..setup.index()]
@@ -688,7 +690,7 @@ impl<'p> Triangulate<'p> {
     /// at most `highest` from z 0.
     fn known(&self, chunk: &StageChunk<'_>, step: f64, highest: f64) -> Known {
         let of = (self.chunks, chunk.plan());
-        match self.is_independent {
+        match self.is_independent && of.1.piece().is_none() {
             true => Known::everything(),
             false => {
                 let moved = (self.moved, &self.matrices[..]);
@@ -816,7 +818,7 @@ impl Execute for Triangulate<'_> {
         let Some(vectors) = &self.vectors else {
             return Ok(None);
         };
-        let files = sum.files(run, vectors, self.chunks.buffer().width())?;
+        let files = sum.files(run, vectors, self.chunks.larger_buffer())?;
         Ok(Some(StageResult::Vectors {
             key: "triangulate",
             files,

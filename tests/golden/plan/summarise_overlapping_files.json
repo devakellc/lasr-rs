@@ -1,6 +1,7 @@
 {
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","EdgeOfFlightline","ScanDirectionFlag","Keypoint","gpstime","R","G","B","ScannerChannel","Overlap","NIR"]},
   "buffer": 0.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[400000.03,3000000.2,400019.57,3000019.86],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2000,"memory":7200,"points_decoded":100,"points_kept":100},"index":0,"name":"las1.4_pdrf0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
     {"bounds":[400000.45,3000000.12,400019.65,3000019.89],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2800,"memory":8000,"points_decoded":100,"points_kept":100},"index":1,"name":"las1.4_pdrf1","piece":null,"sources":[1],"stopped_at":null,"whole":"stage"},
@@ -16,7 +17,7 @@
   ],
   "estimate": {"bytes":45800,"bytes_once":45800,"chunks_over_memory":0,"largest_memory":11900,"points_decoded":1100,"points_kept":1100},
   "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
-  "memory": {"budget":4294967296,"chunks":4026531840,"ending":0,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":4026531840,"ending":0,"run":0,"scratch":0},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

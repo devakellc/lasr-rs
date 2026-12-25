@@ -19,7 +19,7 @@ use lasr_algo::focal::Window;
 use lasr_algo::lookup::PER_CELL;
 use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, spikefree, tops};
 use lasr_core::attribute::canonical;
-use lasr_core::{Attribute, Schema, StorageType};
+use lasr_core::{Attribute, BoundingBox, Grid, Schema, StorageType, TILE_CELLS};
 
 use crate::engine::{Heights, Triangulation};
 use crate::pipeline::{
@@ -364,6 +364,11 @@ pub struct Memory {
     /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
     /// cells in.
     pub per_area: f64,
+    /// The raster of a chunk that has a file of its own. It is held in whole tiles, however
+    /// few cells of them it has: what they take beyond the cells comes on top of
+    /// [`working_per_area`](Self::working_per_area) where the stage has that, as the raster
+    /// is let go with it, and else of [`per_area`](Self::per_area).
+    pub in_tiles: Option<InTiles>,
     /// For each unit of area, what it works in and leaves before the next stage begins: of
     /// all stages the most counts.
     pub working_per_area: f64,
@@ -391,6 +396,30 @@ pub struct Memory {
     /// The surface of a `spikefree`, whose memory goes by the points and by the area that
     /// they lie in (AL-9).
     pub surface: Option<spikefree::Parameters>,
+}
+
+/// A raster that a chunk holds in whole tiles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InTiles {
+    /// The sides of a cell.
+    pub cell: [f64; 2],
+    /// Its bands.
+    pub bands: usize,
+}
+
+impl InTiles {
+    /// The bytes that the tiles of the file around this box take beyond the cells of an
+    /// area, which are counted by it. A box that has no such file takes none.
+    pub fn beyond_cells(&self, core: &BoundingBox, area: f64) -> f64 {
+        let [width, height] = self.cell;
+        // An edge on a line of cells has the cells beyond it too.
+        let Ok(grid) = Grid::aligned(core, width) else {
+            return 0.0;
+        };
+        let tiles = f64::from(grid.tile_rows()) * f64::from(grid.tile_cols());
+        let cells = tiles * TILE_CELLS as f64 - area / (width * height);
+        CELL * self.bands as f64 * cells.max(0.0)
+    }
 }
 
 impl Memory {
@@ -507,9 +536,10 @@ pub fn describe_with(
                 && let Some(around) = cells_around(stage.operation(), res)
             {
                 let bands = pipeline.band_count(index);
-                of_cells(&mut description, res, around, bands);
+                let is_merged = pipeline.taken_at_end(index).is_some();
+                of_cells(&mut description, res, around, bands, is_merged);
                 if matches!(stage.operation(), Operation::PitFill { .. }) {
-                    description.memory.working_per_area = PIT_FILL_CELL as f64 / (res * res);
+                    description.memory.working_per_area += PIT_FILL_CELL as f64 / (res * res);
                 }
                 let maker = &pipeline.stages()[pipeline.maker(index)];
                 let is_of_triangles =
@@ -582,6 +612,13 @@ pub fn describe_with(
                     ..BufferNeed::of(cell)
                 });
             }
+            if description.product == Product::Raster(Files::PerChunk)
+                && description.memory.in_tiles.is_none()
+            {
+                let cell = sides(pipeline, index, &cell_of);
+                let bands = pipeline.band_count(index);
+                description.memory.in_tiles = cell.map(|cell| InTiles { cell, bands });
+            }
             description
         })
         .collect();
@@ -645,18 +682,25 @@ pub(crate) fn beyond(pipeline: &Pipeline, stage: usize, res: f64) -> (f64, u32) 
 }
 
 /// What a filter of the cells of a raster of resolution `res` needs, which takes the
-/// cells `around` each and makes these bands (ST-21, ST-22).
-fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
+/// cells `around` each and makes these bands (ST-21, ST-22). `is_merged` says whether a later
+/// stage takes its raster of the run.
+fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize, is_merged: bool) {
     d.buffer = (around > 0).then(|| BufferNeed {
         cell: res,
         ..BufferNeed::of(f64::from(around) * res)
     });
-    // The results, the patch of the chunk, and the raster that has a file.
-    let copies = match d.product {
-        Product::Raster(Files::PerChunk) => 3.0,
-        _ => 2.0,
+    // The results, the patch of the chunk, and the raster that has a file. The patch for the
+    // raster of the run alone stays until the chunk ends; the one that later stages take is
+    // counted as the product.
+    let (stays, works) = match d.product {
+        Product::Raster(Files::PerChunk) => (0.0, 3.0),
+        Product::Raster(Files::Merged) => (1.0, 1.0),
+        _ if is_merged => (1.0, 1.0),
+        _ => (0.0, 2.0),
     };
-    d.memory.per_area = copies * CELL * bands as f64 / (res * res);
+    let values = CELL * bands as f64 / (res * res);
+    d.memory.per_area = stays * values;
+    d.memory.working_per_area = works * values;
 }
 
 /// The size of the cells of the raster that a stage makes, the longer side: how far beyond
@@ -1239,6 +1283,22 @@ impl Description {
         d.memory.per_point += added.map(|a| width(a.storage())).sum::<f64>();
         if files == Files::PerChunk && operation.takes_output() {
             d.keeps_chunks = Some(KeepsChunks::FilePerChunk);
+        }
+        if d.product == Product::Raster(Files::PerChunk) {
+            let in_tiles = |res: f64, bands| InTiles {
+                cell: [res; 2],
+                bands,
+            };
+            // `describe` knows the cells of the others, those of the raster that they take.
+            d.memory.in_tiles = match operation {
+                Operation::Rasterize { res, method, .. } => {
+                    Some(in_tiles(*res, method.names().len()))
+                }
+                Operation::RasterizeTriangulation { res } | Operation::Spikefree { res, .. } => {
+                    Some(in_tiles(*res, 1))
+                }
+                _ => None,
+            };
         }
         description
     }

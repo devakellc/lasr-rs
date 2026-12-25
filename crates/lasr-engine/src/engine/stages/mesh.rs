@@ -7,7 +7,7 @@ use lasr_core::vector::{Geometry, Polygon, Position};
 use rayon::prelude::*;
 
 use crate::engine::Needs;
-use crate::plan;
+use crate::plan::{self, LargerBuffer};
 
 /// So many triangles are in one feature at most: GDAL opens no GeoJSON file with a
 /// feature of some 200,000 (D375).
@@ -181,7 +181,7 @@ impl Unsure {
     /// What the run says of it once, with the buffer that it had. `max_edge` says nothing
     /// of the triangles here: one that counts, and that is there, has points around it that
     /// were not read, however short its sides are.
-    pub(super) fn warning(self, width: f64) -> Option<String> {
+    pub(super) fn warning(self, larger: LargerBuffer) -> Option<String> {
         let triangles = match self.triangles {
             0 => None,
             1 => Some(
@@ -206,7 +206,7 @@ impl Unsure {
         let all: Vec<String> = triangles.into_iter().chain(corners).collect();
         (!all.is_empty()).then(|| {
             let what = all.join(", and ");
-            format!("{what}; a `buffer` larger than {width} makes them fewer")
+            format!("{what}; {larger} makes them fewer")
         })
     }
 }
@@ -283,7 +283,11 @@ mod tests {
 
     #[test]
     fn the_warning_counts_the_triangles_and_where_some_can_be_missing() {
-        let warning = |triangles, corners| Unsure { triangles, corners }.warning(20.0);
+        let larger = LargerBuffer {
+            than: 20.0,
+            is_alone: false,
+        };
+        let warning = |triangles, corners| Unsure { triangles, corners }.warning(larger);
         assert_eq!(warning(0, 0), None);
         let tail = "; a `buffer` larger than 20 makes them fewer";
         let one = warning(1, 0).unwrap();

@@ -100,9 +100,27 @@ fn a_cog_holds_rows_of_tiles_and_not_the_raster() {
         Ok(Box::new(Disk(file)) as Box<dyn Scratch>)
     };
     let before = peak();
+    let pool = pool.unwrap();
+
+    // Files of one and of two tiles, whose slots are most of what is held. They are the
+    // first, since the peak never falls.
+    for (cols, rows) in [(512.0, 512.0), (1023.0, 1.0)] {
+        let bbox = BoundingBox::new(0.5, 0.5, cols - 0.5, rows - 0.5).unwrap();
+        let small = Noise(Grid::aligned(&bbox, 1.0).unwrap());
+        let plan = CogPlan::new(&location, &small.0, ["a"], None, method).unwrap();
+        let working = Working::new(2, u64::MAX);
+        let mut none = || panic!("a scratch file");
+        plan.write(&small, &pool, working, &mut none, Nowhere(0))
+            .unwrap();
+        let grown = peak() - before;
+        let said = plan.memory(working);
+        println!("{cols} x {rows}: {grown} of {said}");
+        assert!(grown < said + (1 << 20), "{grown} bytes: {said}");
+    }
+
     // Two tiles of an overview at once.
     let working = Working::new(2, 0);
-    let written = plan.write(&cells, &pool.unwrap(), working, &mut scratch, Nowhere(0));
+    let written = plan.write(&cells, &pool, working, &mut scratch, Nowhere(0));
     let grown = peak() - before;
     let written = written.unwrap().1;
     // 60 of the raster, 15, 8, 4, 2 and 1 of the overviews.
@@ -111,4 +129,16 @@ fn a_cog_holds_rows_of_tiles_and_not_the_raster() {
     let most = plan.memory(working) + (1 << 20);
     assert!(most < written.bytes * 3 / 4);
     assert!(grown < most, "{grown} bytes: {most}");
+
+    // With room for all overviews none goes to the disk: they wait compressed.
+    let working = Working::new(2, u64::MAX);
+    let mut none = || panic!("a scratch file");
+    let written = plan.write(&cells, &pool, working, &mut none, Nowhere(0));
+    assert_eq!(written.unwrap().1.tiles, 60 + 15 + 8 + 4 + 2 + 1);
+    let grown = peak() - before;
+    let said = plan.memory(working);
+    println!("{grown} of {said}");
+    assert!(grown < said + (1 << 20), "{grown} bytes: {said}");
+    // Nor is much more said than that.
+    assert!(grown > said / 3, "{grown} bytes: {said}");
 }

@@ -50,6 +50,7 @@ pub(super) fn begun(plan: &ReadPlan<'_>, settings: &Settings<'_>) -> RunReport {
     report.is_streaming = plan.mode() == Mode::Streaming;
     report.squares = plan.squares();
     report.buffer = plan.chunks().buffer().width();
+    report.buffer_of_pieces = plan.chunks().width_of_pieces();
     settings.warnings.iter().for_each(|w| report.warning(w));
     report
 }
@@ -75,6 +76,7 @@ impl<'t, 'c> Telling<'t, 'c> {
             reads_points: plan.mode() != Mode::NoPoints,
             is_streaming: plan.mode() == Mode::Streaming,
             buffer: plan.chunks().buffer().width(),
+            buffer_of_pieces: plan.chunks().width_of_pieces(),
             asked: plan.pipeline().catalog().buffer,
             threads: settings.pool.threads(),
             memory: settings.budget,

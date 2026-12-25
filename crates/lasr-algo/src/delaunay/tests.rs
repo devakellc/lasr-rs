@@ -770,6 +770,40 @@ fn walks_do_not_get_longer_with_more_points() {
     }
 }
 
+/// Between two lines every triangle goes from one to the other. From cell to cell along the
+/// gap a walk passes more of them the more points there are, from line to line hardly any:
+/// a locator goes there the short way, whichever that is.
+#[test]
+fn a_gap_is_crossed_the_short_way() {
+    const SIDE: i32 = 1 << 20;
+    let mut r = Random(47);
+    let sizes = if cfg!(miri) {
+        [100, 200]
+    } else {
+        [2000, 32_000]
+    };
+    for (count, along) in sizes.into_iter().flat_map(|n| [(n, 0), (n, 1)]) {
+        let sites = r
+            .sites(count, SIDE, SIDE)
+            .into_iter()
+            .zip([0, SIDE].into_iter().cycle());
+        let sites = sites.map(|(site, line)| {
+            if along == 0 {
+                [site[0], line]
+            } else {
+                [line, site[0]]
+            }
+        });
+        let d = of(&sites.collect::<Vec<Site>>()).unwrap();
+        let locator = Locator::new(&d, &|| false).unwrap();
+        let made = locator.steps() as f64 / locator.cells() as f64;
+        assert!(
+            made < 12.0,
+            "along {along}, {count}: {made} steps for each cell"
+        );
+    }
+}
+
 #[test]
 fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
     let mut r = Random(19);
@@ -1015,6 +1049,33 @@ fn points_can_be_named_by_themselves() {
         assert_eq!((points, d.sites(t)), (before.points(t), before.sites(t)));
     }
     assert!(held > d.held() && d.held() >= 60 * places.len() - 120);
+}
+
+/// While it finds triangles for the cells in a gap, a locator asks whether to stop, too:
+/// after a quarter of a million steps and the walk that is on its way then.
+#[test]
+#[cfg_attr(miri, ignore = "too many steps")]
+fn a_locator_can_be_stopped_while_it_crosses_a_gap() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    // Two lines far apart, along no axis: the most work there is.
+    const SIDE: i32 = 1 << 20;
+    let sites = Random(43).sites(26_000, SIDE, SIDE);
+    let sites = sites.iter().zip([0, SIDE].into_iter().cycle());
+    let sites: Vec<Site> = sites.map(|(&[x, _], up)| [x, x + up]).collect();
+    let d = of(&sites).unwrap();
+    let run = |last: usize| {
+        let asked = AtomicUsize::new(0);
+        let made = Locator::new(&d, &|| asked.fetch_add(1, Relaxed) >= last);
+        (made.map(|locator| locator.steps()), asked.into_inner())
+    };
+    let (steps, asks) = run(usize::MAX);
+    let steps = steps.unwrap();
+    // The first time is before the triangles are given to their cells.
+    let often = 1 + (steps >> 18) as usize;
+    assert!(often > 1 && asks == often, "{asks} times in {steps} steps");
+    for last in 0..asks {
+        assert_eq!(run(last), (Err(Error::Stopped), last + 1));
+    }
 }
 
 /// Told to stop at any of the times at which it asks, it ends with that error.
