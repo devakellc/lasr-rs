@@ -2241,7 +2241,9 @@ takes rasters from files and reads no point is cut into small enough squares
 without being asked, unless it has queries, `chunk`, `independent_files`, a
 `stop_if`, a file for each chunk or a reader that keeps the first points of each
 chunk, such as `head 5`; the files that it writes are the same. `lasr plan` and
-the report give the side of these squares, under `squares` in their JSON. A
+the report give the side of these squares, under `squares` in their JSON. Each
+square unpacks the strips that it meets: a raster in compressed strips of several
+rows is read faster when it is in tiles instead, or with a larger `--memory`. A
 pipeline whose stages all work batch by batch needs little memory whatever the
 size of the chunks: `lasr plan` calls its mode `streaming`.
 
