@@ -251,6 +251,20 @@ impl Layer {
         &self.fields
     }
 
+    /// The name of the attribute that holds the numbers of the features in a file (D411,
+    /// D456): `id`, or `id_2` or the next that no attribute has, in small or capital
+    /// letters.
+    pub fn number_name(&self) -> String {
+        let taken = |name: &str| {
+            let mut fields = self.fields.iter();
+            fields.any(|field| field.name.to_lowercase() == name)
+        };
+        std::iter::once("id".to_owned())
+            .chain((2..).map(|i| format!("id_{i}")))
+            .find(|name| !taken(name))
+            .expect("fewer attributes than names")
+    }
+
     /// The CRS of its coordinates.
     pub fn crs(&self) -> Option<&Crs> {
         self.crs.as_ref()

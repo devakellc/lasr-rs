@@ -1,12 +1,13 @@
 {
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint"],"left_out":["UserData","PointSourceID","Withheld"]},
   "buffer": 0.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[339002.88899999997,5248000.001,339015.11600000004,5248001.244],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":840,"memory":4410,"points_decoded":30,"points_kept":30},"index":0,"name":"Example","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"}
   ],
   "estimate": {"bytes":840,"bytes_once":840,"chunks_over_memory":0,"largest_memory":4410,"points_decoded":30,"points_kept":30},
   "kept_whole_by": null,
-  "memory": {"budget":4294967296,"chunks":3955224400,"ending":0,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":3955224400,"ending":0,"run":71307440,"scratch":0},
   "mode": "streaming",
   "requested": {"bytes":0,"requests":0},
   "sources": [

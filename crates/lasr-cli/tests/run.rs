@@ -5,6 +5,8 @@
 mod cases;
 mod features;
 mod running;
+#[path = "../../lasr-engine/tests/schema/mod.rs"]
+mod schema;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
 
@@ -299,6 +301,13 @@ fn data(name: &str) -> PathBuf {
     name.split('/').fold(root, |path, part| path.join(part))
 }
 
+/// The report of a run, which is as its schema says.
+fn report_at(path: &str) -> Value {
+    let report = json(Path::new(path));
+    schema::assert_valid("report", &report);
+    report
+}
+
 fn json(path: &Path) -> Value {
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap()
@@ -544,7 +553,15 @@ impl Case<'_> {
         let copied = changed_by(&text, &scratch.0).unwrap_or_else(|e| panic!("{id}: {e}"));
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, &text).unwrap();
-        let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
+        let report = scratch.at("report.json");
+        let options = ["--no-progress", "--report", &report];
+        let (status, printed, error) = run(&[&["run", &pipeline][..], &options].concat());
+        // Of one that is refused before it is planned there is none.
+        if Path::new(&report).exists() {
+            report_at(&report);
+        } else {
+            assert_ne!(status, Some(0), "{id}");
+        }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
         assert_eq!(once.len(), lines.len(), "{id}: told twice: {error}");
@@ -552,6 +569,7 @@ impl Case<'_> {
         let golden = repository().join("tests/golden").join(id);
         if status == Some(0) {
             let found: Value = serde_json::from_str(&printed).unwrap();
+            schema::assert_valid("result", &found);
             if self.of["expect"]["outcome"] == "ok" {
                 let golden = json(&golden.join("result.json"));
                 let shown = printed.replace(&within(&out), "@OUT@").replace("\\\\", "/");
@@ -871,7 +889,7 @@ fn a_run_that_is_done() {
     let (status, out, _) = run(&["run", &file, "--result", &result, "--report", &report]);
     assert_eq!((status, out.as_str()), (Some(0), ""));
     assert_eq!(fs::read_to_string(&result).unwrap(), printed);
-    assert_eq!(json(Path::new(&report))["outcome"], "completed");
+    assert_eq!(report_at(&report)["outcome"], "completed");
     let names = ["p.json", "report.json", "result.json"].map(String::from);
     assert_eq!(scratch.names(), BTreeSet::from(names));
 }
@@ -891,7 +909,7 @@ fn a_run_that_fails() {
     let of_chunk = "chunk 0, damaged: cannot read ";
     assert!(error.contains(&format!("error: {of_chunk}")), "{error}");
     assert_eq!(fs::read_to_string(&result).unwrap(), "of an earlier run");
-    let told = json(Path::new(&report));
+    let told = report_at(&report);
     assert_eq!(told["outcome"], "failed");
     assert!(told["error"].as_str().unwrap().starts_with(of_chunk));
 
@@ -900,8 +918,55 @@ fn a_run_that_fails() {
     assert_eq!(error.matches(of_chunk).count(), 1, "{error}");
     let result = json(Path::new(&result));
     assert_eq!(result[0]["summary"]["npoints"], 3002);
-    let told = json(Path::new(&report));
+    let told = report_at(&report);
+    assert_eq!(told["outcome"], "incomplete");
     assert_eq!(told["failed_chunks"]["listed"][0]["index"], 0);
+}
+
+/// The report of a run that failed names every file that is there (D454): those of a
+/// chunk that failed are with the chunk, and here it has none.
+#[test]
+fn the_files_that_a_failed_run_leaves_are_told() {
+    for option in ["", r#""independent_files": true"#] {
+        for keep_going in [false, true] {
+            let scratch = Scratch::new();
+            let damaged = damaged(&scratch);
+            let [west, east] =
+                ["west", "east"].map(|name| data(&format!("synthetic/edges/tiles/{name}.las")));
+            let outputs = ["o/*.tif", "o/*.laz"].map(|name| in_json(Path::new(&scratch.at(name))));
+            let stages = format!(
+                r#", {{"algoname": "rasterize", "res": 20, "method": "max", "output": {}}},
+                   {{"algoname": "write_las", "output": {}}}"#,
+                outputs[0], outputs[1]
+            );
+            let file = scratch.pipeline(&[&west, &east, &damaged], &stages);
+            if !option.is_empty() {
+                let text = fs::read_to_string(&file).unwrap();
+                let with = format!(r#""algoname": "build_catalog", {option},"#);
+                let text = text.replacen(r#""algoname": "build_catalog","#, &with, 1);
+                assert!(text.contains(option));
+                fs::write(&file, text).unwrap();
+            }
+            let report = scratch.at("report.json");
+            let mut arguments = vec!["run", &file, "--report", &report];
+            arguments.extend(keep_going.then_some("--keep-going"));
+            let (status, _, error) = run(&arguments);
+            assert_eq!(status, Some(1), "{error}");
+            let told = report_at(&report);
+            let expected: &[&str] = match keep_going {
+                // The result names them.
+                true => &[],
+                false => &["west.tif", "west.laz", "east.tif", "east.laz"],
+            };
+            let of_run = &told["new_files"];
+            let names = of_run["listed"].as_array().unwrap().iter();
+            let names: Vec<_> = names.map(|n| Path::new(n.as_str().unwrap())).collect();
+            assert!(names.iter().all(|name| name.is_file()), "{names:?}");
+            let names: Vec<_> = names.iter().map(|n| n.file_name().unwrap()).collect();
+            assert_eq!(names, expected, "{told}");
+            assert_eq!(of_run["others"], 0);
+        }
+    }
 }
 
 /// Whoever reads the result may stop, and the disk of a redirection may be full:
@@ -956,6 +1021,7 @@ fn streams_that_take_nothing() {
         assert_eq!(error.matches("error: ").count(), 1, "{error}");
         let text = json(Path::new(&text));
         if other == "--report" {
+            schema::assert_valid("report", &text);
             assert_eq!(text["outcome"], "completed");
             let told = text["warnings"]["listed"].to_string();
             assert!(told.contains("cannot write '/dev/full'"), "{text}");
@@ -1038,7 +1104,7 @@ fn every_warning_is_told_once() {
     let options = [&options[..], &["--report", &report]].concat();
     let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
     assert_eq!(status, Some(0), "{error}");
-    let report = json(Path::new(&report));
+    let report = report_at(&report);
     let listed = report["warnings"]["listed"].as_array().unwrap();
     let count = |text: &str| {
         let holds = |line: &&str| line.starts_with("warning: ") && line.contains(text);
@@ -1330,9 +1396,14 @@ fn a_reader_that_leaves_during_a_run() {
 
 /// A script that reads the pipe of the progress, the log or the timings to its end,
 /// and then that of the result, gets both (EN-48).
+///
+/// macOS sometimes does not tell a reader that the last writer has closed the pipe, without
+/// `lasr` too (section 13 of `docs/plan.md`). That state alone is passed there, and printed.
 #[cfg(unix)]
 #[test]
 fn one_pipe_read_after_the_other() {
+    use std::io::Write;
+
     for name in ["progress_file", "log_file", "profile_file"] {
         let scratch = Scratch::new();
         let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
@@ -1343,11 +1414,68 @@ fn one_pipe_read_after_the_other() {
         let mut reader = Command::new("sh");
         let script = r#"test -n "$(cat "$0")" && cat "$1""#;
         set(&mut reader, &["-c", script, &first, &second]);
-        let read = running::output(&mut reader);
+        let mut reader = Running::of(reader.spawn().unwrap());
+        // It does not come to the second when the first was empty, and `lasr` waits then.
+        let start = std::time::Instant::now();
+        let mut lost = cfg!(target_os = "macos").then_some(Duration::from_secs(120));
+        while reader.runs() {
+            if lost.take_if(|after| start.elapsed() > *after).is_some() {
+                let state = state_of(&child, &scratch, &[&first, &second]);
+                let ended = end_again(&first);
+                // Not by `eprintln`, which a test that passes keeps to itself.
+                let _ = writeln!(std::io::stderr(), "{name}: {ended}\n{state}");
+            }
+            if reader.is_late() {
+                let state = state_of(&child, &scratch, &[&first, &second]);
+                panic!("{name}: the reader does not end\n{state}");
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let read = reader.end();
+        if read.stdout.is_empty() {
+            let state = state_of(&child, &scratch, &[&first, &second]);
+            panic!("{name}: the first pipe was empty\n{state}");
+        }
         assert_eq!(child.status().code(), Some(0), "{name}: {}", child.error());
         let result = serde_json::from_slice::<Value>(&read.stdout);
         assert!(result.is_ok(), "{name}: {result:?}");
     }
+}
+
+/// Opens a pipe to write and closes it, so that a reader that missed its end sees it. One
+/// whose writer still has it open goes on waiting, and to one that has read nothing the
+/// pipe is empty, so that nothing but the lost end is mended.
+#[cfg(unix)]
+fn end_again(pipe: &str) -> String {
+    let mut again = Command::new("sh");
+    set(&mut again, &["-c", r#": >>"$0""#, pipe]);
+    let status = running::output(&mut again).status;
+    format!("the reader still waits, and the pipe was opened and closed for it: {status}")
+}
+
+/// What `lasr` and those at the other end of its pipes are doing: the stacks of its
+/// threads, on macOS, the processes, and who has the pipes open.
+#[cfg(unix)]
+fn state_of(child: &Running, scratch: &Scratch, pipes: &[&str]) -> String {
+    let (id, stacks) = (child.id().to_string(), scratch.at("stacks"));
+    let run = |program: &str, arguments: &[&str]| {
+        let mut command = Command::new(program);
+        set(&mut command, arguments);
+        command.spawn().map(Running::of).map_or_else(
+            |error| format!("{program}: {error}"),
+            |read| String::from_utf8_lossy(&read.end().stdout).into_owned(),
+        )
+    };
+    if cfg!(target_os = "macos") {
+        run("sample", &[&id, "1", "-file", &stacks]);
+    }
+    let stacks = fs::read_to_string(&stacks).unwrap_or_default();
+    let all = run("ps", &["-axo", "pid,ppid,state,wchan,command"]);
+    let directory = scratch.at("");
+    let ours: Vec<&str> = all.lines().filter(|l| l.contains(&directory)).collect();
+    let (ours, open) = (ours.join("\n"), run("lsof", pipes));
+    let said = child.error();
+    format!("lasr is {id} and said: {said}\n{ours}\n{open}\n{stacks}")
 }
 
 /// The shell script runs before the program, which has its place as `$0`.
@@ -1472,9 +1600,12 @@ fn many_points(count: u32) -> Vec<u8> {
 }
 
 /// A signal ends a run that triangulates, long before the triangulation would be done
-/// (EN-45), and leaves no raster.
+/// (EN-45), and leaves no raster. It goes by the time that a run takes, which another machine
+/// or other work on it changes between two runs. That the stage stops in the middle, by its
+/// questions, is tested in `lasr-engine`, `engine::stages::stops`.
 #[cfg(unix)]
 #[test]
+#[ignore = "is about time, for a machine with nothing else to do"]
 fn a_signal_ends_a_run_that_triangulates() {
     let scratch = Scratch::new();
     let source = scratch.0.join("many.las");

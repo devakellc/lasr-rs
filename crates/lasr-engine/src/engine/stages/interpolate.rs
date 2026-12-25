@@ -10,7 +10,7 @@ use rayon::prelude::*;
 
 use super::Triangulation;
 use super::words::wider;
-use crate::plan::{self, Boxes, Core};
+use crate::plan::{self, Boxes, Core, LargerBuffer};
 use crate::raster::{Block, ChunkCells, Complete, MergedCells};
 use crate::runner::Error;
 
@@ -118,7 +118,12 @@ impl Unsure {
     /// What the run says of them, once, by the stage that wrote them, with the buffer
     /// that it had and the one, when there is such a one, with which every cell without a
     /// value is sure to have none (D359).
-    pub(super) fn warning(self, stage: &str, width: f64, enough: Option<f64>) -> Option<String> {
+    pub(super) fn warning(
+        self,
+        stage: &str,
+        larger: LargerBuffer,
+        enough: Option<f64>,
+    ) -> Option<String> {
         let Self { valued, empty } = self;
         let what = match (valued, empty) {
             (0, 0) => return None,
@@ -126,14 +131,17 @@ impl Unsure {
             (_, 0) => format!("{valued} with a value"),
             _ => format!("{valued} with a value, {empty} without one"),
         };
-        let enough = enough.filter(|&enough| enough > width && empty > 0);
+        let enough = enough.filter(|&enough| enough > larger.than && empty > 0);
         let settles = enough.map(|enough| {
-            format!("a `buffer` of {enough}, for the `max_edge`, settles those without a value")
+            let without = larger.without();
+            format!(
+                "{without}a `buffer` of {enough}, for the `max_edge`, settles those without a value"
+            )
         });
         let helps = match settles {
             Some(settles) if valued == 0 => settles,
-            Some(settles) => format!("{settles}; {}", wider(width, "the points")),
-            None => wider(width, "the points"),
+            Some(settles) => format!("{settles}; {}", wider(larger, "the points")),
+            None => wider(larger, "the points"),
         };
         Some(format!(
             "{stage}: points that their chunks did not read could change cells of the raster: \
@@ -488,7 +496,11 @@ mod tests {
     #[test]
     fn the_warning_says_what_can_change_first() {
         let of = |valued, empty, enough| {
-            Unsure { valued, empty }.warning("stage 4, 'focal'", 20.0, enough)
+            let larger = LargerBuffer {
+                than: 20.0,
+                is_alone: false,
+            };
+            Unsure { valued, empty }.warning("stage 4, 'focal'", larger, enough)
         };
         assert_eq!(of(0, 0, None), None);
         let change = "stage 4, 'focal': points that their chunks did not read could change cells \

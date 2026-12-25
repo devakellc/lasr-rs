@@ -257,15 +257,17 @@ of a [`triangulate`](#triangulate) do.
 With `independent_files` there is none, and results have seams. Each file then
 gives what it gives alone, whatever other files are in the run: filters of a
 raster, tops, crowns and heights taken from a raster. A COPC or EPT source of more
-than 8 million points can be cut into pieces, and then has seams along the cuts
-too. In one raster for the run,
+than 8 million points can be cut into pieces. These read the points of their own
+file around them, as in a run over that file alone, so that the cuts leave no
+seams. In one raster for the run,
 `rasterize` puts a point on the south or east edge of a file, where that is a line
 between cells, into the cell beyond. What `focal`, `pit_fill` and
 `region_growing` make has no value beyond the file: they take the point in its
-last row or column, so it is not lost. A raster from `load_raster` goes on beside
-a file: a crown at its edge whose top lies in the next file then has a number
-that no feature has, and in one raster for the run such a tree has two numbers,
-one on each side of the edge.
+last row or column, so it is not lost. A raster from `load_raster` is no
+neighbour, and goes on beside a file: the stages that take it see its cells
+beyond the edge, where lasR cuts it off. A crown at the edge whose top lies in
+the next file then has a number that no feature has, and in one raster for the
+run such a tree has two numbers, one on each side of the edge.
 
 Most stages share out the points of one chunk among all threads. `triangulate`,
 `spikefree` and `classify_with_ptd` sort them on all threads, but join them to
@@ -804,7 +806,10 @@ The outline takes some 120 to 150 bytes of memory for each of its sides, beside
 what `lasr plan` names for a chunk: how many sides there are goes by the points
 on it, and is not known before the run. With a `max_edge` that is just above the
 distance between the points there is almost one side for each point. The run says
-so when that takes a chunk beyond the memory that it was given.
+so when that takes a chunk beyond the memory that it was given. With a
+`max_edge` of 0.3 m on 8 million points, which leaves a great many holes, a run
+took a quarter to a third more memory than `lasr plan` said. If memory is short,
+take a smaller `chunk`.
 
 GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
 bytes for each point on it. Of a run in several chunks it is in pieces, one
@@ -984,9 +989,11 @@ Z, and later stages can take them.
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
-order of the sources and of the points in them. The `id` of a top in the file is
-its number, from 0: by chunk, and in a chunk in the order of the points, or of
-the cells row by row from the north. The files for each chunk are therefore
+order of the sources and of the points in them. The attribute `id` of a top in
+the file is its number, from 0: by chunk, and in a chunk in the order of the
+points, or of the cells row by row from the north. It is `id_2` when an
+attribute of that name is recorded. In a `.geojson` file the number is the `id`
+of the feature itself too. The files for each chunk are therefore
 written one after the other, once the chunks before are done: many thousands of
 small files take as long as the disk needs to store them one by one.
 
@@ -1036,6 +1043,7 @@ Unlike lasR: which of several points of the same height is the top does not
 depend on threads or chunks, so there can be fewer tops than lasR finds on flat
 crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
 `Classification` and `ScanAngle` are those of the point, where lasR writes 0;
+the attribute `id` is there, where lasR has the number of a feature alone;
 and `filter` with `connect` is an error, where lasR filters the cells by X, Y
 and Z.
 
@@ -1055,8 +1063,8 @@ and writes them as points with an attribute for each metric.
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
-the tree, the top itself. The `id` of a feature is the number of its tree, the
-`id` that it has in the file of the tops.
+the tree, the top itself. The attribute `id` is the number of the tree, the one
+that it has in the file of the tops.
 
 A tree without a point near it has a `count` of 0 and no value for the other
 metrics. So has a metric that its points do not define, such as the deviation of
@@ -1779,8 +1787,8 @@ nearest cell that has one. In a run of several chunks that cell can be beyond
 what the chunk read, as can points that would change its triangles: a warning
 then counts the points whose value is not sure, and a larger `buffer` makes them
 fewer. A file that is run alone, with `independent_files`, is sure of all of
-them but where a raster from `load_raster` goes on beside it, and where a large
-COPC or EPT source is cut into pieces, which have no buffer then. When none of the
+them but where a raster from `load_raster` goes on beside it, or where a large
+COPC or EPT source is cut into pieces as in any run. When none of the
 cells that a chunk read has a value, its points get none, although a cell
 farther away may have one: `-` and `+` delete them, and `=` leaves them as they
 are. With `-` and `+` a warning names the chunk and counts the points that are
@@ -2139,7 +2147,8 @@ with `embedded`, since `a.lax` would be read for both; and `embedded` with
 read first: delete it before.
 
 When a run ends with the error that an index is not that of its file, or warns
-that one is not used, `"overwrite": true` puts it right.
+that one is not used, `"overwrite": true` puts it right, or the warning says to
+delete what is in the way.
 
 Unlike lasR: COPC files are refused and not passed over, and a LAZ file is never
 changed in its place.
@@ -2209,8 +2218,10 @@ lasr run pipeline.json [options]
 `lasr plan` makes every check of a run and prints its chunks, the attributes
 that are decoded, and estimates of points, bytes and memory, and of the room that
 rasters and COPC files take in scratch files on the disk while the run goes on.
-It reads no point and writes no file. `lasr info tiles/` prints what the headers
-of the sources say. `run` and `plan` take these options:
+What is held for the whole run, such as the raster of a run, stands apart from
+the memory of a chunk: both are there at once. It reads no point and writes no
+file. `lasr info tiles/` prints what the headers of the sources say. `run` and
+`plan` take these options:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -2229,13 +2240,16 @@ The value of an option follows it, or is joined to it: `--threads=4`.
 
 **Memory.** As many chunks run at once as the budget has room for, by their
 estimates. One that is larger than the budget runs alone, with a warning; a
-smaller `chunk` helps then. A pipeline that takes rasters from files and reads no
-point is cut into small enough squares without being asked, unless it has
-queries, `chunk`, `independent_files`, a `stop_if` or a file for each chunk; the
-files that it writes are the same. `lasr plan` and the report give the side of
-these squares, under `squares` in their JSON. A pipeline whose stages all work
-batch by batch needs little memory whatever the size of the chunks: `lasr plan`
-calls its mode `streaming`.
+smaller `chunk` helps then, which `independent_files` excludes. A pipeline that
+takes rasters from files and reads no point is cut into small enough squares
+without being asked, unless it has queries, `chunk`, `independent_files`, a
+`stop_if`, a file for each chunk or a reader that keeps the first points of each
+chunk, such as `head 5`; the files that it writes are the same. `lasr plan` and
+the report give the side of these squares, under `squares` in their JSON. Each
+square unpacks the strips that it meets: a raster in compressed strips of several
+rows is read faster when it is in tiles instead, or with a larger `--memory`. A
+pipeline whose stages all work batch by batch needs little memory whatever the
+size of the chunks: `lasr plan` calls its mode `streaming`.
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
@@ -2243,15 +2257,17 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: `load_matrix`, `local_maximum`,
-`rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `triangulate`,
-`hulls`, `neighborhood_metrics`, `summarise`, `write_cog` and `write_las`. One
-that writes files gives their names, and nothing without an `output`. A pipeline
-without such a stage gives `[]`.
-Progress, warnings, errors and the text of `info` go to standard error.
-Of the warnings the first 1,000 are printed, those before a run and those during
-it counted together, and a last line says how many more there were; `lasr plan`
-prints no more either.
+something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,
+`local_maximum`, `neighborhood_metrics`, `pit_fill`, `rasterize`,
+`region_growing`, `spikefree`, `summarise`, `triangulate`, `write_cog` and
+`write_las`. One that writes files gives their names, and nothing without an
+`output`. A pipeline without such a stage gives `[]`. Progress, warnings, errors
+and the text of `info` go to standard error. Of the warnings the first 1,000 are
+printed, those before a run and those during it counted together, and a last
+line says how many more there were; `lasr plan` prints no more either.
+
+[results.md](results.md) describes both documents key by key, for programs that
+read them, and has a JSON Schema of each.
 
 **The report** says how the run went:
 
@@ -2259,6 +2275,7 @@ prints no more either.
 |---|---|
 | `outcome` | `completed`; `incomplete`, when a chunk failed in a run with `--keep-going`; `failed`; or `interrupted`, by a signal |
 | `error` | Why it failed, else `null` |
+| `signal` | The signal that ended it, such as `SIGTERM`, else `null` |
 | `lasr_rs` | The version of the program |
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
@@ -2266,7 +2283,7 @@ prints no more either.
 | `seconds_syncing` | The time that the run waited for the disk to have its files, which is in that of no stage |
 | `io` | Requests, bytes, retries and waits, in total and for each server |
 | `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
-| `new_files` | The files of the run that had got their names when it failed; those of a chunk are with the chunk in `failed_chunks` |
+| `new_files` | Of a run that failed or was interrupted: the files that it had written whole and that are there. Those of a chunk that failed are with the chunk in `failed_chunks` alone |
 | `outside_bounds` | Points outside the box that the header of their file declares |
 | `warnings` | The first 1,000 warnings, and how many more there were |
 
@@ -2294,6 +2311,14 @@ names end in `.part` stay behind.
 On Windows the scratch files are to be seen too while a run goes on, under names
 that end in `.part`; the system removes them when the program ends, also when it
 is killed.
+
+**Named pipes on macOS.** Now and then the reader of a pipe made with `mkfifo`,
+such as that of a `progress_file`, is not told its end: the run has closed the
+pipe, the reader has every byte, and still it waits. It is more likely with many
+runs at once. This comes from the system, and happens without lasr-rs too.
+`: > PIPE` in a shell, once the run has closed the pipe, opens and closes it
+again, which woke the reader each time that it was tried. A file in the place of
+the pipe does not have this.
 
 ## Stages of lasR that are not here
 

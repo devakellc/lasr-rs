@@ -181,7 +181,7 @@ fn the_buffer_that_is_named_finds_them() {
                 if is_disc {
                     all[1] = disc.clone();
                 }
-                try_run(&all, 2, &|| {}, &|| None).unwrap()
+                try_run(&all, 2, &|| {}).unwrap()
             };
             let few = of(12.0);
             if open(&few).is_empty() || few.told[0].contains("fewer points than it looks for") {
@@ -228,7 +228,7 @@ fn the_buffer_that_is_named_behind_other_stages() {
                 if is_query {
                     all[1] = query.clone();
                 }
-                try_run(&all, 2, &|| {}, &|| None).unwrap()
+                try_run(&all, 2, &|| {}).unwrap()
             };
             let few = of(0.5);
             let Some(told) = few.told.iter().find(|w| w.contains("may have nearer")) else {
@@ -327,7 +327,7 @@ fn what_the_points_have_and_what_is_told_before_a_run() {
     let other = json!({"algoname": "add_attribute", "name": "lambda2", "data_type": "double",
                        "description": "of mine"});
     let all = around(&files(&FILE, ONE), &[other, svd(8, 0.0, "E")]);
-    let error = try_run(&all, 1, &|| {}, &|| None).err().unwrap();
+    let error = try_run(&all, 1, &|| {}).err().unwrap();
     assert!(
         error.contains("already have an attribute 'lambda2'"),
         "{error}"
@@ -368,7 +368,7 @@ const TOLERANCE: f64 = 1e-5;
 
 /// What this version and lasR give for a case, the core of all chunks each.
 fn both(id: &str) -> [Vec<PointCloud>; 2] {
-    let ours = try_run(&case(id), 3, &|| {}, &|| None).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let ours = try_run(&case(id), 3, &|| {}).unwrap_or_else(|e| panic!("{id}: {e}"));
     let file = golden::path(&format!("tests/golden/{id}/features.las"));
     let file = file.to_str().unwrap().to_owned();
     let file = file.strip_prefix(r"\\?\").unwrap_or(&file);
@@ -511,7 +511,7 @@ fn large_fixtures_many_chunks_give_the_shapes_of_one() {
     all[0]["buffer"] = json!(0);
     let mut of = |chunk: f64| {
         all[0]["chunk"] = json!(chunk);
-        try_run(&all, 4, &|| {}, &|| None).unwrap()
+        try_run(&all, 4, &|| {}).unwrap()
     };
     let (one, many) = (of(0.0), of(50.0));
     assert_eq!((one.points.len(), many.buffer), (1, 10.0));

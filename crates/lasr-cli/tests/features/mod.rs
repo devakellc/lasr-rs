@@ -1,6 +1,7 @@
 //! The features of a GeoJSON file against those that lasR wrote, as `golden.py` keeps them
 //! (`tests/golden/README.md`): the head of the layer, then each feature by its place on the
-//! map, with its attributes and its number.
+//! map, with its attributes and its number. Of a feature with a number lasr-rs has that number
+//! as an attribute too (D456, V475): it must be there, and is then left out.
 //!
 //! What a deviation names is left out: the file, or in it `#features`, `#ids` (the numbers
 //! and the order), `#header:<member>` and `#attribute:<name>`. With `#z` the heights of lasR
@@ -130,6 +131,27 @@ fn sorted(of: &Value) -> Result<Vec<Feature>, String> {
     Ok(all)
 }
 
+/// Takes the attribute out that holds the number of each feature (D456): the last one, `id`
+/// or the next name that no attribute of lasR has.
+///
+/// # Errors
+///
+/// One that is not there, or not the number.
+fn without_number(all: &mut [Feature], theirs: &[Feature]) -> Result<(), String> {
+    let taken: BTreeSet<String> = (theirs.iter().flat_map(|f| f.properties.keys()))
+        .map(|name| name.to_lowercase())
+        .collect();
+    let mut names = std::iter::once("id".to_owned()).chain((2..).map(|i| format!("id_{i}")));
+    let name = names.find(|name| !taken.contains(name)).unwrap_or_default();
+    for feature in all.iter_mut().filter(|feature| feature.id.is_some()) {
+        let held = feature.properties.remove(&name);
+        if held != feature.id.map(Value::from) {
+            return Err(format!("the attribute {name}: {held:?} of {feature:?}"));
+        }
+    }
+    Ok(())
+}
+
 /// The order of features on the map; those at one place in that of their numbers.
 fn at_places(a: &Feature, b: &Feature) -> Ordering {
     by_each(&a.parts, &b.parts, |a, b| order_polygons(a, b)).then(a.id.cmp(&b.id))
@@ -206,11 +228,12 @@ fn ids(of: &[Feature]) -> Vec<Option<u64>> {
 /// The first difference that no deviation names.
 pub fn compare(text: &str, golden: &Value, is_named: &dyn Fn(&str) -> bool) -> Result<(), String> {
     let found: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let mine = sorted(&found)?;
+    let mut mine = sorted(&found)?;
+    let mut theirs = sorted(golden)?;
+    without_number(&mut mine, &theirs)?;
     if is_named("") {
         return Ok(());
     }
-    let mut theirs = sorted(golden)?;
     if let Some(places) = golden["places_in_file"].as_array() {
         // Of the features as the golden file has them.
         for feature in &mut theirs {
@@ -312,7 +335,8 @@ pub fn compare(text: &str, golden: &Value, is_named: &dyn Fn(&str) -> bool) -> R
     Ok(())
 }
 
-/// The text of a file with these features, as a stage could have written it.
+/// The text of a file with these features, as a stage could have written it: with the number
+/// as an attribute.
 fn written(golden: &Value, change: impl FnOnce(&mut Vec<Value>)) -> String {
     let mut features = golden["features"].as_array().unwrap().clone();
     let places = golden["places_in_file"].as_array();
@@ -327,6 +351,11 @@ fn written(golden: &Value, change: impl FnOnce(&mut Vec<Value>)) -> String {
     placed.sort_by_key(|(i, f)| place(*i, f));
     let mut features = placed.into_iter().map(|(_, f)| f).collect();
     change(&mut features);
+    for feature in &mut features {
+        if feature["id"].is_u64() {
+            feature["properties"]["id"] = feature["id"].clone();
+        }
+    }
     serde_json::json!({"type": "FeatureCollection", "name": golden["name"],
         "crs": golden["crs"], "features": features})
     .to_string()
@@ -424,6 +453,31 @@ fn what_differs_is_found() {
         let named = |f: &str| f == field || (field == "features" && f == "ids");
         assert_eq!(compare(&text, &golden, &named), Ok(()), "{n}: {case}");
     }
+}
+
+/// The number as an attribute, which lasR does not have, is there and right in each feature,
+/// whatever a deviation names, and in none that has no number.
+#[test]
+fn the_attribute_of_the_number_is_looked_at() {
+    let tops = golden("tops_record", "tops");
+    let file: Value = serde_json::from_str(&written(&tops, |_| ())).unwrap();
+    let id = &file["features"][3]["id"];
+    let real = id.as_f64().unwrap();
+    let others = [Value::Null, (real + 1.0).into(), real.into(), "3".into()];
+    for other in [None, Some(id.clone())].into_iter().chain(others.map(Some)) {
+        let mut file = file.clone();
+        let all = file["features"][3]["properties"].as_object_mut().unwrap();
+        all.remove("id");
+        all.extend(other.clone().map(|other| ("id".to_owned(), other)));
+        let text = file.to_string();
+        for named in [false, true] {
+            let found = compare(&text, &tops, &|_| named);
+            assert_eq!(found.is_ok(), other.as_ref() == Some(id), "{other:?}");
+        }
+    }
+    let hulls = golden("hulls_topography", "hulls");
+    let text = written(&hulls, |f| f[0]["properties"]["id"] = 0.into());
+    assert!(compare(&text, &hulls, &|_| false).is_err());
 }
 
 /// The forms in which lasr-rs may write what lasR wrote are no differences.

@@ -97,7 +97,7 @@ fn files_and_directories() {
     let d = dir.copy(KEYS, "tiles/d.laz");
     let gone = dir.0.join("gone.LAZ");
     let index = dir.0.join("gone.lax");
-    let inputs = [first, dir.0.join("tiles"), gone, index].map(Location::Local);
+    let inputs = [first, dir.0.join("tiles"), gone, index].map(Location::local);
     let found = readable(&inputs, &sources()).unwrap();
     assert_eq!(read(&found), ["a.las", "d.laz"]);
     assert_unreadable(
@@ -133,8 +133,8 @@ fn bounds_that_are_none_after_a_missing_file() {
     let names = ["gone.las", "g1.las", "box.las"];
     let features = names.map(|name| feature(name, json!({"proj:bbox": null})));
     let vpc = dir.write("a.vpc", collection(&features));
-    let files = names.map(|name| Location::Local(dir.0.join(name)));
-    for inputs in [&files[..], &[Location::Local(vpc)]] {
+    let files = names.map(|name| Location::local(dir.0.join(name)));
+    for inputs in [&files[..], &[Location::local(vpc)]] {
         let found = readable(inputs, &sources()).unwrap();
         assert_eq!(read(&found), ["g1.las"]);
         let expected = [("gone.las", "gone.las"), ("box.las", "box.las")];
@@ -162,7 +162,7 @@ fn a_vpc_that_counts_points_in_an_empty_file() {
         feature("empty1.las", json!({"proj:bbox": null, "pc:count": 0})),
         feature("a.las", boxless),
     ];
-    let vpc = [Location::Local(dir.write("a.vpc", collection(&features)))];
+    let vpc = [Location::local(dir.write("a.vpc", collection(&features)))];
     let found = readable(&vpc, &sources()).unwrap();
     assert_eq!(read(&found), ["a.las"]);
     assert_unreadable(&found, &[("empty0.las", "invalid bounding box")]);
@@ -184,9 +184,9 @@ fn point_counts_that_add_up_to_too_much() {
     dir.copy(KEYS, "b.las");
     let half = json!({"pc:count": 1_u64 << 63});
     let vpc = ["a.las", "gone.las", "b.las"].map(|name| feature(name, half.clone()));
-    let vpc = [Location::Local(dir.write("a.vpc", collection(&vpc)))];
+    let vpc = [Location::local(dir.write("a.vpc", collection(&vpc)))];
     let files =
-        ["huge.laz", "a.las", "gone.las", "b.las"].map(|name| Location::Local(dir.0.join(name)));
+        ["huge.laz", "a.las", "gone.las", "b.las"].map(|name| Location::local(dir.0.join(name)));
     let cases: [(&[Location], &[&str], &str); 2] = [
         (&files, &["huge.laz", "a.las", "b.las"], "a.las"),
         (&vpc, &["a.las", "b.las"], "b.las"),
@@ -214,7 +214,7 @@ fn point_counts_that_add_up_to_too_much() {
 fn a_run_names_a_listed_file_whole() {
     let dir = Scratch::new();
     std::os::unix::fs::symlink("gone", dir.0.join("tile#7?.las")).unwrap();
-    let error = Catalog::build(&[Location::Local(dir.0.clone())], &sources()).unwrap_err();
+    let error = Catalog::build(&[Location::local(dir.0.clone())], &sources()).unwrap_err();
     assert!(error.to_string().contains("tile#7?.las: "), "{error}");
 }
 
@@ -223,8 +223,8 @@ fn a_run_names_a_listed_file_whole() {
 #[test]
 fn no_source_is_left() {
     let dir = Scratch::new();
-    let empty = Location::Local(dir.write("empty.las", empty()));
-    let bad = Location::Local(dir.write("bad.las", "bad"));
+    let empty = Location::local(dir.write("empty.las", empty()));
+    let bad = Location::local(dir.write("bad.las", "bad"));
     let found = readable(&[empty.clone(), bad], &sources()).unwrap();
     assert!(found.catalog.is_none());
     assert_unreadable(&found, &[("bad.las", "not a LAS file")]);
@@ -234,7 +234,7 @@ fn no_source_is_left() {
     );
     let error = readable(&[empty], &sources()).unwrap_err().to_string();
     assert!(error.contains("every source holds zero points"), "{error}");
-    let error = readable(&[Location::Local(dir.0.join("tiles.las"))], &sources());
+    let error = readable(&[Location::local(dir.0.join("tiles.las"))], &sources());
     assert_eq!(unreadable(&error.unwrap()).len(), 1);
 }
 
@@ -270,7 +270,7 @@ fn what_concerns_no_single_source_ends_the_catalog() {
             "." => dir.0.clone(),
             name => dir.0.join(name),
         };
-        let inputs: Vec<Location> = names.iter().map(|n| Location::Local(path(n))).collect();
+        let inputs: Vec<Location> = names.iter().map(|n| Location::local(path(n))).collect();
         let error = readable(&inputs, &sources()).unwrap_err().to_string();
         assert!(error.contains(part), "{names:?}: {error}");
     }
@@ -286,7 +286,7 @@ fn directories_that_are_not_there() {
     dir.copy(KEYS, "tiles/b.las");
     dir.write("tiles/c.las", "bad");
     std::fs::create_dir(dir.0.join("none")).unwrap();
-    let local = |name: &str| Location::Local(dir.0.join(name));
+    let local = |name: &str| Location::local(dir.0.join(name));
     let inputs = ["tilse", "a.las", "gone.md", "a.las/x", "tiles", "none", "e"].map(local);
     let found = readable(&inputs, &sources()).unwrap();
     assert_eq!(read(&found), ["a.las", "b.las"]);
@@ -311,7 +311,7 @@ fn directories_that_are_not_there() {
 fn a_url_without_its_scheme_is_shown_without_secrets() {
     let text = "user:SECRET@h.example/a.las?sig=SECRET";
     let location = Location::parse(text).unwrap();
-    assert!(matches!(&location, Location::Local(path) if path.as_os_str() == text));
+    assert!(matches!(&location, Location::Local(path) if path.given().as_os_str() == text));
     assert_eq!(format!("{location:?}"), "Local(\"h.example/a.las\")");
     let found = readable(&[location], &sources()).unwrap();
     let source = &found.unreadable[0];
@@ -334,7 +334,7 @@ fn a_url_without_its_scheme_is_shown_without_secrets() {
 fn a_directory_that_cannot_be_listed() {
     use std::os::unix::fs::PermissionsExt;
     let dir = Scratch::new();
-    let a = Location::Local(dir.copy(KEYS, "a.las"));
+    let a = Location::local(dir.copy(KEYS, "a.las"));
     dir.copy(KEYS, "tiles/b.las");
     let tiles = dir.0.join("tiles");
     let allow = |mode| {
@@ -344,7 +344,7 @@ fn a_directory_that_cannot_be_listed() {
     allow(0o300);
     // The administrator may list it all the same.
     let refused = std::fs::read_dir(&tiles).is_err();
-    let found = readable(&[Location::Local(tiles.clone()), a], &sources());
+    let found = readable(&[Location::local(tiles.clone()), a], &sources());
     allow(0o700);
     if refused {
         let found = found.unwrap();
@@ -376,7 +376,7 @@ fn the_files_of_a_vpc() {
         feature("g.las", json!({"pc:count": 0})),
         feature("h.las", json!({"pc:count": null})),
     ];
-    let vpc = [Location::Local(dir.write("a.vpc", collection(&features)))];
+    let vpc = [Location::local(dir.write("a.vpc", collection(&features)))];
     let found = readable(&vpc, &sources()).unwrap();
     assert_eq!(read(&found), ["a.las", "d.las", "f.las"]);
     assert_unreadable(
@@ -400,7 +400,7 @@ fn the_files_of_a_vpc() {
 fn a_dataset() {
     let dir = Scratch::new();
     let ept = "synthetic/pdrf6/ept";
-    let input = [Location::Local(dir.0.join("ept.json"))];
+    let input = [Location::local(dir.0.join("ept.json"))];
     assert_unreadable(
         &readable(&input, &sources()).unwrap(),
         &[("ept.json", "cannot open")],
@@ -460,7 +460,7 @@ fn read_in_a_process_without_descriptors() {
     ];
     let c = dir.copy(KEYS, "c.las");
     let inputs = [&inputs[..], &[c]].concat();
-    let inputs: Vec<Location> = inputs.into_iter().map(Location::Local).collect();
+    let inputs: Vec<Location> = inputs.into_iter().map(Location::local).collect();
     let mut held = Vec::new();
     while let Ok(file) = std::fs::File::open("/dev/null") {
         held.push(file);
@@ -501,7 +501,7 @@ fn what_is_no_regular_file_is_not_opened() {
         std::os::unix::fs::symlink(null, dir.0.join(name)).unwrap();
     }
     for (input, name) in [("a.las", "a.las"), ("ept.json", "ept.json"), ("d", "b.las")] {
-        let input = [Location::Local(dir.0.join(input))];
+        let input = [Location::local(dir.0.join(input))];
         let found = readable(&input, &sources()).unwrap();
         assert_unreadable(&found, &[(name, "it is not a regular file")]);
     }
@@ -550,7 +550,7 @@ mod remote {
     #[test]
     fn every_file_is_asked_for() {
         let dir = Scratch::new();
-        let local = Location::Local(dir.0.join("gone.las"));
+        let local = Location::local(dir.0.join("gone.las"));
         for ceiling in [1, 4, 64] {
             let server = TestServer::start();
             let paths: Vec<String> = (0..60).map(|i| format!("/{i}.las")).collect();
@@ -604,7 +604,7 @@ mod remote {
         dir.copy(KEYS, "local.las");
         let mut features = names.map(|name| feature(name, json!({}))).to_vec();
         features.push(feature("local.las", json!({})));
-        let vpc = [Location::Local(dir.write("a.vpc", collection(&features)))];
+        let vpc = [Location::local(dir.write("a.vpc", collection(&features)))];
         for code in ["NoSuchBucket", "InvalidAccessKeyId", "ExpiredToken"] {
             let refuse = Fault::Refuse {
                 status: 403,
@@ -640,7 +640,7 @@ mod remote {
     #[test]
     fn a_network_that_is_not_set_up_hides_no_local_source() {
         let dir = Scratch::new();
-        let local = Location::Local(dir.copy(KEYS, "a.las"));
+        let local = Location::local(dir.copy(KEYS, "a.las"));
         let remote = |i: u32| Location::parse(&format!("http://h.example/{i}.las")).unwrap();
         let env = Environment::from_pairs([("http_proxy", "ftp://SECRET")]);
         let sources = ByteSources::new(HttpSettings::default(), env);
@@ -718,7 +718,7 @@ mod remote {
                 good.put(&name, bytes(KEYS));
                 inputs.push(Location::parse(&good.url(&name)).unwrap());
             }
-            inputs.push(Location::Local(dir.copy(KEYS, "a.las")));
+            inputs.push(Location::local(dir.copy(KEYS, "a.las")));
             let found = readable(&inputs, &quick(ceiling)).unwrap();
             assert_eq!(read(&found).len(), 21, "{ceiling}");
             assert_eq!(found.unreadable.len(), 20);
@@ -1096,8 +1096,8 @@ mod remote {
     fn what_is_not_there_twice() {
         let server = TestServer::start();
         let dir = Scratch::new();
-        let good = Location::Local(dir.copy(KEYS, "a.las"));
-        let gone = Location::Local(dir.0.join("gone.las"));
+        let good = Location::local(dir.copy(KEYS, "a.las"));
+        let gone = Location::local(dir.0.join("gone.las"));
         let found = readable(&[gone.clone(), gone, good.clone()], &sources()).unwrap();
         assert_eq!(read(&found), ["a.las"]);
         let error = "cannot open";

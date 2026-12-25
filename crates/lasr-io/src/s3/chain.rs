@@ -19,7 +19,7 @@
 use std::fmt;
 use std::io;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
@@ -402,7 +402,7 @@ impl CredentialChain {
             let bytes = self
                 .outside
                 .files
-                .read(Path::new(path), MAX_ANSWER)
+                .read(&env.file(path), MAX_ANSWER)
                 // Not the path: it may be the token, put in the wrong variable.
                 .map_err(|e| {
                     Fault::setup(TOKEN_FILE, format!("the file it names cannot be read: {e}"))
@@ -699,7 +699,10 @@ fn read_profile(outside: &Outside) -> Result<Profile, Fault> {
         } else {
             format!("~/.aws/{default}")
         };
-        let bytes = match outside.files.read(&path, MAX_SHARED_FILE) {
+        let bytes = match outside
+            .files
+            .read(&outside.env.file(&path), MAX_SHARED_FILE)
+        {
             Ok(bytes) => bytes,
             // Most machines have neither file.
             Err(e) if !given && absent(&e) => return Ok(None),
@@ -845,7 +848,7 @@ fn of_profile(profile: &Profile) -> Result<Option<(String, Credentials, Option<W
             .map_err(|reason| Fault::setup(place(), reason))?;
         let warning = (!others.is_empty()).then(|| Warning {
             // The name of the file for messages, not its path.
-            location: Location::Local(PathBuf::from(file)),
+            location: Location::local(file),
             kind: WarningKind::S3SettingsPassedOver { settings: others },
         });
         return Ok(Some((place(), credentials, warning)));

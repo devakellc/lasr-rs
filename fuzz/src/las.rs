@@ -26,7 +26,6 @@
 
 use std::fmt::Write as _;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
@@ -112,7 +111,7 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
 
 /// The two sources of `data`: of known length, then of unknown length.
 pub(super) fn sources(data: &[u8]) -> [(bool, Arc<dyn ByteSource>); 2] {
-    let memory = MemorySource::new(Location::Local(PathBuf::from(NAME)), data.to_vec());
+    let memory = MemorySource::new(Location::local(NAME), data.to_vec());
     [
         (true, Arc::new(memory.clone())),
         (false, Arc::new(Unsized(memory))),

@@ -18,7 +18,7 @@ use lasr_core::{AttributeId, PointCloud, ValuesMut};
 use rayon::prelude::*;
 
 use super::Making;
-use super::words::{Root, helps, wider};
+use super::words::{Root, wider};
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Operation, Operator};
 use crate::plan;
@@ -453,11 +453,7 @@ impl Execute for Transform<'_, '_> {
         // Where the whole run has nothing no buffer finds more (D455).
         let can_change = !self.root.as_ref().is_some_and(Root::is_nothing);
         if sum.unsure > 0 && can_change {
-            let gaps = self.source.gaps();
-            let helps = match self.plan.pipeline().catalog().independent_files {
-                true => format!("without `independent_files`, {}", helps(gaps)),
-                false => wider(self.plan.chunks().buffer().width(), gaps),
-            };
+            let helps = wider(self.plan.chunks().larger_buffer(), self.source.gaps());
             run.warn(format!(
                 "{name}: the value of {} is not sure: {}; {helps}",
                 Points(sum.unsure),

@@ -41,7 +41,7 @@ const SIDE: u32 = 48;
 pub fn read(data: &[u8], meter: Meter) -> bool {
     let size = data.len();
     let source = Arc::new(MemorySource::new(
-        Location::Local("fuzzed.tif".into()),
+        Location::local("fuzzed.tif"),
         data.to_vec(),
     ));
     let opened = OPEN.run(meter, "opening", size, || {

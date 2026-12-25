@@ -43,6 +43,8 @@ mod matrix;
 mod neighborhood;
 mod products;
 mod rasters;
+#[path = "../schema/mod.rs"]
+mod schema;
 #[cfg(feature = "remote")]
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]

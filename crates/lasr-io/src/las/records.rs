@@ -309,7 +309,7 @@ mod tests {
         bytes.extend(vlr("b", 2, &[4; 10]));
         let end = bytes.len() as u32;
         let kinds = |w: Collector| -> Vec<WarningKind> {
-            w.finish(&crate::Location::Local("x".into()))
+            w.finish(&crate::Location::local("x"))
                 .into_iter()
                 .map(|w| w.kind)
                 .collect()

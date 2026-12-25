@@ -83,7 +83,7 @@ fn every_file_gets_an_index() {
     let plan = again.plan();
     let told: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("b.lax is not used") && told[0].contains("`overwrite`"));
+    assert!(told[0].contains("b.lax is not used") && told[0].contains("in the way"));
     go(&plan);
     assert_eq!(dir.read("b.lax"), "nothing");
 
@@ -250,7 +250,15 @@ fn what_is_refused() {
 /// one (D444).
 #[test]
 fn a_file_that_is_no_index_stays() {
-    let kinds = ["text", "empty", "directory", "nothing", "file"];
+    let kinds = [
+        "text",
+        "empty",
+        "directory",
+        "nothing",
+        "file",
+        "loop",
+        "protected",
+    ];
     let kinds = if cfg!(unix) { &kinds[..] } else { &kinds[..3] };
     for kind in kinds {
         for (from, embedded) in [(LAS, false), (LAZ, false), (LAZ, true)] {
@@ -267,6 +275,14 @@ fn a_file_that_is_no_index_stays() {
                 "nothing" => std::os::unix::fs::symlink("not there", &lax).unwrap(),
                 #[cfg(unix)]
                 "file" => std::os::unix::fs::symlink("other", &lax).unwrap(),
+                #[cfg(unix)]
+                "loop" => std::os::unix::fs::symlink("a.lax", &lax).unwrap(),
+                #[cfg(unix)]
+                "protected" => {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::write(&lax, "mine").unwrap();
+                    std::fs::set_permissions(&lax, std::fs::Permissions::from_mode(0o440)).unwrap();
+                }
                 _ => unreachable!(),
             }
             let state = || {
@@ -283,7 +299,15 @@ fn a_file_that_is_no_index_stays() {
             let what = format!("{kind}, {name}, {embedded}: {told:?}");
             assert_eq!(told.len(), 1, "{what}");
             assert!(told[0].contains("a.lax is not used"), "{what}");
-            assert!(told[0].contains("`overwrite`"), "{what}");
+            // It advises `overwrite` where that is not refused.
+            let anew = Input::new(&files, &json!({}), &json!([stage(embedded, true)]));
+            let is_refused = anew.try_plan().is_err();
+            assert_eq!(told[0].contains("`overwrite`"), !is_refused, "{what}");
+            assert_eq!(
+                told[0].contains("in the way of a new one"),
+                is_refused,
+                "{what}"
+            );
             let ended = go(&plan);
             assert!(plan.warnings_of_sources().is_empty(), "{what}");
             assert!(state() == before, "{what}: {:?}", dir.names());

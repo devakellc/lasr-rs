@@ -14,7 +14,7 @@ use super::{Chunk, Chunks};
 /// the box of the catalog lies in the region that the chunk read, its core with the
 /// buffer. Nothing is known to lie beyond the box of the catalog, so that a side of the
 /// region at or beyond it bounds nothing, and a chunk over the whole catalog covers
-/// everything.
+/// everything. For a piece of a file that is run alone the box is that of its file (D452).
 ///
 /// The shapes have the coordinates of a stage. Behind matrices that each keep distances
 /// in x and y they are taken back to those that were read. Behind any other only
@@ -90,7 +90,7 @@ impl Known {
     ) -> Self {
         let mut missing = match chunk.kept() {
             None => Missing::Any,
-            Some(region) => Missing::of(&region, &chunks.bounds()),
+            Some(region) => Missing::of(&region, &chunks.bounds_of(chunk)),
         };
         let mut by = SQRT_2 * step * (1 + each.len()) as f64;
         let moved = moved.and_then(|there| {
@@ -128,8 +128,8 @@ impl Known {
         }
     }
 
-    /// For a chunk that is a run of its own, as each file is with `independent_files`:
-    /// nothing is that it did not read.
+    /// For a chunk that is a run of its own, as each file is with `independent_files` that
+    /// was not split: nothing is that it did not read.
     pub(crate) fn everything() -> Self {
         Self {
             missing: Missing::Nothing,

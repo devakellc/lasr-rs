@@ -16,8 +16,12 @@ macOS (arm64) and Windows (x86-64).
   as asked for, and plans its chunks by a memory budget, which the process can
   exceed. The result does not depend on the number of threads.
 - `lasr plan` says what a run would read, and how, with estimates of points,
-  bytes and memory, before anything is read.
+  bytes and memory, before anything is read. The memory for the raster of a run
+  is named apart, and long, narrow rasters are counted in the whole tiles that
+  hold them.
 - `lasr info` prints the headers of the sources, as text or as JSON.
+- For other programs a C interface, `lasr-capi`: a shared library with a header,
+  which is built from the source (`docs/c-interface.md`).
 - Sources: LAS 1.0 to 1.4 and LAZ with `.lax` indexes, COPC, EPT datasets, and
   virtual point clouds (`.vpc`), on this machine, over HTTP and HTTPS, and on
   S3. Of a remote source only what is needed is fetched, many requests at once;
@@ -50,6 +54,8 @@ macOS (arm64) and Windows (x86-64).
   [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
+- The result and the report as an interface for programs, [described key by
+  key](docs/results.md), with a JSON Schema of each; the report has a `format`.
 
 ### What differs from lasR
 
@@ -70,6 +76,10 @@ notices first:
   leaves no half-written file.
 - One number of threads takes the place of the four parallel strategies. The
   strategies of a pipeline are read and give that number.
+- With `independent_files` a large COPC file or EPT dataset gives what it gives
+  whole, though it is run in pieces: these see the points of their own file
+  around them. And a raster from `load_raster` goes on beside each file, where
+  lasR cuts it at the edge.
 - No `.lax` file is written beside the sources, unless the pipeline has a
   `write_lax`.
 - `classify_with_ipf` looks as far as its `radius`, and `svd` and
@@ -91,4 +101,6 @@ notices first:
   a `filter` asks for.
 - `local_maximum` on a raster warns when its `ws` is too small for the cells, so
   that two that touch can both be tops.
+- The trees in a GeoJSON file of `local_maximum` or `neighborhood_metrics` have
+  their number as the attribute `id` too, which GIS programs show as a column.
 - LAS 1.5 is refused.

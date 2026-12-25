@@ -52,6 +52,7 @@ mod gaps;
 mod made;
 mod model;
 mod nothing;
+mod pieces;
 mod random;
 mod runs;
 mod spikefree;

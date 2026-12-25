@@ -68,7 +68,7 @@ jobs:
       # The documentation of the code, private items too: a broken link fails.
       - run: cargo doc --workspace --no-deps --document-private-items
         env:
-          RUSTDOCFLAGS: -D warnings
+          RUSTDOCFLAGS: -D warnings --cfg lasr_all_docs
       # The licenses that the program prints (D13): fails when the list is stale or
       # when a dependency has no license text.
       - run: python3 tools/licenses/notices.py --check
@@ -96,6 +96,8 @@ jobs:
       # there.
       - run: python3 fuzz/seeds.py --check
       - run: python3 fuzz/targets.py check
+      # No target of a benchmark is met by a log with something wrong in it.
+      - run: python3 tools/bench/test_tables.py
       # Every part of the tests is a job below, on every system.
       - run: python3 tools/ci/tests.py check
 

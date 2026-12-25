@@ -5,7 +5,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::io::BufWriter;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use lasr_algo::spikefree::{Parameters, Surface};
@@ -152,7 +152,7 @@ enum To {
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
         largest: Option<Box<GeoTiffPlan>>,
-        vrt: Option<Mosaic>,
+        vrt: Option<Box<Mosaic>>,
     },
 }
 
@@ -413,7 +413,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let vrt = vrt.map(|path| -> Result<_, Refusal> {
                 let vrt = Mosaic::new(path)?;
                 if listed.is_empty() {
-                    return Ok(vrt);
+                    return Ok(Box::new(vrt));
                 }
                 let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &makes, crs.as_ref())?;
                 // GDAL would read the VRT itself so as well.
@@ -422,7 +422,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     shown.check_name(&vrt.name_of(file)?)?;
                 }
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
-                Ok(vrt)
+                Ok(Box::new(vrt))
             });
             To::Chunks {
                 cells: Box::new(cells),
@@ -435,17 +435,23 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
         };
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
-        // With `independent_files` each cell of a file that was not split is sure, with a
-        // value or without, and the others may have one where this has none: the ranks
-        // decide (DM-32).
+        // With `independent_files` only the pieces of a file are among each other: what a
+        // file has is sure, with a value or without, and other files may have one where
+        // this has none, so that the ranks decide between them (DM-32).
         let shares = match &makes {
             Makes::Triangles(_) => true,
             Makes::Filtered(filtered) => filtered.is_of_triangles(),
             _ => false,
         };
-        let is_shared = shares && moved.is_none() && !independent && merged.is_some();
+        let is_shared = shares && moved.is_none() && merged.is_some();
         let neighbours = is_shared
-            .then(|| Neighbours::new(chunks, |place| plan.gets_to(place, index)))
+            .then(|| {
+                let writes = |place| plan.gets_to(place, index);
+                match independent {
+                    true => Neighbours::of_trees(chunks, true, writes),
+                    false => Neighbours::new(chunks, writes),
+                }
+            })
             .flatten();
         let maker = plan.pipeline().maker(index);
         let is_of_triangles = matches!(
@@ -992,7 +998,7 @@ fn file_of(
     makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<GeoTiffPlan, lasr_io::Error> {
-    let location = Location::Local(PathBuf::from(path.name()));
+    let location = Location::local(path.name());
     GeoTiffPlan::new(&location, grid, makes.names().iter().cloned(), crs)
 }
 
@@ -1002,7 +1008,7 @@ fn vrt_of<'a>(
     makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<VrtPlan, lasr_io::Error> {
-    let location = Location::Local(PathBuf::from(path.name()));
+    let location = Location::local(path.name());
     VrtPlan::new(&location, grids, makes.names().iter().cloned(), crs)
 }
 
@@ -1010,7 +1016,7 @@ impl Mosaic {
     /// Its files are beside the name that the user gave. GDAL looks for them from where
     /// that name leads when it is a link, and any program does from the VRT itself.
     fn new(path: &OutputPath) -> Result<Self, Refusal> {
-        let given = Path::new(path.name());
+        let given = path.place();
         let dir = if given.is_symlink() {
             let of_files = match given.parent() {
                 Some(dir) if dir != Path::new("") => dir,
@@ -1501,11 +1507,11 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
-        let width = self.plan.chunks().buffer().width();
+        let larger = self.plan.chunks().larger_buffer();
         // Where the whole run has nothing no buffer finds more (D455).
         let can_change = !self.root.as_ref().is_some_and(Root::is_nothing);
         let says = self.says_unsure.as_ref().filter(|_| can_change);
-        let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.enough));
+        let warning = says.and_then(|stage| sum.unsure.warning(stage, larger, self.enough));
         if let Some(warning) = warning {
             run.warn(warning);
         }
@@ -1617,7 +1623,7 @@ pub(super) mod tests {
             0 | 1 => Ok(()),
             _ => Err(Error::Interrupted(Signal::Interrupt)),
         };
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let plan = GeoTiffPlan::new(&location, &grid, ["max".to_owned()], None).unwrap();
         assert!(grid.tile_cols() > 3);
         let written = while_running(&store, &check, |cells| {
@@ -1665,7 +1671,7 @@ pub(super) mod tests {
     }
 
     /// An empty directory, removed with its value.
-    pub struct Directory(pub PathBuf);
+    pub struct Directory(pub std::path::PathBuf);
 
     impl Directory {
         pub fn new(name: &str) -> Self {

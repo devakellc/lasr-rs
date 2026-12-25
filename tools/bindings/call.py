@@ -1,9 +1,17 @@
 """What a binding does for one call of lasR's `execute`: writes nothing of its own,
-runs `lasr run` on the JSON that lasR's front end wrote, and gives the result.
+runs lasr-rs on the JSON that lasR's front end wrote, and gives the result.
 `python3 call.py pipeline.json out.R` writes the result as R source, in the shape
-of lasR's `Engine::to_R`. The exit status is that of `lasr`."""
+of lasR's `Engine::to_R`. The exit status is that of `lasr`.
+
+$LASR is the program, or the shared library of the C interface (P6c-2). R calls that
+one itself, by shim.c, and gives this program what came of it:
+`call.py pipeline.json out.R ran` with a directory of the files `status`, `result`, `error`
+and `told`. With exit status 100 it asks for one more run, of the pipeline that the file
+`again` names."""
+import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,37 +21,82 @@ LOG = os.environ.get("CALLS")
 
 
 def lasr(path):
+    if LASR.endswith(".so"):
+        return through_c(path)
     try:
         return subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
 
 
+def through_c(path):
+    """The same by the C interface: what the program would print, and its exit status."""
+    import shim
+    lines = []
+    ran = shim.run_pipeline(path, show=lambda event: event["kind"] == "progress" or lines.append(shim.told(event)))
+    return printed(ran.kind, ran.result, ran.error, lines)
+
+
+def printed(kind, result, error, lines):
+    # The error that ended a run is an event too, but none of what never began.
+    if error and f"error: {error}" not in lines:
+        lines = [*lines, f"error: {error}"]
+    status = {0: 0, 1: 1, 2: 2, 3: 1, 4: 130}[kind]
+    return subprocess.CompletedProcess([], status, result or "", "".join(line + "\n" for line in lines))
+
+
 def run(path):
     """The status, the result and what was told on standard error."""
-    ran, pipeline = lasr(path), json.load(open(path)).get("pipeline", [])
-    turned = ran.returncode == 2 and ".gpkg is no format of vector outputs" in ran.stderr
-    if turned:
-        # Refused by decision (IO-61). So that the test sees the values, lasr-rs
-        # writes GeoJSON, of which sf makes the file that the test reads.
-        with tempfile.TemporaryDirectory() as beside:
-            path, places = as_geojson(path, beside)
-            ran, made = lasr(path), {}
-            result = as_gpkg(read(ran), places, made)
-            code = "f <- commandArgs(TRUE); for (i in seq(1, length(f), 2)) sf::st_write(sf::st_read(f[i], quiet = TRUE), f[i + 1], quiet = TRUE, delete_dsn = TRUE)"
-            if made:
-                for file in made.values():
-                    os.makedirs(os.path.dirname(file) or ".", exist_ok=True)
-                sf = subprocess.run(["Rscript", "-e", code, *(n for pair in made.items() for n in pair)], capture_output=True, text=True)
-                if sf.returncode:
-                    ran.returncode, ran.stderr = 1, "sf cannot turn the file: " + sf.stderr
-    else:
-        result = read(ran)
+    ran = lasr(path)
+    if not wants_gpkg(ran):
+        return finish(path, ran)
+    with tempfile.TemporaryDirectory() as beside:
+        return finish(path, lasr(as_geojson(path, beside)[0]), beside)
+
+
+def wants_gpkg(ran):
+    """Refused by decision (IO-61). So that the test sees the values, lasr-rs writes
+    GeoJSON, of which sf makes the file that the test reads."""
+    return ran.returncode == 2 and ".gpkg is no format of vector outputs" in ran.stderr
+
+
+def finish(path, ran, beside=None):
+    result = read(ran)
+    if beside:
+        made = {}
+        result = as_gpkg(result, as_geojson(path, beside)[1], made)
+        code = "f <- commandArgs(TRUE); for (i in seq(1, length(f), 2)) sf::st_write(sf::st_read(f[i], quiet = TRUE), f[i + 1], quiet = TRUE, delete_dsn = TRUE)"
+        if made:
+            for file in made.values():
+                os.makedirs(os.path.dirname(file) or ".", exist_ok=True)
+            sf = subprocess.run(["Rscript", "-e", code, *(n for pair in made.items() for n in pair)], capture_output=True, text=True)
+            if sf.returncode:
+                ran.returncode, ran.stderr = 1, "sf cannot turn the file: " + sf.stderr
     if LOG:
         with open(LOG, "a") as log:
-            names = [stage["algoname"] for stage in pipeline]
-            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr, turned]) + "\n")
+            names = [stage["algoname"] for stage in json.load(open(path)).get("pipeline", [])]
+            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr, bool(beside)]) + "\n")
     return ran.returncode, result, ran.stderr
+
+
+def of_r(path, directory):
+    """What shim.c gave to R."""
+    def file(name):
+        with contextlib.suppress(FileNotFoundError), open(os.path.join(directory, name), encoding="utf-8") as text:
+            return text.read()
+        return ""
+    ran = printed(int(file("status")), file("result"), file("error"), file("told").splitlines())
+    if again := file("again"):
+        beside = os.path.dirname(again)
+        try:
+            return finish(path, ran, beside)
+        finally:
+            shutil.rmtree(beside)
+    if wants_gpkg(ran):
+        with open(os.path.join(directory, "again"), "w") as out:
+            out.write(as_geojson(path, tempfile.mkdtemp())[0])
+        sys.exit(100)
+    return finish(path, ran)
 
 
 def read(ran):
@@ -128,7 +181,7 @@ def source(result, stages):
 
 
 if __name__ == "__main__":
-    status, result, told = run(sys.argv[1])
+    status, result, told = of_r(sys.argv[1], sys.argv[3]) if len(sys.argv) > 3 else run(sys.argv[1])
     sys.stderr.write(told)
     if status == 0:
         with open(sys.argv[2], "w") as out:

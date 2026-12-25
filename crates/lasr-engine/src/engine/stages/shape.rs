@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::pipeline::Pipeline;
-use crate::plan;
+use crate::plan::{self, LargerBuffer};
 use crate::reads;
 use crate::result::StageResult;
 use crate::runner::{self, Error};
@@ -65,6 +65,8 @@ pub(super) struct Beyond {
     /// The box of the catalog, beyond which there is no point; `None` when what lies
     /// beyond a chunk does not matter.
     all: Option<BoundingBox>,
+    /// Whether each file is run alone, beyond which there is no point for its pieces.
+    is_alone: bool,
     /// The matrix from the coordinates of the chunks to those of the points.
     moved: Option<Matrix>,
     /// How far from the edge of what a chunk read the points can be wrong, in the
@@ -72,7 +74,7 @@ pub(super) struct Beyond {
     judged: f64,
     /// The largest step of the coordinates of the sources.
     step: f64,
-    buffer: f64,
+    larger: LargerBuffer,
     /// The bits of the widest buffer that such a place needs, 0 without one: those of
     /// numbers from 0 have the order of the numbers.
     needed: AtomicU64,
@@ -81,19 +83,18 @@ pub(super) struct Beyond {
 impl Beyond {
     pub(super) fn new(setup: &Setup<'_, '_>, near: Near) -> Self {
         let plan = setup.plan();
-        // A radius is the need of the stage. A file that is asked to be alone has no
-        // points beyond its edge.
-        let is_open =
-            matches!(near, Near::Nearest(_)) && !plan.pipeline().catalog().independent_files;
+        // A radius is the need of the stage.
+        let is_open = matches!(near, Near::Nearest(_));
         Self {
             all: is_open.then(|| plan.chunks().bounds()),
+            is_alone: plan.pipeline().catalog().independent_files,
             moved: setup.moved(),
             judged: plan.judged(setup.index()),
             step: (plan.catalog().sources().iter())
                 .filter_map(|source| source.scaling())
                 .flat_map(|[x, y, _]| [x.scale(), y.scale()])
                 .fold(0.0, f64::max),
-            buffer: plan.chunks().buffer().width(),
+            larger: plan.chunks().larger_buffer(),
             needed: AtomicU64::new(0),
         }
     }
@@ -115,16 +116,17 @@ impl Beyond {
     /// take some of those away.
     fn helps(&self) -> String {
         let needed = f64::from_bits(self.needed.load(Relaxed));
+        let without = self.larger.without();
         if self.judged > 0.0 {
-            "a larger `buffer` can find them".to_owned()
+            format!("{without}a larger `buffer` can find them")
         } else if needed.is_finite() {
-            format!(
-                "a `buffer` of {} finds them",
-                crate::reads::rounded_up(needed)
-            )
+            let enough = crate::reads::rounded_up(needed);
+            format!("{without}a `buffer` of {enough} finds them")
         } else {
-            "a chunk had fewer points than it looks for, and needs a `buffer` that brings them"
-                .to_owned()
+            format!(
+                "a chunk had fewer points than it looks for; {without}a `buffer` that brings \
+                 them helps"
+            )
         }
     }
 
@@ -137,7 +139,11 @@ impl Beyond {
         };
         Some(Known {
             region: chunk.kept()?,
-            all: self.all?,
+            all: match self.is_alone {
+                // A whole file has no points beyond its edge.
+                true => self.all.and(chunk.piece())?.whole,
+                false => self.all?,
+            },
             back,
             judged: self.judged,
             step: self.step,
@@ -153,7 +159,7 @@ impl Beyond {
                 "{}: {count} {what} may have nearer neighbours than those that were found, \
                  beyond the {} around the chunk that are read; {}",
                 run.name(),
-                self.buffer,
+                self.larger.than,
                 self.helps(),
             ));
         }
@@ -507,7 +513,11 @@ mod tests {
                 moved: None,
                 judged: 0.0,
                 step: 0.0,
-                buffer: 0.0,
+                is_alone: false,
+                larger: LargerBuffer {
+                    than: 0.0,
+                    is_alone: false,
+                },
                 needed: AtomicU64::new(0),
             },
         };

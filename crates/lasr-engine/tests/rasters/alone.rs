@@ -330,7 +330,7 @@ fn a_file_alone_is_sure_of_its_nearest_cells() {
 }
 
 /// COPC files of these points, which a loaded run can cut into pieces.
-fn copc(dir: &Dir, points: &[Vec<[i32; 3]>]) -> Vec<String> {
+pub fn copc(dir: &Dir, points: &[Vec<[i32; 3]>]) -> Vec<String> {
     let of = |(at, file): (usize, String)| {
         let made = run(
             &[file],
@@ -359,8 +359,8 @@ fn cut(files: &[String], stages: &dyn Fn(&Dir) -> Value, target: Option<u64>) ->
 
 /// The pieces of a file see trees of each other, and none of another file has their number,
 /// though trees there have the same row and column: in a run over cut files each has the
-/// crowns that it has in a run of its own that cuts it. That holds too for a crown whose
-/// tree is no feature, since the piece that would own it does not find it.
+/// crowns that it has in a run of its own that cuts it. The tree of each crown is a feature,
+/// since the piece that owns it has the points around it too (D452).
 #[test]
 fn the_crowns_of_cut_files_have_no_tree_of_another() {
     crowns_of_cut_files(40.0, 0..2);
@@ -410,14 +410,13 @@ fn crowns_of_cut_files(by: f64, seeds: std::ops::Range<u64>) {
         let alone: Vec<_> = alone.collect();
         is_first_of((&image, &cells), &alone, 1.0, &format!("seed {seed}, {by}"));
     }
-    assert!(without > 0);
+    assert_eq!(without, 0);
 }
 
-/// The pieces of a file that was cut have no buffer, so a value can go by points or cells
-/// of another piece, and is said not to be sure. Of the file as a whole each is, and a
-/// file beside it changes nothing.
+/// The pieces of a file that was cut have the points of each other around them (D452), so
+/// that every value is sure, as in the whole file.
 #[test]
-fn a_cut_file_is_not_sure_of_its_values() {
+fn a_cut_file_is_sure_of_its_values() {
     let dir = Dir::new();
     let mut r = Rng(1);
     let points = [0.3, 20.2].map(|x| tile(&mut r, [x, 0.3, x + 19.7, 20.0], 900));
@@ -442,8 +441,7 @@ fn a_cut_file_is_not_sure_of_its_values() {
         {"algoname": "focal", "uid": "g", "connect": "a", "size": 5, "fun": "mean"}]);
     for mid in [mean, focal] {
         assert_eq!(unsure(&files, &mid, None), (0, 0));
-        let [a, b] = [0, 1].map(|at| unsure(&files[at..=at], &mid, Some(250)));
-        assert!(a.0 > 50 && b.0 > 50 && a.1 > 3 && b.1 > 3, "{a:?} {b:?}");
-        assert_eq!(unsure(&files, &mid, Some(250)), (a.0 + b.0, a.1 + b.1));
+        let (count, pieces) = unsure(&files, &mid, Some(250));
+        assert!(count == 0 && pieces > 6, "{count} {pieces}");
     }
 }

@@ -302,7 +302,7 @@ mod tests {
         let s = Scaling::new(0.01, 0.0).unwrap();
         let schema = Schema::new(s, s, s);
         let content = LasContent {
-            location: &Location::Local("big.copc.laz".into()),
+            location: &Location::local("big.copc.laz"),
             schema: &schema,
             crs: None,
             header: &Header::default(),

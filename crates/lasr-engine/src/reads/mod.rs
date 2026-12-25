@@ -59,7 +59,7 @@ use crate::pipeline::{
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Owners, Source, Split, add_up};
 use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
-use crate::runner::at_once;
+use crate::runner::{at_once, join};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -133,6 +133,19 @@ pub enum Whole {
     NoOctree,
     /// It holds no more points than the target, or cannot be cut further.
     Fits,
+}
+
+/// Why the engine does not split chunks by their cells (D438).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NoSquares {
+    /// The result of a stage would show it.
+    Stage(StageName, KeepsChunks),
+    Queries,
+    IndependentFiles,
+    /// The user gave the size.
+    Given,
+    /// With no size that is tried are all chunks small enough.
+    NoneFits,
 }
 
 /// What a chunk is estimated to take (EN-13, EN-24).
@@ -360,6 +373,19 @@ fn needs(
     let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
     let (needs, before) = add_up(&own, sources, changes);
     (needs, before.iter().map(Need::reach).collect())
+}
+
+/// The buffer of a run of this pipeline before its sources are known, in the unit of the
+/// coordinates: these are taken for metres where a stage needs a length in metres, and
+/// the cells of a raster file for points. The buffer that the pipeline asks for is in it.
+pub(crate) fn buffer_before(pipeline: &Pipeline, descriptions: &[Description]) -> f64 {
+    let options = pipeline.catalog();
+    if options.independent_files {
+        return 0.0;
+    }
+    let (needs, _) = needs(pipeline, None, 0.0, descriptions);
+    // One that is no number is refused with the plan.
+    Buffer::new(options.buffer, needs).map_or(options.buffer, |buffer| buffer.width())
 }
 
 /// How many cells around the region of each chunk a filter of cells writes into the raster
@@ -603,11 +629,10 @@ impl<'c> ReadPlan<'c> {
             .map(|crs| metres_of_unit(crs.as_ref(), latitude))
             .collect();
         let mut beyond = vec![0; descriptions.len()];
-        let (buffer, judged) = if options.independent_files {
-            (Buffer::NONE, Vec::new())
-        } else {
+        let (buffer, judged) = {
             let (mut needs, judged) = needs(pipeline, catalog.crs(), latitude, &descriptions);
-            if queries.is_empty() {
+            // A file alone has no gap between files.
+            if queries.is_empty() && !options.independent_files {
                 let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
                 let cells: Vec<Option<f64>> = (0..descriptions.len())
                     .map(|stage| describe::cell(pipeline, stage, cell_of))
@@ -624,9 +649,16 @@ impl<'c> ReadPlan<'c> {
             chunk: options.chunk,
             queries,
             noprocess: options.noprocess.as_deref(),
-            buffer,
+            // Of files that are run alone only the pieces have one (D452).
+            buffer: match options.independent_files {
+                true => Buffer::NONE,
+                false => buffer,
+            },
         };
-        let chunks = Chunks::new(catalog.sources().iter().map(Source::of).collect(), &cutting)?;
+        let mut chunks = Chunks::new(catalog.sources().iter().map(Source::of).collect(), &cutting)?;
+        if options.independent_files {
+            chunks = chunks.with_buffer_of_pieces(buffer);
+        }
         warnings.extend(chunks.missed().iter().copied().map(ReadWarning::Missed));
         let mut plan = Self {
             decoded: Decoded::of(pipeline, &descriptions),
@@ -928,9 +960,10 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The part of the plane that a chunk needs of the raster of a `load_raster`: its
-    /// core region and the buffer of the run, for every stage that takes it.
+    /// core region and its buffer, for every stage that takes it. A file that is run alone
+    /// has no buffer of points, but the cells around it as a run over it has (D457).
     fn raster_area(&self, stage: usize, chunk: &Chunk) -> Option<Area> {
-        let areas = self.raster_areas(stage, chunk, self.chunks.buffer().width());
+        let areas = self.raster_areas(stage, chunk, self.chunks.buffer_of_rasters().width());
         areas.reduce(|a, b| {
             [
                 a[0].min(b[0]),
@@ -1103,6 +1136,25 @@ impl<'c> ReadPlan<'c> {
     pub(crate) fn can_have_squares(&self) -> bool {
         let keeps = self.descriptions.iter().any(|d| d.keeps_chunks.is_some());
         self.cells_decide() && !keeps && self.pipeline.catalog().chunk == 0.0
+    }
+
+    /// Why the chunks of a run that reads no point are whole though their cells take too
+    /// much (D438).
+    pub(crate) fn why_no_squares(&self) -> NoSquares {
+        let mut all = self.descriptions.iter().enumerate();
+        let keeps = all.find_map(|(index, d)| Some((index, d.keeps_chunks?)));
+        let catalog = self.pipeline.catalog();
+        if let Some((stage, why)) = keeps {
+            NoSquares::Stage(checks::name(self.pipeline, stage), why)
+        } else if !queries(self.pipeline).is_empty() {
+            NoSquares::Queries
+        } else if catalog.independent_files {
+            NoSquares::IndependentFiles
+        } else if catalog.chunk != 0.0 {
+            NoSquares::Given
+        } else {
+            NoSquares::NoneFits
+        }
     }
 
     /// Whether the chunks take what their cells do, and an option `chunk` would change it.
@@ -1390,11 +1442,13 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep which chunk owns them
     /// ([`PointCloud::owners`](lasr_core::PointCloud::owners)): a stage writes the
-    /// triangles that the chunk owns, and it is one of several.
+    /// triangles that the chunk owns, and it is one of several, which files that are run
+    /// alone are not, but for their pieces.
     pub fn keeps_owners(&self, chunk: &Chunk) -> bool {
         let to = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let is_alone = self.pipeline.catalog().independent_files && chunk.piece().is_none();
         self.chunks().len() > 1
-            && !self.pipeline.catalog().independent_files
+            && !is_alone
             && self.writers_of_triangles().any(|writer| writer < to)
     }
 
@@ -1503,11 +1557,13 @@ impl<'c> ReadPlan<'c> {
             }
         };
         std::thread::scope(|scope| {
+            let mut others = Vec::new();
             for _ in 1..closed.len().min(OPENERS) {
                 // One less when the system gives none: this thread opens them all.
-                let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+                others.extend(std::thread::Builder::new().spawn_scoped(scope, work));
             }
             work();
+            join(others);
         });
         errors.into_inner().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1650,7 +1706,7 @@ impl<'c> ReadPlan<'c> {
         let moved = self.pipeline.moved_before(stage);
         let moved = moved.and_then(|_| self.box_at(stage, chunk, 0.0));
         let core = moved.unwrap_or(chunk.frame());
-        let reach = self.chunks.buffer().reach();
+        let reach = self.chunks.buffer_of(chunk).reach();
         let bounds = BoundingBox::new(
             core.xmin() - reach,
             core.ymin() - reach,
@@ -1682,7 +1738,7 @@ impl<'c> ReadPlan<'c> {
         let Some(core) = self.box_at(stage, chunk, 0.0) else {
             return 0;
         };
-        let reach = self.chunks.buffer().reach();
+        let reach = self.chunks.buffer_of(chunk).reach();
         let bounds = BoundingBox::new(
             core.xmin() - reach,
             core.ymin() - reach,
@@ -1711,7 +1767,7 @@ impl<'c> ReadPlan<'c> {
     /// that of the box around the core region and its buffer (DM-30), where a matrix has
     /// moved the points the box that holds it then.
     fn product_area(&self, stage: usize, chunk: &Chunk) -> f64 {
-        let around = self.box_at(stage, chunk, self.chunks.buffer().width());
+        let around = self.box_at(stage, chunk, self.chunks.buffer_of(chunk).width());
         around.map_or(0.0, |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()))
     }
 
@@ -1776,16 +1832,33 @@ impl<'c> ReadPlan<'c> {
         let memory = &self.descriptions[stage].memory;
         let of_window = memory.product_per_area + memory.taken_per_area;
         let mut cells = self.of_area(stage, chunk, memory.per_area);
+        if memory.working_per_area == 0.0 {
+            cells += self.beyond_cells(stage, chunk);
+        }
         if of_window > 0.0 {
             cells += of_window * self.product_area(stage, chunk);
         }
         cells
     }
 
-    /// The most that one of the stages before `stopped` works in for a chunk.
+    /// What the tiles of the raster of a stage take beyond its cells, where a chunk has a
+    /// file of its own.
+    fn beyond_cells(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let tiles = self.descriptions[stage].memory.in_tiles;
+        let of = tiles.zip(self.box_at(stage, chunk, 0.0));
+        of.map_or(0.0, |(tiles, core)| {
+            tiles.beyond_cells(&core, self.area_at(stage, chunk))
+        })
+    }
+
+    /// The most that one of the stages before `stopped` works in for a chunk, with the
+    /// tiles of a raster that it writes and lets go.
     fn working(&self, chunk: &Chunk, stopped: usize) -> f64 {
         let stages = self.descriptions.iter().enumerate().take(stopped);
-        let each = stages.map(|(at, d)| self.of_area(at, chunk, d.memory.working_per_area));
+        let works = stages.filter(|(_, d)| d.memory.working_per_area > 0.0);
+        let each = works.map(|(at, d)| {
+            self.of_area(at, chunk, d.memory.working_per_area) + self.beyond_cells(at, chunk)
+        });
         each.fold(0.0, f64::max)
     }
 

@@ -467,6 +467,11 @@ fn a_name_that_cannot_be_given_leaves_no_vrt_of_old_and_new_files() {
         assert_eq!(message.contains("rasters"), !case.told.is_empty());
         assert_eq!(message.contains("was removed"), case.told.len() == 2);
         assert!(case.told.iter().all(|t| message.contains(t)), "{message}");
+        // D454: the report names the new ones.
+        let report: serde_json::Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+        let new = case.new.iter().map(|name| dir.text(name));
+        let new: Vec<_> = new.collect();
+        assert_eq!(report["new_files"]["listed"], json!(new), "{message}");
         std::fs::remove_dir(&blocked).unwrap();
         for name in dir.names() {
             let is_old = std::fs::read(dir.0.join(&name)).unwrap() == b"old";

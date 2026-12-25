@@ -2,7 +2,6 @@
 //! writer, each of GeoJSON or of FlatGeobuf.
 
 use std::io::{BufWriter, IntoInnerError};
-use std::path::PathBuf;
 
 use lasr_core::vector::{Feature, Layer};
 use lasr_io::flatgeobuf::{self, FlatGeobufPlan, FlatGeobufWriter};
@@ -70,7 +69,7 @@ impl Plan {
     /// its features get numbers, for which a FlatGeobuf file has an attribute (D411), one
     /// without a feature too.
     pub(super) fn new(name: &str, layer: &Layer, numbered: bool) -> Result<Self, lasr_io::Error> {
-        let location = Location::Local(PathBuf::from(name));
+        let location = Location::local(name);
         Ok(match VectorFormat::of(&location)? {
             VectorFormat::GeoJson => Self::GeoJson(GeoJsonPlan::new(&location, layer.clone())),
             VectorFormat::FlatGeobuf => {

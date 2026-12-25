@@ -462,7 +462,7 @@ impl Chunks {
 
     /// Describes a chunk.
     pub(super) fn describe(&self, place: usize, entry: &Entry) -> Chunk {
-        let reach = self.buffer.reach();
+        let reach = self.buffer_at(entry.piece.is_some()).reach();
         let index = entry.index as usize;
         let around = |core: Core| {
             let area = edges(&core.bounds()?);

@@ -10,23 +10,24 @@ use super::Making;
 use super::triangulate::Triangulation;
 use crate::engine::{Setup, StageRun};
 use crate::pipeline::{ConnectKey, Operation, Operator, Pipeline, ProductKind, Stage};
+use crate::plan::LargerBuffer;
 
 /// What helps where points that a chunk did not read could change something, after a
 /// semicolon. The circle around a triangle that is in doubt has no point in it, so that a
 /// buffer wider than the widest gap reaches over it; at the outer edge of all points these
-/// circles have no bound.
-pub(super) fn wider(width: f64, gaps: &str) -> String {
+/// circles have no bound. A file that is run alone and was not split has no buffer.
+pub(super) fn wider(larger: LargerBuffer, gaps: &str) -> String {
+    let read = match larger.is_alone && larger.than == 0.0 {
+        true => String::new(),
+        false => format!(
+            "each chunk read the points up to {} around it, and ",
+            larger.than
+        ),
+    };
     format!(
-        "each chunk read the points up to {width} around it, and {}",
-        helps(gaps)
-    )
-}
-
-/// The same without what was read.
-pub(super) fn helps(gaps: &str) -> String {
-    format!(
-        "a `buffer` wider than the gaps in {gaps} helps, but not everywhere at the outer edge of \
-         all points"
+        "{read}{}a `buffer` wider than the gaps in {gaps} helps, but not everywhere at the outer \
+         edge of all points",
+        larger.without()
     )
 }
 
@@ -76,7 +77,7 @@ impl Root {
         let is_whole = !plan.chunks().by_query() && pipeline.catalog().noprocess.is_none();
         let sees_all = match pipeline.stages()[first].operation() {
             Operation::Triangulate { max_edge, .. } => {
-                let is_within = *max_edge > 0.0 && *max_edge <= plan.chunks().buffer().width();
+                let is_within = *max_edge > 0.0 && *max_edge <= plan.chunks().larger_buffer().than;
                 is_within && plan.judged(first) == 0.0 && pipeline.moved_before(first).is_none()
             }
             _ => false,

@@ -286,7 +286,7 @@ fn indexes_of_other_files() {
 }
 
 fn open(data: Vec<u8>) -> LasFile {
-    let location = Location::Local("made.las".into());
+    let location = Location::local("made.las");
     LasFile::open(Arc::new(MemorySource::new(location, data))).unwrap()
 }
 

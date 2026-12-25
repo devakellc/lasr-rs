@@ -272,6 +272,43 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
     }
 }
 
+/// On each side of the lines between chunks a tree stands beside one, and a higher one in the
+/// next chunk just within its window: only a chunk that sees as far as the window reaches
+/// knows that the first is no top.
+#[test]
+fn a_higher_tree_just_within_the_window_is_seen_across_the_line() {
+    // Half the window is 14.5: the two are 14 apart, the lines at 50 and 100.
+    let pairs = [
+        ([49, 20], [63, 20]),
+        ([100, 20], [86, 20]),
+        ([20, 49], [20, 63]),
+        ([20, 100], [20, 86]),
+    ];
+    let height = |cell| {
+        let of = |(low, high): &([i32; 2], [i32; 2])| {
+            let of_high = (*high == cell).then_some(1200);
+            of_high.or((*low == cell).then_some(1000))
+        };
+        pairs.iter().find_map(of).unwrap_or(100)
+    };
+    let cells = (0..150 * 150).map(|i| [i % 150, i / 150]);
+    let points = cells.map(|[x, y]| [100 * x + 50, 100 * y + 50, height([x, y])]);
+    let (_dir, files) = file(&las(&points.collect::<Vec<_>>()));
+    let mut expected = pairs.map(|(_, [x, y])| [f64::from(x) + 0.5, f64::from(y) + 0.5, 12.0]);
+    expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    for more in [json!({"connect": "r"}), json!({})] {
+        let stage = with(tops(&more), &json!({"ws": 29, "min_height": 2}));
+        let stages = [raster(&json!({})), stage];
+        for (chunk, count) in [(0, 1), (50, 9)] {
+            let all = trees(&files, &json!({"chunk": chunk}), &stages, 2);
+            assert_eq!(all.len(), count);
+            let mut found: Vec<_> = owned(&all).iter().map(|tree| tree.place).collect();
+            found.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            assert_eq!(found, expected, "{chunk} {more}");
+        }
+    }
+}
+
 /// The cells of a file, and those of a triangulation.
 #[test]
 fn tops_of_other_rasters_are_those_of_one_chunk() {
@@ -444,17 +481,19 @@ fn the_features_are_the_trees_of_the_chunks() {
             for (number, (of, tree)) in written.iter().zip(&owned).enumerate() {
                 assert_eq!(of["id"], number);
                 let [x, y, mut z] = tree.place;
-                let mut properties = json!({});
+                // The number is an attribute too (D456).
+                let mut properties = json!({"id": number});
                 if is_of_cells {
                     // The digits of the `f32`.
                     z = (z as f32).to_string().parse().unwrap();
                 } else {
-                    let number = of["properties"]["gpstime"].as_f64().unwrap() as usize;
-                    let point = &points[227 + 28 * number..][..28];
+                    let place = of["properties"]["gpstime"].as_f64().unwrap() as usize;
+                    let point = &points[227 + 28 * place..][..28];
                     let intensity = u16::from_le_bytes([point[12], point[13]]);
                     assert_eq!(tree.height, f64::from(intensity));
-                    properties = json!({"Intensity": intensity, "gpstime": number as f64,
-                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0});
+                    properties = json!({"Intensity": intensity, "gpstime": place as f64,
+                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0,
+                        "id": number});
                 }
                 let place = of["geometry"]["coordinates"].as_array().unwrap().iter();
                 let place: Vec<f64> = place.map(|v| v.as_f64().unwrap()).collect();
@@ -1236,7 +1275,12 @@ fn large_fixtures_tops_of_chunks_are_those_of_one() {
                 };
                 let ids = features.iter().map(|feature| feature["id"].as_u64());
                 assert!(ids.eq((0..features.len() as u64).map(Some)));
-                let of = |f: &Value| format!("{} {}", f["geometry"], f["properties"]);
+                let of = |f: &Value| {
+                    let mut properties = f["properties"].clone();
+                    let number = properties.as_object_mut().unwrap().remove("id");
+                    assert_eq!(number.as_ref(), f.get("id"));
+                    format!("{} {properties}", f["geometry"])
+                };
                 let mut all: Vec<String> = features.iter().map(of).collect();
                 all.sort_unstable();
                 all

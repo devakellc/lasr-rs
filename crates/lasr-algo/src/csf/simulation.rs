@@ -301,6 +301,8 @@ impl Fabric {
 
     /// The next steps of a band, [`STRIDE`] at most. Gives how many slanted
     /// columns, from the first of the cloth on, the band has finished with.
+    // Apart from its only caller the stage takes a tenth longer.
+    #[inline(always)]
     fn advance(&self, band: &mut Band, strip: &mut Strip) -> usize {
         let steps = self.steps();
         let &mut Band { first, from, held } = band;
@@ -384,6 +386,14 @@ impl Fabric {
     /// (`Particle::satisfyConstraintSelf`): those of a slanted column, which have
     /// no neighbour in common. With `EDGE` some may be missing; `SAME` says that
     /// the two shares are.
+    ///
+    /// The lanes of the neighbours are copied and written back, and each result has a loop
+    /// of its own, so that the compiler works on the lanes side by side wherever it puts
+    /// this. When one loop did all that on the strip itself, that hung on how the crate was
+    /// cut into codegen units: after it had grown elsewhere, the same source subtracted by
+    /// 40 instructions for one number and 4 for two, where it had been 24 for two and none
+    /// for one, and the stage took a third longer. No test shows that:
+    /// `tools/bench/stages.py pairs` compares two builds.
     #[inline(always)]
     fn step<const EDGE: bool, const SAME: bool>(&self, strip: &mut Strip, column: usize) {
         let (both, one) = (self.both.to_bits(), self.one.to_bits());
@@ -393,22 +403,23 @@ impl Fabric {
         for (dx, dy) in NEIGHBOURS {
             let column = column.wrapping_add_signed(dx + dy * LAG as isize);
             let row = 2usize.wrapping_add_signed(dy);
-            let others_move = lanes(&strip.moves[column], row);
-            let others_there = lanes(&strip.there[column], row);
-            let others = &mut strip.heights[column][row..row + LANES];
-            let others: &mut [f64; LANES] = others.try_into().expect("as many");
-            for lane in 0..LANES {
+            let others_move = *lanes(&strip.moves[column], row);
+            let others_there = *lanes(&strip.there[column], row);
+            let mut others = *lanes(&strip.heights[column], row);
+            let pull: [u64; LANES] = std::array::from_fn(|lane| {
                 let two = moves[lane] & others_move[lane];
                 let share = if SAME { one } else { both & two | one & !two };
-                let pull = ((others[lane] - heights[lane]) * f64::from_bits(share)).to_bits();
-                let (mut mine, mut other) = (moves[lane], others_move[lane]);
-                if EDGE {
-                    mine &= others_there[lane];
-                    other &= there[lane];
-                }
-                heights[lane] += f64::from_bits(pull & mine);
-                others[lane] -= f64::from_bits(pull & other);
+                ((others[lane] - heights[lane]) * f64::from_bits(share)).to_bits()
+            });
+            for lane in 0..LANES {
+                let mine = moves[lane] & if EDGE { others_there[lane] } else { u64::MAX };
+                heights[lane] += f64::from_bits(pull[lane] & mine);
             }
+            for lane in 0..LANES {
+                let other = others_move[lane] & if EDGE { there[lane] } else { u64::MAX };
+                others[lane] -= f64::from_bits(pull[lane] & other);
+            }
+            strip.heights[column][row..row + LANES].copy_from_slice(&others);
         }
         strip.heights[column][2..2 + LANES].copy_from_slice(&heights);
     }

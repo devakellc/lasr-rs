@@ -1018,7 +1018,8 @@ pub(super) fn outputs(
     let given = plan.pipeline.catalog().files.iter();
     let rasters = plan.rasters.iter().flatten().map(RasterFile::location);
     let inputs = inputs.iter().chain(given).chain(of_catalog).chain(rasters);
-    let mut claims = Claims::new(inputs)?;
+    let directory = plan.pipeline.directory().cloned();
+    let mut claims = Claims::new(inputs)?.starting_in(directory);
     let mut outputs = Outputs::default();
     for (index, stage) in plan.pipeline.stages().iter().enumerate() {
         let mut files = Vec::new();

@@ -101,7 +101,7 @@ fn a_hostile_header_holds_what_the_specification_says() {
     for (name, ordinary, extended, most) in cases {
         std::fs::write(&path, headers::file(ordinary, extended)).expect("a file");
         for (records, most) in [(false, most[0]), (true, most[1])] {
-            let inputs = [Location::Local(path.clone())];
+            let inputs = [Location::local(path.clone())];
             let sources = ByteSources::new(HttpSettings::default(), Environment::default());
             let mut catalog = None;
             let held = meter::peak(&mut || {

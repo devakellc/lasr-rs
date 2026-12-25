@@ -13,7 +13,6 @@ mod golden;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use lasr_core::attribute::{Attribute, Scaling, StorageType, canonical};
@@ -245,7 +244,7 @@ fn scaling(scale: f64, offset: f64) -> Scaling {
 }
 
 fn location(name: &str) -> Location {
-    Location::Local(PathBuf::from(name))
+    Location::local(name)
 }
 
 /// A schema of coordinates in centimetres and these attributes.

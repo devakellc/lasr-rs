@@ -44,7 +44,7 @@ pub(crate) fn trusted_roots(env: &Environment) -> Result<(RootCerts, usize), Err
             reason,
         };
         let mut pem = Vec::new();
-        std::fs::File::open(&path)
+        std::fs::File::open(env.file(&path))
             .and_then(|file| file.take(MAX_BUNDLE + 1).read_to_end(&mut pem))
             .map_err(|e| error(e.to_string()))?;
         if pem.len() as u64 > MAX_BUNDLE {

@@ -39,8 +39,9 @@ pub(crate) use chunk::Share;
 use owner::Cell;
 use squares::{Lattice, Square};
 
-pub(crate) use buffer::is_raised;
+pub(crate) use buffer::LargerBuffer;
 pub use buffer::{Buffer, Need, add_up};
+pub(crate) use buffer::{is_raised, of_pieces};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
 pub use known::Known;
@@ -85,7 +86,8 @@ impl Source {
 pub fn stem(location: &Location) -> String {
     let name = match location {
         Location::Local(path) => {
-            let stem = path.file_stem().unwrap_or(path.as_os_str());
+            let stem = path.given().file_stem();
+            let stem = stem.unwrap_or(path.given().as_os_str());
             stem.to_string_lossy().into_owned()
         }
         // Printed without the query string (IO-4).
@@ -129,6 +131,8 @@ pub struct Chunks {
     /// The box of the catalog.
     catalog: BoundingBox,
     buffer: Buffer,
+    /// That of the pieces of files that are run alone, in their own file.
+    of_pieces: Option<Buffer>,
     cut: Cut,
     /// The chunks, in the order of DM-17 to DM-19, the pieces of one that was
     /// split in its place.
@@ -293,6 +297,7 @@ impl Chunks {
             boxes,
             catalog,
             buffer: cutting.buffer,
+            of_pieces: None,
             cut,
             entries,
             pieces: Vec::new(),
@@ -351,9 +356,74 @@ impl Chunks {
         self.catalog
     }
 
-    /// The buffer of the run.
+    /// The same for files that are run alone (`independent_files`), made without a buffer:
+    /// the pieces of one that is [split](Self::split) have this, of points of their own
+    /// file and of no other, as in a run over that file (D452).
+    #[must_use]
+    pub fn with_buffer_of_pieces(self, buffer: Buffer) -> Self {
+        Self {
+            of_pieces: Some(buffer),
+            ..self
+        }
+    }
+
+    /// The buffer of the run, which files that are run alone have not, but for their
+    /// pieces ([`buffer_of`](Self::buffer_of)).
     pub fn buffer(&self) -> Buffer {
         self.buffer
+    }
+
+    /// The buffer of the pieces of files that are run alone; `None` in any other run.
+    pub(crate) fn buffer_of_pieces(&self) -> Option<Buffer> {
+        self.of_pieces
+    }
+
+    /// How far around it a chunk has the rasters that are loaded from files: the buffer of
+    /// the run, also for files that are run alone, which exclude the points of their
+    /// neighbours and not a raster (D457).
+    pub(crate) fn buffer_of_rasters(&self) -> Buffer {
+        self.of_pieces.unwrap_or(self.buffer)
+    }
+
+    /// The buffer of a chunk: that of the run, or that of a piece.
+    pub fn buffer_of(&self, chunk: &Chunk) -> Buffer {
+        self.buffer_at(chunk.piece().is_some())
+    }
+
+    fn buffer_at(&self, is_piece: bool) -> Buffer {
+        let of_pieces = self.of_pieces.filter(|_| is_piece);
+        of_pieces.unwrap_or(self.buffer)
+    }
+
+    /// The box beyond which there is no point for a chunk: that of the catalog, or of its
+    /// file when that is run alone.
+    pub(crate) fn bounds_of(&self, chunk: &Chunk) -> BoundingBox {
+        let core = match self.of_pieces {
+            Some(_) => chunk.core().bounds(),
+            None => return self.catalog,
+        };
+        let whole = chunk.piece().map(|piece| piece.whole);
+        whole.or(core).unwrap_or(self.catalog)
+    }
+
+    /// How far around it a piece of a file that is run alone has the points of that file
+    /// (D452); `None` where no such file was split.
+    pub fn width_of_pieces(&self) -> Option<f64> {
+        let of_pieces = self.of_pieces.filter(|_| self.has_pieces());
+        of_pieces.map(|buffer| buffer.width())
+    }
+
+    /// Whether a chunk was split.
+    pub(crate) fn has_pieces(&self) -> bool {
+        !self.pieces.is_empty()
+    }
+
+    /// What helps where the buffer was too small.
+    pub(crate) fn larger_buffer(&self) -> LargerBuffer {
+        LargerBuffer {
+            than: self.width_of_pieces().unwrap_or(self.buffer.width()),
+            is_alone: self.of_pieces.is_some(),
+        }
     }
 
     /// The queries that meet no source and make no chunk, each a warning of

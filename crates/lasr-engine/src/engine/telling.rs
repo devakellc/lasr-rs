@@ -9,7 +9,9 @@ use super::Settings;
 use super::chunk::Counted;
 use super::contract::{Message, lock, name};
 use crate::output::OutputError;
-use crate::progress::{ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime};
+use crate::progress::{
+    ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime, Step,
+};
 use crate::reads::{Mode, ReadPlan};
 use crate::report::{MAX_LISTED, RunReport, not_printed, without_secrets};
 use crate::runner::Error;
@@ -48,6 +50,7 @@ pub(super) fn begun(plan: &ReadPlan<'_>, settings: &Settings<'_>) -> RunReport {
     report.is_streaming = plan.mode() == Mode::Streaming;
     report.squares = plan.squares();
     report.buffer = plan.chunks().buffer().width();
+    report.buffer_of_pieces = plan.chunks().width_of_pieces();
     settings.warnings.iter().for_each(|w| report.warning(w));
     report
 }
@@ -57,6 +60,7 @@ pub(super) struct Telling<'t, 'c> {
     plan: &'t ReadPlan<'c>,
     tell: &'t (dyn Fn(Message<'_>) + Sync),
     pub(super) start: Instant,
+    progress: Option<&'t (dyn Fn(&Step) + Sync)>,
     state: Mutex<State>,
 }
 
@@ -72,6 +76,7 @@ impl<'t, 'c> Telling<'t, 'c> {
             reads_points: plan.mode() != Mode::NoPoints,
             is_streaming: plan.mode() == Mode::Streaming,
             buffer: plan.chunks().buffer().width(),
+            buffer_of_pieces: plan.chunks().width_of_pieces(),
             asked: plan.pipeline().catalog().buffer,
             threads: settings.pool.threads(),
             memory: settings.budget,
@@ -92,6 +97,7 @@ impl<'t, 'c> Telling<'t, 'c> {
             plan,
             tell: settings.tell,
             start,
+            progress: settings.progress,
             state: Mutex::new(State {
                 progress,
                 log,
@@ -178,11 +184,26 @@ impl<'t, 'c> Telling<'t, 'c> {
         state.of_run.push(text);
     }
 
+    /// Tells how far the run is, when somebody asked for it.
+    fn step(&self, state: &mut State, is_last: bool, is_whole: bool) {
+        if state.progress.is_some() || self.progress.is_some() {
+            state.done.bytes = fetched(self.plan);
+        }
+        if let Some(progress) = self.progress {
+            progress(&Step {
+                done: state.done,
+                chunks: self.plan.chunks().len(),
+                is_last,
+                is_whole,
+            });
+        }
+    }
+
     fn update(&self, state: &mut State) {
+        self.step(state, false, false);
         let Some(progress) = &mut state.progress else {
             return;
         };
-        state.done.bytes = fetched(self.plan);
         let updated = Some(progress.update(&state.done, self.start.elapsed()));
         // It writes to its file no more, by itself.
         self.wrote(state, updated, |_| {});
@@ -299,10 +320,10 @@ impl<'t, 'c> Telling<'t, 'c> {
     /// Ends the progress: at 100 when the run is `whole`.
     pub(super) fn finish(&self, whole: bool) {
         let state = &mut *lock(&self.state);
+        self.step(state, true, whole);
         let Some(progress) = state.progress.take().filter(|_| whole) else {
             return;
         };
-        state.done.bytes = fetched(self.plan);
         if let Err(error) = progress.finish(&state.done) {
             self.warn(state, &error.to_string());
         }

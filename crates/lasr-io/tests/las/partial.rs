@@ -173,7 +173,7 @@ pub(super) struct Counting {
 impl Counting {
     pub(super) fn new(name: &str, data: Vec<u8>) -> Arc<Self> {
         Arc::new(Self {
-            inner: MemorySource::new(Location::Local(name.into()), data),
+            inner: MemorySource::new(Location::local(name), data),
             reads: AtomicUsize::new(0),
             ranges: Mutex::new(Vec::new()),
         })
@@ -312,7 +312,7 @@ fn payloads_left_in_the_file_are_where_they_say() {
     let start = u64::from_le_bytes(data[235..243].try_into().unwrap()) as usize;
     data[start + 2..start + 18].copy_from_slice(b"other\0\0\0\0\0\0\0\0\0\0\0");
     let f = lasr_io::las::LasFile::open(Arc::new(MemorySource::new(
-        Location::Local("other.las".into()),
+        Location::local("other.las"),
         data.clone(),
     )))
     .unwrap();

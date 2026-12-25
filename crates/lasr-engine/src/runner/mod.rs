@@ -64,28 +64,44 @@ mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
-use std::thread;
+use std::thread::{self, ScopedJoinHandle};
 use std::time::Duration;
 
 pub use self::error::Error;
 pub(crate) use self::error::note_places;
-pub use self::memory::{UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
+pub use self::memory::{
+    Given, SmallerChunks, UNKNOWN_BUDGET, Warning, chunk_memory, default_budget,
+};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
+pub(crate) use self::sink::chunks_written;
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
 pub use self::spill::Spill;
 pub(crate) use self::spill::{Extent, Space as Free};
 
 use crate::platform::Signal;
 
+use self::memory::LOOK;
 pub(crate) use self::memory::{Bytes, Peak};
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
 use self::stop::{Place, Stop};
+
+/// Waits until threads are gone. The end of a scope waits for what they do, and not until
+/// the system has none of them, which a program that calls `fork` after a run needs
+/// (BN-5). A panic goes on here, as at the end of the scope.
+pub(crate) fn join<'s>(threads: impl IntoIterator<Item = ScopedJoinHandle<'s, ()>>) {
+    for thread in threads {
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
 
 /// How often a thread is asked for again when the system refuses one and no
 /// chunk runs, though one ran before, and the pause before each: the thread of
@@ -114,9 +130,8 @@ pub struct Runner<'a> {
     pub keep_going: bool,
     /// The seed of the run (EN-41).
     pub seed: u64,
-    /// Whether the option `chunk` would make smaller chunks, which
-    /// [`Warning::ChunkTooLarge`] then suggests.
-    pub cut: bool,
+    /// What would make smaller chunks, which [`Warning::ChunkTooLarge`] then suggests.
+    pub smaller: SmallerChunks,
     /// The signal that asks the run to stop, once there is one (EN-45), asked
     /// again and again: [`Interrupt::signal`](crate::platform::Interrupt::signal)
     /// in a program.
@@ -174,7 +189,7 @@ impl<'a> Runner<'a> {
             most: at_once(pool.threads()),
             keep_going: false,
             seed: 0,
-            cut: false,
+            smaller: SmallerChunks::None,
             interrupted: &|| None,
             release: &|| {},
             warn: &|_| {},
@@ -182,7 +197,7 @@ impl<'a> Runner<'a> {
             at_most: &|_| 0,
             beside: &|| 0,
             ended: &|_, _| {},
-            look: Duration::from_millis(50),
+            look: LOOK,
         }
     }
 
@@ -267,6 +282,7 @@ impl<'a> Runner<'a> {
         } else {
             let answer = Mutex::new(None);
             thread::scope(|scope| {
+                let threads = RefCell::new(Vec::new());
                 let mut estimate: Box<dyn FnMut(usize) -> Option<u64>> = match source {
                     Source::Known(estimates) => Box::new(|index| Some(estimates[index])),
                     Source::Asked(estimate) => {
@@ -282,10 +298,11 @@ impl<'a> Runner<'a> {
                                     shared.notify();
                                 }
                             });
-                        if let Err(error) = started {
-                            shared
+                        match started {
+                            Ok(thread) => threads.borrow_mut().push(thread),
+                            Err(error) => shared
                                 .stop
-                                .fail(Place { chunk: 0, step: 0 }, Error::Threads(error));
+                                .fail(Place { chunk: 0, step: 0 }, Error::Threads(error)),
                         }
                         let mut last = None;
                         Box::new(move |index| {
@@ -338,8 +355,15 @@ impl<'a> Runner<'a> {
                                 None => {}
                             }
                         })
-                        .map(drop)
+                        .map(|thread| {
+                            let mut threads = threads.borrow_mut();
+                            join(threads.extract_if(.., |t| t.is_finished()));
+                            threads.push(thread);
+                        })
                 });
+                // It lets go of the thread that estimates.
+                drop(estimate);
+                join(threads.into_inner());
             });
         }
 
@@ -471,7 +495,7 @@ impl<'a> Runner<'a> {
                             chunk: next,
                             estimate: bytes,
                             memory: self.memory,
-                            cut: self.cut,
+                            smaller: self.smaller,
                         };
                         shared.tell_with(next, warning);
                     }
@@ -586,7 +610,7 @@ impl fmt::Debug for Runner<'_> {
             .field("most", &self.most)
             .field("keep_going", &self.keep_going)
             .field("seed", &self.seed)
-            .field("cut", &self.cut)
+            .field("smaller", &self.smaller)
             .finish_non_exhaustive()
     }
 }
@@ -830,6 +854,8 @@ impl Chunk<'_> {
     /// Whether it is to stop. A long job asks this from time to time, on any
     /// thread, and gives [`Error::Stopped`].
     pub fn is_stopped(&self) -> bool {
+        #[cfg(test)]
+        tests::hear(self);
         self.shared.stop.stops(self.place)
     }
 

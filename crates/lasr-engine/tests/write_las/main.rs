@@ -13,7 +13,8 @@
 //!   stages, and ends in the middle;
 //! - `exit`: the exit of phase 2a: files with a spatial index, and the bytes of
 //!   everything that a run writes;
-//! - `memory`: what a run takes beside its budget.
+//! - `memory`: what a run takes beside its budget;
+//! - `order`: the COPC file of a whole tile, whatever the order of its points.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -40,6 +41,7 @@ mod exit;
 #[allow(dead_code)]
 mod made;
 mod memory;
+mod order;
 mod random;
 mod rules;
 mod run;
