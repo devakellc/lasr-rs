@@ -2,6 +2,7 @@
 //! before it reads a point.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,7 +26,7 @@ use crate::pipeline::{CopcOptions, Operation, Pipeline, Stage, StageName};
 use crate::plan::Chunk;
 use crate::reads::{self, ReadPlan};
 use crate::run::TileTimes;
-use crate::runner::WAITING_MEMORY;
+use crate::runner::{WAITING_MEMORY, at_once};
 
 /// The most kinds of files whose headers and records are kept: those of a
 /// source can take megabytes, and a run may have ten thousand sources.
@@ -775,6 +776,8 @@ impl<'c> LasOutputs<'c> {
         };
         let is_merged = self.merged.contains_key(&stage);
         let share = CopcMemory::of(budget, is_merged);
+        let chunks = at_once(NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN));
+        let chunks = chunks.get() as u64;
         let threads = threads as u64;
         let all = waiting.all.unwrap_or(0);
         // The files of the chunks that run at once, each gone with its chunk.
@@ -782,7 +785,7 @@ impl<'c> LasOutputs<'c> {
             true => (all, all),
             false => (
                 waiting.most.min(all),
-                waiting.most.saturating_mul(threads).min(all),
+                waiting.most.saturating_mul(chunks).min(all),
             ),
         };
         let spills = each.saturating_mul(waiting.record) > share.waiting;
