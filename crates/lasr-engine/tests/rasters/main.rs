@@ -21,6 +21,7 @@
 //! - `filtered`: `focal` and `pit_fill` against their kernels, in chunks, under queries
 //!   and behind a matrix;
 //! - `gaps`: the same over files that do not touch;
+//! - `nothing`: what is said when a stage gets a raster or triangles without anything;
 //! - `alone`: files that are run alone beside others (`independent_files`);
 //! - `cog`: `write_cog`, which writes the raster of the run (IO-60);
 //! - `squares`: runs without points that are split by their cells;
@@ -50,6 +51,7 @@ mod gaps;
 #[path = "../engine/made.rs"]
 mod made;
 mod model;
+mod nothing;
 mod pieces;
 mod random;
 mod runs;

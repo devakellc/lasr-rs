@@ -183,7 +183,7 @@ fn unlike(a: &Given, b: &Given) -> Vec<String> {
 fn unsure(made: &Made) -> Vec<String> {
     let told = made.warnings.iter().filter(|w| w.contains("buffer"));
     let mut told: Vec<_> = told
-        .map(|w| w.replace(", without `independent_files`,", ""))
+        .map(|w| w.replace("without `independent_files`, ", ""))
         .collect();
     told.sort_unstable();
     told

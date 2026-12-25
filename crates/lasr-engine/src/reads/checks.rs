@@ -500,6 +500,52 @@ pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
     })
 }
 
+/// The `local_maximum` whose window does not reach from the centre of a cell to those of
+/// all that touch it, so that two of these can be tops (D458). One at half the window is
+/// outside (FX-30).
+pub(super) fn windows(plan: &ReadPlan<'_>) -> Vec<ReadWarning> {
+    let stages = plan.pipeline.stages().iter().enumerate();
+    let narrow = stages.filter_map(|(index, stage)| {
+        let Operation::LocalMaximum { tops, .. } = stage.operation() else {
+            return None;
+        };
+        let &(_, maker) = plan.pipeline.connections(index).first()?;
+        let size = match plan.raster(maker) {
+            Some(file) => {
+                let placement = file.grid().placement();
+                [placement.width, placement.height]
+            }
+            None => [plan.cell(maker)?; 2],
+        };
+        let window = tops.windows.smallest_from(tops.min_height);
+        let corner = size[0].hypot(size[1]);
+        (window / 2.0 <= corner).then(|| ReadWarning::Window {
+            stage: name(plan.pipeline, index),
+            window,
+            is_of_table: tops.windows.smallest_from(f64::NEG_INFINITY) != tops.windows.largest(),
+            size,
+            enough: rounded_up(2.0 * corner),
+        })
+    });
+    narrow.collect()
+}
+
+/// A number above 0 of three digits, or a few more, that is larger than this one.
+pub(crate) fn rounded_up(number: f64) -> f64 {
+    let digits = 2 - number.log10().floor() as i32;
+    let at = |step: f64| match digits {
+        0.. => step / 10_f64.powi(digits),
+        _ => step * 10_f64.powi(-digits),
+    };
+    let steps = match digits {
+        0.. => number * 10_f64.powi(digits),
+        _ => number / 10_f64.powi(-digits),
+    };
+    // Always more, also of a number of three digits: against the rounding of coordinates, and
+    // for a limit that is not enough itself.
+    at(steps.floor() + 1.0)
+}
+
 /// The sources that have GPS times, by their encoding, each once and in the
 /// order of the catalog.
 #[derive(Default)]

@@ -9,6 +9,7 @@ use lasr_core::{Cell, Grid, NODATA};
 use rayon::prelude::*;
 
 use super::Triangulation;
+use super::words::wider;
 use crate::plan::{self, Boxes, Core, LargerBuffer};
 use crate::raster::{Block, ChunkCells, Complete, MergedCells};
 use crate::runner::Error;
@@ -115,38 +116,37 @@ impl Unsure {
     }
 
     /// What the run says of them, once, by the stage that wrote them, with the buffer
-    /// that it had and the `max_edge` of the triangles when a buffer larger than that says
-    /// which cells have no value (D359).
+    /// that it had and the one, when there is such a one, with which every cell without a
+    /// value is sure to have none (D359).
     pub(super) fn warning(
         self,
         stage: &str,
         larger: LargerBuffer,
-        max_edge: Option<f64>,
+        enough: Option<f64>,
     ) -> Option<String> {
         let Self { valued, empty } = self;
-        let helps = match max_edge.filter(|&max_edge| max_edge >= larger.than) {
-            Some(max_edge) => {
-                let larger = larger.than(format_args!("the `max_edge` of {max_edge}"));
-                format!("{larger} makes them few")
-            }
-            None => format!("{larger} makes them fewer"),
-        };
         let what = match (valued, empty) {
             (0, 0) => return None,
-            (0, _) => format!(
-                "{empty} cells of the raster have no value, and points that their chunks did not \
-                 read could give them one"
-            ),
-            (_, 0) => format!(
-                "{valued} cells of the raster have a value that points that their chunks did not \
-                 read could change"
-            ),
-            _ => format!(
-                "{valued} cells of the raster have a value that points that their chunks did not \
-                 read could change, and {empty} have none and could have one"
-            ),
+            (0, _) => format!("{empty} without a value"),
+            (_, 0) => format!("{valued} with a value"),
+            _ => format!("{valued} with a value, {empty} without one"),
         };
-        Some(format!("{stage}: {what}; {helps}"))
+        let enough = enough.filter(|&enough| enough > larger.than && empty > 0);
+        let settles = enough.map(|enough| {
+            let without = larger.without();
+            format!(
+                "{without}a `buffer` of {enough}, for the `max_edge`, settles those without a value"
+            )
+        });
+        let helps = match settles {
+            Some(settles) if valued == 0 => settles,
+            Some(settles) => format!("{settles}; {}", wider(larger, "the points")),
+            None => wider(larger, "the points"),
+        };
+        Some(format!(
+            "{stage}: points that their chunks did not read could change cells of the raster: \
+             {what}; {helps}"
+        ))
     }
 }
 
@@ -495,36 +495,42 @@ mod tests {
 
     #[test]
     fn the_warning_says_what_can_change_first() {
-        let of = |valued, empty, max_edge| {
+        let of = |valued, empty, enough| {
             let larger = LargerBuffer {
                 than: 20.0,
                 is_alone: false,
             };
-            Unsure { valued, empty }.warning("stage 4, 'focal'", larger, max_edge)
+            Unsure { valued, empty }.warning("stage 4, 'focal'", larger, enough)
         };
         assert_eq!(of(0, 0, None), None);
-        let both = of(5, 7, None).unwrap();
-        assert!(
-            both.starts_with("stage 4, 'focal': 5 cells of the raster have a value"),
-            "{both}"
-        );
-        assert!(
-            both.contains("and 7 have none") && both.ends_with("larger than 20 makes them fewer")
-        );
-        let empty = of(0, 7, Some(10.0)).unwrap();
-        assert!(
-            empty.starts_with("stage 4, 'focal': 7 cells of the raster have no value"),
-            "{empty}"
-        );
-        assert!(
-            empty.ends_with("larger than 20 makes them fewer"),
-            "{empty}"
-        );
-        let edge = of(5, 0, Some(20.0)).unwrap();
-        assert!(
-            !edge.contains("none") && edge.contains("the `max_edge` of 20 "),
-            "{edge}"
-        );
+        let change = "stage 4, 'focal': points that their chunks did not read could change cells \
+                      of the raster: ";
+        let wider = "; each chunk read the points up to 20 around it, and a `buffer` wider than \
+                     the gaps in the points helps, but not everywhere at the outer edge of all \
+                     points";
+        let edge = "; a `buffer` of 20.5, for the `max_edge`, settles those without a value";
+        for (valued, empty, enough, cells, helps) in [
+            (
+                5,
+                7,
+                None,
+                "5 with a value, 7 without one",
+                wider.to_owned(),
+            ),
+            (0, 7, Some(10.0), "7 without a value", wider.to_owned()),
+            (5, 0, Some(20.5), "5 with a value", wider.to_owned()),
+            (0, 7, Some(20.5), "7 without a value", edge.to_owned()),
+            (
+                5,
+                7,
+                Some(20.5),
+                "5 with a value, 7 without one",
+                format!("{edge}{wider}"),
+            ),
+        ] {
+            let warning = of(valued, empty, enough).unwrap();
+            assert_eq!(warning, format!("{change}{cells}{helps}"));
+        }
     }
 
     /// Against all blocks, on small patterns.

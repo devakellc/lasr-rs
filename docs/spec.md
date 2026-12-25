@@ -399,7 +399,7 @@ with evidence; the step is named.
 | D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it. For later stages the region of a `noprocess` source is no such gap (D440) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D358 | What a chunk counts with when stages that lead delete points (EN-26) | As if they deleted nothing, before the chunk and while it runs, as for a filter of the reader. The run stays within its budget, and where most points go fewer chunks run at once than would fit. If a run that matters is seen to wait for it, a chunk counts with less once its points are together, option (c). Answers OQ-314 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` with which every cell without a value is sure to have none: the `max_edge` and the diagonal of a cell, since the centre of a cell can lie beyond the core of its chunk. `max_edge` alone is not enough. It names none for a `focal` or a `pit_fill`, which reach further, behind a matrix, and behind stages that judge points. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D360 | Which of equal heights in one window is the tree top | One that has no equal before it in its window, in the order of the catalog, whether that one is a top or not (FX-30). The points in the window alone decide, so that threads and chunks change nothing. Of 3,743 tops of `Megaplot.las` with `ws` 3 it has 35 fewer than lasR and no other. Answers OQ-350 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D361 | The number of a tree | Its place among the features of the run, from 0, given at the end; the files of crowns get their names then (ST-30). Answers OQ-351 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D362 | The type of the cells of `region_growing` | `f32`, as every raster, and an error beyond 16,777,216 trees (ST-32); `i32` when a run needs it. Answers OQ-352 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -489,8 +489,10 @@ with evidence; the step is named.
 | D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. Its trees are the same too, but their numbers may be others than in that run; the outputs of one run agree on them. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D453 | `unsafe` for the C interface | It is allowed in one new, separate crate, `lasr-capi`, and there for the C interface only (OQ-401 (a)). How that is held is not the owner's but the main session's, on the delegation of 2026-12-23: the crate has one module, `ffi`, that may hold it, with a `SAFETY` comment at each block; everywhere else the lints go on to forbid it, and a test of the workspace reads the sources for it; the unit tests of the crate run under Miri, and a program in C in continuous integration, on Linux under the address sanitizer too. AR-1 and QR-15 are changed for it | User, 2026-12-25; the main session for how it is held |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D455 | A stage that takes a triangulation without a triangle, or a raster without a value, in the whole run | The run goes on and ends well, and says it once, at its end: the stage that makes the triangulation, or the raster from points, names the later stages that get nothing, its filter and that of the reader, and `npoints_per_class` of `summarise` when one of these asks for a class. A triangulation of which `max_edge` leaves out every triangle has none, and a `spikefree` whose points make no triangle has no value. Only the first stage of a chain speaks. No warning when one chunk had a triangle or a value, nor when a chunk failed, which could have had one. When no point met the filter, or `max_edge` is no wider than the buffer and leaves out every triangle, and no query, `noprocess` or `stop_if` left out a part of the files, the warning of ST-11 is left out, since no `buffer` finds a point. `rasterize`, `hulls`, `focal`, `pit_fill`, `local_maximum`, `region_growing` and `write_cog` get nothing then; `transform_with` with `=` when no chunk has points on one line alone either, whose values it would take. Silent on purpose: `transform_with` with `-` or `+`, which has a warning of its own for the points that it deletes; a stage with an `output` that no other takes, whose file or result shows that nothing is in it; `neighborhood_metrics` without a tree, since a place without trees is no mistake; and what takes a `load_raster`, a file of the user. Before, a filter for a class that no point has gave an empty raster and no word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D456 | The number of a feature in a GeoJSON file, which is its member `id` as in lasR: GDAL makes the own number of the feature of it and shows it in no column, so that `ogr2ogr` to CSV gives empty rows and QGIS a layer of trees without an attribute | It is an attribute too, the last one, of every feature that has a number, those of `local_maximum` and `neighborhood_metrics`: `id`, or the next free name as in D411, so that both formats have the same attributes. The member stays as it is | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D457 | A `load_raster` with `independent_files` | A file that is run alone has the loaded raster beyond its edge too, as far as a run over that file alone has it: a raster that the user loads is no neighbouring file. So a file that was split (EN-12), one that was not and a plain run agree, as D442 has it. lasR has a buffer of 0 there and cuts the raster to the file: with a raster of 10 m that goes on beside `Topography.las` and a `focal` of 250 m 852 of its 900 cells differ from those without `independent_files`, all where the window reaches beyond the file (V481). Two exceptions. `transform_with` looks for the nearest cell with a value (D250) among those that a chunk has, so that a file that was split can keep fewer points than the whole one; it warns, and a plain run that is cut alike does the same. And a file that lies wholly beside the raster, but no farther than the buffer, takes the nearest cells, where a run over that file alone is refused | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D458 | A window of `local_maximum` that does not hold all cells around a cell of its raster | The tops stay those of lasR, and a warning before the run, which `lasr plan` shows too, names the window, the size of the cells and a `ws` with which no two cells that touch are tops. A cell at half the window is outside (FX-30), so that up to 2·`res` no cell beside one is compared, and up to 2·√2·`res` none at its corners. `Topography.las` with a `res` of 2: 951 of 2,051 tops with a `ws` of 5 touch another, and none with 6. Of a table the smallest window counts that a cell of `min_height` or more can have. The cells of a `load_raster` are known when the plan opened its file | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D459 | How a release is compiled | `codegen-units = 1` in `[profile.release]`. With the default of 16 a crate is cut into units by its size, and code that is added in one place decides whether a loop in another becomes vector code: `classify_with_csf` took a third longer in a build whose kernel had the same source. With one unit it is as fast as before, and no other stage is clearly slower: up to 5 % is within the scatter (`docs/benchmarks.md`). The loop of that stage has been rewritten since and is as fast with 16 units, so that the setting is a safeguard for the others. Link-time optimisation (`thin`) does not cure it and is not set. The price is the build, also for `cargo install` and the packages of a release: on 4 processors 165 s by the clock in place of 100, for about the same work. The dev and test profiles stay as they are; tests and examples with `--release` take it too | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D461 | The strips and tiles of raster files in a run that reads no point (EN-23) | None are kept unpacked for a local file, although squares side by side (D438) unpack some again: to keep them gained little or no time. Measured with a `focal` over a local file of 8,000 × 8,000 cells, with 4 threads on a busy machine, without and with strips that are kept: in 25 squares at 150 MiB, 3.5 to 3.9 s and 3.7 s for a file in tiles, 6.7 to 7.6 s and 6.3 to 6.6 s for one in strips of a row; in 4 squares at 1 GiB, 3.1 to 3.2 s and 3.3 to 3.8 s, and 4.9 to 5.3 s and 4.1 to 4.8 s. The peak was some 20 to 95 MiB higher with them. With deflated strips of 64 rows it is otherwise: a `focal` over 6,208 × 6,208 cells on one thread took 8.3 s of processor time in one chunk, and 14.6 and 21.1 s in chunks of 100 and 50 m, where the same file without compression took 7.5 to 8.4 s. So they are to be kept for remote files, whose strips each square fetches again, and for compressed strips of several rows: a piece of work of its own, with a measurement of the time and of the bytes fetched. Until then none are kept there either | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
@@ -6078,16 +6080,22 @@ needs are in their own requirements, and where the table names another.
   for a run of one chunk alone, no shape stays what it is: a place is then sure
   when the whole box of the catalog is covered, and else not. One warning for
   the run counts the cells and the points, each in the chunk that writes or owns
-  it, that are not sure, and names the option `buffer` (D250, D252). Of cells it
-  counts first those with a value, which another could take the place of, and
-  then those without, which could have one: where points are far apart most are
-  of the second kind, and stay without. With a `max_edge` that the buffer does
-  not have it names a `buffer` larger than that (D359). Each raster (ST-12)
-  and each that filters make of one (ST-21, ST-22) that is written, and of which
-  no other that is written is made, has a warning of its own, which names its
-  stage and counts its cells, one that a filter made of any cell that is not
-  sure among them: also when the raster before it has no file. One that a
-  `write_cog` takes counts as written, and its maker gives the warning (IO-60).
+  it, that are not sure, how far each chunk read, and what helps: a `buffer`
+  wider than the gaps in the points (D250, D252). The circle of a triangle has
+  no point in it, so that such a buffer reaches over all of them but at the
+  outer edge of all points, where they have no bound. The warning does not say
+  that a larger buffer leaves fewer: of four tiles of bcts 4,970 cells are not
+  sure with 21 m and 4,911 with 150 m, but those with a value among them are 145
+  and then 234, since others get one. Of cells it counts first those with a
+  value, which another could take the place of, and then those without, which
+  could have one: where points are far apart most are of the second kind, and
+  stay without. With a `max_edge` it names the `buffer` that settles those
+  without a value, where there is one (D359). Each raster (ST-12) and each that
+  filters make of one (ST-21, ST-22) that is written, and of which no other that
+  is written is made, has a warning of its own, which names its stage and counts
+  its cells, one that a filter made of any cell that is not sure among them:
+  also when the raster before it has no file. One that a `write_cog` takes
+  counts as written, and its maker gives the warning (IO-60).
 
   A stage that writes triangles says in one warning how many of them are not
   sure, and at how many points triangles can be missing: points that the chunk
@@ -6684,7 +6692,9 @@ vectors (DM-34, IO-61).
   - With `connect`, a `filter` (D374), whose error names `min_height`,
     `use_attribute` other than `Z`, `record_attributes` and `store_in_attribute`
     are errors, and so are a window, a table or a `min_height` that FX-31 or
-    `f64` does not allow.
+    `f64` does not allow. A window of 2·√2 times the size of the cells or less,
+    or twice their diagonal where they are no squares, has a warning: two cells
+    that touch can both be tops (D458).
   - The points of a chunk are stored with the scale of its first source (DM-14).
     Where sources have other scales or offsets, two chunks can therefore round a
     point apart by half a step, and heights that are equal within that, or a
@@ -6783,6 +6793,9 @@ vectors (DM-34, IO-61).
     farther than the edge of what the chunk read are counted in a warning;
     behind stages that judge points by their neighbours, than the edge of what
     is sure (D344).
+    The warning names a `buffer` that finds the neighbours of all, the farthest
+    distance to a `k`-th neighbour that was found, rounded up. It names none
+    behind such stages, nor where a chunk had fewer than `k` points.
     What lies beyond the box of the catalog is no edge, and a run with
     `independent_files` has none.
   - The points of the buffer get their values like those of the core. Points
@@ -10793,6 +10806,18 @@ D433 and D438, the memory of runs that read no point (2026-12-25):
   the warning names a `chunk` with which none is too large.
 - EN-12: such a run cuts its chunks into squares itself where the files do not
   depend on it. EN-17 and EN-49 have the side of the squares.
+
+What warnings advise, and stages that get nothing (2026-12-25):
+
+- ST-11: the warnings of cells, triangles and points that are not sure say how
+  far each chunk read, and that a `buffer` wider than the gaps in the points
+  helps. They said that one larger than the buffer that was read makes them
+  fewer, which gave no size that helps. ST-35, and ST-36 with it, name the size
+  that finds all neighbours.
+- New: D455, one warning when a triangulation or a raster has nothing in the
+  whole run for the stages that take it.
+- New: D458, the warning of a window of `local_maximum` that does not hold the
+  cells around a cell (ST-31).
 
 The cloths of `classify_with_csf` and a terrain model (2026-12-25):
 
