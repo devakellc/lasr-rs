@@ -1113,7 +1113,7 @@ fn outlines_take_what_is_counted() {
 fn write(geometry: lasr_core::vector::Geometry, has_z: bool) {
     let layer =
         lasr_core::vector::Layer::new("layer", GeometryType::MultiPolygon, has_z, Vec::new(), None);
-    let location = lasr_io::Location::Local("a.geojson".into());
+    let location = lasr_io::Location::local("a.geojson");
     let plan = lasr_io::geojson::GeoJsonPlan::new(&location, layer.unwrap());
     plan.encode(&[hulls::feature(geometry)]).unwrap();
 }

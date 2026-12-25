@@ -11,7 +11,7 @@ use super::{Refused, Triangulation};
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
 use crate::pipeline::ConnectKey;
-use crate::plan;
+use crate::plan::{self, LargerBuffer};
 use crate::result::StageResult;
 use crate::runner::{self, Bytes, Error, Ordered};
 use crate::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
@@ -54,7 +54,7 @@ pub(super) struct Hulls {
     vectors: VectorOutput,
     is_connected: bool,
     /// The buffer of the run.
-    width: f64,
+    larger: LargerBuffer,
 }
 
 /// What the chunks gave: their features, and what in them is not sure.
@@ -85,14 +85,14 @@ impl Sum {
         vectors.finish(run, &mut self.vectors)
     }
 
-    /// The files of the run, whose buffer had this width.
+    /// The files of the run.
     pub(super) fn files(
         self,
         run: &StageRun<'_>,
         vectors: &VectorOutput,
-        width: f64,
+        larger: LargerBuffer,
     ) -> Result<Vec<String>, Error> {
-        if let Some(warning) = self.unsure.warning(width) {
+        if let Some(warning) = self.unsure.warning(larger) {
             run.warn(format_args!("{}: {warning}", run.name()));
         }
         vectors.result(run, self.vectors)
@@ -170,7 +170,7 @@ impl Hulls {
         Ok(vectors.map(|vectors| Self {
             vectors,
             is_connected,
-            width: setup.plan().chunks().buffer().width(),
+            larger: setup.plan().chunks().larger_buffer(),
         }))
     }
 }
@@ -255,7 +255,7 @@ impl Execute for Hulls {
         if let Some(warning) = beyond.warning() {
             run.warn(format_args!("{}: {warning}", run.name()));
         }
-        let files = sum.files(run, &self.vectors, self.width)?;
+        let files = sum.files(run, &self.vectors, self.larger)?;
         let key = "hulls";
         Ok(Some(StageResult::Vectors { key, files }))
     }

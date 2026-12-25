@@ -402,7 +402,7 @@ fn points_far_from_a_value_are_told_in_chunks() {
         let unsure: usize = rest.split(' ').next().unwrap().parse().unwrap();
         assert!(rest.contains("is not sure"), "{warning}");
         assert!(
-            rest.ends_with("a `buffer` larger than 2.5 makes them fewer"),
+            rest.contains("; each chunk read the points up to 2.5 around it, and a `buffer` wider"),
             "{warning}"
         );
         assert!(
@@ -808,7 +808,11 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
             true,
         );
         let whole = over(&tiles(), &json!({"chunk": 1_000_000}), stages.clone());
-        let whole = left(&whole, attribute, 1);
+        let mut whole = left(&whole, attribute, 1);
+        // With a `max_edge` of 8 no triangle counts, which the run says (D455).
+        let is_of_nothing = |w: &String| w.contains("there is no triangle in the whole run");
+        assert_eq!(whole.warnings.iter().any(is_of_nothing), max_edge == 8.0);
+        whole.warnings.retain(|w| !is_of_nothing(w));
         assert_eq!(whole.warnings, [""; 0]);
         let right: BTreeMap<_, _> = (whole.points.iter())
             .map(|(place, value)| (place.map(f64::to_bits), *value))
@@ -821,7 +825,7 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
             json!({"chunk": 30, "buffer": 45}),
             json!({"buffer": 1000}),
         ] {
-            let [one, more] = [1, 8].map(|threads| {
+            let [mut one, more] = [1, 8].map(|threads| {
                 left(
                     &over(&tiles(), &catalog, stages.clone()),
                     attribute,
@@ -829,13 +833,15 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
                 )
             });
             assert_eq!(one.warnings, more.warnings);
+            one.warnings.retain(|w| !is_of_nothing(w));
             assert!(one.by_place() == more.by_place(), "{catalog}");
             assert_eq!(one.points.len(), whole.points.len());
             let differ = (one.points.iter())
                 .filter(|(place, value)| right[&place.map(f64::to_bits)] != *value)
                 .count();
             let unsure = one.warnings.first().map_or(0, |warning| {
-                let words = "points that their chunks did not read could change it; a `buffer`";
+                let words =
+                    "points that their chunks did not read could change it; each chunk read ";
                 assert!(warning.contains(words), "{warning}");
                 let count = warning.split("the value of ").nth(1).unwrap();
                 count.split(' ').next().unwrap().parse().unwrap()
@@ -849,7 +855,8 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
             }
             told += usize::from(unsure > 0);
         }
-        assert!(told > 0);
+        // Where no triangle counts in the whole run every point is sure to have none.
+        assert_eq!(told > 0, max_edge != 8.0);
     }
 }
 
@@ -865,7 +872,11 @@ fn a_chunk_with_few_points_to_triangulate() {
     let nothing = &["Classification == 77"][..];
     let all = of(nothing, "=", "height");
     assert!(all.points.len() == 240 && all.points.iter().all(|(_, value)| *value == 0.0));
-    assert_eq!(all.warnings, [""; 0]);
+    // That the run had no triangle is told once (D455).
+    let [told] = &all.warnings[..] else {
+        panic!("{:?}", all.warnings)
+    };
+    assert!(told.contains("there is no triangle in the whole run"));
     for operator in ["-", "+"] {
         let gone = of(nothing, operator, "Z");
         assert!(gone.points.is_empty());

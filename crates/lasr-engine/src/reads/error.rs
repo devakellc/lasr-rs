@@ -437,6 +437,19 @@ pub enum ReadWarning {
         /// The stage.
         stage: StageName,
     },
+    /// A window of `local_maximum` that does not hold all cells around a cell (D458).
+    Window {
+        /// The stage.
+        stage: StageName,
+        /// The smallest window that a top can have.
+        window: f64,
+        /// Whether it is one of several, of `ws_lut`.
+        is_of_table: bool,
+        /// The width and the height of a cell.
+        size: [f64; 2],
+        /// A window that holds them.
+        enough: f64,
+    },
     /// A radius of a neighbourhood, whose square root lasR takes (D288).
     Radius {
         /// The first stage with one.
@@ -550,6 +563,32 @@ impl fmt::Display for ReadWarning {
                  depends on how the run is cut into chunks, and two on either side of an edge \
                  can be nearer than its distance; a random order avoids both"
             ),
+            Self::Window {
+                stage,
+                window,
+                is_of_table,
+                size: [width, height],
+                enough,
+            } => {
+                let [of, which, helps, avoid] = match is_of_table {
+                    true => ["`ws_lut` has a window", ", which", "windows of", "avoid"],
+                    false => ["`ws`", "", "a `ws` of", "avoids"],
+                };
+                write!(
+                    f,
+                    "{stage}: its {of} of {window}{which} compares a cell only with those nearer than {}, and in a \
+                     raster with a `res` of {width}",
+                    window / 2.0
+                )?;
+                if width != height {
+                    write!(f, " by {height}")?;
+                }
+                write!(
+                    f,
+                    " not with all that touch it: neighbouring cells can both become tops; \
+                     {helps} {enough} or more {avoid} that"
+                )
+            }
             Self::Radius { stage, key, radius } => write!(
                 f,
                 "{stage} looks for neighbours within its `{key}`, {radius}, where lasR looks \

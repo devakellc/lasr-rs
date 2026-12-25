@@ -469,7 +469,7 @@ fn a_local_file_at_fault_ends_the_reads_after_it() {
     let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "unwanted");
     let local = dir.join("none.las");
     std::fs::write(&local, "no LAS file").unwrap();
-    inputs.insert(0, Location::Local(local.clone()));
+    inputs.insert(0, Location::local(local.clone()));
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let error = Catalog::build(&inputs, &sources).unwrap_err();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -498,6 +498,24 @@ fn a_cancel_after_reads_were_given_up() {
     }
     drop(metadata(&rig, &paths));
     assert_eq!((rig.scheduler.waiting(), cached(&rig)), (0, (0, 0)));
+}
+
+/// The end of a run waits for the workers of its scheduler (BN-5), here for one that
+/// takes its time to go.
+#[test]
+fn the_end_waits_for_the_workers() {
+    let rig = rig(1);
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let is_gone = Arc::new(AtomicBool::new(false));
+    let gone = Arc::clone(&is_gone);
+    let worker = move || {
+        thread::sleep(Duration::from_millis(100));
+        gone.store(true, Ordering::SeqCst);
+    };
+    let workers = &rig.scheduler.shared.threads;
+    workers.spawn("lasr-io", worker).unwrap();
+    sources.end(Duration::from_secs(1000));
+    assert!(is_gone.load(Ordering::SeqCst));
 }
 
 /// A panic while reads are withdrawn cancels the run with its message
@@ -607,7 +625,7 @@ fn reads_are_given_up_while_a_local_file_is_read() {
     let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "held");
     let local = dir.join("panics-told.las");
     std::fs::write(&local, LAS).unwrap();
-    inputs[0] = Location::Local(local);
+    inputs[0] = Location::local(local);
     for i in 2..20 {
         rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
     }

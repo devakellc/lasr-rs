@@ -1,20 +1,21 @@
 {
   "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"]},
   "buffer": 0.0,
+  "buffer_of_pieces": null,
   "chunks": [
-    {"bounds":[700.0,1470.0,735.0,1470.0],"buffer_sources":[0],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663691,"points_decoded":161,"points_kept":0},"index":0,"name":"cell_lines_0","piece":null,"sources":[],"stopped_at":null,"whole":"mode"},
-    {"bounds":[735.0,1470.0,770.0,1470.0],"buffer_sources":[0],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663691,"points_decoded":161,"points_kept":0},"index":1,"name":"cell_lines_1","piece":null,"sources":[],"stopped_at":null,"whole":"mode"},
-    {"bounds":[770.0,1470.0,770.0,1470.0],"buffer_sources":[0],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663691,"points_decoded":161,"points_kept":0},"index":2,"name":"cell_lines_2","piece":null,"sources":[],"stopped_at":null,"whole":"mode"},
-    {"bounds":[700.0,1435.0,735.0,1470.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663791,"points_decoded":161,"points_kept":60},"index":3,"name":"cell_lines_3","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
-    {"bounds":[735.0,1435.0,770.0,1470.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663791,"points_decoded":161,"points_kept":60},"index":4,"name":"cell_lines_4","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
-    {"bounds":[770.0,1435.0,770.0,1470.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663691,"points_decoded":161,"points_kept":0},"index":5,"name":"cell_lines_5","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
-    {"bounds":[700.0,1400.0,735.0,1435.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663791,"points_decoded":161,"points_kept":60},"index":6,"name":"cell_lines_6","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
-    {"bounds":[735.0,1400.0,770.0,1435.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663791,"points_decoded":161,"points_kept":60},"index":7,"name":"cell_lines_7","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
-    {"bounds":[770.0,1400.0,770.0,1435.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":3663691,"points_decoded":161,"points_kept":0},"index":8,"name":"cell_lines_8","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"}
+    {"bounds":[700.0,1470.0,735.0,1470.0],"buffer_sources":[0],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":0},"index":0,"name":"cell_lines_0","piece":null,"sources":[],"stopped_at":null,"whole":"mode"},
+    {"bounds":[735.0,1470.0,770.0,1470.0],"buffer_sources":[0],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":0},"index":1,"name":"cell_lines_1","piece":null,"sources":[],"stopped_at":null,"whole":"mode"},
+    {"bounds":[770.0,1470.0,770.0,1470.0],"buffer_sources":[0],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":0},"index":2,"name":"cell_lines_2","piece":null,"sources":[],"stopped_at":null,"whole":"mode"},
+    {"bounds":[700.0,1435.0,735.0,1470.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":60},"index":3,"name":"cell_lines_3","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
+    {"bounds":[735.0,1435.0,770.0,1470.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":60},"index":4,"name":"cell_lines_4","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
+    {"bounds":[770.0,1435.0,770.0,1470.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":0},"index":5,"name":"cell_lines_5","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
+    {"bounds":[700.0,1400.0,735.0,1435.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":60},"index":6,"name":"cell_lines_6","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
+    {"bounds":[735.0,1400.0,770.0,1435.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":60},"index":7,"name":"cell_lines_7","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"},
+    {"bounds":[770.0,1400.0,770.0,1435.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":4508,"memory":4712267,"points_decoded":161,"points_kept":0},"index":8,"name":"cell_lines_8","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"}
   ],
-  "estimate": {"bytes":40572,"bytes_once":4508,"chunks_over_memory":0,"largest_memory":3663791,"points_decoded":1449,"points_kept":242},
+  "estimate": {"bytes":40572,"bytes_once":4508,"chunks_over_memory":0,"largest_memory":4712267,"points_decoded":1449,"points_kept":242},
   "kept_whole_by": null,
-  "memory": {"budget":4294967296,"chunks":3758096384,"ending":0,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":3758096384,"ending":0,"run":0,"scratch":0},
   "mode": "streaming",
   "requested": {"bytes":0,"requests":0},
   "sources": [

@@ -27,10 +27,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 
-use lasr_engine::platform::outlive_file_size_limit;
-use lasr_engine::prepare::RunOptions;
-use lasr_engine::{ByteSources, Environment, HttpSettings, Info, Location, printable};
-use lexopt::{Arg, Parser, ValueExt};
+use lasr_engine::api::{
+    LASR_COMMIT, LASR_VERSION, Location, Options, Outcome, REMOTE, Run, VERSION,
+};
+use lasr_engine::process::{outlive_file_size_limit, printable};
+use lexopt::{Arg, Parser};
 
 const HELP: &str = "\
 Usage:
@@ -87,11 +88,14 @@ enum Command {
     },
     Run {
         pipeline: PathBuf,
-        options: RunOptions,
+        options: Options,
+        /// `--progress` and `--no-progress`, instead of what the pipeline says.
+        progress: Option<bool>,
     },
     Plan {
         pipeline: PathBuf,
-        options: RunOptions,
+        options: Options,
+        progress: Option<bool>,
         json: bool,
     },
 }
@@ -102,9 +106,6 @@ enum Failure {
     Usage(String),
     /// The command failed: exit status 1.
     Failed(String),
-    /// The result was printed, without the sources that could not be read, each
-    /// of which was named: exit status 1.
-    Incomplete,
     /// The command ended with this exit status, and said why.
     Told(u8),
     /// Standard output was closed by who read it: exit status 1, nothing said.
@@ -130,7 +131,7 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
         Failure::Told(status) => ExitCode::from(status),
-        Failure::Incomplete | Failure::Closed => ExitCode::from(1),
+        Failure::Closed => ExitCode::from(1),
     }
 }
 
@@ -229,11 +230,7 @@ fn parse_info(parser: &mut Parser) -> Result<Command, Failure> {
 /// The location an argument names. One that is not Unicode can only be a
 /// local path.
 fn location(value: OsString) -> Result<Location, Failure> {
-    match value.string() {
-        Ok(text) => Location::parse(&text).map_err(|e| usage(e.to_string())),
-        Err(lexopt::Error::NonUnicodeValue(value)) => Ok(Location::Local(PathBuf::from(value))),
-        Err(_) => Err(usage("an argument cannot be read")),
-    }
+    Location::parse(value).map_err(|error| usage(error.to_string()))
 }
 
 /// An argument: an option by its name, with its dashes, alone or with its value,
@@ -328,43 +325,46 @@ fn execute(command: Command) -> Result<(), Failure> {
         Command::Help => print(HELP),
         Command::Version => print(&version()),
         Command::Licenses => print(&notices::text()),
-        Command::Run { pipeline, options } => run::run(&pipeline, options),
+        Command::Run {
+            pipeline,
+            options,
+            progress,
+        } => run::run(&pipeline, options, progress),
         Command::Plan {
             pipeline,
             options,
+            progress,
             json,
-        } => run::plan(&pipeline, options, json),
+        } => run::plan(&pipeline, options, progress, json),
         Command::Info { sources, json } => {
-            let bytes = ByteSources::new(HttpSettings::default(), Environment::from_process());
-            let info = Info::read(&sources, &bytes).map_err(|e| Failure::Failed(e.to_string()))?;
-            for warning in info.warnings() {
-                say(&format!("warning: {warning}"));
+            let outcome = Run::info(&sources).wait_with(|event| say(&event.to_string()));
+            if let Some(info) = outcome.info() {
+                if json {
+                    print(&(info.to_json() + "\n"))?;
+                } else {
+                    print(&info.to_string())?;
+                }
             }
-            for unreadable in info.unreadable() {
-                say(&format!("error: {unreadable}"));
-            }
-            if json {
-                print(&(info.to_json() + "\n"))?;
-            } else {
-                print(&info.to_string())?;
-            }
-            match info.unreadable().len() {
-                0 => Ok(()),
-                _ => Err(Failure::Incomplete),
-            }
+            status(&outcome)
         }
+    }
+}
+
+/// The end of a command that has said why.
+fn status(outcome: &Outcome) -> Result<(), Failure> {
+    match outcome.exit_status() {
+        0 => Ok(()),
+        status => Err(Failure::Told(status)),
     }
 }
 
 /// What `lasr version` prints (CL-3): the version and whether network access
 /// is compiled in, then the lasR commit.
 fn version() -> String {
-    let remote = if lasr_engine::REMOTE { "on" } else { "off" };
+    let remote = if REMOTE { "on" } else { "off" };
     format!(
         "lasr {} (remote: {remote})\nfollows lasR {}, commit {}\n",
-        lasr_engine::VERSION,
-        lasr_engine::LASR_VERSION,
-        lasr_engine::LASR_COMMIT
+        VERSION, LASR_VERSION, LASR_COMMIT
     )
 }
 
@@ -388,8 +388,6 @@ fn print_with(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
-
     use super::*;
 
     fn parsed(arguments: &[&str]) -> Result<Command, String> {
@@ -411,7 +409,7 @@ mod tests {
 
     #[test]
     fn remote_feature_matches_lasr_engine() {
-        assert_eq!(lasr_engine::REMOTE, cfg!(feature = "remote"));
+        assert_eq!(REMOTE, cfg!(feature = "remote"));
     }
 
     /// What the test below runs in a process of its own.
@@ -554,107 +552,33 @@ mod tests {
     /// Each option of section 9 once: what it sets, and nothing else.
     #[test]
     fn options_of_a_run() {
-        let none = RunOptions::default;
-        let path = |name: &str| Some(PathBuf::from(name));
-        for (arguments, options) in [
-            (&[][..], none()),
-            (
-                &["--threads", "4"],
-                RunOptions {
-                    threads: Some(4),
-                    ..none()
-                },
-            ),
-            (
-                &["--threads=0"],
-                RunOptions {
-                    threads: Some(0),
-                    ..none()
-                },
-            ),
-            (
-                &["--memory", "16G"],
-                RunOptions {
-                    memory: Some(16 << 30),
-                    ..none()
-                },
-            ),
-            (
-                &["--io-concurrency=1024"],
-                RunOptions {
-                    io_concurrency: NonZeroUsize::new(1024),
-                    ..none()
-                },
-            ),
-            (
-                &["--temp-dir", "d"],
-                RunOptions {
-                    temp_dir: path("d"),
-                    ..none()
-                },
-            ),
-            (
-                &["--allow-missing"],
-                RunOptions {
-                    allow_missing: true,
-                    ..none()
-                },
-            ),
-            (
-                &["--keep-going"],
-                RunOptions {
-                    keep_going: true,
-                    ..none()
-                },
-            ),
-            (
-                &["--keep-partial"],
-                RunOptions {
-                    keep_partial: true,
-                    ..none()
-                },
-            ),
-            (
-                &["--report", "r.json"],
-                RunOptions {
-                    report: path("r.json"),
-                    ..none()
-                },
-            ),
+        type Set = fn(&mut Options, &mut Option<bool>);
+        let cases: [(&[&str], Set); 13] = [
+            (&[], |_, _| {}),
+            (&["--threads", "4"], |o, _| o.threads = Some(4)),
+            (&["--threads=0"], |o, _| o.threads = Some(0)),
+            (&["--memory", "16G"], |o, _| o.memory = Some(16 << 30)),
+            (&["--io-concurrency=1024"], |o, _| {
+                o.io_concurrency = Some(1024)
+            }),
+            (&["--temp-dir", "d"], |o, _| o.temp_dir = Some("d".into())),
+            (&["--allow-missing"], |o, _| o.allow_missing = true),
+            (&["--keep-going"], |o, _| o.keep_going = true),
+            (&["--keep-partial"], |o, _| o.keep_partial = true),
             // One that starts with a dash.
-            (
-                &["--report=-r"],
-                RunOptions {
-                    report: path("-r"),
-                    ..none()
-                },
-            ),
-            (
-                &["--result", "a b"],
-                RunOptions {
-                    result: path("a b"),
-                    ..none()
-                },
-            ),
-            (
-                &["--progress"],
-                RunOptions {
-                    progress: Some(true),
-                    ..none()
-                },
-            ),
-            (
-                &["--no-progress"],
-                RunOptions {
-                    progress: Some(false),
-                    ..none()
-                },
-            ),
-        ] {
+            (&["--report=-r"], |o, _| o.report = Some("-r".into())),
+            (&["--result", "a b"], |o, _| o.result = Some("a b".into())),
+            (&["--progress"], |_, progress| *progress = Some(true)),
+            (&["--no-progress"], |_, progress| *progress = Some(false)),
+        ];
+        for (arguments, set) in cases {
             let pipeline = PathBuf::from("p.json");
+            let (mut options, mut progress) = (Options::default(), None);
+            set(&mut options, &mut progress);
             let run = Command::Run {
                 pipeline: pipeline.clone(),
                 options: options.clone(),
+                progress,
             };
             assert_eq!(
                 parsed(&[&["run"], arguments, &["p.json"]].concat()),
@@ -663,6 +587,7 @@ mod tests {
             let plan = Command::Plan {
                 pipeline,
                 options,
+                progress,
                 json: true,
             };
             let all = [&["plan", "p.json", "--json"], arguments].concat();
@@ -713,6 +638,7 @@ mod tests {
         let Ok(Command::Info { sources, .. }) = parse(arguments) else {
             panic!("refused");
         };
-        assert_eq!(sources, [Location::Local(name.into())]);
+        assert_eq!(sources[0].as_path(), Some(name.as_ref()));
+        assert_eq!(sources, [Location::parse(&name).unwrap()]);
     }
 }

@@ -41,17 +41,34 @@ env:
 
 jobs:
   miri:
-    name: Miri on lasr-core
+    name: Miri on lasr-core and lasr-capi, and the address sanitizer
     if: ${{ !inputs.fuzz_only && !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
-      # `+nightly` takes precedence over rust-toolchain.toml.
+      # `+nightly` takes precedence over rust-toolchain.toml. Each step runs whatever the
+      # earlier ones gave, so that a red one hides no other.
+      # The unit tests of the C interface go through each of its `unsafe` blocks (QR-15).
+      - run: cargo +nightly miri test -p lasr-capi --lib --no-default-features
+        if: ${{ !cancelled() }}
+      # The program in C once more, now with the library itself built for the address
+      # sanitizer: with the C compiler's alone it sees what the program and the system's
+      # functions touch, and no read that Rust code makes of memory that it freed. A target
+      # that is named keeps the flag from build scripts.
+      - run: >-
+          cargo +nightly test -p lasr-capi --no-default-features
+          --target x86_64-unknown-linux-gnu --test c_program the_address_sanitizer
+        if: ${{ !cancelled() }}
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+          LASR_CAPI_IS_SANITIZED: 1
+      # The longest by far, up to 35 minutes: so it comes last.
       - run: cargo +nightly miri test -p lasr-core --no-fail-fast
+        if: ${{ !cancelled() }}
 
   # The interoperability job of plan 2.4: builds the reference image (lasR at
   # the reference commit, PDAL, GDAL) and runs the corpus through lasR. The
@@ -204,18 +221,20 @@ jobs:
       - run: tools/reference/run.sh flatgeobuf --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # lasR's own tests of R and Python with `lasr run` in the place of its engine
-      # (P6c-1), against the list of what each of them gives.
+      # (P6c-1), against the list of what each of them gives; then with the C interface,
+      # called by R and Python themselves, against the same list, and Ctrl-C in both (P6c-2).
       - name: lasR's own tests through lasr-rs
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-        timeout-minutes: 20
+        # A first run builds the release, with one codegen unit, and the image of R and Python.
+        timeout-minutes: 60
         env:
           JOBS: 4
-          LASR_RS_RUNS: ${{ github.workspace }}/data/bindings
         run: |
-          cargo build --release -p lasr-cli
+          cargo build --release -p lasr-cli -p lasr-capi
           python3 tools/bindings/test_known.py
           tools/bindings/run.sh build
-          tools/bindings/run.sh check target/release/lasr
+          LASR_RS_RUNS=$PWD/data/bindings/program tools/bindings/run.sh check target/release/lasr
+          LASR_RS_RUNS=$PWD/data/bindings/c tools/bindings/run.sh check target/release/liblasr_capi.so
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

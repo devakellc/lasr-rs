@@ -236,7 +236,7 @@ mod unix {
         symlink("../gone", dir.path("set/ept-hierarchy")).unwrap();
         symlink("../set/ept.json", dir.path("work/ept.json")).unwrap();
         symlink("big/ept-data/0-0-0-0.laz", dir.path("tile.laz")).unwrap();
-        let work = Location::Local(dir.path("work/ept.json"));
+        let work = Location::local(dir.path("work/ept.json"));
         let of_set = [
             "set/ept-data/0-0-0-0.laz",
             "big/ept-data/new.laz",

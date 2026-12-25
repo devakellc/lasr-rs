@@ -76,7 +76,7 @@ use lasr_core::{PointCloud, Schema};
 use crate::pipeline::Operation;
 use crate::plan;
 use crate::reads::{Mode, ReadError, ReadPlan, WindowLimits};
-use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
+use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner, SmallerChunks};
 use first::First;
 use memory::Shortfalls;
 pub(crate) use memory::least as least_memory;
@@ -463,7 +463,7 @@ struct Run<'r, 'c, S> {
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
 /// outputs that the stages push to.
 ///
-/// [`Runner::release`], [`Runner::cut`], [`Runner::revise`] and [`Runner::at_most`]
+/// [`Runner::release`], [`Runner::smaller`], [`Runner::revise`] and [`Runner::at_most`]
 /// are set here. The memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
 /// the outputs and, when a source is remote, the I/O layer
 /// ([`SchedulerSettings::reserved_bytes`](lasr_io::SchedulerSettings::reserved_bytes))
@@ -521,13 +521,13 @@ pub fn run<S: Stages>(
     runner.revise = &revise;
     let at_most = |place| state.at_most(place);
     runner.at_most = &at_most;
-    runner.cut = plan
-        .chunks()
-        .iter()
-        .next()
-        .is_some_and(|c| c.query().is_none())
-        // Where the stages may take all of it, fewer threads are the advice.
-        && settings.beside.most() < runner.memory;
+    // Where the stages may take all of it, fewer threads are the advice.
+    if settings.beside.most() < runner.memory
+        && let Some(chunk) = plan.chunks().get(0)
+    {
+        let is_alone = plan.pipeline().catalog().independent_files;
+        runner.smaller = SmallerChunks::of(is_alone, chunk.query().is_some());
+    }
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),

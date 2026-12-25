@@ -6,8 +6,11 @@
 //!   what the system reports and what the control groups leave;
 //! - [`process_memory`] is what the process holds now and held at most (EN-28);
 //! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
+//! - `block_write_signals` and `no_pipe_signal` keep a write that fails from ending the process (D441);
 //! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
 //!   what `File::sync_all` does not fall back to (EN-37);
+//! - [`limit_arenas`] is for a program that knows its budget: how much of what was
+//!   freed the allocator of Linux may keep (EN-22, D436);
 //! - [`raise_open_files`] and [`outlive_file_size_limit`] are for a program that
 //!   starts, about the limits it was given (D230, D434).
 //!
@@ -96,6 +99,16 @@ impl Signal {
             Self::Terminate => 143,
             Self::HangUp => 129,
             Self::ProcessorTime => 152,
+        }
+    }
+
+    /// Its name, the same on every system: Ctrl-C on Windows is `SIGINT` too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Interrupt => "SIGINT",
+            Self::Terminate => "SIGTERM",
+            Self::HangUp => "SIGHUP",
+            Self::ProcessorTime => "SIGXCPU",
         }
     }
 
@@ -342,6 +355,36 @@ pub fn raise_open_files() {
     }
 }
 
+/// Blocks the signals that a write can bring, for this thread and those that it starts:
+/// `SIGPIPE`, of a pipe that nobody reads any more, and `SIGXFSZ`, of a file beyond the
+/// limit of the process (D441). On Linux both go to the thread that writes, and end the
+/// process unless something else is done with them. Where they are blocked the write fails
+/// with its error instead. What the process does with them is not touched. macOS sends both
+/// to the process, and so to a thread that does not block them: `no_pipe_signal` keeps
+/// the first away there, and nothing the second. Windows has neither.
+///
+/// It has no error to give: the system takes every mask, and without this one a run goes
+/// on as well.
+pub(crate) fn block_write_signals() {
+    #[cfg(unix)]
+    {
+        let set = signal::of_writes();
+        // SAFETY: the pointer is valid for the set, which the call reads, and the old
+        // mask is not asked for.
+        unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut()) };
+    }
+}
+
+/// Has macOS send no `SIGPIPE` for this file, which a run has opened for writing (D441). It
+/// goes by the open file and not by the descriptor, and so is not for a copy of standard
+/// output, which is the program's. A file that takes no such flag is no pipe.
+#[cfg(target_os = "macos")]
+pub(crate) fn no_pipe_signal(file: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `file` keeps the descriptor open, and the call takes a number.
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
+}
+
 /// Has a write that would make a file larger than the process may (`ulimit -f`, which
 /// batch systems set) fail with an error, as on a full disk (D434). Without this the
 /// system sends `SIGXFSZ`, which ends the program at once and leaves its temporary
@@ -357,9 +400,54 @@ pub fn outlive_file_size_limit() {
     signal::take_file_size();
 }
 
+/// About what an arena of glibc keeps of the memory that a run freed: 35 to 60 MiB in
+/// what was measured (docs/benchmarks.md, D436).
+const KEPT_BY_ARENA: u64 = 50 << 20;
+
+/// The arenas for a run with this budget and so many threads: as many as may keep a
+/// quarter of the budget, and two at least; `None` where that is one for each thread.
+fn arenas(budget: u64, threads: usize) -> Option<i32> {
+    let arenas = (budget / 4 / KEPT_BY_ARENA).max(2);
+    let is_fewer = usize::try_from(arenas).is_ok_and(|arenas| arenas < threads);
+    i32::try_from(arenas).ok().filter(|_| is_fewer)
+}
+
+/// Has glibc share so few arenas among the threads of a run that what they keep stays
+/// small beside its budget (EN-22, D436). Where glibc is not the allocator it does
+/// nothing.
+///
+/// glibc gives nearly every thread an arena of its own, and each keeps what was freed
+/// in it. The points of a run are made and freed on whichever thread is free, so that
+/// a run on 16 threads held three times a budget of 300 MiB, and nine times what it
+/// had allocated.
+///
+/// For a program, once it knows the budget and before it starts the threads of the
+/// run: an arena that is there stays. A run through [`api`](crate::api) leaves the
+/// allocator to the program that it is in, which can call this itself, or set
+/// `MALLOC_ARENA_MAX`. Whoever set that variable, or the arenas in
+/// `GLIBC_TUNABLES`, is obeyed.
+pub fn limit_arenas(budget: u64, threads: std::num::NonZeroUsize) {
+    let Some(arenas) = arenas(budget, threads.get()) else {
+        return;
+    };
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let tunables = std::env::var_os("GLIBC_TUNABLES").unwrap_or_default();
+        let is_told = std::env::var_os("MALLOC_ARENA_MAX").is_some()
+            || tunables.to_string_lossy().contains("glibc.malloc.arena_");
+        if !is_told {
+            // SAFETY: the call takes two numbers and no pointer, and locks what it
+            // changes. That it fails, which it says, leaves glibc as it was.
+            unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas) };
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = arenas;
+}
+
 /// The handler of the signals of Unix.
 #[cfg(unix)]
-mod signal {
+pub(crate) mod signal {
     use std::io;
     use std::mem::MaybeUninit;
     use std::ptr;
@@ -414,6 +502,43 @@ mod signal {
         // SAFETY: the call wrote it; zero bytes are a value too.
         let now = unsafe { now.assume_init() };
         Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
+    pub(super) fn of_writes() -> libc::sigset_t {
+        let mut set = MaybeUninit::<libc::sigset_t>::zeroed();
+        // SAFETY: the first call writes the whole set, to memory of its size and
+        // alignment. The others change it, and take numbers of signals that there are.
+        unsafe {
+            libc::sigemptyset(set.as_mut_ptr());
+            libc::sigaddset(set.as_mut_ptr(), libc::SIGPIPE);
+            libc::sigaddset(set.as_mut_ptr(), libc::SIGXFSZ);
+            set.assume_init()
+        }
+    }
+
+    /// Has these signals end the process, as in a program that is not written in Rust.
+    #[cfg(test)]
+    pub(crate) fn writes_end_the_process() {
+        for number in [libc::SIGPIPE, libc::SIGXFSZ] {
+            // SAFETY: the action is that of the system, and no memory is passed.
+            let previous = unsafe { libc::signal(number, libc::SIG_DFL) };
+            assert_ne!(previous, libc::SIG_ERR);
+        }
+    }
+
+    /// Whether this thread blocks each of them.
+    #[cfg(test)]
+    pub(crate) fn writes_are_blocked() -> [bool; 2] {
+        let mut mask = MaybeUninit::<libc::sigset_t>::zeroed();
+        // SAFETY: without a new mask the call writes the one that there is, to memory of
+        // its size and alignment, which the others read.
+        unsafe {
+            let none = ptr::null();
+            let status = libc::pthread_sigmask(libc::SIG_BLOCK, none, mask.as_mut_ptr());
+            assert_eq!(status, 0);
+            [libc::SIGPIPE, libc::SIGXFSZ]
+                .map(|number| libc::sigismember(mask.as_ptr(), number) == 1)
+        }
     }
 
     /// Has the first signal come at another time than it did.
@@ -913,6 +1038,22 @@ mod system {
 // How the numbers fit the system is in tests/platform.rs, a process of its own.
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn arenas_go_by_the_budget() {
+        let of = |mib: u64, threads| super::arenas(mib << 20, threads);
+        // Two at least, however small the budget is.
+        assert_eq!([0, 300, 599].map(|mib| of(mib, 16)), [Some(2); 3]);
+        let budgets = [600, 1024, 2048, 4096];
+        assert_eq!(budgets.map(|mib| of(mib, 36)), [3, 5, 10, 20].map(Some));
+        // As many as there are threads is what glibc does.
+        assert_eq!(
+            [(4096, 16), (1024, 5), (300, 2), (0, 1)].map(|(m, t)| of(m, t)),
+            [None; 4]
+        );
+        assert_eq!(of(1024, 6), Some(5));
+        assert_eq!(super::arenas(u64::MAX, usize::MAX), None);
+    }
+
     #[test]
     fn only_a_late_interrupt_ends_the_program() {
         use std::time::Duration;

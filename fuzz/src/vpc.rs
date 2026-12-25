@@ -102,7 +102,7 @@ impl std::fmt::Write for Discard {
 fn walk(vpc: &Vpc, size: usize, meter: Meter) {
     // The shortest feature that is read takes more.
     assert!(vpc.items.len() * 60 <= size, "{} features", vpc.items.len());
-    let location = Location::Local(NAME.into());
+    let location = Location::local(NAME);
     let warnings = REST.run(meter, "the warnings", size, || vpc.warnings(&location));
     REST.run(meter, "printing the warnings", size, || {
         for warning in &warnings {

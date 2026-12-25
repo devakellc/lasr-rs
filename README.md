@@ -92,7 +92,7 @@ well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
 [docs/pipelines.md](docs/pipelines.md) is the reference: every stage and its
 keys with examples, filters, metrics, options, result and report. `lasr help`
 lists the options. `--memory` is what a run plans with, not a limit that holds:
-the process can take more, up to a third more of 1 GiB in what was measured.
+the process can take more, and says so at the end of the run when it did.
 
 `lasr info` prints the headers of LAS, LAZ and COPC files, of the files of
 directories, virtual point clouds and EPT datasets, on this machine, over HTTP
@@ -109,6 +109,10 @@ error and does not hide the others; the exit status is then 1.
 ## Documents
 
 - [Pipelines](docs/pipelines.md): the reference of the JSON of a pipeline.
+- [Results](docs/results.md): the result and the report of a run, for programs
+  that read them.
+- [C interface](docs/c-interface.md): lasr-rs as a library, for programs in C and
+  in languages that call C.
 - [Changelog](CHANGELOG.md): what a release has, and what differs from lasR.
 - [Specification](docs/spec.md): what is built, as numbered requirements.
 - [Implementation plan](docs/plan.md): in which order, and how each step is
@@ -132,6 +136,10 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check               # needs cargo-deny 0.22
 ```
+
+The tests need a C compiler, also without network access, and Python 3.8 or
+newer: they compile a program that uses the C interface, and run the binding in
+Python that its documentation shows. A test fails when one of the two is missing.
 
 Continuous integration runs these on Linux, macOS and Windows; see
 [.github/workflows/ci.yml](.github/workflows/ci.yml). The long jobs (the corpus

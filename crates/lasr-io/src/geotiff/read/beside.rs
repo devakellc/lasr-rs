@@ -24,12 +24,16 @@ pub(super) fn crs(sources: &ByteSources, location: &Location) -> Result<Option<C
                 .into(),
         );
     };
-    let path = aux_xml_path(raster);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let path = raster.renamed(aux_xml_path);
+    let name = path
+        .given()
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     let not_read = |reason: String| {
         format!("it holds no CRS, and {name} beside it, which may hold one, is not used: {reason}")
     };
-    let source = match sources.open(&Location::Local(path.clone())) {
+    let source = match sources.open(&Location::local(path.clone())) {
         Ok(source) => source,
         // No file can have the name when it is too long.
         Err(Error::File { error, .. })

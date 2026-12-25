@@ -41,6 +41,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
 use std::io;
+use std::net::IpAddr;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
@@ -1126,6 +1127,9 @@ fn plain_tunnel(port: u16) -> String {
 /// `ureq`'s resolver, whose failures to resolve a name are reported as such.
 /// The standard library gives them as I/O errors of no kind, which would
 /// read as a lost connection.
+///
+/// With a timeout `ureq` looks up on a thread of its own, which nobody waits
+/// for once it has answered. An address needs no lookup and gets no thread.
 #[derive(Debug, Default)]
 struct NamingResolver(DefaultResolver);
 
@@ -1134,8 +1138,13 @@ impl Resolver for NamingResolver {
         &self,
         uri: &Uri,
         config: &Config,
-        timeout: NextTimeout,
+        mut timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let host = uri.host().unwrap_or_default();
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if host.parse::<IpAddr>().is_ok() {
+            timeout.after = ureq::unversioned::transport::time::Duration::NotHappening;
+        }
         match self.0.resolve(uri, config, timeout) {
             Err(ureq::Error::Io(_)) => Err(ureq::Error::HostNotFound),
             resolved => resolved,

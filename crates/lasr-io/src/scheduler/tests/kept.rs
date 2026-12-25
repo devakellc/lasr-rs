@@ -182,7 +182,7 @@ fn bytes_are_held_until_they_are_decoded() {
         (3, 2 * MIB as u64)
     );
     // Shared by a source in memory, they are held until the last of it goes.
-    let source = crate::MemorySource::of_unit(Location::Local("a".into()), two);
+    let source = crate::MemorySource::of_unit(Location::local("a"), two);
     let clone = source.clone();
     drop(source);
     assert_eq!(rig.server.seen().len(), 3);

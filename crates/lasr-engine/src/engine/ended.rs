@@ -1,6 +1,7 @@
 //! The end of a run: what it gives, its last warnings, and its report (EN-9,
 //! EN-49).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ use crate::reads::ReadPlan;
 use crate::report::{Outcome, RunReport, StageReport, Volume, not_printed};
 use crate::result::{StageResult, to_json};
 use crate::run::RunOutcome;
-use crate::runner::{Error, Failure};
+use crate::runner::{Error, Failure, Peak, Warning};
 
 /// A chunk that failed while the run went on (EN-44).
 #[derive(Debug)]
@@ -159,6 +160,9 @@ pub(super) struct Closing<'t, 'c> {
     telling: &'t Telling<'t, 'c>,
     settings: &'t Settings<'t>,
     late: LateWarnings,
+    /// From before the first read until the stages have ended: what they do after the
+    /// last chunk takes memory too.
+    pub(super) peak: Peak,
     pub(super) results: Vec<StageResult>,
     ran: Option<RunOutcome<()>>,
     counted: Vec<Counted>,
@@ -176,6 +180,7 @@ impl<'t, 'c> Closing<'t, 'c> {
             telling,
             settings,
             late,
+            peak: Peak::start(),
             results: Vec::new(),
             ran: None,
             counted: Vec::new(),
@@ -204,8 +209,24 @@ impl<'t, 'c> Closing<'t, 'c> {
             _ => message,
         });
         let mut ran = self.ran.take();
+        // That of the chunks too, which were looked at as they ran.
+        let of_chunks = ran.as_ref().and_then(|ran| ran.outcome.peak_memory);
+        let peak = self.peak.end().max(of_chunks);
         let of_runner = ran.iter().flat_map(|ran| &ran.outcome.warnings);
         of_runner.for_each(|warning| telling.of_run(warning.to_string()));
+        let budget = settings.budget;
+        // Of a program that has other work than its run, or several, the peak is not that
+        // of the run (D436).
+        let is_program = !settings.pool.is_own();
+        if let Some(peak) = peak.filter(|&peak| is_program && peak > budget) {
+            let threads = settings.pool.threads();
+            let warning = Warning::BeyondBudget {
+                peak,
+                budget,
+                threads,
+            };
+            telling.of_run(warning.to_string());
+        }
         if let Some(ran) = &ran {
             for (&source, strays) in &ran.strays {
                 if strays.stripped > 0 {
@@ -223,13 +244,14 @@ impl<'t, 'c> Closing<'t, 'c> {
 
         let mut report = telling.report();
         report.outcome = match (&error, &message) {
-            (Some(failure), _) if matches!(failure.error, Error::Interrupted(_)) => {
-                Outcome::Interrupted
+            (Some(failure), _) if let Error::Interrupted(signal) = failure.error => {
+                Outcome::Interrupted((!(settings.is_stopped)()).then_some(signal))
             }
             (_, Some(message)) => Outcome::Failed(message.clone()),
             _ => Outcome::Completed,
         };
         self.fill(&mut report, ran.as_ref());
+        report.peak_memory = peak;
         leftovers
             .kept
             .iter()
@@ -244,7 +266,9 @@ impl<'t, 'c> Closing<'t, 'c> {
             let named = files.filter(|file| settings.files.is_named(file));
             named.map(|file| file.name().to_owned()).collect()
         };
+        let mut of_failed = BTreeSet::new();
         let failed = failed.into_iter().flatten().filter_map(|(place, error)| {
+            of_failed.insert(place);
             let chunk = plan.chunks().get(place)?;
             Some(FailedChunk {
                 index: chunk.index(),
@@ -258,7 +282,21 @@ impl<'t, 'c> Closing<'t, 'c> {
             report.failed_chunk(chunk.index, &chunk.name, &chunk.error, &chunk.files);
         }
         if let Some(failure) = &error {
-            // What the run gave names to before it ended is there, and in no result.
+            // What the run gave names to before it ended is there, and in no result (D454).
+            // The files of a chunk that failed are with the chunk.
+            of_failed.extend(failure.chunk);
+            let first = settings.files.first_of_chunks();
+            let places = plan.chunks().iter().map(|chunk| chunk.place());
+            for place in places.filter(|place| !of_failed.contains(place)) {
+                for stage in stages.clone() {
+                    if let Some(file) = plan.outputs().of_chunk(stage, place)
+                        && (first.contains(&(place, stage)) || settings.files.is_named(file))
+                    {
+                        report.new_file(file.name());
+                    }
+                }
+            }
+            report.other_new_files(settings.files.of_chunks() - first.len());
             let chunk = failure.chunk.and_then(|place| plan.chunks().get(place));
             if let Some(chunk) = chunk {
                 let files = files_of(chunk.place());
@@ -343,7 +381,6 @@ impl<'t, 'c> Closing<'t, 'c> {
             }
         }
         let Some(ran) = ran else { return };
-        report.peak_memory = ran.outcome.peak_memory;
         report.estimated = Volume {
             points_decoded: Some(ran.expected.decoded),
             points_kept: Some(ran.expected.kept.round() as u64),

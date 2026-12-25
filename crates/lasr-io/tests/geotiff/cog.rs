@@ -178,7 +178,7 @@ impl Scratch for InMemory {
 fn plan_of(made: &Made) -> CogPlan {
     let cells = &made.raster;
     let names = (0..cells.band_count()).map(|b| cells.band_name(b).to_owned());
-    let location = Location::Local("out/a.tif".into());
+    let location = Location::local("out/a.tif");
     CogPlan::new(
         &location,
         cells.grid(),
@@ -414,7 +414,7 @@ fn the_checker_finds_every_kind_of_damage() {
 fn a_cog_is_big_before_it_can_be_too_long() {
     let of = |side: u32| {
         let cells = side * TILE_SIZE;
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let grid = grid(0.0, 0.0, cells, cells, 1.0);
         CogPlan::new(&location, &grid, ["a"], None, Resampling::Nearest).unwrap()
     };
@@ -487,7 +487,7 @@ fn a_cog_of_other_cells_or_too_many_tiles_is_refused() {
     assert!(written.is_err());
     // The raster alone has fewer tiles than GDAL counts, with its overviews more.
     let side = 40_000 * TILE_SIZE;
-    let location = Location::Local("a.tif".into());
+    let location = Location::local("a.tif");
     let grid = grid(0.0, 0.0, side, side + 1000 * TILE_SIZE, 1.0);
     let names = ["a"];
     assert!(GeoTiffPlan::new(&location, &grid, names, None).is_ok());

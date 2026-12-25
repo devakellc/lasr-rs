@@ -119,7 +119,7 @@ fn all() -> Vec<Made> {
 
 /// The file of a layer, whose features have the numbers from 0.
 fn write(made: &Made) -> Vec<u8> {
-    let location = Location::Local("a.fgb".into());
+    let location = Location::local("a.fgb");
     let plan = FlatGeobufPlan::new(&location, made.layer.clone()).unwrap();
     let plan = plan.with_numbers();
     let [out, scratch] = [(); 2].map(|()| Cursor::new(Vec::new()));
@@ -288,14 +288,17 @@ fn gdal_reads_the_same_from_the_geojson_file() {
             continue;
         }
         assert_eq!(here["geometry"], there["geometry"], "{name}");
-        let mut fields = here["fields"].as_array().unwrap().clone();
-        fields.pop();
-        assert_eq!(json!(fields), there["fields"], "{name}");
+        let mut fields = here["fields"].clone();
+        // The type of the numbers is that of the values in a GeoJSON file, which are small.
+        let last = fields.as_array_mut().unwrap().last_mut().unwrap();
+        assert_eq!(*last, json!(["id", "Integer64"]), "{name}");
+        last[1] = "Integer".into();
+        assert_eq!(fields, there["fields"], "{name}");
         for feature in here["features"].as_array().unwrap() {
-            let mut held = feature["values"].as_array().unwrap().clone();
-            let id = held.pop().unwrap().as_u64().unwrap() as usize;
+            let held = feature["values"].as_array().unwrap();
+            let id = held.last().unwrap().as_u64().unwrap() as usize;
             let other = &there["features"][id];
-            assert_eq!(json!(held), other["values"], "{name}");
+            assert_eq!(feature["values"], other["values"], "{name}");
             assert_eq!(feature["coordinates"], other["coordinates"], "{name}");
         }
     }

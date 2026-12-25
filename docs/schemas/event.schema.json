@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event of a run",
+  "description": "What a run says while it goes on (BN-4), by its kind. New kinds and new keys may come: a reader passes over those that it does not know.",
+  "anyOf": [
+    {
+      "description": "A text of a stage, something to warn of, or an error: a chunk that failed, a file that could not be written, or what ended the run.",
+      "type": "object",
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": {
+          "enum": ["text", "warning", "error"]
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "description": "How far the run has come.",
+      "type": "object",
+      "required": ["kind", "percent", "chunks", "of", "points", "bytes", "is_last"],
+      "properties": {
+        "kind": {
+          "const": "progress"
+        },
+        "percent": {
+          "description": "100 once every file of the run has its name, and less before.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "chunks": {
+          "description": "The chunks that are finished, those that failed included.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "of": {
+          "description": "All chunks.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "points": {
+          "description": "The points read.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "description": "The bytes that came from servers.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_last": {
+          "description": "Whether no other progress comes: the run went through, or was broken off.",
+          "type": "boolean"
+        }
+      }
+    }
+  ]
+}

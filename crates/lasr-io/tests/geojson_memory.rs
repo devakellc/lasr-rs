@@ -42,7 +42,7 @@ impl Seek for Nowhere {
 fn a_writer_keeps_nothing_of_the_features() {
     let fields = vec![Field::new("Intensity", FieldType::Integer)];
     let layer = Layer::new("layer", GeometryType::Point, true, fields, None).unwrap();
-    let plan = GeoJsonPlan::new(&Location::Local("a.geojson".into()), layer);
+    let plan = GeoJsonPlan::new(&Location::local("a.geojson"), layer);
     let features: Vec<_> = (0..1_000)
         .map(|i| Feature {
             id: None,

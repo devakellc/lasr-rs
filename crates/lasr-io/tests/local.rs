@@ -35,7 +35,7 @@ fn reads_at_the_ends_of_a_file() {
     let (path, bytes) = pattern_file("ends.bin", 1000);
     let file = LocalFile::open(&path).unwrap();
     assert_eq!(file.length(), Some(1000));
-    assert_eq!(file.location(), &Location::Local(path.clone()));
+    assert_eq!(file.location(), &Location::local(path.clone()));
     let cases = [
         (0..1, &bytes[0..1]),
         (0..1000, &bytes[..]),
@@ -69,7 +69,7 @@ fn an_empty_file() {
 #[test]
 fn reads_from_many_threads_at_once() {
     let (path, bytes) = pattern_file("threads.bin", 1 << 20);
-    let file: Arc<dyn ByteSource> = sources().open(&Location::Local(path)).unwrap();
+    let file: Arc<dyn ByteSource> = sources().open(&Location::local(path)).unwrap();
     let bytes = Arc::new(bytes);
     let threads: Vec<_> = (0..8u64)
         .map(|t| {
@@ -94,7 +94,7 @@ fn reads_from_many_threads_at_once() {
 #[test]
 fn a_missing_file_is_not_found() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lasr-io-no-such-file.las");
-    let error = sources().open(&Location::Local(path.clone())).unwrap_err();
+    let error = sources().open(&Location::local(path.clone())).unwrap_err();
     assert!(error.is_not_found(), "{error:?}");
     assert_eq!(error.failure(), None);
     let message = error.to_string();
@@ -249,7 +249,7 @@ fn open_in_a_process_without_descriptors() {
         return;
     }
     let (path, bytes) = pattern_file("descriptors.bin", 10);
-    let open = |path: PathBuf| sources().open(&Location::Local(path));
+    let open = |path: PathBuf| sources().open(&Location::local(path));
     let mut held = Vec::new();
     while let Ok(file) = std::fs::File::open(&path) {
         held.push(file);
@@ -303,7 +303,7 @@ fn local_files_open_whatever_the_bundles() {
     let (path, bytes) = pattern_file("bundles.bin", 10);
     let env = Environment::from_pairs([("SSL_CERT_FILE", "/no/such/bundle.pem")]);
     let sources = ByteSources::new(HttpSettings::default(), env);
-    let file = sources.open(&Location::Local(path)).unwrap();
+    let file = sources.open(&Location::local(path)).unwrap();
     assert_eq!(file.read_all(MOST).unwrap(), bytes);
 }
 
@@ -312,7 +312,7 @@ fn local_files_open_whatever_the_bundles() {
 #[test]
 fn a_file_longer_than_the_most_is_refused() {
     let (path, bytes) = pattern_file("most.bin", 1000);
-    let source = sources().open(&Location::Local(path)).unwrap();
+    let source = sources().open(&Location::local(path)).unwrap();
     assert_eq!(source.read_all(1000).unwrap(), bytes);
     assert_eq!(source.read_all_metadata(1000).unwrap(), bytes);
     for error in [source.read_all(999), source.read_all_metadata(999)] {

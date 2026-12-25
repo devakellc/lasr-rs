@@ -38,6 +38,43 @@ pub(super) fn count(chunk: &Chunk<'_>) {
     }
 }
 
+/// The questions of the chunks of a run, on whatever thread, since [`Questions::of`], and at
+/// which of them the signal comes. A kernel asks on the threads of the pool.
+pub(crate) struct Questions {
+    asked: AtomicU64,
+    at: u64,
+}
+
+/// By the number of the run.
+static QUESTIONS: Mutex<Vec<(u64, Arc<Questions>)>> = Mutex::new(Vec::new());
+
+impl Questions {
+    /// Counts those of the run of this chunk from now on, the first being 1.
+    pub(crate) fn of(chunk: &Chunk<'_>, at: u64) -> Arc<Self> {
+        let asked = AtomicU64::new(0);
+        let questions = Arc::new(Self { asked, at });
+        lock(&QUESTIONS).push((chunk.shared.id, Arc::clone(&questions)));
+        questions
+    }
+
+    pub(crate) fn asked(&self) -> u64 {
+        self.asked.load(SeqCst)
+    }
+}
+
+/// Counts a question of a run that a test listens to.
+pub(super) fn hear(chunk: &Chunk<'_>) {
+    let of_run = |(run, questions): &(u64, Arc<Questions>)| {
+        (*run == chunk.shared.id).then(|| Arc::clone(questions))
+    };
+    let questions = lock(&QUESTIONS).iter().find_map(of_run);
+    let Some(questions) = questions else { return };
+    // Each later one too: the thread of this one may be held up before it has told the run.
+    if questions.asked.fetch_add(1, SeqCst) + 1 >= questions.at {
+        chunk.interrupt(Signal::Terminate);
+    }
+}
+
 /// A directory of a test, removed at its end, or by [`ends`] when it hangs.
 pub(crate) struct Directory(pub PathBuf);
 
@@ -1606,7 +1643,7 @@ fn chunks_that_are_too_large_are_told() {
                     told.lock().unwrap().push(warning);
                 };
                 let runner = Runner {
-                    cut: true,
+                    smaller: SmallerChunks::ByChunk,
                     warn: &warn,
                     ..Runner::new(&pool, 10)
                 };
@@ -1614,7 +1651,7 @@ fn chunks_that_are_too_large_are_told() {
                     chunk: 1,
                     estimate: 11,
                     memory: 10,
-                    cut: true,
+                    smaller: SmallerChunks::ByChunk,
                 }];
                 let work = |chunk: &Chunk<'_>| {
                     let place = chunk.place();
@@ -2003,7 +2040,7 @@ fn an_estimate_is_revised_until_its_chunk_starts() {
             chunk: 1,
             estimate: 24,
             memory: 10,
-            cut: false,
+            smaller: SmallerChunks::None,
         };
         assert_eq!(largest.into_inner().unwrap(), [told]);
     });

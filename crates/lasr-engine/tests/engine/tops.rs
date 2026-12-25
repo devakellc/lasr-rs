@@ -16,6 +16,7 @@ use lasr_engine::trees::{Tree, Trees};
 use serde_json::{Value, json};
 
 use super::made::{Dir, Input, data, hooked, no_files, pool, run};
+use super::rasters::tiff;
 
 /// What the run gives of each chunk: its place, its trees, and its points where the taker
 /// is.
@@ -271,6 +272,43 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
     }
 }
 
+/// On each side of the lines between chunks a tree stands beside one, and a higher one in the
+/// next chunk just within its window: only a chunk that sees as far as the window reaches
+/// knows that the first is no top.
+#[test]
+fn a_higher_tree_just_within_the_window_is_seen_across_the_line() {
+    // Half the window is 14.5: the two are 14 apart, the lines at 50 and 100.
+    let pairs = [
+        ([49, 20], [63, 20]),
+        ([100, 20], [86, 20]),
+        ([20, 49], [20, 63]),
+        ([20, 100], [20, 86]),
+    ];
+    let height = |cell| {
+        let of = |(low, high): &([i32; 2], [i32; 2])| {
+            let of_high = (*high == cell).then_some(1200);
+            of_high.or((*low == cell).then_some(1000))
+        };
+        pairs.iter().find_map(of).unwrap_or(100)
+    };
+    let cells = (0..150 * 150).map(|i| [i % 150, i / 150]);
+    let points = cells.map(|[x, y]| [100 * x + 50, 100 * y + 50, height([x, y])]);
+    let (_dir, files) = file(&las(&points.collect::<Vec<_>>()));
+    let mut expected = pairs.map(|(_, [x, y])| [f64::from(x) + 0.5, f64::from(y) + 0.5, 12.0]);
+    expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    for more in [json!({"connect": "r"}), json!({})] {
+        let stage = with(tops(&more), &json!({"ws": 29, "min_height": 2}));
+        let stages = [raster(&json!({})), stage];
+        for (chunk, count) in [(0, 1), (50, 9)] {
+            let all = trees(&files, &json!({"chunk": chunk}), &stages, 2);
+            assert_eq!(all.len(), count);
+            let mut found: Vec<_> = owned(&all).iter().map(|tree| tree.place).collect();
+            found.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            assert_eq!(found, expected, "{chunk} {more}");
+        }
+    }
+}
+
 /// The cells of a file, and those of a triangulation.
 #[test]
 fn tops_of_other_rasters_are_those_of_one_chunk() {
@@ -294,6 +332,120 @@ fn tops_of_other_rasters_are_those_of_one_chunk() {
     let cells = json!({"algoname": "rasterize", "connect": "d", "res": 1, "uid": "r"});
     let count = as_in_one_chunk(&files, &[triangles, cells, connected]);
     assert!(count > 100, "{count}");
+}
+
+/// D458: a window that does not hold all cells around a cell is told of before the run,
+/// with one that does. Just at the limit two cells that touch are tops, and with the window
+/// that is named none.
+#[test]
+fn a_window_smaller_than_the_cells_around_is_told() {
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
+    let told = |stages: &[Value]| -> Vec<String> {
+        let input = Input::new(&files, &json!({}), &json!(stages));
+        let plan = input.plan();
+        let warnings = plan.warnings().iter().map(ToString::to_string);
+        warnings.filter(|w| w.contains("become tops")).collect()
+    };
+    let touching = |ws: f64| {
+        let stages = [
+            raster(&json!({"res": 2})),
+            tops(&json!({"ws": ws, "connect": "r"})),
+        ];
+        let tops = owned(&trees(&files, &json!({}), &stages, 2));
+        let near = |a: &Tree, b: &Tree| [0, 1].map(|k| (a.place[k] - b.place[k]).abs());
+        let mut pairs = [0, 0];
+        for (at, a) in tops.iter().enumerate() {
+            for b in &tops[..at] {
+                let [x, y] = near(a, b);
+                if x < 2.5 && y < 2.5 {
+                    pairs[usize::from(x > 1.0 && y > 1.0)] += 1;
+                }
+            }
+        }
+        pairs
+    };
+    // By the side and by the corner. A cell at half the window is outside.
+    let [side, corner] = touching(4.0);
+    assert!(side > 0 && corner > 0, "{side} {corner}");
+    let [side, corner] = touching(5.0);
+    assert!(side == 0 && corner > 0, "{side} {corner}");
+    assert_eq!(touching(5.66), [0, 0]);
+
+    let one = |tops: Value| {
+        told(&[
+            raster(&json!({"res": 2, "output": dir.text("a.tif")})),
+            tops,
+        ])
+    };
+    let of = |more: Value| one(with(tops(&json!({"connect": "r"})), &more));
+    assert_eq!(
+        of(json!({"ws": 5})),
+        [
+            "stage 4, 'local_maximum': its `ws` of 5 compares a cell only with those nearer than \
+          2.5, and in a raster with a `res` of 2 not with all that touch it: neighbouring cells \
+          can both become tops; a `ws` of 5.66 or more avoids that"
+        ]
+    );
+    assert_eq!(of(json!({"ws": 5.65})).len(), 1);
+    assert_eq!(of(json!({"ws": 5.66})), [""; 0]);
+    assert_eq!(one(tops(&json!({"ws": 1}))), [""; 0]);
+    // The window of trees of 10 m is 4, of those of 20 m 8.
+    let table = |min_height: f64| {
+        of(
+            json!({"ws_lut": [4, 8], "ws_lut_min": 10, "ws_lut_step": 10,
+            "min_height": min_height}),
+        )
+    };
+    assert_eq!(
+        table(2.0),
+        [
+            "stage 4, 'local_maximum': its `ws_lut` has a window of 4, which compares a cell only \
+          with those nearer than 2, and in a raster with a `res` of 2 not with all that touch \
+          it: neighbouring cells can both become tops; windows of 5.66 or more avoid that"
+        ]
+    );
+    assert_eq!(table(16.0), [""; 0]);
+    // Cells of 3 by 4 m have a diagonal of 5, and at half the window one is outside.
+    let path = dir.text("oblong.tif");
+    let cells = [vec![0; 256 * 256 * 4]];
+    std::fs::write(&path, tiff(1, [3.0, 4.0], [0.0, 1000.0], 1, &cells)).unwrap();
+    let of = |ws: f64| {
+        let load = json!({"algoname": "load_raster", "file": path, "uid": "r"});
+        told(&[load, tops(&json!({"ws": ws, "connect": "r"}))])
+    };
+    let [at_limit] = &of(10.0)[..] else {
+        panic!("no warning")
+    };
+    assert!(
+        at_limit.contains("a `res` of 3 by 4 not with all")
+            && at_limit.contains("a `ws` of 10.1 or more"),
+        "{at_limit}"
+    );
+    assert_eq!(of(10.1), [""; 0]);
+    // The cells of a file are known once it is open, and those of a filter are its own.
+    let input = Input::new(
+        &files,
+        &json!({}),
+        &json!([raster(&json!({"res": 2, "output": dir.text("a.tif")}))]),
+    );
+    let (threads, to) = (pool(2), no_files());
+    let ended = run(Engine::new(&input.plan()).unwrap(), &threads, &to, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let load = json!({"algoname": "load_raster", "file": dir.text("a.tif"), "uid": "r"});
+    let focal = json!({"algoname": "focal", "connect": "r", "uid": "f", "size": 6, "fun": "mean"});
+    for (stages, from) in [(vec![load.clone()], "r"), (vec![load, focal], "f")] {
+        let of = |ws: f64| {
+            let mut stages = stages.clone();
+            stages.push(tops(&json!({"ws": ws, "connect": from})));
+            told(&stages)
+        };
+        assert!(
+            of(5.0)[0].contains("with a `res` of 2 not"),
+            "{:?}",
+            of(5.0)
+        );
+        assert_eq!(of(5.66), [""; 0]);
+    }
 }
 
 /// The features of a file, and its bytes.
@@ -329,17 +481,19 @@ fn the_features_are_the_trees_of_the_chunks() {
             for (number, (of, tree)) in written.iter().zip(&owned).enumerate() {
                 assert_eq!(of["id"], number);
                 let [x, y, mut z] = tree.place;
-                let mut properties = json!({});
+                // The number is an attribute too (D456).
+                let mut properties = json!({"id": number});
                 if is_of_cells {
                     // The digits of the `f32`.
                     z = (z as f32).to_string().parse().unwrap();
                 } else {
-                    let number = of["properties"]["gpstime"].as_f64().unwrap() as usize;
-                    let point = &points[227 + 28 * number..][..28];
+                    let place = of["properties"]["gpstime"].as_f64().unwrap() as usize;
+                    let point = &points[227 + 28 * place..][..28];
                     let intensity = u16::from_le_bytes([point[12], point[13]]);
                     assert_eq!(tree.height, f64::from(intensity));
-                    properties = json!({"Intensity": intensity, "gpstime": number as f64,
-                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0});
+                    properties = json!({"Intensity": intensity, "gpstime": place as f64,
+                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0,
+                        "id": number});
                 }
                 let place = of["geometry"]["coordinates"].as_array().unwrap().iter();
                 let place: Vec<f64> = place.map(|v| v.as_f64().unwrap()).collect();
@@ -1121,7 +1275,12 @@ fn large_fixtures_tops_of_chunks_are_those_of_one() {
                 };
                 let ids = features.iter().map(|feature| feature["id"].as_u64());
                 assert!(ids.eq((0..features.len() as u64).map(Some)));
-                let of = |f: &Value| format!("{} {}", f["geometry"], f["properties"]);
+                let of = |f: &Value| {
+                    let mut properties = f["properties"].clone();
+                    let number = properties.as_object_mut().unwrap().remove("id");
+                    assert_eq!(number.as_ref(), f.get("id"));
+                    format!("{} {properties}", f["geometry"])
+                };
                 let mut all: Vec<String> = features.iter().map(of).collect();
                 all.sort_unstable();
                 all

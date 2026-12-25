@@ -18,6 +18,9 @@
 //! computed as `f32` is given as [`shortest`](lasr_core::vector::shortest). A
 //! real number has a point or an exponent always, or GDAL would take an
 //! attribute whose values happen to be whole for one of integers.
+//!
+//! The number of a feature is its member `id` and the last of its attributes (D456): of the
+//! member GDAL makes the feature's own number, and shows it in no column.
 
 mod crs;
 
@@ -34,6 +37,9 @@ use crate::warning::{Warning, WarningKind};
 
 /// How the line of a feature starts. Its number comes next.
 const START: &str = "{\"type\":\"Feature\",";
+/// What stands after the attributes of a feature, and nowhere before: a quote inside of a
+/// text has a `\` before it, and one that ends a text no name after it.
+const GEOMETRY: &[u8] = b"},\"geometry\":{\"type\":\"";
 /// What stands before each feature but the first of a file.
 const BETWEEN: &[u8] = b",\n";
 /// What stands after the last.
@@ -62,7 +68,7 @@ impl VectorFormat {
     /// Any other extension, or none.
     pub fn of(location: &Location) -> Result<Self, Error> {
         let name = match location {
-            Location::Local(path) => path.clone(),
+            Location::Local(path) => path.given().to_owned(),
             other => other.to_string().into(),
         };
         Self::of_name(&name).map_err(|reason| refused(location, reason))
@@ -101,8 +107,10 @@ struct Plan {
     location: Location,
     layer: Layer,
     head: Vec<u8>,
-    /// The names of the attributes, as JSON.
+    /// The names of the attributes, as JSON with a colon.
     names: Vec<Vec<u8>>,
+    /// That of the attribute that holds the number of a feature, with its colon.
+    number: Vec<u8>,
     warnings: Vec<Warning>,
 }
 
@@ -136,15 +144,18 @@ impl GeoJsonPlan {
             head.extend_from_slice(b"}},\n");
         }
         head.extend_from_slice(b"\"features\":[");
-        let names = layer.fields().iter().map(|field| {
-            let mut name = Vec::new();
-            text(&mut name, &field.name);
-            name
-        });
+        let json = |name: &str| {
+            let mut out = Vec::new();
+            text(&mut out, name);
+            out.push(b':');
+            out
+        };
+        let names = layer.fields().iter().map(|field| json(&field.name));
         Self(Arc::new(Plan {
             location: location.clone(),
             head,
             names: names.collect(),
+            number: json(&layer.number_name()),
             warnings: lost
                 .map(|reason| Warning {
                     location: location.clone(),
@@ -247,7 +258,8 @@ impl Features {
         out.extend_from_slice(START.as_bytes());
         if let Some(id) = feature.id {
             self.numbered = true;
-            number(&plan, out, id)?;
+            number(&plan, id)?;
+            member(out, id);
         }
         out.extend_from_slice(b"\"properties\":{");
         for (i, (name, value)) in plan.names.iter().zip(&feature.values).enumerate() {
@@ -255,7 +267,6 @@ impl Features {
                 out.push(b',');
             }
             out.extend_from_slice(name);
-            out.push(b':');
             match value {
                 FieldValue::Integer(value) => {
                     out.extend_from_slice(value.to_string().as_bytes());
@@ -265,7 +276,10 @@ impl Features {
                 FieldValue::Real(_) | FieldValue::Missing => out.extend_from_slice(b"null"),
             }
         }
-        out.extend_from_slice(b"},\"geometry\":{\"type\":\"");
+        if let Some(id) = feature.id {
+            attribute(&plan, out, id);
+        }
+        out.extend_from_slice(GEOMETRY);
         out.extend_from_slice(feature.geometry.geometry_type().name().as_bytes());
         out.extend_from_slice(b"\",\"coordinates\":");
         match &feature.geometry {
@@ -302,15 +316,29 @@ fn held_by_gdal(arrays: usize, positions: usize, has_z: bool) -> u64 {
     80 * arrays as u64 + 48 * positions as u64 * if has_z { 3 } else { 2 }
 }
 
-fn number(plan: &Plan, out: &mut Vec<u8>, id: u64) -> Result<(), Error> {
+/// Checks that GDAL reads a number.
+fn number(plan: &Plan, id: u64) -> Result<(), Error> {
     if i64::try_from(id).is_err() {
         return Err(plan.failed(format!(
             "a feature has the number {id}, and GDAL reads none above {}",
             i64::MAX
         )));
     }
-    out.extend_from_slice(format!("\"id\":{id},").as_bytes());
     Ok(())
+}
+
+/// The number of a feature as its member `id`, of which GDAL makes the feature's own.
+fn member(out: &mut Vec<u8>, id: u64) {
+    out.extend_from_slice(format!("\"id\":{id},").as_bytes());
+}
+
+/// The same number as the last of its attributes, where programs show it (D456).
+fn attribute(plan: &Plan, out: &mut Vec<u8>, id: u64) {
+    if !plan.names.is_empty() {
+        out.push(b',');
+    }
+    out.extend_from_slice(&plan.number);
+    out.extend_from_slice(id.to_string().as_bytes());
 }
 
 /// The shortest decimal of a finite number, with a point or an exponent.
@@ -508,7 +536,7 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
             return Err(plan.failed("some of its features have a number already".into()));
         }
         if let Some(largest) = largest {
-            number(&plan, &mut Vec::new(), largest)?;
+            number(&plan, largest)?;
         }
         self.failed = true;
         let (bytes, count) = match ids {
@@ -543,20 +571,24 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
     ) -> Result<(u64, u64), Error> {
         let plan = Arc::clone(&self.plan);
         let (mut written, mut count) = (0, 0);
-        let mut id = Vec::new();
+        let [mut before, mut last] = [Vec::new(), Vec::new()];
         // Before the first line end stands the comma after what was written.
         let lines = bytes.split(|&b| b == b'\n').skip(1);
         for (line, feature) in lines.zip(numbers) {
             let Some(feature) = feature else { continue };
-            id.clear();
-            number(&plan, &mut id, feature)?;
+            before.clear();
+            member(&mut before, feature);
+            last.clear();
+            attribute(&plan, &mut last, feature);
             let between = match self.written.features + count {
                 0 => &BETWEEN[1..],
                 _ => BETWEEN,
             };
             let line = line.strip_suffix(b",").unwrap_or(line);
             let rest = line.strip_prefix(START.as_bytes()).unwrap_or(line);
-            for part in [between, START.as_bytes(), &id, rest] {
+            let end = rest.windows(GEOMETRY.len()).position(|at| at == GEOMETRY);
+            let (values, geometry) = rest.split_at(end.expect("each feature has a geometry"));
+            for part in [between, START.as_bytes(), &before, values, &last, geometry] {
                 self.out.write_all(part).map_err(|e| plan.io(e))?;
                 written += part.len() as u64;
             }

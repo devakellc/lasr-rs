@@ -50,7 +50,7 @@ pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 use crate::ept::{EptDataset, MissingUnits};
 use crate::error::{Error, guarded, shown_path};
 use crate::las::{LasFile, PointFormat};
-use crate::location::{Location, holds_scheme};
+use crate::location::{LocalPath, Location, holds_scheme};
 use crate::source::{ByteSources, was_redirected};
 use crate::warning::{Gathered, Warning, WarningKind, describe};
 
@@ -155,7 +155,7 @@ impl Unreadable {
                     range: None,
                     error,
                 },
-            ) if path == location => shown_path(path, error),
+            ) if path == location.given() => shown_path(path, error),
             (location, _) => location.to_string(),
         }
     }
@@ -179,7 +179,8 @@ impl Input {
     /// case, and for a local path by what the file system says.
     fn of(location: &Location) -> Result<Self, Error> {
         if let Location::Local(path) = location {
-            let metadata = std::fs::metadata(path).map_err(|error| file_error(path, error))?;
+            let metadata = std::fs::metadata(path.on_disk())
+                .map_err(|error| file_error(path.given(), error))?;
             if metadata.is_dir() {
                 return Ok(Self::Directory);
             }
@@ -213,7 +214,11 @@ impl Input {
     /// What an input that is no directory is, by its name.
     fn named(location: &Location) -> Result<Self, Error> {
         let name = match location {
-            Location::Local(path) => path.file_name().unwrap_or_default().to_string_lossy(),
+            Location::Local(path) => path
+                .given()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
             // A URL is printed without its query string: what follows its
             // host, or an S3 location's bucket.
             _ => location
@@ -906,28 +911,31 @@ fn same_crs(a: Option<&Crs>, b: Option<&Crs>) -> bool {
 /// over; a link to nothing is not, and fails when it is opened. A directory
 /// that cannot be listed to its end gives none: what came first would pass for
 /// all of it.
-fn list(directory: &Path) -> Result<Vec<PathBuf>, Error> {
-    let entries = std::fs::read_dir(directory).map_err(|error| file_error(directory, error))?;
+fn list(directory: &LocalPath) -> Result<Vec<PathBuf>, Error> {
+    let entries = std::fs::read_dir(directory.on_disk())
+        .map_err(|error| file_error(directory.given(), error))?;
     of_entries(directory, entries.map(|entry| Ok(entry?.file_name())))
 }
 
 /// [`list`], of the names of the entries.
 fn of_entries(
-    directory: &Path,
+    directory: &LocalPath,
     entries: impl Iterator<Item = io::Result<OsString>>,
 ) -> Result<Vec<PathBuf>, Error> {
     let mut names = Vec::new();
     for name in entries {
-        let name = name.map_err(|error| file_error(directory, error))?;
+        let name = name.map_err(|error| file_error(directory.given(), error))?;
         let is_las = Path::new(&name)
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("las") || e.eq_ignore_ascii_case("laz"));
-        if is_las && !directory.join(&name).is_dir() {
+        if is_las && !directory.on_disk().join(&name).is_dir() {
             names.push(name);
         }
     }
     names.sort_unstable_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
-    Ok(names.into_iter().map(|n| directory.join(n)).collect())
+    Ok((names.into_iter())
+        .map(|n| directory.given().join(n))
+        .collect())
 }
 
 /// The files of a catalog, in its order.
@@ -1075,12 +1083,14 @@ impl Builder {
                         }
                         found => found?,
                     };
-                    let ept = path.join("ept.json");
-                    if beside_files.is_none() && ept.is_file() {
-                        beside_files = Some(ept);
+                    let ept = path.renamed(|path| path.join("ept.json"));
+                    if beside_files.is_none() && ept.on_disk().is_file() {
+                        beside_files = Some(ept.given().to_owned());
                     }
-                    listed.extend(found.iter().cloned());
-                    files.extend(found.into_iter().map(Location::Local));
+                    let found = found.into_iter().inspect(|file| {
+                        listed.insert(file.clone());
+                    });
+                    files.extend(found.map(|file| Location::Local(path.renamed(|_| file))));
                 }
                 (Input::File, _) => files.push(location.clone()),
                 _ => {}
@@ -1246,7 +1256,7 @@ impl Builder {
                 )));
             }
             let is_ept = match &location {
-                Location::Local(path) => path.ends_with("ept.json"),
+                Location::Local(path) => path.given().ends_with("ept.json"),
                 remote => remote.to_string().ends_with("/ept.json"),
             };
             if is_ept {
@@ -1488,7 +1498,7 @@ mod tests {
             },
         ]);
         named.push(Error::HeaderPanicked {
-            location: Box::new(Location::Local("a.las".into())),
+            location: Box::new(Location::local("a.las")),
             message: text(),
         });
         for error in named {
@@ -1526,9 +1536,9 @@ mod tests {
             };
             [Ok("b.las".into()), last, Ok("c.txt".into())]
         };
-        let error = of_entries(directory, names(true).into_iter()).unwrap_err();
+        let error = of_entries(&directory.into(), names(true).into_iter()).unwrap_err();
         assert_eq!(error.to_string(), "cannot open tiles: the drive went away");
-        let found = of_entries(directory, names(false).into_iter()).unwrap();
+        let found = of_entries(&directory.into(), names(false).into_iter()).unwrap();
         assert_eq!(found, [directory.join("a.LAZ"), directory.join("b.las")]);
     }
 }

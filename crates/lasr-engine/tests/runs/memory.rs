@@ -1,5 +1,5 @@
 //! What the process takes, as the system tells it, beside the budget of a run
-//! (EN-22, EN-28, D223). Each run is one of a process of its own, since the peak is
+//! (EN-22, EN-28, D436). Each run is one of a process of its own, since the peak is
 //! that of the process.
 
 use std::io::Write;
@@ -79,7 +79,7 @@ fn cases() -> [Case; 5] {
         of(&json!({}), circles, false, 1024),
         of(&small, json!({}), true, 512),
         // It took 835 to 1,166 MiB in 24 runs on a busy machine, of which what glibc
-        // keeps of freed blocks is a part that differs from run to run (D326): the
+        // keeps of freed blocks is a part that differs from run to run (D436): the
         // limit is 18 % above the highest. When the chunks do not wait for the first
         // units it takes more than 2,500.
         Case {

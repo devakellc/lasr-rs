@@ -351,7 +351,7 @@ fn swapped_nodes_end_the_run_of_a_remote_file() {
 fn a_file_of_unknown_length_is_read() {
     let data = bytes(&made("small"));
     let source = Unsized(lasr_io::MemorySource::new(
-        Location::Local("unsized.copc.laz".into()),
+        Location::local("unsized.copc.laz"),
         data.clone(),
     ));
     let file = CopcFile::open(Arc::new(source)).unwrap();
@@ -415,7 +415,7 @@ fn what_is_no_file_at_all_ends_the_run_when_remote() {
     let dir = crate::scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-copc-sign-in");
     let path = dir.join("a.copc.laz");
     std::fs::write(&path, SIGN_IN).unwrap();
-    let error = open(&Location::Local(path.clone()));
+    let error = open(&Location::local(path.clone()));
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(!error.concerns_run(), "{error}");
     assert!(
@@ -483,7 +483,7 @@ fn a_node_longer_than_a_unit_may_be_is_not_read() {
     let local = super::golden::path(&made("pages"));
     for location in [
         Location::parse(&server.url("/f.copc.laz?sig=S3CR3T")).unwrap(),
-        Location::Local(local),
+        Location::local(local),
     ] {
         let open = |most: u64| {
             let mut settings = HttpSettings::default();

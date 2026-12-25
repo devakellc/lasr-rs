@@ -30,6 +30,10 @@
     [
      "text \"\u00e9\\\" \ud83c\udf32",
      "String"
+    ],
+    [
+     "id",
+     "Integer"
     ]
    ],
    "features": [
@@ -38,7 +42,8 @@
      "values": [
       115,
       16.0,
-      "a \"b\" \\ / \n\t\u0001\u007f \u00e9 \u2028 \ud83c\udf32 </script>"
+      "a \"b\" \\ / \n\t\u0001\u007f \u00e9 \u2028 \ud83c\udf32 </script>",
+      0
      ],
      "type": "POINT",
      "coordinates": [
@@ -53,7 +58,8 @@
      "values": [
       -9007199254740993,
       27.569,
-      ""
+      "",
+      1
      ],
      "type": "POINT",
      "coordinates": [
@@ -68,7 +74,8 @@
      "values": [
       null,
       null,
-      null
+      null,
+      2
      ],
      "type": "POINT",
      "coordinates": [
@@ -83,7 +90,8 @@
      "values": [
       0,
       null,
-      "null"
+      "null",
+      3
      ],
      "type": "POINT",
      "coordinates": [
@@ -110,11 +118,18 @@
      3
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       -80.25,
@@ -139,11 +154,18 @@
      1
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       -80.25,
@@ -168,11 +190,18 @@
      1
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       -80.25,
@@ -198,16 +227,188 @@
      3
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       -80.25,
       40.5,
       3.0
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "ids_large.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Point",
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4326,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   },
+   "fields": [
+    [
+     "id",
+     "Integer64"
+    ]
+   ],
+   "features": [
+    {
+     "id": 2147483647,
+     "values": [
+      2147483647
+     ],
+     "type": "POINT",
+     "coordinates": [
+      0.0,
+      1.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 2147483648,
+     "values": [
+      2147483648
+     ],
+     "type": "POINT",
+     "coordinates": [
+      1.0,
+      1.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 2147483649,
+     "values": [
+      2147483649
+     ],
+     "type": "POINT",
+     "coordinates": [
+      2.0,
+      1.5
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "ids_largest.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Point",
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4326,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   },
+   "fields": [
+    [
+     "id",
+     "Integer64"
+    ]
+   ],
+   "features": [
+    {
+     "id": 9223372036854775805,
+     "values": [
+      9223372036854775805
+     ],
+     "type": "POINT",
+     "coordinates": [
+      0.0,
+      1.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 9223372036854775806,
+     "values": [
+      9223372036854775806
+     ],
+     "type": "POINT",
+     "coordinates": [
+      1.0,
+      1.5
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "ids_taken.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Point",
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4326,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   },
+   "fields": [
+    [
+     "ID",
+     "Integer64"
+    ],
+    [
+     "id_2",
+     "Integer64"
+    ],
+    [
+     "id_3",
+     "Integer"
+    ]
+   ],
+   "features": [
+    {
+     "id": 0,
+     "values": [
+      5497558138880,
+      6597069766656,
+      0
+     ],
+     "type": "POINT",
+     "coordinates": [
+      0.0,
+      1.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 1,
+     "values": [
+      1,
+      7,
+      1
+     ],
+     "type": "POINT",
+     "coordinates": [
+      1.0,
+      1.5
      ],
      "valid": true
     }
@@ -227,11 +428,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "LINESTRING",
      "coordinates": [
       [
@@ -265,11 +473,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "LINESTRING",
      "coordinates": [
       [
@@ -306,11 +521,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "MULTIPOLYGON",
      "coordinates": [
       [
@@ -448,11 +670,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "MULTIPOLYGON",
      "coordinates": [
       [
@@ -632,11 +861,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       0.30000000000000004,
@@ -647,7 +883,9 @@
     },
     {
      "id": 1,
-     "values": [],
+     "values": [
+      1
+     ],
      "type": "POINT",
      "coordinates": [
       -0.0,
@@ -658,7 +896,9 @@
     },
     {
      "id": 2,
-     "values": [],
+     "values": [
+      2
+     ],
      "type": "POINT",
      "coordinates": [
       5e-324,
@@ -669,7 +909,9 @@
     },
     {
      "id": 3,
-     "values": [],
+     "values": [
+      3
+     ],
      "type": "POINT",
      "coordinates": [
       2.2250738585072014e-308,
@@ -680,7 +922,9 @@
     },
     {
      "id": 4,
-     "values": [],
+     "values": [
+      4
+     ],
      "type": "POINT",
      "coordinates": [
       1.7976931348623157e+308,
@@ -691,7 +935,9 @@
     },
     {
      "id": 5,
-     "values": [],
+     "values": [
+      5
+     ],
      "type": "POINT",
      "coordinates": [
       -1e+300,
@@ -702,7 +948,9 @@
     },
     {
      "id": 6,
-     "values": [],
+     "values": [
+      6
+     ],
      "type": "POINT",
      "coordinates": [
       1e+21,
@@ -713,7 +961,9 @@
     },
     {
      "id": 7,
-     "values": [],
+     "values": [
+      7
+     ],
      "type": "POINT",
      "coordinates": [
       9007199254740992.0,
@@ -724,7 +974,9 @@
     },
     {
      "id": 8,
-     "values": [],
+     "values": [
+      8
+     ],
      "type": "POINT",
      "coordinates": [
       0.3333333333333333,
@@ -735,7 +987,9 @@
     },
     {
      "id": 9,
-     "values": [],
+     "values": [
+      9
+     ],
      "type": "POINT",
      "coordinates": [
       3812921.3400000003,
@@ -746,7 +1000,9 @@
     },
     {
      "id": 10,
-     "values": [],
+     "values": [
+      10
+     ],
      "type": "POINT",
      "coordinates": [
       123456789.12345679,
@@ -757,7 +1013,9 @@
     },
     {
      "id": 11,
-     "values": [],
+     "values": [
+      11
+     ],
      "type": "POINT",
      "coordinates": [
       1e-07,
@@ -782,11 +1040,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       481260.12,
@@ -810,11 +1075,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POINT",
      "coordinates": [
       481260.12,
@@ -839,11 +1111,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POLYGON",
      "coordinates": [
       [
@@ -931,11 +1210,18 @@
      2
     ]
    },
-   "fields": [],
+   "fields": [
+    [
+     "id",
+     "Integer"
+    ]
+   ],
    "features": [
     {
      "id": 0,
-     "values": [],
+     "values": [
+      0
+     ],
      "type": "POLYGON",
      "coordinates": [
       [
