@@ -235,15 +235,20 @@ pub fn merged(chunks: &Chunks, sources: &[Source], raster: &Raster, how: &How) -
     store
 }
 
-/// The raster of the file of a chunk (DM-33).
+/// The raster of the file of a chunk (DM-33), which goes by the files of the other chunks
+/// of its run too (DM-29): with queries by those of the pieces of its own alone.
 pub fn of_file(
     chunk: &Chunk,
-    buffer: Buffer,
+    chunks: &Chunks,
     sources: &[Source],
     raster: &Raster,
 ) -> Option<Store> {
-    let cells = FileCells::new(buffer, raster.res, raster.window);
-    let cells = cells.of(chunk).unwrap()?;
+    let others = chunks.iter().filter(|other| {
+        let is_beside = chunk.query().is_none() || other.index() == chunk.index();
+        is_beside && other.place() != chunk.place()
+    });
+    let cells = FileCells::new(chunks.buffer(), raster.res, raster.window);
+    let cells = cells.of(chunk, &others.collect::<Vec<_>>()).unwrap()?;
     let store = Store::in_memory(raster.layout(*cells.grid()));
     give(&store, &cells, &read(chunk, sources), raster, 0);
     Some(store)

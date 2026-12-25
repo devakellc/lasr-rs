@@ -244,6 +244,36 @@ fn chunks_start_in_order_and_within_the_memory() {
     });
 }
 
+/// EN-23: what the run holds beside its chunks takes room of them, asked for anew
+/// whenever one may start. One that is alone starts whatever that is.
+#[test]
+fn what_a_run_holds_keeps_chunks_from_starting() {
+    ends(|| {
+        let pool = pool(2);
+        let held = AtomicU64::new(0);
+        let (beside, running) = (|| held.load(SeqCst), AtomicUsize::new(0));
+        let barrier = Barrier::new(2);
+        let mut runner = Runner::new(&pool, 100);
+        runner.beside = &beside;
+        let outcome = runner.run(&[40; 6], &[], |chunk| {
+            let others = running.fetch_add(1, SeqCst);
+            if chunk.place() < 2 {
+                barrier.wait();
+                held.store(21, SeqCst);
+            } else {
+                thread::sleep(Duration::from_millis(5));
+                assert_eq!(others, 0, "{}", chunk.place());
+                assert_eq!(running.load(SeqCst), 1);
+                // More than there is.
+                held.store(200, SeqCst);
+            }
+            running.fetch_sub(1, SeqCst);
+            Ok(())
+        });
+        assert_eq!(error(&outcome), None);
+    });
+}
+
 /// D322: one that runs alone may use the whole pool, several share it, and each has one
 /// thread at least.
 #[test]
@@ -709,6 +739,7 @@ fn a_run_asks_again_for_a_thread() {
             seed: 0,
             keep_going: false,
             stop: Stop::new(),
+            memory: 0,
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
             untold: Mutex::new(BTreeMap::new()),
@@ -796,6 +827,7 @@ fn a_run_asks_again_for_a_thread() {
             seed: 0,
             keep_going: false,
             stop: Stop::new(),
+            memory: 0,
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
             untold: Mutex::new(BTreeMap::new()),

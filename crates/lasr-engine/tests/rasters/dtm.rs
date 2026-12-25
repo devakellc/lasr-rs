@@ -8,6 +8,7 @@ use lasr_algo::pit_fill::Parameters;
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun, Triangulation};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
@@ -296,7 +297,7 @@ fn chunks_against_one(
     let said: Mutex<BTreeMap<[i64; 2], (bool, usize, bool)>> = Mutex::default();
     let looked = Mutex::new([0_usize; 2]);
     let of_triangles = |chunk: &StageChunk<'_>| {
-        let made: &Triangulation = chunk.connected().unwrap();
+        let made: &Triangulation = chunk.connected(ConnectKey::Connect).unwrap();
         let mut lookup = made.lookup();
         let grid = Grid::aligned(&chunk.plan().frame(), res).unwrap();
         for row in 0..grid.nrows() {
@@ -316,7 +317,7 @@ fn chunks_against_one(
         }
     };
     let of_raster = |chunk: &StageChunk<'_>| {
-        let raster = chunk.connected_raster().unwrap();
+        let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
         let [rows, cols] = raster.complete();
         let mut looked = looked.lock().unwrap();
         looked[1] += raster.rows().len() * raster.cols().len();
@@ -567,7 +568,7 @@ fn stages_that_decide_by_chunk_are_named() {
 }
 
 /// A LAS 1.2 file of points in whole centimetres.
-fn las(points: &[[i32; 3]]) -> Vec<u8> {
+pub fn las(points: &[[i32; 3]]) -> Vec<u8> {
     let mut bytes = vec![0; 227];
     bytes[..4].copy_from_slice(b"LASF");
     bytes[24..26].copy_from_slice(&[1, 2]);
@@ -871,7 +872,7 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             let said: Mutex<BTreeMap<[i64; 2], (u64, usize, bool)>> = Mutex::default();
             let looked = Mutex::new([0_usize; 2]);
             let look = |chunk: &StageChunk<'_>| {
-                let raster = chunk.connected_raster().unwrap();
+                let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
                 let [rows, cols] = [raster.rows(), raster.cols()];
                 let mut looked = looked.lock().unwrap();
                 looked[1] += rows.len() * cols.len();

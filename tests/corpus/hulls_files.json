@@ -1,0 +1,46 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/tiles/west.las",
+        "@TESTDATA@/synthetic/edges/tiles/east.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "0f9bbbdf6eec"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "c5f8a3cd732c"
+    },
+    {
+      "algoname": "hulls",
+      "filter": [],
+      "output": "@OUT@/hulls.geojson",
+      "uid": "a098bfa6a45c"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

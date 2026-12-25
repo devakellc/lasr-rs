@@ -129,9 +129,30 @@ pub fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
 /// `interrupted` says whether the run got a signal. How often it is asked goes by the time:
 /// [`stopped_at`] stops a run at a step.
 pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
+    made_failing(text, dir, way, interrupted, None)
+}
+
+/// The same with a stage in the place of each `filter` that keeps all points and fails the
+/// chunk of this place.
+pub fn made_failing(
+    text: &str,
+    dir: &Dir,
+    way: Way,
+    interrupted: &(dyn Fn() -> bool + Sync),
+    fails: Option<usize>,
+) -> Made {
     let input = Input::of(text.as_bytes());
     let plan = input.plan();
-    let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
+    let call = |call: &'static str, chunk: Option<&StageChunk<'_>>| match (call, chunk) {
+        ("commit", Some(chunk)) if Some(chunk.plan().place()) == fails => {
+            Err(Error::Stage("it fails".into()))
+        }
+        _ => Ok(()),
+    };
+    let engine = match fails {
+        None => Engine::new(&plan).unwrap_or_else(|e| panic!("{e}")),
+        Some(_) => hooked(&plan, Needs::default(), &call),
+    };
     ran(engine, dir, way, interrupted)
 }
 

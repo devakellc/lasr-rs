@@ -14,6 +14,11 @@ use crate::plan::{Buffer, Chunks, Cutting, Source};
 
 const STEP: f64 = 0.01;
 
+/// It counts what all tests of the crate hold at once: [`outlines_take_what_is_counted`]
+/// runs alone in a program of its own.
+#[global_allocator]
+static ALLOCATED: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
+
 /// A cloud of these points, with their X, Y and Z in steps and an intensity.
 fn cloud(points: &[([i32; 3], u16)]) -> PointCloud {
     let scaling = Scaling::new(STEP, 0.0).unwrap();
@@ -34,7 +39,9 @@ fn cloud(points: &[([i32; 3], u16)]) -> PointCloud {
 }
 
 fn made(cloud: &PointCloud, attribute: &str, max_edge: f64, known: Known) -> Triangulation {
-    Triangulation::new(cloud, None, attribute, max_edge, known, &|| false).unwrap()
+    Triangulation::new(cloud, None, attribute, max_edge, known, &|| false)
+        .unwrap()
+        .0
 }
 
 fn heights_of(made: &Triangulation) -> Heights<'_> {
@@ -696,4 +703,417 @@ fn heights_can_be_stopped() {
         let stop = || count() >= after;
         assert!(Heights::new(&made, &stop).unwrap().is_none(), "{after}");
     }
+}
+
+/// A triangle of a feature, by its corners in steps.
+type Corners = [[i64; 3]; 3];
+
+/// The triangles of the features of a chunk, in their order, and the area of its outline,
+/// in square steps, twice; and how many of them are not sure.
+fn own(made: &Triangulation) -> (Vec<Corners>, i128, u64) {
+    let triangles = made.own(Share::OfRun);
+    let (count, unsure) = (triangles.len(), triangles.unsure().triangles);
+    let step = |v: f64| (v / STEP).round() as i64;
+    let area = |ring: &[[i64; 2]]| -> i128 {
+        let twice = ring.windows(2).map(|pair| {
+            let [[ax, ay], [bx, by]] = [pair[0], pair[1]].map(|at| at.map(i128::from));
+            ax * by - bx * ay
+        });
+        twice.sum()
+    };
+    let outline = triangles.outline();
+    let covered = outline
+        .iter()
+        .flat_map(|geometry| geometry.lines())
+        .map(|ring| {
+            let ring: Vec<_> = ring.iter().map(|p| [step(p.x), step(p.y)]).collect();
+            area(&ring)
+        });
+    let covered = covered.sum();
+    let mut all = Vec::new();
+    for mesh in triangles.meshes(None) {
+        for ring in mesh.lines() {
+            let corners = |k: usize| {
+                let p = ring[k];
+                [step(p.x), step(p.y), step(p.z.unwrap())]
+            };
+            assert!(ring.len() == 4 && ring[0] == ring[3]);
+            let corners = [0, 1, 2].map(corners);
+            // Counterclockwise, from the first by X and then Y.
+            let flat = [0, 1, 2, 0].map(|k| [corners[k][0], corners[k][1]]);
+            assert!(area(&flat) > 0 && flat[0] < flat[1] && flat[0] < flat[2]);
+            all.push(corners);
+        }
+    }
+    assert!(all.is_sorted());
+    assert_eq!(all.len(), count);
+    (all, covered, unsure)
+}
+
+/// ST-33, ST-34 and D388: the triangles that the chunks own are those of all points that
+/// have a corner of a chunk, each once, and the outlines cover what these do; for chunks
+/// by file, of which some have points that others have too, also when one makes no chunk,
+/// by grid, and by queries, whose edges triangles cross; and for strips that overlap, whose
+/// boxes do not say which has a point (D407). Without the points that it needs a chunk says
+/// so.
+#[test]
+#[cfg_attr(miri, ignore = "many points")]
+fn each_triangle_is_of_one_chunk() {
+    let mut r = Random::new(31);
+    let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
+    // The points of the lattice at the edge of two files are in both, and so are all that
+    // two boxes hold.
+    let tiles = [
+        [0.0, 0.0, 50.0, 100.0],
+        [50.0, 0.0, 100.0, 60.0],
+        [45.0, 60.0, 100.0, 100.0],
+    ];
+    let strips = [
+        [0.0, 0.0, 60.0, 100.0],
+        [20.0, 0.0, 80.0, 100.0],
+        [40.0, 0.0, 100.0, 100.0],
+    ];
+    let holds = |b: &[f64; 4], p: &([i32; 3], u16)| {
+        let [x, y] = [p.0[0], p.0[1]].map(|v| f64::from(v) * STEP);
+        b[0] <= x && x <= b[2] && b[1] <= y && y <= b[3]
+    };
+    let twice = |[a, b, c]: &Corners| {
+        let to = |p: &[i64; 3]| [p[0] - a[0], p[1] - a[1]].map(i128::from);
+        let (b, c) = (to(b), to(c));
+        b[0] * c[1] - b[1] * c[0]
+    };
+    let (mut whole_runs, mut unsure, mut left) = (0, 0, 0);
+    for round in 0..72 {
+        let all = points(&mut r);
+        let way = round % 6;
+        let boxes = if way < 4 { tiles } else { strips };
+        // A strip has some of the points in its box, and one of them has each.
+        let have: Vec<[bool; 3]> = all
+            .iter()
+            .map(|point| {
+                let mut has = boxes.map(|b| holds(&b, point));
+                if way >= 4 {
+                    let one = loop {
+                        let one = r.below(3) as usize;
+                        if has[one] {
+                            break one;
+                        }
+                    };
+                    for (file, has) in has.iter_mut().enumerate() {
+                        *has &= file == one || r.below(4) == 0;
+                    }
+                }
+                has
+            })
+            .collect();
+        let sources = boxes.map(|b| Source {
+            stem: "s".into(),
+            bounds: bounds(b),
+        });
+        let (x, y, radius) = (70.0 + r.unit() * 10.0, 60.0, 10.0 + r.unit() * 9.0);
+        let queries = [
+            Query::Rectangle(bounds([10.0, 20.0, 30.0, 60.0 + r.unit() * 60.0])),
+            Query::Rectangle(bounds([30.01, 10.0, 45.0, 50.0])),
+            Query::Circle { x, y, radius },
+        ];
+        let width = [100.0, 30.0, 8.0][round / 6 % 3];
+        let noprocess = match way {
+            3 => [false, true, false],
+            _ => std::array::from_fn(|file| file == round / 6 % 4),
+        };
+        let cutting = Cutting {
+            chunk: if way == 1 { 30.0 } else { 0.0 },
+            queries: if way == 2 { &queries } else { &[] },
+            noprocess: matches!(way, 3 | 4).then_some(&noprocess[..]),
+            buffer: Buffer::new(width, []).unwrap(),
+        };
+        let chunks = Chunks::new(sources.into(), &cutting).unwrap();
+        let max_edge = [0.0, 9.0, -9.0][round / 18 % 3];
+        let everywhere = made(&cloud(&all), "Z", max_edge, Known::everything());
+        let (expected, _, none) = own(&everywhere);
+        assert_eq!(none, 0);
+        let (mut found, mut covered, mut not_sure) = (Vec::new(), 0, 0);
+        // The first chunk that owns a point at each place, and the triangles of each.
+        let mut owned = std::collections::HashMap::new();
+        let mut of_chunk = Vec::new();
+        for chunk in chunks.iter() {
+            // Its own file first, as it is read.
+            let (mut read, mut flags) = (Vec::new(), Vec::new());
+            let of_buffer = plan::Owners::new(&chunks, &chunk, |_| true);
+            let mut owners = Vec::new();
+            for source in chunk.sources() {
+                let of_file = all.iter().zip(&have);
+                let of_file = of_file.filter(|(_, have)| have[source.index]);
+                let of_file: Vec<_> = of_file.map(|(&point, _)| point).collect();
+                let [x, y] = [0, 1].map(|k| of_file.iter().map(|p| p.0[k]).collect::<Vec<_>>());
+                let mut places = Vec::new();
+                let scaling = Scaling::new(STEP, 0.0).unwrap();
+                let test = chunk.test(source.index, [scaling; 2]);
+                test.places(&x, &y, &mut places);
+                for (point, place) in of_file.into_iter().zip(places) {
+                    if place == plan::Place::Dropped {
+                        continue;
+                    }
+                    if place == plan::Place::Core {
+                        let at = [point.0[0], point.0[1]].map(i64::from);
+                        owned.entry(at).or_insert(chunk.place());
+                    }
+                    read.push(point);
+                    flags.push(place == plan::Place::Buffer);
+                    let [x, y] = [0, 1].map(|axis| scaling.coordinate(point.0[axis]));
+                    owners.push(match place {
+                        plan::Place::Core => of_buffer.of_core(source.index, x, y),
+                        _ => of_buffer.whose(source.index, x, y),
+                    });
+                }
+            }
+            let mut cloud = cloud(&read);
+            for (flag, is_buffered) in cloud.flags_mut().iter_mut().zip(flags) {
+                *flag |= if is_buffered {
+                    lasr_core::flags::BUFFERED
+                } else {
+                    0
+                };
+            }
+            cloud.set_owners(Some(owners));
+            let known = Known::new(&chunks, &chunk, (None, &[]), STEP, 0.0, 0.0);
+            let made = Triangulation::new(&cloud, None, "Z", max_edge, known, &|| false);
+            let (triangles, area, unsure) = own(&made.unwrap().0);
+            if unsure == 0 {
+                for triangle in &triangles {
+                    assert!(expected.binary_search(triangle).is_ok(), "{triangle:?}");
+                }
+            }
+            not_sure += unsure;
+            of_chunk.extend(triangles.iter().map(|corners| (chunk.place(), *corners)));
+            found.extend(triangles);
+            covered += area;
+        }
+        unsure += u32::from(not_sure > 0);
+        if width == 100.0 {
+            let is_owned = |p: &[i64; 3]| owned.contains_key(&[p[0], p[1]]);
+            let of_chunks = expected
+                .iter()
+                .filter(|corners| corners.iter().any(is_owned));
+            let of_chunks: Vec<Corners> = of_chunks.copied().collect();
+            left += expected.len() - of_chunks.len();
+            assert_eq!(not_sure, 0);
+            found.sort_unstable();
+            assert_eq!(found, of_chunks, "round {round}");
+            assert_eq!(covered, of_chunks.iter().map(twice).sum());
+            // D388: the corners are in the order of X and Y.
+            for (place, mut corners) in of_chunk {
+                corners.sort_unstable();
+                let first = corners.iter().find_map(|p| owned.get(&[p[0], p[1]]));
+                assert_eq!(first, Some(&place), "round {round}: {corners:?}");
+            }
+            whole_runs += 1;
+        }
+    }
+    assert!(
+        whole_runs == 24 && unsure > 10 && left > 1000,
+        "{unsure} {left}"
+    );
+}
+
+/// ST-11: the points at which triangles can be missing are those on the hull that the chunk
+/// owns, beyond a side of which it did not read all, and around which it did not read as
+/// far as `max_edge`; without a triangle too. A file for the run leaves those out that an
+/// earlier query owns (D420).
+#[test]
+fn the_points_at_an_unread_lake_are_counted() {
+    let bounds = |west: f64| BoundingBox::new(west, 0.0, west + 50.0, 100.0).unwrap();
+    let sources = [0.0, 50.0].map(|west| Source {
+        stem: "s".into(),
+        bounds: bounds(west),
+    });
+    let cutting = Cutting {
+        buffer: Buffer::new(10.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(sources.into(), &cutting).unwrap();
+    let chunk = chunks.get(0).unwrap();
+    // Nothing is there from 30 m to the edge at 50 m, nor in the buffer up to 60 m. Eleven
+    // points in a column at the west edge, beyond which nothing is, and one at 30 m: the
+    // ends of the column count, whose other side sees the unread, and those between do not.
+    let column = |x: i32| (0..=10).map(move |y| ([x, y * 1000, 0], 0));
+    let mut triangles: Vec<_> = column(0).collect();
+    triangles.push(([3000, 5000, 0], 0));
+    // A column alone, all of which counts.
+    let line: Vec<_> = column(3000).collect();
+    // The discs of 15 and 29 m are read, and that of 31 m around a point at 30 m is not.
+    for (points, has_triangles, expected) in [
+        (triangles, true, [3, 0, 0, 1]),
+        (line, false, [11, 0, 0, 11]),
+    ] {
+        let mut cloud = cloud(&points);
+        for (max_edge, expected) in [0.0, 15.0, 29.0, 31.0].into_iter().zip(expected) {
+            let known = Known::new(&chunks, &chunk, (None, &[]), STEP, 0.0, 0.0);
+            let of = |cloud: &PointCloud, known: Known, share: Share| {
+                let made = made(cloud, "Z", max_edge, known);
+                assert_eq!(made.has_triangles(), has_triangles);
+                made.own(share).unsure().corners
+            };
+            assert_eq!(
+                of(&cloud, known.clone(), Share::OfRun),
+                expected,
+                "{max_edge}"
+            );
+            cloud.set_owners(Some(vec![
+                Owner::new(Whose::Earlier, Whose::Own);
+                cloud.len()
+            ]));
+            assert_eq!(of(&cloud, known.clone(), Share::OfQuery), expected);
+            assert_eq!(of(&cloud, known, Share::OfRun), 0);
+            cloud.set_owners(None);
+        }
+    }
+}
+
+/// D375: a feature holds 50,000 triangles at most, and the next has those that follow.
+#[test]
+#[cfg_attr(miri, ignore = "many points")]
+fn a_chunk_of_many_triangles_has_several_features() {
+    // A lattice of n by m squares has 2 n m triangles, and a point beside it one more.
+    let lattice = |n: i32, m: i32, more: &[[i32; 2]]| {
+        let places = (0..=n).flat_map(|x| (0..=m).map(move |y| [x * 100, y * 100]));
+        let points = places.chain(more.iter().copied());
+        let points: Vec<_> = points.map(|[x, y]| ([x, y, x + y], 0)).collect();
+        made(&cloud(&points), "Intensity", 0.0, Known::everything())
+    };
+    let sizes = |made: &Triangulation| -> Vec<usize> {
+        let heights = vec![1.5; made.vertices().len()];
+        let meshes = made.own(Share::OfRun).meshes(Some(&heights));
+        let sizes = meshes.map(|mesh| {
+            let mut positions = mesh.lines().flatten();
+            assert!(positions.all(|p| p.z == Some(1.5)));
+            mesh.lines().count()
+        });
+        sizes.collect()
+    };
+    assert_eq!(sizes(&lattice(250, 100, &[])), [50_000]);
+    let one_more = lattice(250, 100, &[[-100, 50]]);
+    let count = one_more.own(Share::OfRun).len();
+    assert!(count > 50_000);
+    assert_eq!(sizes(&one_more), [50_000, count - 50_000]);
+    // Without a triangle there is no feature.
+    for points in [vec![], vec![([0, 0, 0], 0), ([100, 0, 0], 0)]] {
+        let made = made(&cloud(&points), "Z", 0.0, Known::everything());
+        assert!(
+            made.own(Share::OfRun).meshes(None).next().is_none()
+                && made.own(Share::OfRun).outline().is_none()
+        );
+    }
+    let none = made(
+        &cloud(&[([0, 0, 0], 0), ([300, 0, 0], 0), ([0, 400, 0], 0)]),
+        "Z",
+        1.0,
+        Known::everything(),
+    );
+    assert!(
+        none.own(Share::OfRun).meshes(None).next().is_none()
+            && none.own(Share::OfRun).outline().is_none()
+    );
+}
+
+/// The most bytes that this takes beside what is there.
+fn peak<T>(run: impl FnOnce() -> T) -> (u64, T) {
+    let before = ALLOCATED.current_usage();
+    ALLOCATED.reset_peak_usage();
+    let made = run();
+    (ALLOCATED.peak_usage().saturating_sub(before) as u64, made)
+}
+
+/// What the plan and the stages count for outlines and triangles (EN-13) is no less than
+/// what they take, measured on a lattice whose points are shaken, with many holes, and on a
+/// strip of two rows, whose points are all on the outline; `docs/benchmarks.md` has more.
+#[test]
+#[cfg_attr(miri, ignore = "a program of its own")]
+fn outlines_take_what_is_counted() {
+    const ALONE: &str = "LASR_RS_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let program = std::env::current_exe().unwrap();
+        let mut command = std::process::Command::new(program);
+        command.args([&name, "--exact", "--nocapture", "--test-threads=1"]);
+        let ended = command.env(ALONE, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&ended.stdout);
+        let error = String::from_utf8_lossy(&ended.stderr);
+        assert!(ended.status.success(), "{said}{error}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    // One thread, so that the lists of the jobs are the same in every run.
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1);
+    pool.build().unwrap().install(|| {
+        let mut r = Random::new(17);
+        let lattice = |r: &mut Random, count: i32| -> Vec<_> {
+            let points = (0..count).map(|k| {
+                let [x, y] = [k % 80, k / 80].map(|v| v * 1000 + r.below(100) as i32);
+                ([48_126_000 + x, 512_734_000 + y, r.below(3000) as i32], 0)
+            });
+            points.collect()
+        };
+        let strip = |count: i32| -> Vec<_> {
+            let points = (0..count).map(|k| {
+                (
+                    [48_126_037 + k / 2 * 1000, 512_734_049 + k % 2 * 1000, k],
+                    0,
+                )
+            });
+            points.collect()
+        };
+        // The text grows by doubling: of some sizes one is where it has just grown.
+        let mut all = vec![
+            (lattice(&mut r, 6400), 13.9),
+            (lattice(&mut r, 6400), 14.1),
+            (strip(4000), 14.5),
+        ];
+        all.extend((0..4).map(|k| (lattice(&mut r, 2400 + 80 * k), 0.0)));
+        all.extend((0..12).map(|k| (strip(1600 + 160 * k), 0.0)));
+        for (points, max_edge) in &all {
+            let max_edge = *max_edge;
+            let made = made(&cloud(points), "Z", max_edge, Known::everything());
+            let count = points.len() as f64;
+            // What does not go by the points.
+            let more = 1000.0;
+            let is_counted = |what: &str, taken: u64, counted: f64| {
+                println!(
+                    "{what}, {max_edge}: {taken} of {counted}, {} points",
+                    points.len()
+                );
+                assert!(
+                    taken as f64 <= counted + more,
+                    "{what}: {taken} of {counted}"
+                );
+            };
+
+            let (taken, triangles) = peak(|| made.own(Share::OfRun));
+            is_counted(
+                "the triangles of the chunk",
+                taken,
+                crate::describe::OWN * count,
+            );
+            let counted = triangles.outline_bytes() as f64;
+            let (taken, ()) = peak(|| {
+                let outline = triangles.outline().unwrap();
+                write(outline, false);
+            });
+            is_counted("an outline and its text", taken, counted);
+            let (taken, mut meshes) = peak(|| triangles.meshes(None));
+            is_counted("the numbers", taken, crate::describe::NUMBERS * count);
+            let (taken, ()) = peak(|| write(meshes.next().unwrap(), true));
+            let of_point = mesh::FEATURE.point + crate::vectors::POINT_BYTES;
+            is_counted("triangles and their text", taken, of_point as f64 * count);
+        }
+    });
+}
+
+/// Writes a feature as the stages do.
+fn write(geometry: lasr_core::vector::Geometry, has_z: bool) {
+    let layer =
+        lasr_core::vector::Layer::new("layer", GeometryType::MultiPolygon, has_z, Vec::new(), None);
+    let location = lasr_io::Location::Local("a.geojson".into());
+    let plan = lasr_io::geojson::GeoJsonPlan::new(&location, layer.unwrap());
+    plan.encode(&[hulls::feature(geometry)]).unwrap();
 }

@@ -20,6 +20,16 @@ pub enum StageResult {
     WriteLas(Vec<String>),
     /// Of `rasterize`: the files written, in chunk order, or the VRT alone.
     Rasterize(Vec<String>),
+    /// Of `region_growing`: as `rasterize`.
+    RegionGrowing(Vec<String>),
+    /// Of a stage that writes vector files: these, in chunk order.
+    Vectors {
+        /// The key of the result, the
+        /// [`result_key`](crate::describe::Description::result_key) of the stage.
+        key: &'static str,
+        /// The files written.
+        files: Vec<String>,
+    },
     /// Of `spikefree`, likewise.
     Spikefree(Vec<String>),
     /// Of `focal`, likewise.
@@ -149,6 +159,8 @@ pub fn to_json(results: &[StageResult]) -> String {
             StageResult::Summary(summary) => ("summary", summary.json()),
             StageResult::WriteLas(files) => ("write_las", files.as_slice().into()),
             StageResult::Rasterize(files) => ("rasterize", files.as_slice().into()),
+            StageResult::RegionGrowing(files) => ("region_growing", files.as_slice().into()),
+            StageResult::Vectors { key, files } => (*key, files.as_slice().into()),
             StageResult::Spikefree(files) => ("spikefree", files.as_slice().into()),
             StageResult::Focal(files) => ("focal", files.as_slice().into()),
             StageResult::PitFill(files) => ("pit_fill", files.as_slice().into()),

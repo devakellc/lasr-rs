@@ -30,10 +30,12 @@ pub use outlook::Outlook;
 pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
+use crate::pipeline::ProductKind;
 use crate::platform::Signal;
 use crate::reads::ReadPlan;
 use crate::run::run;
 use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
+use crate::trees::{Numbers, Owners};
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
 use join::{Joined, OfRun};
@@ -257,7 +259,32 @@ impl<'p, 'c> Engine<'p, 'c> {
         runner.ended = &ended;
 
         let tell = |message: Message<'_>| telling.message(message);
+        let mut numbers: Vec<Option<Numbers>> = self.stages.iter().map(|_| None).collect();
+        let owners = Owners::of(plan);
+        for (index, stage) in self.stages.iter().enumerate() {
+            let Some(key) = stage.as_ref().and_then(|stage| stage.numbers()) else {
+                continue;
+            };
+            let from = contract::connection(plan.pipeline(), index, key);
+            match from.filter(|from| from.kind == ProductKind::Trees) {
+                Some(from) => {
+                    numbers[from.stage] = Some(Numbers::new(owners));
+                }
+                None => {
+                    let error = Error::Misused("a stage asks for the numbers of no trees");
+                    let error = chunk::named(error, || contract::name(plan.pipeline(), index));
+                    return Some(of_run(error));
+                }
+            }
+        }
+        let held = || {
+            let all = numbers.iter().flatten();
+            let grown = self.stages.iter().flatten().map(|stage| stage.grown());
+            (all.map(Numbers::held).chain(grown)).fold(0, u64::saturating_add)
+        };
+        runner.beside = &held;
         let run_of = OfRun {
+            numbers: &numbers,
             crs: plan.catalog().crs(),
             interrupted: settings.interrupted,
             pool: settings.pool,
@@ -292,6 +319,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 files: settings.files,
                 interrupted: settings.interrupted,
                 of_run: &products,
+                numbers: &numbers,
                 joined: &sink,
                 telling,
             };

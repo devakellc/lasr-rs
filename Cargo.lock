@@ -352,6 +352,7 @@ dependencies = [
  "laz 0.14.0",
  "libc",
  "miniz_oxide",
+ "peak_alloc",
  "rayon",
  "serde_json",
  "windows-sys",

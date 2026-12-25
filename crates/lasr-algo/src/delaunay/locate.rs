@@ -244,6 +244,12 @@ impl HullSides {
         self.places.capacity() * size_of::<[u32; 2]>()
             + (self.ahead.capacity() + self.back.capacity()) * size_of::<u32>()
     }
+
+    /// Whether the side from the point at this place of [`Delaunay::hull`] to the next is
+    /// one of them.
+    pub fn has(&self, place: usize) -> bool {
+        self.ahead[place] as usize == place
+    }
 }
 
 impl Delaunay {

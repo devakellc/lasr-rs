@@ -146,6 +146,10 @@ pub struct Runner<'a> {
     /// any case, and no warning speaks of it (EN-24). [`Chunk::learned`] has it asked
     /// again. When it panics, the estimate counts.
     pub at_most: &'a (dyn Fn(usize) -> u64 + Sync),
+    /// Asked whenever a chunk may start beside others: the bytes that the run holds for
+    /// itself by then and that no reservation knew of, since they grow with it. They are
+    /// taken off [`memory`](Self::memory) (EN-23). It must not wait.
+    pub beside: &'a (dyn Fn() -> u64 + Sync),
     /// Told of each chunk that ended, by its place, while the run goes on: that its
     /// work was done, or its error in a run that [keeps going](Self::keep_going). It
     /// is called on the thread of the chunk, and not for a chunk that was stopped,
@@ -177,6 +181,7 @@ impl<'a> Runner<'a> {
             warn: &|_| {},
             revise: &|_, known| known,
             at_most: &|_| 0,
+            beside: &|| 0,
             ended: &|_, _| {},
             look: Duration::from_millis(50),
         }
@@ -242,6 +247,7 @@ impl<'a> Runner<'a> {
             seed: self.seed,
             keep_going: self.keep_going,
             stop: Stop::new(),
+            memory: self.memory,
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
             untold: Mutex::new(BTreeMap::new()),
@@ -453,7 +459,8 @@ impl<'a> Runner<'a> {
                 let fits = running.is_empty() || {
                     let own = at_most(next, bytes);
                     let all = running.iter().map(|(&place, &own)| at_most(place, own));
-                    own + all.sum::<u128>() <= u128::from(self.memory)
+                    let beside = caught(self.beside).unwrap_or(0);
+                    own + all.sum::<u128>() + u128::from(beside) <= u128::from(self.memory)
                 };
                 if !fits {
                     break;
@@ -629,6 +636,8 @@ struct Shared<'r> {
     seed: u64,
     keep_going: bool,
     stop: Stop,
+    /// The memory for chunks.
+    memory: u64,
     /// The chunks that run, with their estimates.
     running: Mutex<BTreeMap<usize, u64>>,
     /// A chunk ended, an estimate is known, or the run stops.
@@ -796,6 +805,11 @@ impl Chunk<'_> {
     pub fn counted(&self) -> u64 {
         let running = lock(&self.shared.running);
         running.get(&self.place).copied().unwrap_or_default()
+    }
+
+    /// The memory for all chunks that run at once (EN-23).
+    pub(crate) fn memory(&self) -> u64 {
+        self.shared.memory
     }
 
     /// The threads of the pool for each chunk that runs just now, one at least: for a

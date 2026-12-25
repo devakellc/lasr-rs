@@ -10,6 +10,7 @@ use lasr_io::geotiff::remove_beside;
 
 use crate::engine::RunKind;
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
+use crate::pipeline::ConnectKey;
 use crate::printable;
 use crate::raster::{ChunkCells, Layout, MergedCells, Patch, Store, store_memory};
 use crate::reads::ReadPlan;
@@ -34,7 +35,9 @@ pub(super) fn memory_of_store(plan: &ReadPlan<'_>, run: RunKind) -> u64 {
     let stores = (0..pipeline.stages().len()).filter(|&stage| {
         let links = pipeline.stages()[stage].operation().links();
         if links.at_end {
-            return pipeline.connection(stage).is_some_and(of_file);
+            return pipeline
+                .connection(stage, ConnectKey::Connect)
+                .is_some_and(of_file);
         }
         let is_raster = links.makes == Some(crate::pipeline::ProductKind::Raster);
         let is_whole =

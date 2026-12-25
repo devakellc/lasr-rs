@@ -338,7 +338,7 @@ fn files_agree(id: &str, file: impl Fn(&plan::Chunk) -> String) -> Vec<Store> {
     let grids = FileCells::new(run.buffer, run.raster.res, run.raster.window);
     let mut stores = Vec::new();
     for chunk in run.chunks.iter() {
-        let store = of_file(&chunk, run.buffer, &run.sources, &run.raster).unwrap();
+        let store = of_file(&chunk, &run.chunks, &run.sources, &run.raster).unwrap();
         assert_eq!(grids.grid(&chunk).unwrap().as_ref(), Some(store.grid()));
         let skipped = is_as_lasr(&run.case, &file(&chunk), &Image::of(&store));
         assert!(skipped.iter().all(|&n| n == 0));

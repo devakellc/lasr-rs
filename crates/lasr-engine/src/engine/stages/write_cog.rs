@@ -15,7 +15,7 @@ use super::raster_files::{
 use super::rasterize::{moved_before, raster_of_run};
 use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputFiles, OutputPath, ScratchFile};
-use crate::pipeline::Operation;
+use crate::pipeline::{ConnectKey, Operation};
 use crate::plan;
 use crate::raster::{Block, ChunkCells, Layout, Merge, MergedCells, Patch};
 use crate::reads::ReadPlan;
@@ -45,7 +45,10 @@ impl<'p, 'c> WriteCog<'p, 'c> {
         let Operation::WriteCog { resampling } = setup.stage().operation() else {
             return Err(missing());
         };
-        let from = setup.connection().ok_or_else(missing)?.stage;
+        let from = setup
+            .connection(ConnectKey::Connect)
+            .ok_or_else(missing)?
+            .stage;
         let path = plan.outputs().of_run(index).ok_or_else(missing)?.clone();
         let names = pipeline.bands(from);
         let chunks = plan.chunks();
