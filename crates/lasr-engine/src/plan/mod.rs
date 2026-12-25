@@ -429,6 +429,14 @@ impl Chunks {
         Earlier::new(earlier.map(|index| queries[index]).collect())
     }
 
+    /// The place of the chunk of a query, `None` for one without; of its first piece when it
+    /// was split, which a run with a `stop_if` does to none.
+    fn place_of(&self, query: u32) -> Option<usize> {
+        let place = self.entries.partition_point(|entry| entry.index < query);
+        let is_there = self.entries.get(place)?.index == query;
+        is_there.then_some(place)
+    }
+
     /// Whether a query, by its number, owns a point at this place of a source of this box;
     /// `false` when the chunks are no queries.
     fn query_holds(&self, index: u32, [x, y]: [f64; 2], bounds: Edges) -> bool {

@@ -1595,7 +1595,7 @@ Left for later, when it is asked for:
 | Work | Needs | Specification |
 |---|---|---|
 | `write_cog` of the crowns of `region_growing` (D435): the final numbers of the trees in the raster that it takes when the run ends, and overviews by `nearest` or `mode` alone | P4c-2, P5a-2 | IO-60, ST-32 |
-| A `stop_if` that stops a query between two stages that write triangles, where queries share points (D437): an owner of each point for each such stage | P4a-1 | ST-33, V472 |
+| A `stop_if` that stops a query between two stages that write triangles, where another query reads points of it (D437): an owner of each point for each such stage | P4a-1 | ST-33, V472 |
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled

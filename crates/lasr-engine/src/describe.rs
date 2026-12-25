@@ -39,6 +39,9 @@ pub struct Description {
     pub result_key: Option<&'static str>,
     /// What it makes.
     pub product: Product,
+    /// The files in which it writes the triangles that a chunk owns, or what it makes of
+    /// them (ST-33, ST-34): only for these do the points keep whose they are.
+    pub triangles: Files,
     /// Whether it reads points (8.1). The reader does; a pipeline of which no
     /// other stage does needs none, and reads headers alone (EN-16).
     pub reads_points: bool,
@@ -454,6 +457,7 @@ pub fn describe_with(
             }
             if is_connected && matches!(stage.operation(), Operation::Hulls) {
                 description.memory.per_point += OWN;
+                description.triangles = Files::of(stage.output(), false);
             }
             if is_connected && description.loads.is_none() {
                 description.loads = Some(Loads::Connection);
@@ -826,6 +830,7 @@ impl Description {
             uid: stage.uid().map(str::to_owned),
             result_key: None,
             product: Product::None,
+            triangles: Files::None,
             reads_points: operation.needs_points(),
             attributes: Attributes::default(),
             loads: None,
@@ -965,6 +970,7 @@ impl Description {
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
                 d.product = Product::Triangulation;
                 if stage.output().is_some() {
+                    d.triangles = Files::of(stage.output(), false);
                     d.result_key = Some("triangulate");
                     // The heights of its points, unless they are its values.
                     let heights = if attribute == z { 0.0 } else { 8.0 };
