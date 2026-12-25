@@ -988,9 +988,11 @@ Z, and later stages can take them.
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
-order of the sources and of the points in them. The `id` of a top in the file is
-its number, from 0: by chunk, and in a chunk in the order of the points, or of
-the cells row by row from the north. The files for each chunk are therefore
+order of the sources and of the points in them. The attribute `id` of a top in
+the file is its number, from 0: by chunk, and in a chunk in the order of the
+points, or of the cells row by row from the north. It is `id_2` when an
+attribute of that name is recorded. In a `.geojson` file the number is the `id`
+of the feature itself too. The files for each chunk are therefore
 written one after the other, once the chunks before are done: many thousands of
 small files take as long as the disk needs to store them one by one.
 
@@ -1040,6 +1042,7 @@ Unlike lasR: which of several points of the same height is the top does not
 depend on threads or chunks, so there can be fewer tops than lasR finds on flat
 crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
 `Classification` and `ScanAngle` are those of the point, where lasR writes 0;
+the attribute `id` is there, where lasR has the number of a feature alone;
 and `filter` with `connect` is an error, where lasR filters the cells by X, Y
 and Z.
 
@@ -1059,8 +1062,8 @@ and writes them as points with an attribute for each metric.
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
-the tree, the top itself. The `id` of a feature is the number of its tree, the
-`id` that it has in the file of the tops.
+the tree, the top itself. The attribute `id` is the number of the tree, the one
+that it has in the file of the tops.
 
 A tree without a point near it has a `count` of 0 and no value for the other
 metrics. So has a metric that its points do not define, such as the deviation of

@@ -1,0 +1,8 @@
+{
+"type":"FeatureCollection",
+"name":"layer",
+"features":[
+{"type":"Feature","id":9223372036854775805,"properties":{"id":9223372036854775805},"geometry":{"type":"Point","coordinates":[0.0,1.5]}},
+{"type":"Feature","id":9223372036854775806,"properties":{"id":9223372036854775806},"geometry":{"type":"Point","coordinates":[1.0,1.5]}}
+]
+}
