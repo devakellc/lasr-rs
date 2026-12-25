@@ -211,28 +211,41 @@ fn feature(of: &Value) -> Feature {
 }
 
 /// The stages themselves: the trees of `local_maximum` have the numbers of the run in the
-/// attribute `id` (D411), also over queries that overlap (D408); `triangulate` and `hulls` have none.
+/// attribute `id` (D411), also over queries that overlap (D408); `triangulate` and `hulls` have none. A
+/// query that a `stop_if` stops leaves what it shares to the others (D424), and has no file
+/// of the stages behind.
 #[test]
 fn the_trees_and_the_hulls_of_stages_are_those_of_the_geojson_files() {
     let queries = json!({"algoname": "reader", "xcenter": [1050, 1060, 1055],
         "ycenter": [2050, 2050, 2070], "radius": [30, 30, 25]});
     let files = [data("synthetic/edges/tiles")];
+    let whole = json!({"algoname": "reader"});
     let mut repeats = 0;
-    for (reader, catalog) in [
-        (json!({"algoname": "reader"}), json!({"chunk": 40})),
-        (queries, json!({})),
+    // Before which stage the first chunk is stopped.
+    for (reader, catalog, stops) in [
+        (&whole, json!({"chunk": 40}), None),
+        (&whole, json!({"chunk": 40}), Some(0)),
+        (&queries, json!({}), None),
+        (&queries, json!({}), Some(0)),
+        (&queries, json!({}), Some(1)),
+        (&queries, json!({}), Some(2)),
     ] {
         for (name, threads) in [("all", 1), ("all", 8), ("*_t", 1), ("*_t", 8)] {
             let dir = Dir::new();
             let mut results = ["geojson", "fgb"].map(|extension| {
                 let output = |of: &str| dir.text(&format!("{name}_{of}.{extension}"));
-                let stages = json!([
+                let mut stages = json!([
                     {"algoname": "local_maximum", "ws": 3, "output": output("trees")},
                     {"algoname": "hulls", "output": output("boxes")},
                     {"algoname": "triangulate", "uid": "t", "max_edge": 5,
                      "use_attribute": "Z", "output": output("mesh")},
                     {"algoname": "hulls", "connect": "t", "output": output("hulls")},
                 ]);
+                if let Some(at) = stops {
+                    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below",
+                        "index": 2});
+                    stages.as_array_mut().unwrap().insert(at, stop);
+                }
                 let mut document: Value =
                     serde_json::from_slice(&made::text(&files, &catalog, &stages)).unwrap();
                 document["pipeline"][1] = reader.clone();
@@ -243,18 +256,23 @@ fn the_trees_and_the_hulls_of_stages_are_those_of_the_geojson_files() {
                 is_well(&ended);
                 ended.results.into_iter()
             });
-            for (geometry, has_z, is_numbered) in [
+            let kinds = [
                 (GeometryType::Point, true, true),
                 (GeometryType::Polygon, false, false),
                 (GeometryType::MultiPolygon, true, false),
                 (GeometryType::MultiPolygon, false, false),
-            ] {
+            ];
+            for (stage, (geometry, has_z, is_numbered)) in kinds.into_iter().enumerate() {
                 let [text, binary] = results.each_mut().map(|results| match results.next() {
                     Some(StageResult::Vectors { files, .. }) => files,
                     other => panic!("{other:?}"),
                 });
                 assert_eq!(text.len(), binary.len());
                 assert_eq!(text.len() > 1, name != "all");
+                if name != "all" && reader == &queries {
+                    let is_behind = stops.is_some_and(|at| at <= stage);
+                    assert_eq!(text.len(), 3 - usize::from(is_behind), "{stage}: {stops:?}");
+                }
                 let layer = Layer::new("layer", geometry, has_z, Vec::new(), None).unwrap();
                 let mut ids = Vec::new();
                 for (text, binary) in text.iter().zip(&binary) {
