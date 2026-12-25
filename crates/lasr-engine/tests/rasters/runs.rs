@@ -608,6 +608,53 @@ fn a_value_wins_over_the_default_of_another_file() {
     }
 }
 
+/// D428, of queries: at the rim of a circle a cell can have points of which none passes,
+/// where another circle reaches one that does.
+#[test]
+fn a_value_wins_over_the_default_of_another_circle() {
+    const DEFAULT: f32 = -5.0;
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    // The values by the places of the cells: the grid is over all queries.
+    let of = |circles: &[[f64; 3]], way: Way| -> BTreeMap<[i64; 2], f32> {
+        let along = |axis: usize| -> Vec<f64> { circles.iter().map(|c| c[axis]).collect() };
+        let dir = Dir::new();
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [file.clone()]},
+            {"algoname": "reader", "xcenter": along(0), "ycenter": along(1), "radius": along(2)},
+            {"algoname": "rasterize", "res": 2, "method": ["z_mean"], "default_value": DEFAULT,
+                "filter": ["Z >= 201.203"], "output": dir.text("a.tif")}]});
+        let made = made(&text.to_string(), &dir, way, &|| false).well();
+        let Image {
+            size,
+            origin,
+            bands,
+        } = made.image("a.tif");
+        let place = |i: usize| {
+            let (row, col) = (i as i64 / size[0] as i64, i as i64 % size[0] as i64);
+            [origin[0] as i64 + 2 * col, origin[1] as i64 - 2 * row]
+        };
+        let cells = bands[0].1.iter().enumerate().map(|(i, &v)| (place(i), v));
+        cells.filter(|&(_, v)| v != lasr_core::NODATA).collect()
+    };
+    let circles = [
+        [500_026.77, 4_400_016.78, 7.52],
+        [500_034.79, 4_400_014.0, 6.19],
+    ];
+    let [one, other] = [0, 1].map(|i| of(&circles[i..=i], WAYS[0]));
+    let mut expected = other.clone();
+    let mut gave_way = 0;
+    for (&place, &value) in &one {
+        let of_other = other.get(&place).copied().filter(|&v| v != DEFAULT);
+        let is_beaten = value == DEFAULT && of_other.is_some();
+        gave_way += usize::from(is_beaten);
+        expected.insert(place, of_other.filter(|_| is_beaten).unwrap_or(value));
+    }
+    assert_eq!(gave_way, 2);
+    for way in FAR {
+        assert!(of(&circles, way) == expected, "{way:?}");
+    }
+}
+
 /// The document of a pipeline over the two sources whose scales differ.
 fn over_scales(catalog: Value, stages: Value) -> String {
     over(["coarse.las", "fine.las"], catalog, stages)
