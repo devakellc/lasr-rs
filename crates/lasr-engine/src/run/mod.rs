@@ -463,7 +463,7 @@ struct Run<'r, 'c, S> {
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
 /// outputs that the stages push to.
 ///
-/// [`Runner::release`], [`Runner::cut`], [`Runner::revise`] and [`Runner::at_most`]
+/// [`Runner::release`], [`Runner::smaller`], [`Runner::revise`] and [`Runner::at_most`]
 /// are set here. The memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
 /// the outputs and, when a source is remote, the I/O layer
 /// ([`SchedulerSettings::reserved_bytes`](lasr_io::SchedulerSettings::reserved_bytes))
