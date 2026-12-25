@@ -173,7 +173,7 @@ fn a_file_counts_what_the_process_holds_and_what_encodes() {
         said.cloned()
     };
     let said = warns(1, 256 << 20, 512 << 20).unwrap();
-    let more = said.split(" needed ").nth(1).unwrap();
+    let more = said.split(" needed up to ").nth(1).unwrap();
     let (more, unit) = more.split_once(' ').unwrap();
     let more: f64 = more.replace(',', "").parse().unwrap();
     let is_all = unit.starts_with("GiB") || more >= 256.0;

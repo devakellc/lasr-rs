@@ -221,7 +221,7 @@ impl fmt::Display for WriteWarning {
             ),
             Self::Memory { file, more } => write!(
                 f,
-                "the nodes of {file} needed {} of memory more than there was: the run may have \
+                "the nodes of {file} needed up to {} of memory more than there was: the run may have \
                  exceeded the budget",
                 Bytes(*more)
             ),

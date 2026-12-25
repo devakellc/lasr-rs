@@ -4036,7 +4036,7 @@ needs no native code (section 12, V5).
   An error of that thread ends the run.
   A node of more points than `max_points_per_chunk`, as a small `max_depth` makes
   it, counts in full, and its compressed form is held until it is written: the
-  warning says by how much that was more than there is.
+  warning says by how much, at most, that was more than there is.
 - **IO-67.** The level of detail does not depend on the order of the input.
   For the same points in file order, sorted by GPS time, and shuffled, each
   with a tight budget: the cumulative point count per depth agrees within
