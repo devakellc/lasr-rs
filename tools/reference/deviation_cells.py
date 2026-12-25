@@ -172,6 +172,9 @@ CASES = {
     # The raster of another case, in one chunk (ST-10).
     "pit_fill_chunks": (
         "filled.tif", [], {"max": ["V311"]}, ("case", "pit_fill_chm")),
+    # That of a run that is not told to run its file alone (D457).
+    "focal_load_raster_independent": (
+        "mean.tif", [], {"mean": ["V481"]}, ("case", "focal_load_raster")),
 }
 
 

@@ -1,10 +1,10 @@
 //! `rasterize` on the engine: the files that it writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lasr_core::{BoundingBox, Grid, PointCloud};
+use lasr_core::{BoundingBox, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Ended, Engine, Execute, Message, Needs, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::plan::Split;
@@ -15,7 +15,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::corpus::{self, CASES, Image, LARGE_CASES, is_as_lasr};
-use super::golden::{self, Manifest};
+use super::golden::{self, Cells, Manifest};
 use super::made::{Dir, Input, data, hooked, pool, run};
 use super::tiff::Tiff;
 
@@ -355,6 +355,55 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
         ],
         &WAYS,
     );
+}
+
+/// D457: with `independent_files` lasR cuts a loaded raster at the edge of the file (V481).
+/// Ours goes on: where the two differ it has what lasR has in a run that is not told to run
+/// its files alone, and elsewhere what lasR has in both.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_a_loaded_raster_is_that_of_lasr_in_a_plain_run() {
+    // The cells that lasR gives a value and ours are not, by their places on its grid: that of
+    // the whole file of the raster, where ours has the region of the points (D431).
+    let unlike = |id: &str| -> (Made, BTreeSet<[u64; 2]>) {
+        let made = in_ways(&WAYS, &|dir| document(id, dir));
+        let case = Manifest::load().case(id);
+        let header = case.summary("mean.tif");
+        let west = header["origin"][0].as_f64().unwrap();
+        let north = header["origin"][1].as_f64().unwrap();
+        let ncols = header["width"].as_u64().unwrap();
+        let cells = std::fs::read(case.dir.join("mean.tif.f32")).unwrap();
+        let ours = made.image("mean.tif");
+        let [x, y, res] = ours.origin;
+        let first = [(north - y) / res, (x - west) / res].map(|by| by as u64);
+        let mut unlike = BTreeSet::new();
+        for (i, cell) in (0u64..).zip(cells.chunks(4)) {
+            let lasr = f32::from_le_bytes(cell.try_into().unwrap());
+            let at = [i / ncols, i % ncols];
+            let [row, col] = [0, 1].map(|axis| at[axis].checked_sub(first[axis]));
+            let inside = row
+                .zip(col)
+                .filter(|&(row, col)| row < ours.size[1] && col < ours.size[0]);
+            let found = inside.map_or(NODATA, |(row, col)| {
+                ours.bands[0].1[(row * ours.size[0] + col) as usize]
+            });
+            if (found == NODATA) != (lasr == NODATA) || (found - lasr).abs() > 1e-5 * lasr.abs() {
+                unlike.insert(at);
+            }
+        }
+        (made, unlike)
+    };
+    let (plain, cells) = unlike("focal_load_raster");
+    assert_eq!(cells, BTreeSet::new());
+    let id = "focal_load_raster_independent";
+    let (alone, cells) = unlike(id);
+    let Some(Cells::Some(named)) = Manifest::load().case(id).skipped_cells("mean.tif", "mean")
+    else {
+        panic!("no cells are named");
+    };
+    assert_eq!(named.len(), 224);
+    assert!(named.into_iter().eq(cells));
+    assert!(alone.files["mean.tif"] == plain.files["mean.tif"]);
 }
 
 /// A run with rasters whose chunks are split into pieces of few points, or not.

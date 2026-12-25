@@ -485,6 +485,7 @@ with evidence; the step is named.
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
 | D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. Its trees are the same too, but their numbers may be others than in that run; the outputs of one run agree on them. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D457 | A `load_raster` with `independent_files` | A file that is run alone has the loaded raster beyond its edge too, as far as a run over that file alone has it: a raster that the user loads is no neighbouring file. So a file that was split (EN-12), one that was not and a plain run agree, as D442 has it. lasR has a buffer of 0 there and cuts the raster to the file: with `topo_10m.tif` and a `focal` of 50 m over `Topography.las` 224 of its 1,024 cells differ from those without `independent_files`, all where the window reaches beyond the file (V481) | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4874,7 +4875,9 @@ pub trait Execute: Sync {
   the file, so that the size of its cells counts in the needs of EN-15, and the
   estimate of a chunk (EN-24) has the bytes of its window and of reading it. The
   window is a product of the chunk: the cells that meet its core region with the
-  buffer of the run, and one more on each side. Where a matrix moved the points
+  buffer of the run, and one more on each side. A file that is run alone
+  (`independent_files`) has no buffer of points, but this window is that of a run
+  over it alone, split or not (D457). Where a matrix moved the points
   before a stage takes the raster, it is the box of the moved region, with the
   heights that the headers declare when the matrix tilts.
   It is read in parts of some 4 MiB, or of one row of strips or tiles, and the
@@ -7594,6 +7597,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V471 | `write_cog` takes the crowns of `region_growing`, and its default, `bilinear`, makes overviews whose cells hold means of the numbers of trees (`writecog.cpp`, read; the pair runs in the reference image) | An error at plan time (IO-60, D435); `region_growing` writes the crowns as a GeoTIFF | A mean of two numbers is the number of another tree |
 | V472 | A `stop_if` between two stages that write triangles runs, and queries that overlap write the triangles that they share once each: `MixedConifer.las`, two rectangles, `triangulate` with an `output` before and after a `stop_if` that stops the first; the first file has 58,030 triangles, of which 45,233 differ, the second the 32,354 of the second query (run in the reference image) | An error at plan time (ST-33, D437): the `stop_if` stands before the first of them, or there are two runs | A file of the run has each triangle once (D420), and a point keeps one owner for all stages |
 | V473 | The sign of the directions of `svd`, in `coeff00` to `coeff22` and in the normal, is the one that the solver of Eigen happens to give, so that means of them, as in lasR's own tests, stand for nothing: `Example.las`, `k` 8, 30 points: the mean of `coeff02` is −0.048 in lasR and 0.437 here. The amounts of all 23 attributes are the same for each point, but for `lambda3`, by at most 5 × 10⁻¹⁰ (`svd.cpp`; run in the reference image) | The component of the largest amount is positive, and with `always_up` the Z of the normal is not negative (FX-35) | One rule for every point, thread and version of the solver |
+| V481 | With `independent_files` a raster from `load_raster` ends at the edge of the file of points: `Engine::need_buffer` gives 0 and `Raster::set_chunk` cuts the raster to the box of the chunk (read). A `focal` of 50 m over cells of 10 m then has only a part of its window there: 224 of 1,024 cells are not those of the same run without `independent_files` (`focal_load_raster_independent` against `focal_load_raster`, run in the reference image) | The raster goes on beside the file, as in a run over that file alone (D457): the cells of `focal_load_raster` in both | A raster that the user loads is no neighbouring file, and values from a part of a window are the worse ones |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -10736,7 +10740,10 @@ Files that are run alone (2026-12-25):
   A warning about them advises a larger `buffer` without `independent_files`.
 - EN-17 and EN-49 have `buffer_of_pieces`, and EN-25 what makes smaller chunks of
   files that are run alone. The log of EN-48 says that buffer too.
-- New: D442, D452, the case `independent_files_filters`.
+- EN-33: a loaded raster goes on beside a file that is run alone, whether that was
+  split or not. Before, one that was not split saw nothing of it beyond its edge.
+- New: D442, D452, D457, V481, the cases `independent_files_filters`,
+  `focal_load_raster` and `focal_load_raster_independent`.
 
 D433 and D438, the memory of runs that read no point (2026-12-25):
 

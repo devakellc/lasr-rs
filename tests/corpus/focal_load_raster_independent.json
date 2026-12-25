@@ -1,0 +1,56 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": true,
+      "output": "",
+      "uid": "1fd9e63ccf7d"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "e5770f0f0921"
+    },
+    {
+      "algoname": "load_raster",
+      "band": 1,
+      "file": "@TESTDATA@/raster/topo_10m.tif",
+      "filter": [],
+      "output": "",
+      "uid": "6cee39044f49"
+    },
+    {
+      "algoname": "focal",
+      "connect": "6cee39044f49",
+      "filter": [],
+      "fun": "mean",
+      "output": "@OUT@/mean.tif",
+      "size": 50.0,
+      "uid": "7d485baad816"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": true,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
