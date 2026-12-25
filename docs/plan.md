@@ -1772,6 +1772,10 @@ of the result and report JSON. A trial in the lasR repository runs its R and
 Python test suites through this engine for the supported stages. Work of this
 phase may be merged (User, 2026-12-25).
 
+P6c-1 is that trial, built for good (D401, D402): `tools/bindings` runs lasR's
+own tests through `lasr run`, and the nightly workflow holds each to a list of
+what it gives and why (`docs/benchmarks.md`, P6c-1).
+
 **Exit.** The trial runs, and the list of failing tests is the list of
 unsupported stages and listed deviations, nothing else.
 
