@@ -126,7 +126,9 @@ impl Files {
                 "{error}"
             );
             if command == "run" {
-                return serde_json::from_str(&out).unwrap();
+                let result = serde_json::from_str(&out).unwrap();
+                schema::assert_valid("result", &result);
+                return result;
             }
         }
         unreachable!()

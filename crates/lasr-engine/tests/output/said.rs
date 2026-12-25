@@ -230,6 +230,46 @@ fn json(report: &RunReport) -> Value {
     report
 }
 
+/// The schema refuses a report without one of its keys, with one that has another name,
+/// or with one of another type. Gives how many keys there are.
+fn refused_without_its_keys(made: &Value) -> usize {
+    let of_report = schema::schema("report");
+    let mut keys = 0;
+    let mut open = vec![String::new()];
+    while let Some(parent) = open.pop() {
+        let Some(members) = made.pointer(&parent).unwrap().as_object() else {
+            if made.pointer(&format!("{parent}/0")).is_some() {
+                open.push(format!("{parent}/0"));
+            }
+            continue;
+        };
+        for key in members.keys() {
+            open.push(format!("{parent}/{key}"));
+            // The names of the servers are not those of the schema.
+            if parent == "/io/hosts" {
+                continue;
+            }
+            let old = made.pointer(&format!("{parent}/{key}")).unwrap();
+            for another in [
+                None,
+                Some((format!("{key}_"), old.clone())),
+                Some((key.clone(), value!({"of": "another type"}))),
+            ] {
+                let mut wrong = made.clone();
+                let members = wrong.pointer_mut(&parent).unwrap().as_object_mut().unwrap();
+                members.remove(key);
+                members.extend(another);
+                assert!(
+                    !schema::errors(&of_report, &wrong).is_empty(),
+                    "{parent}/{key}"
+                );
+            }
+            keys += 1;
+        }
+    }
+    keys
+}
+
 #[test]
 fn the_report_holds_what_en_49_asks_for() {
     let files = vec![Location::parse("a.las").unwrap()];
@@ -312,41 +352,7 @@ fn the_report_holds_what_en_49_asks_for() {
     // Nothing that acts on a terminal.
     assert!(!report.to_json().contains('\u{9b}'));
 
-    // The schema refuses a report without one of its keys, with one that has another
-    // name, or with one of another type.
-    let of_report = schema::schema("report");
-    let mut keys = 0;
-    let mut open = vec![String::new()];
-    while let Some(parent) = open.pop() {
-        let Some(members) = made.pointer(&parent).unwrap().as_object() else {
-            if made.pointer(&format!("{parent}/0")).is_some() {
-                open.push(format!("{parent}/0"));
-            }
-            continue;
-        };
-        for key in members.keys().filter(|_| parent != "/io/hosts") {
-            let old = made.pointer(&format!("{parent}/{key}")).unwrap();
-            for another in [
-                None,
-                Some((format!("{key}_"), old.clone())),
-                Some((key.clone(), value!({"of": "another type"}))),
-            ] {
-                let mut wrong = made.clone();
-                let members = wrong.pointer_mut(&parent).unwrap().as_object_mut().unwrap();
-                members.remove(key);
-                members.extend(another);
-                assert!(
-                    !schema::errors(&of_report, &wrong).is_empty(),
-                    "{parent}/{key}"
-                );
-            }
-            keys += 1;
-            open.push(format!("{parent}/{key}"));
-        }
-        if parent == "/io" {
-            open.push("/io/hosts/host:443".to_owned());
-        }
-    }
+    let keys = refused_without_its_keys(&made);
     assert!(keys > 60, "{keys}");
     for (at, value) in [
         ("/format", value!(2)),
@@ -358,7 +364,10 @@ fn the_report_holds_what_en_49_asks_for() {
     ] {
         let mut wrong = made.clone();
         *wrong.pointer_mut(at).unwrap() = value;
-        assert!(!schema::errors(&of_report, &wrong).is_empty(), "{at}");
+        assert!(
+            !schema::errors(&schema::schema("report"), &wrong).is_empty(),
+            "{at}"
+        );
     }
 
     report.outcome = Outcome::Failed(format!("no {SIGNED}"));
@@ -374,6 +383,11 @@ fn the_report_holds_what_en_49_asks_for() {
         let made = json(&report);
         let of_end = ["outcome", "error", "signal"].map(|key| made[key].clone());
         assert_eq!(of_end, [value!("interrupted"), value!(null), name]);
+        for wrong in [value!("SIGKILL"), value!(2)] {
+            let mut made = made.clone();
+            made["signal"] = wrong;
+            assert!(!schema::errors(&schema::schema("report"), &made).is_empty());
+        }
     }
 }
 
@@ -413,6 +427,7 @@ fn the_reasons_of_units_left_out_hold_no_secret() {
     assert_eq!(page["reason"], "invalid location 'https://...");
     let tile = &made["skipped_units"]["tiles"]["listed"][0];
     assert_eq!(tile["reason"], "no https://...");
+    refused_without_its_keys(&made);
 }
 
 /// Every list has an end, and the report says what it leaves out: the first
