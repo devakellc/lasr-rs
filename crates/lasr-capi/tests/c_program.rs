@@ -157,9 +157,11 @@ fn run_the_program(name: &str, more: &[&str]) {
         command.arg(libraries[0].with_extension("dll.lib"));
         command.arg(format!("/Fe:{}", program.display()));
     } else {
+        // By its name: a program that is linked with a path loads that file and no other.
         command
-            .arg(&libraries[0])
-            .arg("-pthread")
+            .arg("-L")
+            .arg(libraries[0].parent().unwrap())
+            .args(["-llasr_capi", "-pthread"])
             .arg("-o")
             .arg(&program);
     }
@@ -252,6 +254,8 @@ fn the_binding_of_the_documents_runs() {
         fs::write(&pipeline, whole.to_string()).unwrap();
         let mut command = Command::new(python);
         command.arg(&binding).arg(library).arg(&pipeline);
+        // On Windows Python writes to a pipe in the code page of the system.
+        command.env("PYTHONIOENCODING", "utf-8");
         command.output().unwrap_or_else(|e| panic!("{python}: {e}"))
     };
 

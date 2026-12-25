@@ -201,6 +201,10 @@ python3 binding.py target/release/liblasr_capi.so pipeline.json
 - **The options** are those of the program, by the names of
   [their schema](schemas/options.schema.json), and the events and the result
   have [schemas](results.md) too.
+- **On Windows** Python writes to a file or a pipe in the code page of the
+  system, and `print` raises an error for a character that it does not have, as
+  the name of a file or of a reference system can hold; that ends the run. Set
+  `PYTHONIOENCODING=utf-8` there.
 
 [shim.py](../tools/bindings/shim.py) is the same with progress on one line. R
 cannot call the library without a small file in C:
