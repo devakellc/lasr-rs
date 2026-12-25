@@ -70,6 +70,8 @@ STATE=$(mktemp -d)
 LIMIT=${LIMIT:-3300} # seconds after which a process hangs, and is ended
 SAMPLER=
 trap '[ -z "$SAMPLER" ] || kill "$SAMPLER" 2> /dev/null || true; rm -r "$STATE"' EXIT
+# After Ctrl-C it does not go on. `timeout --foreground` lets the signal reach what it runs.
+trap 'trap "" INT; echo "stopped by hand: this log ends here; to begin again, take another" >&2; exit 130' INT
 
 # The CPUs of a list such as 0-2,6, one a line.
 expand() {
@@ -211,8 +213,17 @@ watched() {
 readers() {
     t=$1
     shift
-    timeout -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "$READERS" "$FILE" \
+    timeout --foreground -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "$READERS" "$FILE" \
         --reference "$REFERENCE" --threads "$t" "$@"
+}
+
+# Ends a client of docker, and the container of that name, and no other: twice, for one
+# that docker was still making.
+stop() {
+    [ -z "$1" ] || kill -KILL -- "-$1" 2> /dev/null || kill -KILL "$1" 2> /dev/null || true
+    docker rm -f "$2" > /dev/null 2>&1 || true
+    sleep 1
+    docker rm -f "$2" > /dev/null 2>&1 || true
 }
 
 # A command of R or of LAStools: on the host, or in a container that sees the
@@ -220,17 +231,28 @@ readers() {
 # its control group counted.
 tool() {
     if [ -z "$IMAGE" ]; then
-        timeout -k 30 "$LIMIT" "$@"
+        timeout --foreground -k 30 "$LIMIT" "$@"
         return
     fi
-    timeout -k 30 $((LIMIT + 120)) docker run --rm --network none \
-        --user "$(id -u):$(id -g)" -e HOME=/tmp -e LIMIT="$LIMIT" \
-        --mount "type=bind,src=$(dirname "$FILE"),dst=$(dirname "$FILE")" \
-        --mount "type=bind,src=$PWD/spikes/lasr,dst=/work/spikes/lasr,readonly" \
-        "$IMAGE" bash -c '
-            timeout -k 30 "$LIMIT" "$@"; status=$?; echo
-            sed -n "s/^usage_usec/CONTAINER/p" /sys/fs/cgroup/cpu.stat
-            exit $status' tool "$@" |
+    # The container has a name of its own, by which it is ended after Ctrl-C: docker's end
+    # does not end it, and only `wait` lets the trap run at once.
+    {
+        name=lasr-rs-readers-$BASHPID-$RANDOM
+        client=
+        trap 'trap "" INT; stop "$client" "$name"; exit 130' INT
+        timeout -k 30 $((LIMIT + 120)) docker run --rm --name "$name" --network none \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e LIMIT="$LIMIT" \
+            --mount "type=bind,src=$(dirname "$FILE"),dst=$(dirname "$FILE")" \
+            --mount "type=bind,src=$PWD/spikes/lasr,dst=/work/spikes/lasr,readonly" \
+            "$IMAGE" bash -c '
+                timeout -k 30 "$LIMIT" "$@"; status=$?; echo
+                sed -n "s/^usage_usec/CONTAINER/p" /sys/fs/cgroup/cpu.stat
+                exit $status' tool "$@" &
+        client=$!
+        status=0
+        wait "$client" || status=$?
+        exit "$status"
+    } |
         awk -v state="$STATE/container" '
             /^CONTAINER / { print $2 >> state } /^CONTAINER |^$/ { next }
             { print; fflush() }'
@@ -289,7 +311,7 @@ selftest() {
 }
 
 checks() {
-    points=$("$READERS" "$REFERENCE" --reps 1 --warmup 0 --variants stream-zc |
+    points=$(timeout --foreground -k 30 "$LIMIT" "$READERS" "$REFERENCE" --reps 1 --warmup 0 --variants stream-zc |
         sed -n 's/^REFERENCE .* points=\([0-9]*\) .*/\1/p')
     out=$(tool taskset -c "$(cpus 4)" Rscript spikes/lasr/check.R "$RLIB" "$FILE" 2>&1) || {
         echo "$out"
@@ -353,7 +375,7 @@ batches() {
         header "$t" "sizes of batch, uncompressed"
         watch "$(cpus "$t")"
         for batch in 4096 16384 65536 262144 1048576; do
-            timeout -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "$READERS" "$REFERENCE" --threads "$t" \
+            timeout --foreground -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "$READERS" "$REFERENCE" --threads "$t" \
                 --reps "$REPS" --batch "$batch" --variants stream-all,stream-zc
         done
         watched
@@ -366,7 +388,7 @@ decoder() {
         header "$t" "paired with the decoder of phase 0"
         for ((i = 1; i <= REPS; i++)); do
             in_round "$i" "$t" readers "$t" --reps 1 --warmup 0 --variants memory-all,memory-zc
-            in_round "$i" "$t" timeout -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "${CARGO_TARGET_DIR:-spikes/target}/release/decode" "$FILE" \
+            in_round "$i" "$t" timeout --foreground -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "${CARGO_TARGET_DIR:-spikes/target}/release/decode" "$FILE" \
                 --reference "$REFERENCE" --threads "$t" --reps 1 --warmup 0 \
                 --variants load-all,load-zc
         done

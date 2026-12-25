@@ -94,13 +94,23 @@ ends=()
 work=
 # Also after a stop by hand nothing stays in memory.
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
+# After Ctrl-C the piece that ran has ended, and no other begins.
+left=("${pieces[@]}")
+stopped() {
+    trap "" INT
+    echo "stopped by hand; what was measured is in $OUT; to go on, with another OUT:" \
+        "${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
+        tee -i -a "$OUT/stopped.txt" >&2
+    exit 130
+}
+trap stopped INT
 python3 tools/bench/machine.py show | tee "$OUT/machine.txt"
 
 # measure NAME SCRIPT PARTS: a script into its own directory. One that fails keeps no
 # other from running.
 measure() {
     local name=$1 script=$2 parts=$3 gone
-    if PARTS=$parts "tools/bench/$script.sh" "$OUT/$name" "$TILES" 2>&1 | tee "$OUT/$name.out"; then
+    if PARTS=$parts "tools/bench/$script.sh" "$OUT/$name" "$TILES" 2>&1 | tee -i "$OUT/$name.out"; then
         ends+=("$name: done, $OUT/$name/tables.md")
         if gone=$(grep "GIVEN UP\|LEFT OUT" "$OUT/$name.out" | cut -c1-200); then
             ends+=("$gone")
@@ -162,7 +172,7 @@ for one in "${pieces[@]}"; do
     hosts)
         read -ra host_args <<<"${HOST_ARGS:-}"
         mkdir "$OUT/hosts"
-        if python3 tools/bench/hosts.py run "$OUT/hosts/hosts.log" "${host_args[@]}" 2>&1 | tee "$OUT/hosts.out" &&
+        if python3 tools/bench/hosts.py run "$OUT/hosts/hosts.log" "${host_args[@]}" 2>&1 | tee -i "$OUT/hosts.out" &&
             python3 tools/bench/hosts.py tables "$OUT/hosts/hosts.log" >"$OUT/hosts/tables.md"; then
             ends+=("hosts: done, $OUT/hosts/tables.md")
         else
@@ -171,6 +181,7 @@ for one in "${pieces[@]}"; do
         fi
         ;;
     esac
+    left=("${left[@]:1}")
 done
 printf '%s\n' "ended at $(date -u -Is)" "${ends[@]}"
 exit $status

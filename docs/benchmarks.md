@@ -5089,7 +5089,7 @@ PIECES=readers tools/bench/night.sh "$RUNS/readers"
 |---|---|---|
 | 1 | Tiles and images, once. `lasr-copc` is lasR's branch `copc-stack` at 4c33c16a, for step 8, and takes 4 min of them | the download, and 15 min |
 | 2 | `check`: names all that is missing, measures nothing. It also begins and ends each script without its measurements, and looks into the images | 4 min at most, a guess |
-| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess |
+| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". For COPC the column "The points of the tile" says "yes", but for lasR v0.23, where "no" may be right (V29). **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess |
 | 4 | The comparison of the points, for steps 5 and 7. It holds as long as the code is the same: a commit of logs or documents does not void it, any other does | 45 min |
 | 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops | 2 h 30 min |
 | 6 | The readers alone, as in P1-11 | 1 h 25 min |
@@ -5119,13 +5119,17 @@ should run meanwhile:
 
 ```sh
 git fetch origin csf-threads
-git worktree add --detach ../csf-threads f15efbc8
+git worktree add --detach ../csf-threads FETCH_HEAD
 (cd ../csf-threads && python3 tools/bench/csf_threads.py)
 ```
 
 It needs no lasR, no Docker and no tiles, and writes only to
 `target/csf-threads` there. What is wanted of it is the table at its end and the
 line with the processors and the load, which it prints and does not store.
+
+**To stop**: Ctrl-C, at any point. What was measured until then stays, processes
+and containers end, `/dev/shm` is freed within seconds, and the last line says how
+to go on.
 
 **Where the results land**: in `tables.md` of each piece below the directory
 that was named, as `$RUNS/exits/exits-program/tables.md`, and the raw log beside
@@ -5264,7 +5268,8 @@ tiles gave on the busy one. They may be off by a quarter.
 - **A peak is the system's** for both programs: the most memory that the process
   had resident until its end, of lasR until the end of its run. The report of
   `lasr` left the end of a run out before 4bc7f4a3 (EN-28), and no table here
-  takes it.
+  takes it. "At most" stands before a figure that is no more than what the script
+  held that began the process, and nothing is judged by it.
 - **A peak counts** whatever disturbed its round. That of lasR includes R, some
   100 MiB before anything runs, and is held against `lasr` with and without it.
 - Every second round runs in the opposite order.
@@ -5405,11 +5410,13 @@ desired", asks to be named where they are used or passed on unaltered, and
 allows no hint of an endorsement. It names no limit of requests. The requests
 are anonymous.
 
-A proposal, which the owner has not decided (OQ-344): the AHN, the height model
-of the Netherlands, as COPC tiles on Hetzner Object Storage. It speaks S3's
-interface, but it has another operator, another network and another program, and
-that is what a second host is for. Three requests on 2026-12-25 were answered with
-ranges. The licence of the point clouds was not found. No part runs it.
+Beside D337's, a proposal that the owner has not answered, for the host that is
+not S3 at Amazon, which the plan wants too (P2b-4b, OQ-6): the AHN, the height
+model of the Netherlands, as COPC tiles on Hetzner Object Storage. It speaks
+S3's interface, but it has another operator, another network and another
+program, and that is what a second host is for. Three requests on 2026-12-25
+were answered with ranges. The licence of the point clouds was not found. No
+part runs it.
 
 Part 7 runs the square five times at default settings, by `lasr` alone. Part 8
 is runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the

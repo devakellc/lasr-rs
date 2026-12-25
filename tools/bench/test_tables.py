@@ -7,13 +7,19 @@ with one thing wrong, which no target may be met with.
 
 import ast
 import contextlib
+import fcntl
 import io
 import json
 import os
+import pty
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import termios
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -561,16 +567,41 @@ class Tables(unittest.TestCase):
     def test_the_peak_is_what_the_system_says(self):
         # The most is held at the end, after the program told its own peak.
         code = "print('RESULT wall_s=1 peak_mib=1', flush=True); a = bytearray(300 << 20); print('CHECK a=2')"
-        done, most = engine.measured([sys.executable, "-c", code])
-        self.assertEqual((done.returncode, done.stdout.count("\n")), (0, 2))
+        done, most, is_bound = engine.measured([sys.executable, "-c", code])
+        self.assertEqual((done.returncode, done.stdout.count("\n"), is_bound), (0, 2, False))
         self.assertTrue(300 <= most < 450, most)
         bench = types.SimpleNamespace(of_threads=lambda n: "0", write=lambda entry: None)
         run = engine.Bench.process(bench, [sys.executable, "-c", code], 1, part="x", who="engine")
         self.assertGreaterEqual(engine.peak(run), 300)
-        done, _ = engine.measured([sys.executable, "-c", "import sys; sys.exit('no')"])
+        # The same from a script that held 2 GiB before, and where its peak cannot be set back.
+        script = ("import sys, pathlib, engine; a = bytearray(2 << 30); a[::4096] = bytes(1 << 19); del a\n"
+                  "engine.RESET = pathlib.Path(sys.argv[1])\n"
+                  "print(*engine.measured([sys.executable, '-c', sys.argv[2]])[1:])")
+        for reset, least, most, is_bound in (("/proc/self/clear_refs", 300, 450, "False"), ("/no/such", 2048, 2300, "True")):
+            done = subprocess.run([sys.executable, "-c", script, reset, code], check=True, text=True,
+                                  capture_output=True, cwd=engine.ROOT / "tools/bench")
+            found = done.stdout.split()
+            self.assertTrue(least <= float(found[0]) < most and found[1] == is_bound, (reset, found))
+        done = engine.measured([sys.executable, "-c", "import sys; sys.exit('no')"])[0]
         self.assertEqual((done.returncode, done.stderr), (1, "no\n"))
         with mock.patch.object(engine, "LIMIT", 1), self.assertRaises(engine.Hung):
             engine.measured(["sleep", "60"])
+
+    def test_an_upper_bound_judges_nothing(self):
+        entries = of_engine()
+        for e in entries:
+            if e["part"] == "memory":
+                e["fields"]["peak_is_bound"] = True
+        self.assertEqual(self.budget(entries), engine.BOUND)
+        # Also one beyond the budget says nothing.
+        next(e for e in entries if e["part"] == "memory")["fields"]["peak_mib"] = 9000
+        self.assertEqual(self.budget(entries), engine.BOUND)
+        self.assertIn("at most 9000", self.shown(engine, entries, ("memory",)))
+        entries = of_whole()
+        for e in entries:
+            if e.get("who") == "lasr-rs":
+                e["fields"]["peak_is_bound"] = True
+        self.assertIn(engine.BOUND, self.shown(whole, entries, ("raster",)))
 
     def test_a_comparison_holds_for_the_same_code(self):
         git = lambda *command: subprocess.run(
@@ -751,6 +782,127 @@ class Machines(unittest.TestCase):
         self.assertIn("one, 18 cores, 36 logical CPUs, 90 GiB of memory", out.getvalue())
         self.assertIn("WSL", out.getvalue())
         self.assertIn("fewer than 17 cores", out.getvalue())
+
+
+DOCKER = """#!/usr/bin/env bash
+# Its container is a process of its own, which only `rm` ends.
+of=$(dirname "$0")/containers
+case $1 in
+run)
+    [ "${!#}" != true ] || exit 0
+    while [ "$1" != --name ]; do shift; done
+    setsid sleep 300 > /dev/null 2>&1 &
+    echo $! > "$of/$2"
+    trap "" INT
+    while kill -0 "$(cat "$of/$2" 2> /dev/null)" 2> /dev/null; do sleep 0.1; done
+    exit 137
+    ;;
+rm) [ ! -f "$of/$3" ] || { kill -KILL "$(cat "$of/$3")"; mv "$of/$3" "$of/../ended"; } ;;
+esac
+"""
+READER = """#!/usr/bin/env bash
+case "$*" in *" --warmup 0 --variants stream-zc") echo "REFERENCE of points=5 end"; exit ;; esac
+echo $$ > "$(dirname "$0")/../../../containers/reader"
+exec sleep 300
+"""
+
+
+class Stops(unittest.TestCase):
+    """Ctrl-C, as a terminal sends it, while a made program or container runs that would last
+    five minutes: one of each kind."""
+
+    def stopped(self, command: list, waits_for: str, more: dict) -> tuple:
+        """The status and what was said, once nothing is left of it."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "containers").mkdir()
+            (base / "work").mkdir()
+            (base / "tiles").mkdir()
+            for name in engine.TILES:
+                (base / "tiles" / name).write_bytes(b"no tile")
+            git = shutil.which("git")
+            for name, text in {
+                "docker": DOCKER, "cargo": f"#!/bin/sh\ncase $* in *--no-run*|build*) exit 0;; esac\n"
+                                           f"echo $$ > {base}/containers/cargo; exec sleep 300\n",
+                "git": f'#!/bin/sh\n[ "$1" = status ] || exec {git} "$@"\n',
+                "target/release/examples/readers": READER}.items():
+                (base / name).parent.mkdir(parents=True, exist_ok=True)
+                (base / name).write_text(text, "utf-8")
+                (base / name).chmod(0o755)
+            environment = os.environ | {"PATH": f"{base}:{os.environ['PATH']}", "WORK_IN": str(base / "work"),
+                                        "TMPDIR": str(base / "work"), "CPUS": "0",
+                                        "CARGO_TARGET_DIR": str(base / "target")} | more
+            ours, theirs = pty.openpty()
+            process = subprocess.Popen([directory if one == "@" else one.replace("@/", f"{directory}/") for one in command], cwd=engine.ROOT,
+                                       env=environment, stdin=theirs, stdout=theirs, stderr=theirs,
+                                       start_new_session=True,
+                                       preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+            os.close(theirs)
+            said = []
+
+            def read():
+                with contextlib.suppress(OSError):
+                    while part := os.read(ours, 4096):
+                        said.append(part)
+            reading = threading.Thread(target=read)
+            reading.start()
+            until = time.monotonic() + 60
+            while not (there := list((base / "containers").glob(waits_for))):
+                self.assertIsNone(process.poll(), b"".join(said))
+                self.assertLess(time.monotonic(), until, b"".join(said))
+                time.sleep(0.05)
+            time.sleep(0.3)
+            ran = int(there[0].read_text("utf-8"))
+            begun = time.monotonic()
+            os.write(ours, b"\x03")
+            status = process.wait(60)
+            self.assertLess(time.monotonic() - begun, 15)
+            time.sleep(1.2)  # the `sleep 1` of what watches the frequency
+            for left in (lambda: os.kill(ran, 0), lambda: os.killpg(process.pid, 0)):
+                self.assertRaises(ProcessLookupError, left)
+            reading.join(10)
+            os.close(ours)
+            self.assertEqual(list((base / "work").iterdir()), [])
+            kept = {path.name: path.read_text("utf-8") for path in (base / "out").rglob("*") if path.is_file()} \
+                if (base / "out").exists() else {}
+            return status, b"".join(said).decode().replace(directory, "@"), kept
+
+    def test_a_reader(self):
+        # The five sizes of batch go on after one that fails, unless the script stops.
+        command = ["tools/bench/readers.sh", "@/tiles/a.laz", "/rlib", "/bin", "1"]
+        status, said, _ = self.stopped(command, "reader", {"PARTS": "batches", "BATCH_THREADS": "1"})
+        self.assertEqual(status, 130, said)
+        self.assertIn("stopped by hand", said)
+        self.assertNotIn("== done", said)
+
+    def test_a_container_of_the_readers(self):
+        command = ["tools/bench/readers.sh", "@/tiles/a.laz", "/rlib", "/bin", "1"]
+        status, said, _ = self.stopped(command, "lasr-rs-readers-*", {"PARTS": "checks series", "LASR_IMAGE": "one"})
+        self.assertEqual(status, 130, said)
+        self.assertIn("stopped by hand", said)
+        self.assertNotIn("== series", said)
+
+    def test_a_piece_of_the_night(self):
+        # The functions of night.sh around a real script. night.sh itself is not started.
+        night = (engine.ROOT / "tools/bench/night.sh").read_text("utf-8")
+        functions = night[night.index("status=0\n"):night.index("# The readers of phase 1")]
+        functions = "\n".join(line for line in functions.splitlines() if "machine.py show" not in line)
+        text = ('set -euo pipefail\nOUT=$1/out TILES=$1/tiles pieces=(copc rest)\nmkdir "$OUT"\n' + functions +
+                '\nmeasure copc copc tile\necho "the next piece"\n')
+        status, said, kept = self.stopped(["bash", "-c", text, "night", "@"], "lasr-rs-*", {})
+        self.assertEqual(status, 130, said)
+        self.assertNotIn("the next piece", said)
+        self.assertNotIn("Traceback", said)
+        self.assertIn('to go on, with another OUT: PIECES="copc rest" tools/bench/night.sh OUT @/tiles', said)
+        self.assertIn("copc.py tables --cut @/out/copc/copc.log", said)
+        self.assertIn('"part": "setup"', kept["copc.log"])
+
+    def test_the_hosts(self):
+        command = [sys.executable, "tools/bench/hosts.py", "run", "@/a.log", "--hosts", "--runs", "absent",
+                   "--tiles", "one=@/git"]
+        status, said, _ = self.stopped(command, "cargo", {})
+        self.assertEqual(status, 130, said)
+        self.assertNotIn("Traceback", said)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ trial against a server of one's own: SSL_CERT_FILE is then the root that it need
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -83,13 +84,28 @@ OVERDUE = 1500
 HOSTS = {"usgs": usgs, "noaa": noaa}
 
 
+@contextlib.contextmanager
+def ended(begun: list):
+    """Ends what was begun when this is stopped by hand: each has a session of its own,
+    which Ctrl-C does not reach."""
+    try:
+        yield
+    except KeyboardInterrupt:
+        machine.stopping()
+        for process in begun:
+            if process.returncode is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        raise
+
+
 def run(arguments) -> None:
     os.chdir(ROOT)
     given = dict(pair.split("=", 1) for pair in arguments.tiles)
     build = ["cargo", "test", "--release", "-p", "lasr-io", "--lib"]
     subprocess.run([*build, "--no-run"], check=True)
-    failed = False
-    with tempfile.TemporaryDirectory() as work, open(arguments.log, "x", encoding="utf-8") as log:
+    failed, begun = False, []
+    with ended(begun), tempfile.TemporaryDirectory() as work, open(arguments.log, "x", encoding="utf-8") as log:
         print(f"MACHINE {machine.told(machine.describe())}", file=log, flush=True)
         files = {}
         for host in [*arguments.hosts, *given]:
@@ -108,7 +124,10 @@ def run(arguments) -> None:
 
         for name in arguments.runs:
             for group in [list(files)] if name == "long" else [[host] for host in files]:
-                running = [(host, begin(host, name)) for host in group]
+                running = []
+                for host in group:
+                    running.append((host, begin(host, name)))
+                    begun.append(running[-1][1])
                 for host, process in running:
                     try:
                         out, _ = process.communicate(timeout=OVERDUE + (arguments.seconds if name == "long" else 0))
@@ -165,4 +184,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    machine.until_stopped(main)

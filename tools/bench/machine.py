@@ -23,11 +23,14 @@ default: a file system in memory, which a container has to see.
 """
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,6 +94,45 @@ INSIDE = {
 }
 # GB on the disk: of the builds and of the logs, and of the files of the pieces `copc`.
 DISK, WRITTEN = 6, 4
+
+
+STARTED = itertools.count(1)
+
+
+@contextlib.contextmanager
+def container(command: list):
+    """Gives a command with `docker run` a name for its container, and ends the container of
+    that name, and no other, when it is stopped by hand or hangs: docker's own end does not
+    end it. Any other command stays as it is."""
+    command, name = list(command), None
+    if "docker" in command and command[command.index("docker") + 1] == "run":
+        name = f"lasr-rs-{os.getpid()}-{next(STARTED)}"
+        at = command.index("docker") + 2
+        command[at:at] = ["--name", name]
+    try:
+        yield command
+    except (KeyboardInterrupt, subprocess.TimeoutExpired, TimeoutError) as why:
+        if isinstance(why, KeyboardInterrupt):
+            stopping()
+        # Twice, for one that docker was still making.
+        for wait in (0, 1) if name else ():
+            time.sleep(wait)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60, check=False)
+        raise
+
+
+def stopping() -> None:
+    """After a stop by hand another one does not keep a script from cleaning up."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def until_stopped(main) -> None:
+    """Runs a script, whose end after Ctrl-C is no fault of it."""
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def order() -> dict:
@@ -232,7 +274,8 @@ def docker(images: dict, cpu: int) -> list:
     """What is wrong with docker: `images` are those needed, and how each is built."""
     def run(*command):
         try:
-            return subprocess.run(["docker", *command], text=True, capture_output=True, timeout=180, check=False)
+            with container(["docker", *command]) as named:
+                return subprocess.run(named, text=True, capture_output=True, timeout=180, check=False)
         except (FileNotFoundError, subprocess.TimeoutExpired) as why:
             return subprocess.CompletedProcess(command, 1, "", str(why))
     if (done := run("version", "--format", "{{.Server.Version}}")).returncode:
@@ -274,11 +317,11 @@ def begun(pieces: list) -> list:
     files that are no tiles: nothing is built or measured."""
     lacks = []
     for name, parts in dict.fromkeys(one for piece in pieces for one in SCRIPTS.get(piece, ())):
-        with tempfile.TemporaryDirectory(prefix="lasr-rs-check-", dir=WORK_IN) as work:
+        with tempfile.TemporaryDirectory(prefix="lasr-rs-check-", dir=WORK_IN, ignore_cleanup_errors=True) as work:
             for entry in json.loads((ROOT / "tools/data/manifest.json").read_text("utf-8"))["files"]:
                 if entry["group"] == "benchmark":
                     Path(work, Path(entry["path"]).name).write_bytes(b"no tile")
-            more = {"NOTHING": "1", "PARTS": parts, "UNCHECKED": "1", "NO_REPLAY": "1"}
+            more = {"NOTHING": "1", "PARTS": parts, "UNCHECKED": "1", "NO_REPLAY": "1", "WORK_IN": work}
             if "split" in parts:
                 Path(work, "octree").write_bytes(b"no tile")
                 more["OCTREE"] = f"{work}/octree"
@@ -401,4 +444,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    until_stopped(main)

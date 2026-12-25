@@ -88,6 +88,7 @@ hangs: it is ended, its part is given up, which the tables say, and the next beg
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -166,7 +167,7 @@ def in_turn(n: int, steps: list) -> None:
         step()
 
 
-class Hung(Exception):
+class Hung(TimeoutError):
     """A process that did not end in time."""
 
 
@@ -180,7 +181,8 @@ def finished(command: list, **options):
     than `in_time`, for when docker is what hangs."""
     limit = LIMIT + 120 if "docker" in command else LIMIT
     try:
-        done = subprocess.run(command, timeout=limit, **options)
+        with machine.container(command) as named:
+            done = subprocess.run(named, timeout=limit, **options)
     except subprocess.TimeoutExpired:
         raise Hung(f"no end after {limit} s: {' '.join(command)}") from None
     if done.returncode == 124 and "docker" in command:
@@ -191,32 +193,56 @@ def finished(command: list, **options):
 def measured(command: list) -> tuple:
     """Runs a command as `finished` does, and gives with it the most memory in MiB that its
     process had resident until its end, as the system counts it: what the program says of
-    itself may leave its end out. It is no less than what this script holds, some 50 MiB,
-    and of a container it is docker's own."""
+    itself may leave its end out. A process begins as a copy of this one, whose own peak
+    counts for it: that is set back before. The third value is whether the figure is an upper
+    bound alone, since it is no more than what this script held. Of a container it is docker's."""
     limit = LIMIT + 120 if "docker" in command else LIMIT
-    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
-        process = subprocess.Popen(command, stdout=out, stderr=err)
+    with machine.container(command) as named, tempfile.TemporaryFile("w+", errors="replace") as out, \
+            tempfile.TemporaryFile("w+", errors="replace") as err:
+        floor = held()
+        process = subprocess.Popen(named, stdout=out, stderr=err)
         hung = threading.Event()
         timer = threading.Timer(limit, lambda: (hung.set(), os.kill(process.pid, signal.SIGKILL)))
         timer.start()
         try:
             _, status, used = os.wait4(process.pid, 0)
         except BaseException:
+            machine.stopping()
             process.kill()
+            process.wait()
             raise
         finally:
             timer.cancel()
         process.returncode = os.waitstatus_to_exitcode(status)
         texts = [(f.seek(0), f.read())[1] for f in (out, err)]
-    if hung.is_set() or (process.returncode == 124 and "docker" in command):
-        raise Hung(f"no end after {limit} s: {' '.join(map(str, command))}")
-    return subprocess.CompletedProcess(command, process.returncode, *texts), used.ru_maxrss / 1024
+        if hung.is_set():
+            raise Hung(f"no end after {limit} s: {' '.join(map(str, command))}")
+    if process.returncode == 124 and "docker" in command:
+        raise Hung(f"no end after {LIMIT} s: {' '.join(map(str, command))}")
+    most = used.ru_maxrss / 1024
+    return subprocess.CompletedProcess(command, process.returncode, *texts), most, most <= floor + NEAR
+
+
+# What sets back the peak of this process, which not every system allows, and the MiB by
+# which its memory may differ until another process has begun.
+RESET, NEAR = Path("/proc/self/clear_refs"), 4
+
+
+def held() -> float:
+    """The MiB that count for the next process: what this one holds, or the most that it
+    ever held where that cannot be set back."""
+    with contextlib.suppress(OSError):
+        RESET.write_text("5", "utf-8")
+    line = next(line for line in Path("/proc/self/status").read_text("utf-8").splitlines()
+                if line.startswith("VmHWM:"))
+    return int(line.split()[1]) / 1024
 
 
 def docker_answers() -> bool:
     command = ["docker", "run", "--rm", "--network", "none", IMAGE, "true"]
     try:
-        return subprocess.run(command, timeout=180, check=False).returncode == 0
+        with machine.container(command) as named:
+            return subprocess.run(named, timeout=180, check=False).returncode == 0
     except subprocess.TimeoutExpired:
         return False
 
@@ -274,7 +300,7 @@ class Bench:
         used = cpus or self.of_threads(threads)
         before, start = cpu_times(), time.monotonic()
         own = children()
-        done, most = measured(command_on(used, command))
+        done, most, is_bound = measured(command_on(used, command))
         seconds = time.monotonic() - start
         after, own = cpu_times(), children() - own
         fields = {}
@@ -293,7 +319,7 @@ class Bench:
             sys.exit(f"{command}: {done.stdout}{done.stderr}")
         if "docker" not in command:
             # Of lasR it is R that asks the system, after the run.
-            fields["peak_mib"] = most
+            fields |= {"peak_mib": most, "peak_is_bound": is_bound}
         steal = [100 * (after[cpu][1] - before[cpu][1]) / seconds for cpu in expand(used)]
         busy = sum(after[cpu][0] - before[cpu][0] for cpu in after)
         entry = what | {"threads": threads, "fields": fields, "at": time.strftime("%FT%TZ", time.gmtime()),
@@ -638,12 +664,16 @@ def cut(path: str, data: str) -> None:
     if to.exists():
         sys.exit(f"{to} is there already")
     to.mkdir(parents=True)
-    for name in TILES:
-        finished(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
-                  "--mount", f"type=bind,src={data},dst={data},readonly",
-                  "--mount", f"type=bind,src={to},dst={to}", IMAGE,
-                  *in_time(["/usr/local/bin/las2las", "-i", str(data / name), "-stop_at_point", "1000000",
-                            "-o", str(to / name)])], check=True, capture_output=True)
+    try:
+        for name in TILES:
+            finished(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+                      "--mount", f"type=bind,src={data},dst={data},readonly",
+                      "--mount", f"type=bind,src={to},dst={to}", IMAGE,
+                      *in_time(["/usr/local/bin/las2las", "-i", str(data / name), "-stop_at_point", "1000000",
+                                "-o", str(to / name)])], check=True, capture_output=True)
+    except BaseException:
+        shutil.rmtree(to)
+        raise
 
 
 def memory(bench: Bench, n: int) -> None:
@@ -861,10 +891,12 @@ class Log:
         if (budget, threads) != (BUDGET, MOST):
             return f"not judged: {threads} threads and {budget} MiB, not {MOST} and {BUDGET}"
         peaks = [peak(e) for e in runs]
-        if any(p is not None and p >= budget * OVER for p in peaks):
+        if any(p is not None and p >= budget * OVER and not bound(e) for p, e in zip(peaks, runs)):
             return "no"
         if None in peaks:
             return "not judged: a peak is not known"
+        if any(map(bound, runs)):
+            return BOUND
         if self.cut or any(e["of"] == part for e in self.given_up):
             return "not judged: not every run was made"
         if len(runs) < readers.LEAST:
@@ -880,6 +912,14 @@ def wall(entry: dict) -> float:
 def peak(entry: dict):
     """The highest resident memory in MiB, or None when it is not known."""
     return float(entry["fields"].get("peak_mib") or 0) or None
+
+
+BOUND = "not judged: a peak is an upper bound alone"
+
+
+def bound(entry: dict) -> bool:
+    """Whether the peak is no more than what the script held that started the process."""
+    return bool(entry["fields"].get("peak_is_bound"))
 
 
 def beside(log, of: str, theirs: list, ours: tuple) -> tuple:
@@ -907,6 +947,8 @@ def beside(log, of: str, theirs: list, ours: tuple) -> tuple:
              for a, b in log.rounds(ours, best, all_of=True)]
     if any(a is None or b is None or not before for a, b, before in pairs):
         return name, speed, time_verdict, [], [], "not judged: a peak is not known"
+    if any(bound(a) or bound(b) for a, b in log.rounds(ours, best, all_of=True)):
+        return name, speed, time_verdict, [], [], BOUND
     whole, added = [a / b for a, b, _ in pairs], [a / max(b - before, 1) for a, b, before in pairs]
     return name, speed, time_verdict, whole, added, log.verdict(of, lambda v: v <= 1, whole, added)
 
@@ -914,7 +956,9 @@ def beside(log, of: str, theirs: list, ours: tuple) -> tuple:
 def highest(runs: list) -> str:
     """The highest peak of all runs, whatever else the machine did."""
     peaks = [peak(e) for e in runs]
-    return "not known" if None in peaks or not peaks else f"{max(peaks):.0f}"
+    if None in peaks or not peaks:
+        return "not known"
+    return ("at most " if any(map(bound, runs)) else "") + f"{max(peaks):.0f}"
 
 
 def tell(log) -> None:
@@ -1110,4 +1154,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    machine.until_stopped(main)
