@@ -121,8 +121,6 @@ class Whole(Bench):
                 fields["error"] = done.stderr[-2000:]
             if report.exists():
                 told = json.loads(report.read_text("utf-8"))
-                if told["memory"]["peak"]:
-                    fields["peak_mib"] = told["memory"]["peak"] / 2**20
                 fields |= {"budget_mib": told["memory"]["budget"] / 2**20,
                            "kept": told["plan"]["measured"]["points_kept"],
                            "outcome": told["outcome"], "io": told["io"]["total"]}
@@ -392,7 +390,7 @@ def of_scaling(log: Log) -> None:
             ours, theirs = [a / b for a, b, _, _ in four], [c / d for _, _, c, d in four]
             parts = [a / b for a, b in zip(ours, theirs)]
             rows.append([name, str(threads), spread(ours), spread(theirs), spread(parts),
-                         log.verdict(case, lambda v: v >= SCALING, parts) if threads == 16 else ""])
+                         log.verdict(case, lambda v: v >= SCALING, parts) if threads == engine.MOST else ""])
     table("QR-6: speed-up over one thread, beside that of a loop that only computes",
           ["Pipeline", "Threads", "Its speed-up", "The loop's", "Part of it", f"At least {SCALING}"], rows)
 
@@ -401,7 +399,7 @@ def of_memory(log: Log) -> None:
     if not any(key[0] == "raster" for key in log.runs):
         tell_cells(log)
     rows = [[key[2], str(key[4]), engine.highest(runs), str(len(runs)),
-             log.below(key[2], "memory", runs, BUDGET)]
+             log.below(key[2], "memory", runs, BUDGET, key[4])]
             for key, runs in log.runs.items() if key[0] == "memory"]
     table(f"QR-7: the highest peak with a budget of {BUDGET:,} MiB",
           ["Pipeline", "Threads", "MiB", "Runs", f"Below {BUDGET * OVER:,.0f}"], rows)

@@ -93,10 +93,12 @@ import json
 import os
 import resource
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from functools import partial
 from pathlib import Path
@@ -120,6 +122,8 @@ LIMIT = int(os.environ.get("LIMIT", 3300))
 SCALE = 0.01
 # The memory of QR-7: the budget in MiB, and how much of it the process may take.
 BUDGET, OVER = 4096, 1.15
+# The threads with which QR-6 and QR-7 are judged. Fewer take less memory.
+MOST = 16
 # What the sum of a coordinate may be off by, in metres, since R adds it up in floating
 # point: less than the coordinate of any one point.
 ROUNDED = 1
@@ -184,6 +188,31 @@ def finished(command: list, **options):
     return done
 
 
+def measured(command: list) -> tuple:
+    """Runs a command as `finished` does, and gives with it the most memory in MiB that its
+    process had resident until its end, as the system counts it: what the program says of
+    itself may leave its end out. It is no less than what this script holds, some 50 MiB,
+    and of a container it is docker's own."""
+    limit = LIMIT + 120 if "docker" in command else LIMIT
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        process = subprocess.Popen(command, stdout=out, stderr=err)
+        hung = threading.Event()
+        timer = threading.Timer(limit, lambda: (hung.set(), os.kill(process.pid, signal.SIGKILL)))
+        timer.start()
+        try:
+            _, status, used = os.wait4(process.pid, 0)
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            timer.cancel()
+        process.returncode = os.waitstatus_to_exitcode(status)
+        texts = [(f.seek(0), f.read())[1] for f in (out, err)]
+    if hung.is_set() or (process.returncode == 124 and "docker" in command):
+        raise Hung(f"no end after {limit} s: {' '.join(map(str, command))}")
+    return subprocess.CompletedProcess(command, process.returncode, *texts), used.ru_maxrss / 1024
+
+
 def docker_answers() -> bool:
     command = ["docker", "run", "--rm", "--network", "none", IMAGE, "true"]
     try:
@@ -222,7 +251,8 @@ class Bench:
         self.cpus = {}
         # The core and buffer points of each case, which every run must give.
         self.points = {}
-        self.octree = arguments.octree and Path(arguments.octree).resolve()
+        octree = getattr(arguments, "octree", None)  # engine.py alone has it
+        self.octree = octree and Path(octree).resolve()
         self.work = Path(tempfile.mkdtemp(prefix="engine-", dir=self.data))
 
     def of_threads(self, threads: int) -> str:
@@ -244,7 +274,7 @@ class Bench:
         used = cpus or self.of_threads(threads)
         before, start = cpu_times(), time.monotonic()
         own = children()
-        done = finished(command_on(used, command), text=True, capture_output=True, check=False)
+        done, most = measured(command_on(used, command))
         seconds = time.monotonic() - start
         after, own = cpu_times(), children() - own
         fields = {}
@@ -261,6 +291,9 @@ class Bench:
             fields |= read(done, seconds, own)
         elif done.returncode != 0 or not fields:
             sys.exit(f"{command}: {done.stdout}{done.stderr}")
+        if "docker" not in command:
+            # Of lasR it is R that asks the system, after the run.
+            fields["peak_mib"] = most
         steal = [100 * (after[cpu][1] - before[cpu][1]) / seconds for cpu in expand(used)]
         busy = sum(after[cpu][0] - before[cpu][0] for cpu in after)
         entry = what | {"threads": threads, "fields": fields, "at": time.strftime("%FT%TZ", time.gmtime()),
@@ -602,6 +635,8 @@ def octree(path: str, data: str) -> None:
 def cut(path: str, data: str) -> None:
     """Makes the four tiles anew with the first million points of each, for a trial."""
     to, data = Path(path).resolve(), Path(data).resolve()
+    if to.exists():
+        sys.exit(f"{to} is there already")
     to.mkdir(parents=True)
     for name in TILES:
         finished(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
@@ -726,12 +761,20 @@ def hashes(tiles: list) -> dict:
     return found
 
 
+def same_code(one: str, other: str) -> bool:
+    """Whether two commits differ in nothing but documents and logs."""
+    left_out = [f":!{path}" for path in ("docs", "spikes", "tools/bench/results")]
+    return one == other or subprocess.run(
+        ["git", "-C", ROOT, "diff", "--quiet", one, other, "--", ".", *left_out],
+        stderr=subprocess.DEVNULL, check=False).returncode == 0
+
+
 def checked(path: str, commit: str, tiles: dict) -> list:
-    """The cases for which an earlier run found the points of lasR: of this commit, of
-    these tiles and with this image."""
+    """The cases for which an earlier run found the points of lasR: of this commit, or of
+    one with the same code, of these tiles and with this image."""
     log = Log(path, every=False, cut=False)
     setup = log.setup
-    if setup["commit"] != commit or setup["changes"]:
+    if setup["changes"] or not same_code(setup["commit"], commit):
         sys.exit(f"{path} compared the points of the commit {setup['commit'][:12]}, "
                  f"{setup['changes']} files changed, and not of {commit[:12]}")
     if not machine.same(setup.get("machine"), machine.describe()):
@@ -807,11 +850,13 @@ class Log:
             return f"not judged: fewer than {readers.LEAST} rounds count"
         return "yes" if all(holds(median(values)) for values in lists) else "no"
 
-    def below(self, of: str, part: str, runs: list, budget: float) -> str:
+    def below(self, of: str, part: str, runs: list, budget: float, threads: int) -> str:
         """Whether every process of a part stayed within the budget of QR-7: in as many
         runs as QR-5 asks for, since QR-7 names no number."""
         if why := self.unjudged(of):
             return f"not judged: {why}"
+        if (budget, threads) != (BUDGET, MOST):
+            return f"not judged: {threads} threads and {budget} MiB, not {MOST} and {BUDGET}"
         peaks = [peak(e) for e in runs]
         if any(p is not None and p >= budget * OVER for p in peaks):
             return "no"
@@ -987,7 +1032,7 @@ def of_runs(part: str, title: str):
                          highest(runs),
                          fields.get("estimated_mib", ""), fields.get("reserved_mib", ""),
                          f"{len(counted)} of {len(runs)}",
-                         *([log.below(case.split("-")[0], part, runs, BUDGET)] if judged else [])])
+                         *([log.below(case.split("-")[0], part, runs, BUDGET, threads)] if judged else [])])
         table(title, ["Who", "Case", "Threads", "Options", "Seconds", "CPU seconds", "Units decoded",
                       "X and Y first", "Highest peak, MiB", "Estimated for chunks", "Reserved",
                       "Rounds that count", *([f"Below {BUDGET * OVER:,.0f}"] if judged else [])], rows)

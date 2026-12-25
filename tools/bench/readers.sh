@@ -67,6 +67,7 @@ DEVICES=${DEVICES:-/sys/devices} # another tree, to try the sets of a machine
 cd "$(dirname "$0")/../.."
 READERS=${CARGO_TARGET_DIR:-target}/release/examples/readers
 STATE=$(mktemp -d)
+LIMIT=${LIMIT:-3300} # seconds after which a process hangs, and is ended
 SAMPLER=
 trap '[ -z "$SAMPLER" ] || kill "$SAMPLER" 2> /dev/null || true; rm -r "$STATE"' EXIT
 
@@ -210,7 +211,7 @@ watched() {
 readers() {
     t=$1
     shift
-    taskset -c "$(cpus "$t")" "$READERS" "$FILE" \
+    timeout -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "$READERS" "$FILE" \
         --reference "$REFERENCE" --threads "$t" "$@"
 }
 
@@ -219,14 +220,15 @@ readers() {
 # its control group counted.
 tool() {
     if [ -z "$IMAGE" ]; then
-        "$@"
+        timeout -k 30 "$LIMIT" "$@"
         return
     fi
-    docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    timeout -k 30 $((LIMIT + 120)) docker run --rm --network none \
+        --user "$(id -u):$(id -g)" -e HOME=/tmp -e LIMIT="$LIMIT" \
         --mount "type=bind,src=$(dirname "$FILE"),dst=$(dirname "$FILE")" \
         --mount "type=bind,src=$PWD/spikes/lasr,dst=/work/spikes/lasr,readonly" \
         "$IMAGE" bash -c '
-            "$@"; status=$?; echo
+            timeout -k 30 "$LIMIT" "$@"; status=$?; echo
             sed -n "s/^usage_usec/CONTAINER/p" /sys/fs/cgroup/cpu.stat
             exit $status' tool "$@" |
         awk -v state="$STATE/container" '
@@ -351,7 +353,7 @@ batches() {
         header "$t" "sizes of batch, uncompressed"
         watch "$(cpus "$t")"
         for batch in 4096 16384 65536 262144 1048576; do
-            taskset -c "$(cpus "$t")" "$READERS" "$REFERENCE" --threads "$t" \
+            timeout -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "$READERS" "$REFERENCE" --threads "$t" \
                 --reps "$REPS" --batch "$batch" --variants stream-all,stream-zc
         done
         watched
@@ -364,7 +366,7 @@ decoder() {
         header "$t" "paired with the decoder of phase 0"
         for ((i = 1; i <= REPS; i++)); do
             in_round "$i" "$t" readers "$t" --reps 1 --warmup 0 --variants memory-all,memory-zc
-            in_round "$i" "$t" taskset -c "$(cpus "$t")" "${CARGO_TARGET_DIR:-spikes/target}/release/decode" "$FILE" \
+            in_round "$i" "$t" timeout -k 30 "$LIMIT" taskset -c "$(cpus "$t")" "${CARGO_TARGET_DIR:-spikes/target}/release/decode" "$FILE" \
                 --reference "$REFERENCE" --threads "$t" --reps 1 --warmup 0 \
                 --variants load-all,load-zc
         done

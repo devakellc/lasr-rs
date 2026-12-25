@@ -61,7 +61,8 @@ def of_file(path: str, but_z: bool) -> tuple:
             total = total + hashes(records).sum(dtype="uint64")
         while reader.stdout.read(1 << 20):
             pass
-    return (head[131:179], form, size), count, int(total), heights
+    # As numbers: a program may write an offset of -0 as 0.
+    return (struct.unpack("<6d", head[131:179]), form, size), count, int(total), heights
 
 
 def main() -> None:

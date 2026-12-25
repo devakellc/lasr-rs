@@ -5,16 +5,20 @@ with one thing wrong, which no target may be met with.
     python3 tools/bench/test_tables.py
 """
 
+import ast
 import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import copc
 import engine
 import machine
 import terrain_time as terrain
@@ -77,6 +81,20 @@ def of_terrain() -> list:
                     peaks = {"peak_mib": 900} if who == "lasr-rs" else {"peak_mib": 1500, "before_mib": 200}
                     runs.append(ran("dtm", who, "dtm", threads, n, wall, file="tile", way=way, **peaks))
     return [SETUP, *runs, DONE]
+
+
+def of_copc() -> list:
+    runs = []
+    for n in range(1, 6):
+        for threads, who in ((1, "lasr"), (8, "lasr-spare"), (16, "lasr-spare")):
+            for one, writer, wall, size in ((who, "branch", 100.0, 270), (who, "release", 80.0, 280),
+                                            ("lasr-rs", None, 90.0 / threads, 271)):
+                of = {"who": one, "case": "as it is", "strategy": writer, "threads": threads}
+                runs.append(ran("tile", one, "as it is", threads, n, wall, strategy=writer, before_mib=200))
+                runs.append(of | {"part": "made", "fields": {"bytes": size * 1_000_000, "copc": True}})
+                if n == 1:
+                    runs.append(of | {"part": "same points", "fields": {"same_points": "yes"}})
+    return [SETUP | {"memory": "600M"}, *runs, DONE]
 
 
 def copy(entries: list) -> list:
@@ -499,6 +517,127 @@ class Tables(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     found(entries, commit)
 
+    def test_memory_is_judged_where_the_target_names_it(self):
+        for module, log in ((engine, of_engine()), (whole, of_whole())):
+            row = lambda entries: [line for line in self.shown(module, entries, ("memory",)).splitlines()
+                                   if "runs |" in line or "not judged" in line]
+            self.assertIn("yes, in ", " ".join(row(log)))
+            fewer = [e | {"threads": 8} if e["part"] == "memory" else e for e in log]
+            told = " ".join(row(fewer))
+            self.assertIn("not judged: 8 threads and 4096 MiB, not 16 and 4096", told)
+            self.assertNotIn("yes, in", told)
+            high = copy(fewer)
+            for e in high:
+                if e["part"] == "memory":
+                    e["fields"]["peak_mib"] = 9000
+            self.assertNotIn("| no |", " ".join(row(high)))
+
+    def test_each_script_starts_and_ends(self):
+        """From its command line to its tables, without what measures: that comes between."""
+        def begun(module, *options) -> str:
+            with tempfile.TemporaryDirectory() as directory:
+                for name in engine.TILES:
+                    (Path(directory) / name).write_bytes(b"no tile")
+                log = str(Path(directory) / "a.log")
+                command = [module.__file__, "run", log, "--data", directory, "--cpus", "0", *options]
+                out = io.StringIO()
+                with mock.patch.object(engine, "each_part") as parts, mock.patch.object(engine.Bench, "index"), \
+                        mock.patch.object(terrain.Terrain, "cut"), contextlib.redirect_stdout(out):
+                    with mock.patch.object(sys, "argv", command):
+                        module.main()
+                    self.assertEqual(parts.call_count, 1)
+                    with mock.patch.object(sys, "argv", [module.__file__, "tables", log]):
+                        module.main()
+                # The directories of the run are gone.
+                self.assertEqual(len(list(Path(directory).iterdir())), 1 + len(engine.TILES))
+                return out.getvalue()
+
+        for module, options in ((engine, ["--unchecked", "--parts", "tile", "memory"]), (whole, []), (terrain, []), (copc, [])):
+            text = begun(module, *options)
+            self.assertIn("**A trial**, on the CPUs 0", text)
+            self.assertIn("Machine: ", text)
+
+    def test_the_peak_is_what_the_system_says(self):
+        # The most is held at the end, after the program told its own peak.
+        code = "print('RESULT wall_s=1 peak_mib=1', flush=True); a = bytearray(300 << 20); print('CHECK a=2')"
+        done, most = engine.measured([sys.executable, "-c", code])
+        self.assertEqual((done.returncode, done.stdout.count("\n")), (0, 2))
+        self.assertTrue(300 <= most < 450, most)
+        bench = types.SimpleNamespace(of_threads=lambda n: "0", write=lambda entry: None)
+        run = engine.Bench.process(bench, [sys.executable, "-c", code], 1, part="x", who="engine")
+        self.assertGreaterEqual(engine.peak(run), 300)
+        done, _ = engine.measured([sys.executable, "-c", "import sys; sys.exit('no')"])
+        self.assertEqual((done.returncode, done.stderr), (1, "no\n"))
+        with mock.patch.object(engine, "LIMIT", 1), self.assertRaises(engine.Hung):
+            engine.measured(["sleep", "60"])
+
+    def test_a_comparison_holds_for_the_same_code(self):
+        git = lambda *command: subprocess.run(
+            ["git", "-C", directory, "-c", "user.name=a", "-c", "user.email=a@example.org", *command],
+            check=True, capture_output=True, text=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "ROOT", Path(directory)):
+            git("init", "-q")
+            commits = []
+            for name in ("code.rs", "docs/a.md", "tools/bench/results/a.log", "spikes/a.log", "tools/bench/a.py"):
+                path = Path(directory, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name, "utf-8")
+                git("add", "-A")
+                git("commit", "-q", "-m", name)
+                commits.append(git("rev-parse", "HEAD"))
+            self.assertEqual([engine.same_code(commits[0], one) for one in (*commits, "1" * 40)],
+                             [True] * 4 + [False] * 2)
+
+    def test_copc_files(self):
+        def verdicts(entries: list) -> list:
+            text = self.shown(copc, entries, ("tile",))
+            return [line.split(" | ")[4].strip() for line in text.split("D370:")[1].splitlines()
+                    if "| as it is |" in line and "copc-stack" in line]
+
+        self.assertEqual(verdicts(of_copc()), ["yes"] * 3)
+        text = self.shown(copc, of_copc(), ("tile",))
+        self.assertIn("| as it is | 8 | lasr-rs | 11.2 (11.2 to 11.2) | 90.0 (90.0 to 90.0) | 1000 | 271.0 | yes | 5 of 5 |", text)
+        # Of the writer in v0.23 no verdict is given, though it is faster here on one thread.
+        self.assertIn("| as it is | 1 | lasR v0.23 | 0.89 (0.89 to 0.89) |  |", text)
+
+        def changed(change) -> list:
+            entries = copy(of_copc())
+            for e in entries:
+                if e.get("threads") == 8:
+                    change(e)
+            return verdicts(entries)
+
+        def slow(e):
+            if "round" in e and e["who"] == "lasr-rs":
+                e["fields"]["wall_s"] = 101.0
+
+        def lost(who):
+            return lambda e: e["fields"].update(same_points="no") if e["part"] == "same points" and e["who"] == who else None
+
+        def plain(e):
+            if e["part"] == "made" and e["who"] == "lasr-rs":
+                e["fields"]["copc"] = False
+
+        def disturbed(e):
+            if e.get("round") == 1:
+                e["watch"] = BUSY
+
+        self.assertEqual(changed(slow), ["yes", "no", "yes"])
+        for change, why in ((lost("lasr-rs"), "the points of the file are not those of the tile"),
+                            (lost("lasr-spare"), "the points of lasR's file are not those of the tile"),
+                            (plain, "the file is not COPC"), (disturbed, "fewer than 5 rounds count")):
+            self.assertEqual(changed(change), ["yes", f"not judged: {why}", "yes"])
+        shuffled = [e | {"case": "shuffled"} if e.get("case") else e for e in of_copc() if e.get("threads") != 16]
+        shuffled = [e | {"part": "orders"} if e["part"] == "tile" else e for e in shuffled]
+        for same, told in (("yes", "| yes |"), ("no", "not judged: the tile shuffled has not the points")):
+            source = {"part": "source", "case": "shuffled", "fields": {"same_points": same}}
+            self.assertIn(told, self.shown(copc, [shuffled[0], source, *shuffled[1:]], ("orders",)).split("D370:")[1])
+        entries = [e for e in of_copc() if e["part"] != "same points" or e["threads"] != 16]
+        self.assertEqual(verdicts(entries)[2], "not judged: the points of the file were not compared with the tile's")
+        entries = of_copc()
+        entries[0] = entries[0] | {"on": "0-7"}
+        self.assertEqual(verdicts(entries), ["not judged: a trial, on CPUs that were given"] * 3)
+
     def test_every_second_round_runs_backwards(self):
         for n, order in ((1, [0, 1, 2]), (2, [2, 1, 0])):
             ran_in = []
@@ -553,8 +692,8 @@ class Machines(unittest.TestCase):
         desk = {"logical": 32, "total": 62_000, "available": 56_000, "work": 31_000}
         for piece in machine.NEEDS:
             self.assertEqual(machine.enough(piece, desk), [])
-        for lack, pieces in (({"logical": 16}, {"exits", "raster", "readers"}),
-                             ({"work": 5_000}, set(machine.NEEDS) - {"readers", "hosts", "octree"}),
+        for lack, pieces in (({"logical": 16}, {"exits", "raster", "readers", "copc"}),
+                             ({"work": 5_000}, set(machine.NEEDS) - {"readers", "copc", "copc-orders", "hosts", "octree"}),
                              ({"available": 25_000}, {"octree"})):
             found = {piece for piece in machine.NEEDS if machine.enough(piece, desk | lack)}
             self.assertEqual(found, pieces)
@@ -564,6 +703,21 @@ class Machines(unittest.TestCase):
         self.assertEqual(machine.rows((1, 4, 8, 16), 12), [1, 4, 8])
         self.assertEqual(machine.budgets((1024, 4096, 16384), 64_000), [1024, 4096, 16384])
         self.assertEqual(machine.budgets((1024, 4096, 16384), 16_000), [1024, 4096])
+
+    def test_an_older_python_is_told(self):
+        text = (engine.ROOT / "tools/bench/machine.py").read_text("utf-8")
+        for name in ("machine", "engine", "whole", "terrain_time", "copc", "hosts"):
+            # What an older one cannot even read would keep it from telling.
+            ast.parse((engine.ROOT / f"tools/bench/{name}.py").read_text("utf-8"), feature_version=(3, 10))
+        with mock.patch.object(sys, "version_info", (3, 10, 12)), mock.patch.object(sys, "version", "3.10.12 (main)"):
+            with self.assertRaises(SystemExit) as end:
+                exec(compile(text, "machine.py", "exec"), {"__name__": "machine", "__file__": __file__})
+        self.assertEqual(end.exception.code, "Python 3.11 or later is needed, and this is 3.10.12")
+
+    def test_no_directory_to_work_in(self):
+        self.assertFalse(machine.usable("/nowhere/at/all"))
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertTrue(machine.usable(directory))
 
     def test_figures_of_two_machines(self):
         self.assertTrue(machine.same(MACHINE, MACHINE | {"system": "Linux 8", "memory_mib": 91_000}))

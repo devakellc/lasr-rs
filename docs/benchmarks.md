@@ -4378,7 +4378,7 @@ Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
 each, and builds and test programs of other work ran beside both on the 36
 processors, more of them beside ours. More threads and the tiles with their
 points in another order were not compared with lasR; the series that D370 asks
-for is still to be run.
+for is still to be run, by the pieces `copc` and `copc-orders`.
 
 ## P5a-1c: the input of the octree
 
@@ -4462,6 +4462,10 @@ let such stages work on each batch as it is decoded. One benchmark tile of
 `lasr run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
 2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
 CPU time are to be compared, and not the wall time.
+The memory of this section may be too low where a run writes files at its end, as
+with `rasterize` and `write_las`: some of it, and perhaps all, is from the report
+of the run, which left the end out until 4bc7f4a3 (EN-28). It is not to be
+compared with newer figures.
 "Before" is commit a99f6cb5. The last stage of each is `summarise` with `z_p95`,
 which needs the whole chunk, but for the first row: a raster of `z_mean` and
 `z_p95` at 1 m, whose "before" is commit bdcbe49e, the first that has it.
@@ -4510,8 +4514,8 @@ than none. The batches of a chunk were joined when the last was decoded, and
 what they had taken stayed with glibc beside the chunk. They are joined as they
 are decoded now, in groups of a million points. The same tile as one chunk, 8
 threads, a budget of 12 GiB, `summarise` with `z_p95` at the end, on 2026-12-24;
-highest memory in MiB, one run before and two after. "Before" is the merge of
-P3c-4, commit 8223bdfa.
+highest memory in MiB from the report, without the end of the run, one run before
+and two after. "Before" is the merge of P3c-4, commit 8223bdfa.
 
 | Pipeline | Estimate | Before | After |
 |---|---|---|---|
@@ -5059,7 +5063,8 @@ export LASR_RS_DATA=DIRECTORY            # on a local disk, a whole path
 export RUNS=$LASR_RS_DATA/runs && mkdir -p "$RUNS"
 python3 tools/data/fetch.py --group benchmark  # 1. the tiles, 1 GB
 tools/reference/build.sh && tools/bench/lasr-ept/build.sh       #    the images
-python3 tools/bench/machine.py check exits readers              # 2. what is missing
+tools/bench/lasr-copc/build.sh
+python3 tools/bench/machine.py check exits readers copc         # 2. what is missing
 
 # 3. The trial on cut tiles.
 export CPUS=$(python3 tools/bench/machine.py cpus 8)
@@ -5067,6 +5072,7 @@ python3 tools/bench/engine.py cut "$RUNS/cut"
 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" \
     tools/bench/engine.sh "$RUNS/trial-check" "$RUNS/cut"
 CHECKED=$RUNS/trial-check/engine.log ROUNDS=1 PASSES=1 OFFLINE=1 \
+    PIECES="exits readers copc copc-orders" \
     tools/bench/night.sh "$RUNS/trial" "$RUNS/cut"
 
 # 4. The points of whole tiles beside lasR's, whatever else runs.
@@ -5080,14 +5086,15 @@ PIECES=readers tools/bench/night.sh "$RUNS/readers"
 
 | Step | What | Length, estimated |
 |---|---|---|
-| 1 | Tiles and images, once | the download, and 10 min |
+| 1 | Tiles and images, once. `lasr-copc` is lasR's branch `copc-stack` at 4c33c16a, for step 8, and takes 4 min of them | the download, and 15 min |
 | 2 | `check`: names all that is missing, measures nothing | 3 min at most |
-| 3 | **The trial on cut tiles, first of all.** The script of step 5 never ran from end to end. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged" | 10 min of builds, and some 20, a guess |
-| 4 | The comparison of the points, for steps 5 and 7 | 45 min |
+| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged" | 10 min of builds, and some 20, a guess |
+| 4 | The comparison of the points, for steps 5 and 7. It holds as long as the code is the same: a commit of logs or documents does not void it, any other does | 45 min |
 | 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops | 2 h 30 min |
 | 6 | The readers alone, as in P1-11 | 1 h 25 min |
 | 7 | What no exit asks for, each on any other day: `PIECES=` `tiles` 35 min (with `CHECKED`), `raster` 1 h 40 min, `surfaces` 35 min, `terrain` 1 h 10 min, `rest` 35 min, `second` 5 min, `hosts` 1 h 40 min | 6 h 20 min in all |
-| 8 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min |
+| 8 | COPC files beside lasR (D370): `PIECES="copc copc-orders"` | 1 h 40 min and 1 h 30 min |
+| 9 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min |
 
 The lengths are for the server of P1-11 and were computed, not measured, but for
 step 6. A desktop with a higher clock should need less. The remote query takes
@@ -5095,7 +5102,7 @@ as long as its network does: 391 MB with `lasr` and some 570 MB with lasR, five
 times each. On a line of 100 Mbit/s one takes more than half a minute, and one
 of 80 s or more leaves a row of QR-5 "not known".
 
-The octree file of step 8 **needs 25 GB of memory**; the command looks for 27 GB
+The octree file of step 9 **needs 25 GB of memory**; the command looks for 27 GB
 before it begins, and `machine.py check octree` does so alone:
 
 ```sh
@@ -5161,6 +5168,8 @@ What no exit asks for:
 | `raster` | `whole.sh`: `raster` on 8 threads, then on 1 and 16 with LAZ files | QR-3, QR-6 | 1 h 40 min |
 | `surfaces` | `terrain_time.sh`: `surfaces`, `ground`, `noise`, three rounds on 1 and 8 threads | the stages beside lasR | 35 min |
 | `terrain` | `terrain_time.sh`: `tiles` | the terrain in chunks | 1 h 10 min |
+| `copc` | `copc.sh`: `tile`; needs the image of `lasr-copc` | D370: a COPC file of a tile, on 1, 8 and 16 threads | 1 h 40 min |
+| `copc-orders` | `copc.sh`: `orders`; the same image | D370: the tile shuffled and sorted by GPS time, on 1 and 8 | 1 h 30 min |
 | `numbers` | `engine.sh`: `most`, `split`, three rounds; needs `OCTREE` | D214 (OQ-219), OQ-7 | 1 h 20 min, and 10 min before for the file |
 | `rest` | `engine.sh`: `fine`, `beyond`, `small`, `look` | D242 | 35 min |
 | `second` | `whole.sh`: `second` | OQ-6 | 5 min |
@@ -5182,17 +5191,13 @@ tiles gave on the busy one. They may be off by a quarter.
   how many rounds that was so, and which of the three it was. No peak and no
   remote run is left out for it.
 - **The points are compared beforehand**, since nothing is timed. `exits` and
-  `tiles` do not begin without the log of that, or when it is of another commit,
+  `tiles` do not begin without the log of that, or when it is of other code,
   of other tiles, of a tree with changes or not whole. That comparison passed on
   2026-12-24, for an earlier commit.
 - **A stage that is not there yet** is left out by `terrain_time.sh`, which its
   tables and the last lines say.
-- **In no piece**, and still owed: the time of COPC files beside lasR that D370
-  asks for, a benchmark tile as it is, shuffled and sorted by GPS time with
-  about 600 MB. No script makes it; the one run so far is in "P5a-1: where the
-  time of a COPC file goes". Nor is there one for the line of the exit of phase
-  4 that records requests, bytes, memory and time from the remote benchmark to
-  tree tops.
+- **In no piece**, and still owed: the line of the exit of phase 4 that records
+  requests, bytes, memory and time from the remote benchmark to tree tops.
 - **What hangs**: a process that takes 55 minutes is ended and its part given
   up, which the tables say; the next part begins. When docker starts no
   container within three minutes, the parts that need it are given up at once.
@@ -5239,6 +5244,10 @@ tiles gave on the busy one. They may be off by a quarter.
   or the requests of a run are not known. A log that was added to another is
   refused; the tables say which it was, and `tools/bench/test_tables.py` tries
   each on logs with one thing wrong.
+- **A peak is the system's** for both programs: the most memory that the process
+  had resident until its end, of lasR until the end of its run. The report of
+  `lasr` left the end of a run out before 4bc7f4a3 (EN-28), and no table here
+  takes it.
 - **A peak counts** whatever disturbed its round. That of lasR includes R, some
   100 MiB before anything runs, and is held against `lasr` with and without it.
 - Every second round runs in the opposite order.
@@ -5340,6 +5349,34 @@ last two cases over one file in one chunk, on 1 and 8 threads, lasR with
 - One round on 8 busy CPUs, which decides nothing: `lasr` in one chunk took 1.23
   times as long as lasR in chunks, and in chunks 0.72 times.
 
+### COPC files beside lasR (D370)
+
+`tools/bench/copc.py` has both programs write one COPC file of the first
+benchmark tile, 45 million points, in one chunk. `lasr` has a budget of 600 MB.
+
+- lasR has two writers. **The one that D370 means** is the experimental writer
+  of its branch `copc-stack` at 4c33c16a, whose rule for the octree `lasr`
+  follows (IO-63); it is in no release, and `tools/bench/lasr-copc` builds it.
+  That of v0.23, which users have, runs beside it over the tile as it is and
+  gets no verdict: it samples with a denser grid, so that its nodes are not the
+  same. Each runs with its own defaults.
+- **The target**: no more time than the branch, on each number of threads and in
+  each of the three orders of the points. The table also has the CPU time, the
+  peak and the size of the file, which decide nothing.
+- **No verdict without the points**: each file has to be COPC and to hold every
+  point of the tile once, by their number and the sum of a hash of every record.
+  In the first round that is looked at for each writer, order and number of
+  threads. `lasr` has to write the same bytes in every run.
+- **The disk**: the tile is read from memory; the files, and the scratch file of
+  `lasr`, are written to the disk of `OUT`, as a user has it. That needs 4 GB,
+  and a disk that is on this machine.
+- v0.23 reads a number of returns above 7 as 7 (V29), so that its file does not
+  hold the points as the tile has them, and the table says "no".
+- Above one thread lasR has one CPU more than threads, and does not run on as
+  many too, to spare the hours: that is to its advantage.
+- The lengths follow from the one run on the busy server, 172 and 125 s on one
+  thread, and from the guess that lasR's writer gains nothing with threads.
+
 ### The hosts of the scheduler (OQ-6)
 
 The second host is that of the coastal lidar of NOAA (D337), S3 in us-east-1:
@@ -5350,6 +5387,12 @@ around (600,000, 6,590,000), for which `lasr plan` expects 20 million points and
 desired", asks to be named where they are used or passed on unaltered, and
 allows no hint of an endorsement. It names no limit of requests. The requests
 are anonymous.
+
+A proposal, which the owner has not decided (OQ-344): the AHN, the height model
+of the Netherlands, as COPC tiles on Hetzner Object Storage. It speaks S3's
+interface, but it has another operator, another network and another program, and
+that is what a second host is for. Three requests on 2026-12-25 were answered with
+ranges. The licence of the point clouds was not found. No part runs it.
 
 Part 7 runs the square five times at default settings, by `lasr` alone. Part 8
 is runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the

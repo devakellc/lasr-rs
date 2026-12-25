@@ -1055,7 +1055,8 @@ What P2b-4b, the scripts of the measurements, leaves to the rest of P2b-4:
   `tools/bench/terrain_time.py`; that the results are lasR's is what
   `tools/bench/terrain.py` shows. `normalize`, `heights-tiles`, `tops` and
   `canopy-tops` have not run beside lasR yet, so try each once before the night.
-- P5a-1. The time of COPC files beside lasR that D370 asks for is in no script.
+- P5a-1. The time of COPC files beside lasR that D370 asks for is taken by
+  `tools/bench/copc.sh`.
 - The runs 1 and 2 of the note on P2b-4 below the table of phase 1 are left out
   of the night. A host that is not S3 is still to be found: D337 names one that
   is.

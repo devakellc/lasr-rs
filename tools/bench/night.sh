@@ -22,8 +22,6 @@
 #     sg docker -c 'CPUS=$(python3 tools/bench/machine.py cpus 8) ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh CHECK'
 #     sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
 #
-# In no piece: the time of COPC files beside lasR (D370); docs/benchmarks.md says so.
-#
 # No exit asks for the others, which can run on any other day:
 #
 # - readers: tools/bench/readers.sh, the readers alone, for QR-1 and QR-2 (P1-11), which
@@ -32,6 +30,9 @@
 # - raster: tools/bench/whole.sh, the raster on 8 threads, and with points on 1 and 16;
 # - surfaces: tools/bench/terrain_time.sh, canopy models, the classes of ground and noise;
 # - terrain: tools/bench/terrain_time.sh, the DTM and the heights of the four tiles in chunks;
+# - copc: tools/bench/copc.sh, a COPC file of one tile on 1, 8 and 16 threads (D370), and
+# - copc-orders: the same of the tile with its points shuffled and sorted by GPS time, on 1
+#   and 8. Both need the image of tools/bench/lasr-copc;
 # - numbers: the parts `most` and `split` of tools/bench/engine.sh, three rounds: the numbers
 #   of D214 and OQ-7. It needs OCTREE, the four tiles as one COPC file, made beforehand at
 #   any hour, in some ten minutes, with 25 GB of memory:
@@ -67,7 +68,7 @@ missing() {
     exit 2
 }
 for one in "${pieces[@]}"; do
-    [[ " exits readers tiles raster surfaces terrain numbers rest second hosts " == *" $one "* ]] || missing "no piece $one"
+    [[ " exits readers tiles raster surfaces terrain copc copc-orders numbers rest second hosts " == *" $one "* ]] || missing "no piece $one"
 done
 [ -z "$(git status --porcelain)" ] || missing "commit first, a measurement of record names its commit"
 if [[ " ${pieces[*]} " =~ " "(exits|tiles)" " ]]; then
@@ -89,6 +90,9 @@ cargo test --release -p lasr-io --lib --no-run
 
 status=0
 ends=()
+work=
+# Also after a stop by hand nothing stays in memory.
+trap '[ -z "$work" ] || rm -rf "$work"' EXIT
 python3 tools/bench/machine.py show | tee "$OUT/machine.txt"
 
 # measure NAME SCRIPT PARTS: a script into its own directory. One that fails keeps no
@@ -109,7 +113,7 @@ measure() {
 
 # The readers of phase 1 take a file and not a directory, and print their log.
 readers() {
-    local work name=readers
+    local name=readers
     work=$(mktemp -d "${WORK_IN:-/dev/shm}/lasr-rs-readers-XXXXXX")
     mkdir "$OUT/$name"
     if cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz" "$work" &&
@@ -147,6 +151,8 @@ for one in "${pieces[@]}"; do
         ;;
     surfaces) measure surfaces terrain_time "surfaces ground noise" ;;
     terrain) measure terrain terrain_time "tiles" ;;
+    copc) measure copc copc "tile" ;;
+    copc-orders) measure copc-orders copc "orders" ;;
     numbers)
         CHECKED="" UNCHECKED=1 OCTREE=$OCTREE ROUNDS=${ROUNDS:-3} measure numbers engine "most split"
         ;;

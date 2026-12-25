@@ -34,9 +34,14 @@ import tempfile
 import time
 from pathlib import Path
 
+# Every script of the measurements loads this one, and says so before anything else.
+if sys.version_info < (3, 11):
+    sys.exit(f"Python 3.11 or later is needed, and this is {sys.version.split()[0]}")
+
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = os.environ.get("LASR_IMAGE", "lasr-rs-reference:c16f7aa9")
 EPT_IMAGE = os.environ.get("LASR_EPT_IMAGE", "lasr-rs-ept:67b1cb14")
+COPC_IMAGE = os.environ.get("LASR_COPC_IMAGE", "lasr-rs-copc:4c33c16a")
 WORK_IN = os.environ.get("WORK_IN", "/dev/shm")
 # The CPUs that others may keep busy, and the seconds for which that is looked at.
 QUIET, WATCH = 0.5, 10
@@ -55,6 +60,8 @@ NEEDS = {
     "raster": (17, 24, 6, True, True, ()),
     "surfaces": (9, 24, 6, True, True, ()),
     "terrain": (9, 24, 6, True, True, ()),
+    "copc": (17, 16, 3, True, True, ()),
+    "copc-orders": (9, 16, 3, True, True, ()),
     "numbers": (16, 24, 6, True, True, ()),
     "rest": (9, 24, 6, True, True, ()),
     "second": (16, 24, 6, True, True, ("NOAA",)),
@@ -62,8 +69,8 @@ NEEDS = {
     # PDAL holds every point at once: 25 GB, and some room.
     "octree": (8, 27, 0, True, False, ()),
 }
-# GB on the disk of the builds and of the logs.
-DISK = 6
+# GB on the disk: of the builds and of the logs, and of the files of the pieces `copc`.
+DISK, WRITTEN = 6, 4
 
 
 def order() -> dict:
@@ -161,6 +168,10 @@ def enough(piece: str, has: dict) -> list:
     return lacks
 
 
+def usable(directory: str) -> bool:
+    return Path(directory).is_dir() and os.access(directory, os.W_OK)
+
+
 def free(path: Path) -> int:
     """MiB free where a path is, or will be."""
     while not path.exists():
@@ -210,6 +221,8 @@ def docker(images: dict, cpu: int) -> list:
              if run("image", "inspect", image).returncode]
     if any(IMAGE in one for one in lacks):
         return lacks
+    if not usable(WORK_IN):
+        return lacks
     # The two ways in which a docker of another kind, as that of a desktop, would spoil a
     # measurement: it does not see the files, or its containers do not count their time.
     with tempfile.TemporaryDirectory(prefix="lasr-rs-check-", dir=WORK_IN) as work:
@@ -250,25 +263,28 @@ def check(arguments) -> int:
     for program in ("git", "cargo", "curl", "taskset", "timeout"):
         if not shutil.which(program):
             lacks.append(f"no program {program}")
-    if sys.version_info < (3, 11):
-        lacks.append("Python 3.11 or later")
     if not importlib.util.find_spec("resource"):
         lacks.append("Python's module resource")
     allowed = os.sched_getaffinity(0)
     if hidden := set(found["order"]) - allowed:
         lacks.append(f"this shell may not use the CPUs {ranges(hidden)}")
+    if not usable(WORK_IN):
+        lacks.append(f"WORK_IN, {WORK_IN}, is no directory that can be written to")
     has = {"logical": machine["logical"], "total": machine["memory_mib"], "available": memory("MemAvailable"),
            "work": free(Path(WORK_IN))}
     for piece in pieces:
         lacks += enough(piece, has)
     needs = [NEEDS[piece] for piece in pieces]
     for where in {str(ROOT), arguments.out}:
-        if free(Path(where).absolute()) < DISK * 1000:
-            lacks.append(f"less than {DISK} GB free on the disk of {where}")
+        need = DISK + (WRITTEN if {"copc", "copc-orders"} & set(pieces) else 0)
+        if free(Path(where).absolute()) < need * 1000:
+            lacks.append(f"less than {need} GB free on the disk of {where}")
     if any(docker_ for _, _, _, docker_, _, _ in needs):
         images = {IMAGE: "tools/reference/build.sh"}
         if set(pieces) & {"exits", "raster", "second"}:
             images[EPT_IMAGE] = "tools/bench/lasr-ept/build.sh"
+        if set(pieces) & {"copc", "copc-orders"}:
+            images[COPC_IMAGE] = "tools/bench/lasr-copc/build.sh"
         lacks += docker(images, found["order"][-1])
         lacks += tiles(Path(arguments.data), arguments.busy)
     if "numbers" in pieces and not Path(arguments.octree or "").is_file():
