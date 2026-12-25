@@ -31,7 +31,8 @@ the same.
 - [Differences from lasR](#differences-from-lasr)
 
 Each example runs as it stands on two small tiles in `tiles/`, `west.las` and
-`east.las`, or on `forest.copc.laz`. The tiles have few points, far apart, so
+`east.las`, which `tiles.vpc` lists, or on `forest.copc.laz` and the same points
+as an EPT dataset, `forest-ept/`. The tiles have few points, far apart, so
 lengths such as a `res` of 10 are for them and no advice for your data.
 
 <!-- For who adds a stage: it gets a section of its own under "The stages", at
@@ -42,7 +43,10 @@ notice. It leaves the list of "Stages of lasR that are not here". A test
 (crates/lasr-cli/tests/documents.rs) runs every block of JSON that has a
 `pipeline`, in a directory with the files that it names at its top, and fails
 when one gives an error or a warning. A block that is an array is what the
-example before it gives, compared whole. The test also fails when a stage that
+example before it gives, compared whole. An example with an address (`://`) is
+read and not run; a line of a `sh` block that starts `lasr` runs with the example
+before it as `pipeline.json`. The words of the warnings must be those of the
+program. The test also fails when a stage that
 runs has no section with an example of its own, and when the keys or the
 defaults of its table are not those of the code. -->
 
@@ -92,7 +96,8 @@ the run will read and how much memory it needs, beginning with:
 ```text
 mode         streaming, in batches of points
 threads      4
-memory       35.7 GiB, of which 33.4 GiB for chunks
+memory       16.0 GiB, of which 15.0 GiB for chunks
+             3.5 MiB to finish files, after the last chunk
 buffer       0
 sources      2
 chunks       2
@@ -118,18 +123,19 @@ why it ended.
 | Heights above the ground in place of altitudes | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 | A canopy model without pits | [`spikefree`](#spikefree), or [`rasterize`](#rasterize) and [`pit_fill`](#pit_fill) |
 | Density, intensity or any other metric as a raster | [`rasterize`](#rasterize) with a [metric](#metrics) |
-| Trees and their crowns | [`local_maximum`](#local_maximum) and [`region_growing`](#region_growing) |
+| Trees, their crowns, and points that know their tree | [The recipe](#trees-their-crowns-and-points-that-know-their-tree), with [`local_maximum`](#local_maximum) and [`region_growing`](#region_growing) |
 | What the points around each tree are like | [`neighborhood_metrics`](#neighborhood_metrics) |
-| Cut out plots | The discs or rectangles of the [`reader`](#reader), and [`write_las`](#write_las) |
+| Cut out plots | [The recipe](#cut-out-plots): the discs or rectangles of the [`reader`](#reader), and [`write_las`](#write_las) |
 | Other tiles, one file from many, another format | `chunk` of [`build_catalog`](#the-sources), and [`write_las`](#write_las) |
-| COPC for a viewer or the web | [`write_las`](#write_las) to a `.copc.laz` file |
+| COPC for a viewer or the web | [`write_las`](#write_las) to a `.copc.laz` file: [the recipe](#clean-points-as-one-copc-file) |
 | Fewer points | [`sampling_voxel`](#sampling_voxel), [`sampling_pixel`](#sampling_pixel), [`sampling_poisson`](#sampling_poisson) or [`filter_grid`](#filter_grid) |
 | Lines, planes and other shapes | [`svd`](#svd) |
 | Change a class or another attribute | [`edit_attribute`](#edit_attribute), [`add_attribute`](#add_attribute), [`keep_attributes`](#keep_attributes) |
 | Move or turn the points | [`load_matrix`](#load_matrix) and [`transform_with`](#transform_with) |
 | Smooth a raster | [`focal`](#focal) |
 | A raster for a web map | [`write_cog`](#write_cog) |
-| The outline of the data | [`hulls`](#hulls) |
+| The outline of the data, or an index of the tiles | [`hulls`](#hulls): [the recipe](#an-index-of-the-tiles) |
+| Read from a server, a bucket or an EPT dataset | [The recipe](#data-on-a-server) |
 | Quicker queries of LAS and LAZ files | [`write_lax`](#write_lax) |
 
 ## Recipes
