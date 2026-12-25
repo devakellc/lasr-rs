@@ -614,7 +614,8 @@ mod tests {
     }
 
     /// A band can end at any moment while the thread behind it falls asleep: no call is
-    /// lost.
+    /// lost. A run that passes proves little: a signal before the count is stored was
+    /// caught in 10 of 10 runs, one that does not take the lock in 5 of 10.
     #[test]
     fn a_thread_that_falls_asleep_is_woken() {
         const ROUNDS: usize = 50_000;

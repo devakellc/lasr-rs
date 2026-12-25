@@ -9,6 +9,8 @@
 //! A word `smooth` among the arguments switches `slope_smooth` on, and those like
 //! `resolution=1` and `iterations=100` set `cloth_resolution` and `iterations`.
 //!
+//! With `alone` the run with 1 thread before the others is left out.
+//!
 //! With `cloths=4` that many cloths over the points lie side by side on the pool, each on
 //! `most=1` threads at most where that is said.
 //!
@@ -120,7 +122,8 @@ fn main() -> std::io::Result<()> {
     }
     let [x, y, z] = points;
     let threads = arguments.iter().filter_map(|a| a.parse().ok());
-    for threads in std::iter::once(1).chain(threads) {
+    let first = arguments.iter().all(|a| a != "alone").then_some(1);
+    for threads in first.into_iter().chain(threads) {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
         let pool = pool.build().expect("a pool of threads");
         let start = Instant::now();
