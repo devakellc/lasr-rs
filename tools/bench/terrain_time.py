@@ -64,6 +64,7 @@ from pathlib import Path
 from statistics import median
 
 import engine
+import machine
 import readers
 import whole
 from engine import IMAGE, ROOT, in_turn, spread, table, wall
@@ -317,14 +318,15 @@ def do_part(bench: Terrain, part: str) -> None:
 def run(arguments) -> None:
     os.chdir(ROOT)
     arguments.threads, arguments.lean = list(THREADS), False
+    # The exits of the phases 3 and 4 name these numbers of threads.
+    if not arguments.cpus and (there := machine.order()["logical"]) <= max(THREADS):
+        sys.exit(f"{max(THREADS) + 1} CPUs are needed, and {there} are there")
     bench = Terrain(arguments)
     git = {name: subprocess.run(["git", *command], check=True, text=True, capture_output=True).stdout
            for name, command in (("commit", ["rev-parse", "HEAD"]), ("changes", ["status", "--porcelain"]))}
-    model = next(line for line in Path("/proc/cpuinfo").read_text("utf-8").splitlines()
-                 if line.startswith("model name"))
     bench.write({"part": "setup", "commit": git["commit"].strip(),
                  "changes": len(git["changes"].splitlines()), "system": " ".join(os.uname()[::2]),
-                 "cpu": model.split(": ")[1], "cpus": os.cpu_count(), "image": IMAGE,
+                 "machine": machine.describe(), "image": IMAGE,
                  "on": arguments.cpus or "own", "rounds": arguments.rounds,
                  "at": time.strftime("%FT%TZ", time.gmtime())})
     try:

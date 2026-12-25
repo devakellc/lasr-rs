@@ -6,7 +6,8 @@
 # TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It takes
 # three and a quarter hours, by an estimate from trials, on the machine of docs/benchmarks.md,
 # and needs that machine alone; docker with the image of tools/reference; 5 GB in
-# /dev/shm, where the tiles are copied, and 15 GB of memory. Nothing has to be watched.
+# /dev/shm, or the directory WORK_IN, where the tiles are copied, and 15 GB of memory.
+# Nothing has to be watched.
 #
 # It writes, and OUT must not exist yet:
 #
@@ -49,7 +50,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
 cargo test --release -p lasr-engine --test runs --no-run
-WORK=$(mktemp -d /dev/shm/lasr-rs-engine-XXXXXX)
+WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-engine-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
@@ -60,7 +61,7 @@ python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${pa
     ${OCTREE:+--octree "$WORK/octree.copc.laz"}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
 if [ -d "${LASR_RS_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
-    time timeout -k 30 3300 taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \
+    time timeout -k 30 3300 taskset -c "${CPUS:-$(python3 tools/bench/machine.py cpus 8)}" cargo test --release -p lasr-engine --test runs -- \
         --ignored --nocapture replay >"$OUT/replay.log" 2>&1
 fi
 echo "done: $OUT/tables.md"

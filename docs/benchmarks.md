@@ -5027,6 +5027,100 @@ runs, and of seven as built.
   with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s as
   built, with peaks of 631 and 633 MiB.
 
+## The long comparison: what to run, and in which order
+
+For who runs it, on a machine of their own. **Nothing here starts by itself**:
+each step is a command given by hand. All figures of record so far were taken on
+the server of P1-11, or in phase 0 on a desktop. Figures of two machines do not
+mix: every table names its machine, and what a table of 0.1.0 needs is measured
+anew.
+
+The machine needs 17 logical CPUs, 24 GB of memory available, 6 GB free in
+`/dev/shm`, 6 GB on the disk beside the two images, Docker with control groups
+of version 2, Rust, Python 3.11, `curl` and `git`. Nothing in the scripts is of
+one machine: the CPUs and their order, the memory and the budgets come from what
+the system says. Of cores in two groups with a cache each, up to 8 threads run
+on the group with the larger one, for both programs. The 16 threads and the 4
+GiB are those of the targets (QR-1, QR-5 to QR-7).
+
+Under WSL a system has half of the memory of Windows: of 64 GB that is enough,
+but close for the octree file. `memory=56GB` under `[wsl2]` in `.wslconfig`
+gives it more. Keep the repository and the data in the file system of Linux and
+not under `/mnt`. What Windows does meanwhile cannot be seen from there, so that
+no round is thrown away for it. A plain Linux is the better witness.
+
+The commands are given from the root of the repository. What they write goes
+outside it, since the scripts refuse a tree with changes. They are for a user
+who may use Docker; where that is by a group that the shell is not in yet, each
+stands in `sg docker -c '…'`.
+
+```sh
+export LASR_RS_DATA=DIRECTORY            # on a local disk, a whole path
+export RUNS=$LASR_RS_DATA/runs && mkdir -p "$RUNS"
+python3 tools/data/fetch.py --group benchmark  # 1. the tiles, 1 GB
+tools/reference/build.sh && tools/bench/lasr-ept/build.sh       #    the images
+python3 tools/bench/machine.py check exits readers              # 2. what is missing
+
+# 3. The trial on cut tiles.
+export CPUS=$(python3 tools/bench/machine.py cpus 8)
+python3 tools/bench/engine.py cut "$RUNS/cut"
+ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" \
+    tools/bench/engine.sh "$RUNS/trial-check" "$RUNS/cut"
+CHECKED=$RUNS/trial-check/engine.log ROUNDS=1 PASSES=1 OFFLINE=1 \
+    tools/bench/night.sh "$RUNS/trial" "$RUNS/cut"
+
+# 4. The points of whole tiles beside lasR's, whatever else runs.
+ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh "$RUNS/check"
+unset CPUS
+
+# 5. and 6. On the machine that stands still.
+CHECKED=$RUNS/check/engine.log tools/bench/night.sh "$RUNS/exits"
+PIECES=readers tools/bench/night.sh "$RUNS/readers"
+```
+
+| Step | What | Length, estimated |
+|---|---|---|
+| 1 | Tiles and images, once | the download, and 10 min |
+| 2 | `check`: names all that is missing, measures nothing | 3 min at most |
+| 3 | **The trial on cut tiles, first of all.** The script of step 5 never ran from end to end. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged" | 10 min of builds, and some 20, a guess |
+| 4 | The comparison of the points, for steps 5 and 7 | 45 min |
+| 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops | 2 h 30 min |
+| 6 | The readers alone, as in P1-11 | 1 h 25 min |
+| 7 | What no exit asks for, each on any other day: `PIECES=` `tiles` 35 min (with `CHECKED`), `raster` 1 h 40 min, `surfaces` 35 min, `terrain` 1 h 10 min, `rest` 35 min, `second` 5 min, `hosts` 1 h 40 min | 6 h 20 min in all |
+| 8 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min |
+
+The lengths are for the server of P1-11 and were computed, not measured, but for
+step 6. A desktop with a higher clock should need less. The remote query takes
+as long as its network does: 391 MB with `lasr` and some 570 MB with lasR, five
+times each. On a line of 100 Mbit/s one takes more than half a minute, and one
+of 80 s or more leaves a row of QR-5 "not known".
+
+The octree file of step 8 **needs 25 GB of memory**; the command looks for 27 GB
+before it begins, and `machine.py check octree` does so alone:
+
+```sh
+python3 tools/bench/engine.py octree "$RUNS/four.copc.laz"
+PIECES=numbers OCTREE=$RUNS/four.copc.laz tools/bench/night.sh "$RUNS/numbers"
+```
+
+**Where the results land**: in `tables.md` of each piece below the directory
+that was named, as `$RUNS/exits/exits-program/tables.md`, and the raw log beside
+it; `machine.txt` names the machine. The last lines on the screen say how each
+piece ended. For the record the logs go to `tools/bench/results`, and the tables
+into a section of their own in this file, with the name of the machine in its
+title.
+
+What of phase 1 a table of 0.1.0 needs, and where it is measured anew:
+
+| Figure | Taken on | Measured anew by | Length |
+|---|---|---|---|
+| QR-1, QR-2 of the whole engine | nowhere yet | step 5 | in its 2 h 30 min |
+| QR-1, QR-2 of the readers alone (P1-11) | the server | step 6 | 1 h 25 min |
+| lasR's best time of the remote query, 154.7 s (P0-6) | the desktop of phase 0 | step 5, in turn with `lasr` | in its 2 h 30 min |
+| QR-4 (P2a-4e) | the server | no need: it counts requests and bytes, and no time | none |
+| The size of a batch (P1-11), the decoder of phase 0 | the server | no table of 0.1.0 needs them; `PARTS="setup batches"` and `PARTS="setup decoder"` of `readers.sh` | 5 and 20 min |
+| The limit of requests in flight and the headers of catalogs (P1-5c, P1-9) | the server, on its network | `hosts` | 1 h 40 min |
+
 ## The night of the measurements (P2a-4h, P2b-4 and P3-2)
 
 What is still to be measured on a quiet machine, now that the stages of phases
@@ -5034,21 +5128,7 @@ What is still to be measured on a quiet machine, now that the stages of phases
 yet**: the scripts ran on tiles cut to a million points each, on a machine that
 others used, and with a remote query of 2 MB.
 
-```sh
-sg docker -c 'tools/bench/lasr-ept/build.sh'       # once, some minutes, before
-export LASR_RS_DATA=DATA
-# At any hour, whatever others do: some 45 minutes.
-export CPUS=0-7 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles"
-sg docker -c 'tools/bench/engine.sh CHECK'
-unset CPUS ROUNDS NO_REPLAY PARTS
-# On the machine that stands still: some two and a half hours.
-sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
-# What no exit asks for, on any other day.
-sg docker -c 'PIECES="terrain rest" tools/bench/night.sh OTHER'
-# The numbers of D214 and OQ-7. The file takes some ten minutes and 25 GB of memory.
-sg docker -c 'python3 tools/bench/engine.py octree FILE.copc.laz --data DATA/benchmark'
-sg docker -c 'PIECES=numbers OCTREE=FILE.copc.laz tools/bench/night.sh NUMBERS'
-```
+The commands, in their order, are in the section before this one.
 
 Without `PIECES` it runs `exits` alone, which has all that the exits of the
 phases 2a to 4 ask for. Each piece can run alone, when the machine is free for
@@ -5076,6 +5156,7 @@ What no exit asks for:
 
 | Piece | Script, parts | For | Length, estimated |
 |---|---|---|---|
+| `readers` | `readers.sh`: `series`, `paired` | QR-1, QR-2, the readers alone (P1-11) | 1 h 25 min |
 | `tiles` | `engine.sh`: `tiles`; needs `CHECKED` too | the engine over four tiles | 35 min |
 | `raster` | `whole.sh`: `raster` on 8 threads, then on 1 and 16 with LAZ files | QR-3, QR-6 | 1 h 40 min |
 | `surfaces` | `terrain_time.sh`: `surfaces`, `ground`, `noise`, three rounds on 1 and 8 threads | the stages beside lasR | 35 min |
@@ -5086,20 +5167,20 @@ What no exit asks for:
 | `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long`; no quiet machine | OQ-6, both hosts | 1 h 40 min |
 
 The lengths follow from the CPU time on cut tiles, times 0.65: what one thread
-took to load a tile on this machine when it was quiet (P1-11), over what the cut
+took to load a tile on the server of P1-11 when it was quiet, over what the cut
 tiles gave on the busy one. They may be off by a quarter.
 
-- **When a part ends**: `raster`, `dtm`, `trees` and `tile` end when in five rounds
-  no process was disturbed, after seven at the latest. A row with fewer than five
-  rounds that count has no verdict, nor has QR-5 or QR-7 with fewer than five
-  runs.
-- **When a round is thrown away** was written down in `tools/bench/readers.py` on
-  2026-12-23, before anything was measured with it, and looks at no time beside
-  others': more than 0.25 CPUs busy with other work, and 0.01 more for each
-  thread; more than 0.5 % of a CPU taken by the hypervisor; or, on one thread,
-  more than 0.5 % of the time spent waiting for a CPU. The tables say in how many
-  rounds that was so, and which of the three it was. No peak and no remote run is
-  left out for it.
+- **When a part ends**: `raster`, `dtm`, `trees` and `tile` end when in five
+  rounds no process was disturbed, after seven at the latest. A row with fewer
+  than five rounds that count has no verdict, nor has QR-5 or QR-7 with fewer
+  than five runs.
+- **When a round is thrown away** was written down in `tools/bench/readers.py`
+  on 2026-12-23, before anything was measured with it, and looks at no time
+  beside others': more than 0.25 CPUs busy with other work, and 0.01 more for
+  each thread; more than 0.5 % of a CPU taken by the hypervisor; or, on one
+  thread, more than 0.5 % of the time spent waiting for a CPU. The tables say in
+  how many rounds that was so, and which of the three it was. No peak and no
+  remote run is left out for it.
 - **The points are compared beforehand**, since nothing is timed. `exits` and
   `tiles` do not begin without the log of that, or when it is of another commit,
   of other tiles, of a tree with changes or not whole. That comparison passed on
@@ -5107,10 +5188,11 @@ tiles gave on the busy one. They may be off by a quarter.
 - **A stage that is not there yet** is left out by `terrain_time.sh`, which its
   tables and the last lines say.
 - **In no piece**, and still owed: the time of COPC files beside lasR that D370
-  asks for, a benchmark tile as it is, shuffled and sorted by GPS time with about
-  600 MB. No script makes it; the one run so far is in "P5a-1: where the time of
-  a COPC file goes". Nor is there one for the line of the exit of phase 4 that
-  records requests, bytes, memory and time from the remote benchmark to tree tops.
+  asks for, a benchmark tile as it is, shuffled and sorted by GPS time with
+  about 600 MB. No script makes it; the one run so far is in "P5a-1: where the
+  time of a COPC file goes". Nor is there one for the line of the exit of phase
+  4 that records requests, bytes, memory and time from the remote benchmark to
+  tree tops.
 - **What hangs**: a process that takes 55 minutes is ended and its part given
   up, which the tables say; the next part begins. When docker starts no
   container within three minutes, the parts that need it are given up at once.
@@ -5118,14 +5200,20 @@ tiles gave on the busy one. They may be off by a quarter.
   up to ten minutes while others keep more than half a CPU busy, then ends its
   script; the next is still begun. The remote query also needs a network that
   nothing else uses.
-- **Memory and disk**: 6 GB in `/dev/shm`, freed at the end, and 24 GB of memory
-  available, that among them. On disk the logs, a few MB, and 5 GB for `target`
-  when nothing is built yet; the two images share 2 GB, and that of lasR's
-  branch adds some 100 MB.
-- **Network**: `exits` fetches 4.8 GB from the bucket of the USGS, five times 391
-  MB with `lasr` and some 570 MB with lasR (P0-6), but for what is asked again.
-  `second` fetches five times some 400 MB from that of NOAA, and `hosts.py` up to
-  1.35 GB from each, of which the size of the tiles decides half.
+- **The machine**: `night.sh` begins with `machine.py check`, which names all
+  that is missing before anything is built, looks for ten seconds whether the
+  machine stands still, and tries in a container what a Docker of another kind
+  lacks: that it sees the tiles and counts the CPU time of lasR. A comparison of
+  the points that was made on another machine is refused.
+- **Memory and disk**: 6 GB in `/dev/shm`, or in the directory `WORK_IN`, freed
+  at the end, and 24 GB of memory available, that among them. On disk the logs,
+  a few MB, and 5 GB for `target` when nothing is built yet; the two images
+  share 2 GB, and that of lasR's branch adds some 100 MB.
+- **Network**: `exits` fetches 4.8 GB from the bucket of the USGS, five times
+  391 MB with `lasr` and some 570 MB with lasR (P0-6), but for what is asked
+  again. `second` fetches five times some 400 MB from that of NOAA, and
+  `hosts.py` up to 1.35 GB from each, of which the size of the tiles decides
+  half.
 - The tree must have no changes, and `OUT` must not exist. What came out is in
   `tables.md` in the directory of each piece in `OUT`; the logs go to
   `tools/bench/results`.

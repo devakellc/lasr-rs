@@ -7,8 +7,10 @@
 #
 #   sg docker -c 'tools/bench/night.sh OUT [TILES]'
 #
-# First it looks at what the measurements need, and builds, so that what is missing is
-# said in the first minutes. Then come the PIECES, each into a directory of OUT with its
+# First it looks at what the measurements need, by tools/bench/machine.py, which can be
+# run alone and changes nothing, and builds, so that what is missing is said in the first
+# minutes. OUT/machine.txt names the machine, and so does each table: figures of two
+# machines do not mix. Then come the PIECES, each into a directory of OUT with its
 # name. Each stands for itself and takes two hours at most, or without PIECES the first
 # alone, which has all that the exits of the phases 2a to 4 ask for:
 #
@@ -17,13 +19,15 @@
 #   through the engine (QR-1, QR-2). It needs CHECKED, the log of an earlier comparison of
 #   the points by the same commit, which can be made at any hour, whatever others do:
 #
-#     sg docker -c 'CPUS=0-7 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh CHECK'
+#     sg docker -c 'CPUS=$(python3 tools/bench/machine.py cpus 8) ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh CHECK'
 #     sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
 #
 # In no piece: the time of COPC files beside lasR (D370); docs/benchmarks.md says so.
 #
 # No exit asks for the others, which can run on any other day:
 #
+# - readers: tools/bench/readers.sh, the readers alone, for QR-1 and QR-2 (P1-11), which
+#   were measured in phase 1 on another machine;
 # - tiles: tools/bench/engine.sh, the four tiles through the engine;
 # - raster: tools/bench/whole.sh, the raster on 8 threads, and with points on 1 and 16;
 # - surfaces: tools/bench/terrain_time.sh, canopy models, the classes of ground and noise;
@@ -63,7 +67,7 @@ missing() {
     exit 2
 }
 for one in "${pieces[@]}"; do
-    [[ " exits tiles raster surfaces terrain numbers rest second hosts " == *" $one "* ]] || missing "no piece $one"
+    [[ " exits readers tiles raster surfaces terrain numbers rest second hosts " == *" $one "* ]] || missing "no piece $one"
 done
 [ -z "$(git status --porcelain)" ] || missing "commit first, a measurement of record names its commit"
 if [[ " ${pieces[*]} " =~ " "(exits|tiles)" " ]]; then
@@ -73,33 +77,19 @@ fi
 if [[ " ${pieces[*]} " == *" numbers "* ]]; then
     [ -f "${OCTREE:-}" ] || missing "no OCTREE, the four tiles as one COPC file"
 fi
-for tile in 502378 502379 503378 503379; do
-    [ -f "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_$tile.laz" ] || missing "no tile $tile in $TILES"
-done
-for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_EPT_IMAGE:-lasr-rs-ept:67b1cb14}"; do
-    timeout 60 docker image inspect "$image" >/dev/null 2>&1 || missing "no image $image, or docker cannot be used"
-done
-timeout 180 docker run --rm --network none "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" true ||
-    missing "docker started no container within three minutes"
-[ "$(df --output=avail -B1M "$OUT" | tail -1)" -ge 6000 ] || missing "less than 6 GB free on the disk"
-[ "$(df --output=avail -B1M /dev/shm | tail -1)" -ge 6000 ] || missing "less than 6 GB free in /dev/shm"
-[ "$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)" -ge 24000 ] ||
-    missing "less than 24 GB of memory available, 6 of them for /dev/shm"
-if [ -z "${OFFLINE:-}" ] && [[ " ${pieces[*]} " =~ " "(exits|second|hosts)" " ]]; then
-    for dataset in s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_BrawleyRillito_TL_2018 \
-        noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid12b/10418; do
-        curl -sfI --max-time 20 -o /dev/null "https://$dataset/ept.json" ||
-            missing "the dataset $dataset does not answer"
-    done
-fi
+# What the machine lacks, all of it at once. A trial, on CPUs that are given, may run beside others.
+python3 tools/bench/machine.py check "${pieces[@]}" --data "$TILES" --out "$OUT" \
+    ${OCTREE:+--octree "$OCTREE"} ${OFFLINE:+--offline} ${CPUS:+--busy} || missing "the lines above say what is missing"
 [ -d "${LASR_RS_DATA:-}/replay" ] || echo "without the replay (QR-4): no \$LASR_RS_DATA/replay" >&2
 
+# Nothing is begun before this line, and nothing is measured before the builds are done.
 cargo build --release -p lasr-cli -p lasr-engine -p lasr-io --examples --bins
 cargo test --release -p lasr-engine --test runs --no-run
 cargo test --release -p lasr-io --lib --no-run
 
 status=0
 ends=()
+python3 tools/bench/machine.py show | tee "$OUT/machine.txt"
 
 # measure NAME SCRIPT PARTS: a script into its own directory. One that fails keeps no
 # other from running.
@@ -117,6 +107,25 @@ measure() {
     fi
 }
 
+# The readers of phase 1 take a file and not a directory, and print their log.
+readers() {
+    local work name=readers
+    work=$(mktemp -d "${WORK_IN:-/dev/shm}/lasr-rs-readers-XXXXXX")
+    mkdir "$OUT/$name"
+    if cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz" "$work" &&
+        LASR_IMAGE=${LASR_IMAGE:-lasr-rs-reference:c16f7aa9} PARTS="setup selftest checks series paired" \
+            tools/bench/readers.sh "$work/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz" \
+            /opt/lasr/rlib /usr/local/bin "${ROUNDS:-7}" >"$OUT/$name/readers.log" 2>&1 &&
+        { sed 's/^/Machine: /; s/$/\n/' "$OUT/machine.txt" &&
+            python3 tools/bench/readers.py "$OUT/$name/readers.log"; } >"$OUT/$name/tables.md"; then
+        ends+=("$name: done, $OUT/$name/tables.md")
+    else
+        ends+=("$name: FAILED, the end of $OUT/$name/readers.log says why")
+        status=1
+    fi
+    rm -rf "$work"
+}
+
 # The replay (QR-4) counts requests, and passed: it is not timed.
 export NO_REPLAY=1
 for one in "${pieces[@]}"; do
@@ -130,6 +139,7 @@ for one in "${pieces[@]}"; do
         measure exits-terrain terrain_time "dtm trees"
         LEAN=1 CHECKED=$CHECKED measure exits-engine engine "tile memory"
         ;;
+    readers) readers ;;
     tiles) CHECKED=$CHECKED measure tiles engine "tiles" ;;
     raster)
         THREADS=8 measure raster-8 whole "cells raster"

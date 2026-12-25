@@ -41,6 +41,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+import machine
 from readers import table
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,6 +90,7 @@ def run(arguments) -> None:
     subprocess.run([*build, "--no-run"], check=True)
     failed = False
     with tempfile.TemporaryDirectory() as work, open(arguments.log, "x", encoding="utf-8") as log:
+        print(f"MACHINE {machine.told(machine.describe())}", file=log, flush=True)
         files = {}
         for host in [*arguments.hosts, *given]:
             files[host] = given.get(host) or f"{work}/{host}.txt"
@@ -130,6 +132,8 @@ def tables(arguments) -> None:
     rows = []
     for line in Path(arguments.log).read_text("utf-8").splitlines():
         word, _, rest = line.partition(" ")
+        if word == "MACHINE":
+            print(f"Machine: {rest}. Figures of another machine do not belong beside these.\n")
         if word not in ("RESULT", "FAILED"):
             continue
         f = dict(part.split("=", 1) for part in rest.split())

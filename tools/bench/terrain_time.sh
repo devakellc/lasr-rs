@@ -5,8 +5,9 @@
 #   sg docker -c 'tools/bench/terrain_time.sh OUT [TILES]'
 #
 # TILES holds the benchmark tiles, $LASR_RS_DATA/benchmark by default, of which it uses
-# the first, and of all four for the part `tiles`. It needs the machine alone, 6 GB in /dev/shm, 15 GB of memory, and docker
-# with the image of tools/reference.
+# the first, and of all four for the part `tiles`. It needs the machine alone, 6 GB in
+# /dev/shm, or the directory WORK_IN, 15 GB of memory, and docker with the image of
+# tools/reference.
 #
 # It writes OUT/terrain.log, the log of tools/bench/terrain_time.py, and OUT/tables.md. OUT
 # must not exist yet. The parts, what they do, and the rule for a disturbed round are in
@@ -30,7 +31,7 @@ fi
 read -ra parts <<<"${PARTS:-dtm trees surfaces ground noise tiles}"
 timeout 60 docker image inspect "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" >/dev/null
 cargo build --release -p lasr-cli
-WORK=$(mktemp -d /dev/shm/lasr-rs-terrain-XXXXXX)
+WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-terrain-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 tiles=(502378)
 [[ " ${parts[*]} " != *" tiles "* ]] || tiles=(502378 502379 503378 503379)

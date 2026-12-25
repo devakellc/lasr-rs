@@ -36,12 +36,14 @@
 # - decoder: rounds that pair the readers with the decoder of phase 0
 #   (spikes/src/bin/decode.rs), which reads point format 6 only; not run by
 #   default;
-# - sets: only prints the CPUs that each number of threads gets.
+# - sets: only prints the CPUs that each number of threads gets;
+# - order: only prints the order of the CPUs, and which of them share a cache.
 #
 # THREADS, by default 1, 4, 8, 16, the number of cores and that of logical CPUs.
 # N threads run on N CPUs, the first of an order made from what the system says
 # of the machine: one CPU of each core, then the second ones; of a processor
-# with two kinds of cores, the performance cores alone. On the i9-14900K of
+# with two kinds of cores, the performance cores alone; of one whose cores are in
+# groups with a cache each, the group with the largest cache first. On the i9-14900K of
 # phase 0 (logical CPUs 0 to 15 are the performance cores, 4 and 5 are offline) that
 # gives the sets of P0-4, and 7 and 14 threads beside 1, 4, 8 and 16. lasR runs
 # no more workers than it has CPUs. CPUS, a list for taskset, replaces every set:
@@ -75,7 +77,10 @@ expand() {
 }
 
 # The online CPUs in the order in which they are used, one a line: the thread
-# of its core, the CPU.
+# of its core, the CPU, the first CPU of those that share its largest cache, and
+# the size of that cache in KiB, 0 where the system does not say. Of several such
+# groups the one with the largest cache comes first, so that a few threads share
+# one cache on every machine.
 topology() {
     fast=$(cat "$DEVICES/cpu_core/cpus" 2> /dev/null || true)
     for dir in "$DEVICES"/system/cpu/cpu[0-9]*; do
@@ -85,8 +90,12 @@ topology() {
             continue
         fi
         node=$(basename "$(echo "$dir"/node[0-9]*)")
-        echo "$(expand "$siblings" | awk -v c="$cpu" '$1 < c' | wc -l) ${node#node} $cpu"
-    done | sort -n -k1,1 -k2,2 -k3,3 | awk '{ print $1, $3 }'
+        [[ $node == node[0-9]* && $node != *"*"* ]] || node=node0
+        shared=$(cat "$dir/cache/index3/shared_cpu_list" 2> /dev/null || echo 0)
+        size=$(cat "$dir/cache/index3/size" 2> /dev/null || echo 0K)
+        echo "$(expand "$siblings" | awk -v c="$cpu" '$1 < c' | wc -l) ${node#node}" \
+            "${size%K} $(expand "$shared" | head -n 1) $cpu"
+    done | sort -k1,1n -k2,2n -k3,3nr -k4,4n -k5,5n | awk '{ print $1, $5, $4, $3 }'
 }
 TOPOLOGY=$(topology)
 LOGICAL=$(wc -l <<< "$TOPOLOGY")
@@ -104,6 +113,14 @@ cpus() {
 
 sets() {
     for t in $THREADS; do echo "threads=$t cpus=$(cpus "$t")"; done
+}
+
+# What tools/bench/machine.py reads: the CPUs that are used, and their groups.
+order() {
+    echo "cores=$CORES logical=$LOGICAL order=$(awk '{ print $2 }' <<< "$TOPOLOGY" | paste -sd,)"
+    awk '{ of[$3] = of[$3] (of[$3] == "" ? "" : ",") $2; size[$3] = $4 }
+        !($3 in seen) { seen[$3] = 1; first[++n] = $3 }
+        END { for (i = 1; i <= n; i++) print "group cache_kib=" size[first[i]] " cpus=" of[first[i]] }' <<< "$TOPOLOGY"
 }
 
 # The CPUs that share a core with one of a list, itself among them.
@@ -243,6 +260,7 @@ setup() {
         "frequency=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null || echo unreadable)" \
         "steal_s_since_boot=$(awk -v hz="$(getconf CLK_TCK)" '/^cpu / { print $9 / hz }' /proc/stat)"
     echo "ORDER $(awk '{ print $2 }' <<< "$TOPOLOGY" | paste -sd,)"
+    order | grep '^group' | sed 's/^group/GROUP/'
     echo "SYSTEM $(uname -sr) memory_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
     echo "RUST $(rustc -V)"
     echo "LAZ $(grep -A1 'name = "laz"' Cargo.lock | tail -n 1)"

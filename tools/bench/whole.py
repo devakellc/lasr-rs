@@ -67,6 +67,7 @@ from pathlib import Path
 from statistics import median
 
 import engine
+import machine
 import readers
 from engine import BUDGET, IMAGE, OVER, ROOT, Bench, in_turn, spread, table, wall
 
@@ -263,16 +264,19 @@ def remote(bench: Whole, n: int, query=None, part="remote") -> None:
 
 def run(arguments) -> None:
     os.chdir(ROOT)
+    there = machine.order()["logical"]
+    arguments.threads = machine.rows(arguments.threads, there)
+    # QR-5 names 16 threads, and lasR has one more.
+    if set(arguments.parts) & {"remote", "second"} and not arguments.cpus and there < 17:
+        sys.exit(f"the remote queries need 17 CPUs, and {there} are there")
     bench = Whole(arguments)
     bench.query = json.loads(Path(arguments.query).read_text("utf-8")) if arguments.query else QUERY
     bench.connections = arguments.connections
     git = {name: subprocess.run(["git", *command], check=True, text=True, capture_output=True).stdout
            for name, command in (("commit", ["rev-parse", "HEAD"]), ("changes", ["status", "--porcelain"]))}
-    model = next(line for line in Path("/proc/cpuinfo").read_text("utf-8").splitlines()
-                 if line.startswith("model name"))
     bench.write({"part": "setup", "commit": git["commit"].strip(),
                  "changes": len(git["changes"].splitlines()), "system": " ".join(os.uname()[::2]),
-                 "cpu": model.split(": ")[1], "cpus": os.cpu_count(), "image": IMAGE,
+                 "machine": machine.describe(), "image": IMAGE,
                  "ept_image": EPT_IMAGE, "query": bench.query, "on": arguments.cpus or "own",
                  "rounds": arguments.rounds, "passes": arguments.passes,
                  "at": time.strftime("%FT%TZ", time.gmtime())})

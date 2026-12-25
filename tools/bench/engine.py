@@ -5,7 +5,10 @@
     python3 tools/bench/engine.py run LOG [--parts tile tiles memory most split fine beyond small look]
         [--rounds 7] [--threads 1 4 8 16] [--data DIRECTORY] [--cpus LIST] [--octree FILE]
     python3 tools/bench/engine.py octree FILE [--data DIRECTORY]
+    python3 tools/bench/engine.py cut TO [--data DIRECTORY]
     python3 tools/bench/engine.py tables LOG [--all-rounds] [TABLE ...]
+
+`cut` makes the tiles for a trial, the first million points of each, in a new directory.
 
 engine.sh is the measurement of record: it builds, runs every part and prints the
 tables. The rest is for trials and for a part of it.
@@ -73,7 +76,8 @@ asks for: lasR's streaming run of one tile. --checked LOG takes the comparison o
 points from the log of an earlier run, which may have been made at any hour: of the same
 commit, over the same tiles.
 
-    CPUS=0-7 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh CHECK
+    CPUS=$(python3 tools/bench/machine.py cpus 8) ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" \\
+        tools/bench/engine.sh CHECK
 
 There is no verdict without a comparison that passed, on CPUs given with --cpus, with
 --all-rounds, or when fewer than five rounds count; the tables say which it was.
@@ -98,6 +102,7 @@ from functools import partial
 from pathlib import Path
 from statistics import median
 
+import machine
 import readers
 from readers import table
 
@@ -107,8 +112,8 @@ IMAGE = os.environ.get("LASR_IMAGE", "lasr-rs-reference:c16f7aa9")
 TILES = [f"USGS_LPC_CA_NorthCoastRanges_B23_{name}.laz"
          for name in ("502378", "502379", "503378", "503379")]
 PARTS = ("tile", "tiles", "memory", "most", "split", "fine", "beyond", "small", "look")
-# The CPUs that others may keep busy, over WATCH seconds, and the time to wait.
-QUIET, WATCH, PATIENCE = 0.5, 10, 600
+# The time to wait until others keep fewer than QUIET CPUs busy, over WATCH seconds.
+QUIET, WATCH, PATIENCE = machine.QUIET, machine.WATCH, 600
 # The seconds after which a process hangs: many times what the longest of them takes.
 LIMIT = int(os.environ.get("LIMIT", 3300))
 # The scale of the tiles, whose offsets are 0.
@@ -208,7 +213,9 @@ class Bench:
         self.log = Path(arguments.log).open("x", encoding="utf-8")
         self.data = Path(arguments.data).resolve()
         self.tiles = [str(self.data / name) for name in TILES]
-        self.rounds, self.threads = arguments.rounds, arguments.threads
+        self.rounds = arguments.rounds
+        # The numbers of threads that the targets name, as far as the machine has CPUs.
+        self.threads = arguments.threads or machine.rows(readers.JUDGED, machine.order()["logical"])
         self.cpus_given, self.lean = arguments.cpus, arguments.lean
         # The processes that were disturbed, by part and round.
         self.had = {}
@@ -531,7 +538,7 @@ def tiles(bench: Bench, n: int) -> None:
 
 def most(bench: Bench, n: int) -> None:
     steps = []
-    for threads in sorted({4, 16}.intersection(bench.threads)):
+    for threads in sorted({4, max(bench.threads)}.intersection(bench.threads)):
         for case in ("load", "stream"):
             for chunks, shared in ((2, 256), (4, 256), (8, 256), (4, 64), (4, 1024)):
                 steps.append(partial(
@@ -564,7 +571,7 @@ def split_run(bench: Bench, case: str, threads: int, target: int, **what) -> dic
 
 def split(bench: Bench, n: int) -> None:
     in_turn(n, [partial(split_run, bench, case, threads, target, part="split", round=n)
-                for threads in sorted({4, 16}.intersection(bench.threads))
+                for threads in sorted({4, max(bench.threads)}.intersection(bench.threads))
                 for case in OF_SPLIT for target in TARGETS])
 
 
@@ -573,10 +580,16 @@ def octree(path: str, data: str) -> None:
     to, data = Path(path).resolve(), Path(data).resolve()
     if to.exists() or not to.name.endswith(".copc.laz"):
         sys.exit(f"{to} is there already, or is not named .copc.laz")
+    there = {"logical": os.cpu_count(), "total": machine.memory("MemTotal"),
+             "available": machine.memory("MemAvailable"), "work": 0}
+    if lacks := machine.enough("octree", there):
+        sys.exit("; ".join(lacks))
+    # What is available now, so that the container ends, and nothing else, when it is not enough.
+    most = f"{there['available']}m"
     text = json.dumps([*(str(data / name) for name in TILES), {"type": "filters.merge"},
                        {"type": "writers.copc", "filename": str(to), "forward": "all", "threads": 8}])
     try:
-        finished(["docker", "run", "--rm", "-i", "--network", "none", "--memory", "40g", "--user",
+        finished(["docker", "run", "--rm", "-i", "--network", "none", "--memory", most, "--user",
                   f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
                   "--mount", f"type=bind,src={data},dst={data},readonly",
                   "--mount", f"type=bind,src={to.parent},dst={to.parent}", IMAGE,
@@ -586,21 +599,37 @@ def octree(path: str, data: str) -> None:
         raise
 
 
+def cut(path: str, data: str) -> None:
+    """Makes the four tiles anew with the first million points of each, for a trial."""
+    to, data = Path(path).resolve(), Path(data).resolve()
+    to.mkdir(parents=True)
+    for name in TILES:
+        finished(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+                  "--mount", f"type=bind,src={data},dst={data},readonly",
+                  "--mount", f"type=bind,src={to},dst={to}", IMAGE,
+                  *in_time(["/usr/local/bin/las2las", "-i", str(data / name), "-stop_at_point", "1000000",
+                            "-o", str(to / name)])], check=True, capture_output=True)
+
+
 def memory(bench: Bench, n: int) -> None:
-    in_turn(n, [partial(bench.engine, cut, bench.tiles, case, cut, 16, part="memory", round=n)
+    in_turn(n, [partial(bench.engine, cut, bench.tiles, case, cut, max(bench.threads), part="memory", round=n)
                 for cut in COARSE for case in ("load", "stream")])
+
+
+def budgets(wanted: tuple) -> list:
+    return machine.budgets(wanted, machine.memory("MemTotal"))
 
 
 def fine(bench: Bench, n: int) -> None:
     in_turn(n, [partial(bench.engine, "fine", bench.tiles, "stream", "fine", 8, f"budget={budget}",
-                        part="fine", round=n, budget=budget) for budget in (1024, 4096, 16384)]
+                        part="fine", round=n, budget=budget) for budget in budgets((1024, 4096, 16384))]
             + lasr_by_chunks(bench, n, "fine", "fine"))
 
 
 def beyond(bench: Bench, n: int) -> None:
     in_turn(n, [partial(bench.engine, "one", bench.tiles, "load", "one", 8, f"budget={budget}",
                         part="beyond", round=n, budget=budget)
-                for budget in ((4096, 16384) if n <= 2 else ())])
+                for budget in (budgets((4096, 16384)) if n <= 2 else ())])
 
 
 def small_file(x: float, y: float) -> bytes:
@@ -655,11 +684,9 @@ def run(arguments) -> None:
     bench = Bench(arguments)
     commit = subprocess.run(["git", "rev-parse", "HEAD"], check=True, text=True, capture_output=True)
     dirty = subprocess.run(["git", "status", "--porcelain"], check=True, text=True, capture_output=True)
-    model = next(line for line in Path("/proc/cpuinfo").read_text("utf-8").splitlines()
-                 if line.startswith("model name"))
     bench.write({"part": "setup", "commit": commit.stdout.strip(),
                  "changes": len(dirty.stdout.splitlines()), "system": " ".join(os.uname()[::2]),
-                 "cpu": model.split(": ")[1], "cpus": os.cpu_count(), "image": IMAGE,
+                 "machine": machine.describe(), "image": IMAGE,
                  "on": arguments.cpus or "own", "rounds": arguments.rounds,
                  "unchecked": arguments.unchecked, "tiles": hashes(bench.tiles),
                  "at": time.strftime("%FT%TZ", time.gmtime())})
@@ -707,6 +734,8 @@ def checked(path: str, commit: str, tiles: dict) -> list:
     if setup["commit"] != commit or setup["changes"]:
         sys.exit(f"{path} compared the points of the commit {setup['commit'][:12]}, "
                  f"{setup['changes']} files changed, and not of {commit[:12]}")
+    if not machine.same(setup.get("machine"), machine.describe()):
+        sys.exit(f"{path} compared the points on another machine")
     if setup.get("tiles") != tiles or setup["image"] != IMAGE:
         sys.exit(f"{path} compared the points of other tiles, or with another lasR")
     if lacks := {"tile", *COARSE} - log.same:
@@ -844,7 +873,11 @@ def tell(log) -> None:
     """What is measured, and what of it is not whole."""
     setup = log.setup
     print(f"Commit {setup['commit'][:12]}, {setup['changes']} files changed, {setup['at']}, "
-          f"{setup['cpu']}, {setup['cpus']} CPUs, {setup['rounds']} rounds.\n")
+          f"{setup['rounds']} rounds.\n")
+    where = setup["machine"]
+    print(f"Machine: {machine.told(where)}. Figures of another machine do not belong beside these.\n")
+    for one in machine.look(where):
+        print(f"Of this machine: {one}.\n")
     if log.cut:
         print("**The log is cut**: the script did not reach its end, and what follows is what "
               "it had measured until then.\n")
@@ -981,7 +1014,7 @@ def main() -> None:
     one.add_argument("log")
     one.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
     one.add_argument("--rounds", type=int, default=7)
-    one.add_argument("--threads", nargs="+", type=int, default=list(readers.JUDGED))
+    one.add_argument("--threads", nargs="+", type=int)
     one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
     one.add_argument("--lean", action="store_true", help="only what a target asks for")
@@ -991,6 +1024,9 @@ def main() -> None:
     four = commands.add_parser("octree", help="make that file")
     four.add_argument("file")
     four.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    five = commands.add_parser("cut", help="make the tiles for a trial, a million points of each")
+    five.add_argument("directory")
+    five.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
     three = commands.add_parser("checked", help="whether a log can be given to --checked")
     three.add_argument("log")
     three.add_argument("--data", required=True)
@@ -1005,6 +1041,9 @@ def main() -> None:
         return
     if arguments.command == "octree":
         octree(arguments.file, arguments.data)
+        return
+    if arguments.command == "cut":
+        cut(arguments.directory, arguments.data)
         return
     if arguments.command == "checked":
         commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], check=True, text=True,

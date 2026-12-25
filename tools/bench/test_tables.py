@@ -8,16 +8,21 @@ with one thing wrong, which no target may be met with.
 import contextlib
 import io
 import json
+import os
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import engine
+import machine
 import terrain_time as terrain
 import whole
 
-SETUP = {"part": "setup", "commit": "0" * 40, "changes": 0, "at": "now", "cpu": "one", "cpus": 36,
+MACHINE = {"cpu": "one", "cores": 18, "logical": 36, "groups": ["0-35: 24 MiB"], "memory_mib": 92_000,
+           "system": "Linux 7", "virtual": "none", "governor": "performance"}
+SETUP = {"part": "setup", "commit": "0" * 40, "changes": 0, "at": "now", "machine": MACHINE,
          "on": "own", "rounds": 7, "unchecked": False, "query": whole.QUERY}
 DONE = {"part": "done", "at": "now"}
 QUIET = {"steal_pct": 0.0, "foreign_cpus": 0.0}
@@ -481,10 +486,15 @@ class Tables(unittest.TestCase):
                 path.write_text("".join(json.dumps(e) + "\n" for e in entries), "utf-8")
                 return engine.checked(str(path), commit, tiles)
 
+            here = mock.patch.object(machine, "describe", return_value=MACHINE | {"memory_mib": 91_990})
+            self.enterContext(here)
             self.assertEqual(found(whole_), ["buffer", "file", "grid", "tile"])
             for entries, commit in ((whole_, "1" * 40), (whole_[:-1], "0" * 40), (whole_[:2] + whole_[3:], "0" * 40),
                                     ([whole_[0] | {"changes": 1}, *whole_[1:]], "0" * 40),
                                     ([whole_[0] | {"tiles": {"a.laz": "01"}}, *whole_[1:]], "0" * 40),
+                                    ([whole_[0] | {"machine": MACHINE | {"cpu": "two"}}, *whole_[1:]], "0" * 40),
+                                    ([{k: v for k, v in whole_[0].items() if k != "machine"}, *whole_[1:]],
+                                     "0" * 40),
                                     ([whole_[0] | {"image": "another"}, *whole_[1:]], "0" * 40)):
                 with self.assertRaises(SystemExit):
                     found(entries, commit)
@@ -494,6 +504,77 @@ class Tables(unittest.TestCase):
             ran_in = []
             engine.in_turn(n, [lambda i=i: ran_in.append(i) for i in range(3)])
             self.assertEqual(ran_in, order)
+
+
+
+class Machines(unittest.TestCase):
+    """What the scripts take from a machine, on trees like that of its system."""
+
+    def ordered(self, cpus: list, fast="", nodes=True) -> dict:
+        """The order on a machine given as (CPUs of the core, those of the cache, its size) for
+        each CPU, without a cache when that is None."""
+        with tempfile.TemporaryDirectory() as directory:
+            for cpu, (core, shared, size) in enumerate(cpus):
+                of = Path(directory) / f"system/cpu/cpu{cpu}"
+                (of / "topology").mkdir(parents=True)
+                (of / "topology/thread_siblings_list").write_text(f"{core}\n", "utf-8")
+                if nodes:
+                    (of / "node0").mkdir()
+                if shared:
+                    (of / "cache/index3").mkdir(parents=True)
+                    (of / "cache/index3/shared_cpu_list").write_text(f"{shared}\n", "utf-8")
+                    (of / "cache/index3/size").write_text(f"{size}K\n", "utf-8")
+            if fast:
+                (Path(directory) / "cpu_core").mkdir()
+                (Path(directory) / "cpu_core/cpus").write_text(f"{fast}\n", "utf-8")
+            with mock.patch.dict(os.environ, {"DEVICES": directory}):
+                return machine.order()
+
+    def test_two_groups_the_larger_cache_first(self):
+        small, large = ("0-7,16-23", 32_768), ("8-15,24-31", 98_304)
+        found = self.ordered([(f"{n % 16},{n % 16 + 16}", *(small if n % 16 < 8 else large)) for n in range(32)])
+        self.assertEqual((found["cores"], found["logical"]), (16, 32))
+        self.assertEqual(found["order"], [*range(8, 16), *range(8), *range(24, 32), *range(16, 24)])
+        self.assertEqual([one["cache_mib"] for one in found["groups"]], [96, 32])
+        self.assertEqual(machine.ranges(found["order"][:8]), "8-15")
+        self.assertEqual(machine.ranges(found["order"][:17]), "0-15,24")
+
+    def test_a_system_that_says_nothing_of_caches(self):
+        found = self.ordered([(f"{n - n % 2}-{n - n % 2 + 1}", None, 0) for n in range(8)], nodes=False)
+        self.assertEqual(found["order"], [0, 2, 4, 6, 1, 3, 5, 7])
+        self.assertEqual(len(found["groups"]), 1)
+
+    def test_the_performance_cores_alone(self):
+        found = self.ordered([(f"{n - n % 2}-{n - n % 2 + 1}" if n < 4 else f"{n}", "0-7", 36_864)
+                              for n in range(8)], fast="0-3")
+        self.assertEqual((found["order"], found["cores"], found["logical"]), ([0, 2, 1, 3], 2, 4))
+
+    def test_what_a_machine_lacks(self):
+        desk = {"logical": 32, "total": 62_000, "available": 56_000, "work": 31_000}
+        for piece in machine.NEEDS:
+            self.assertEqual(machine.enough(piece, desk), [])
+        for lack, pieces in (({"logical": 16}, {"exits", "raster", "readers"}),
+                             ({"work": 5_000}, set(machine.NEEDS) - {"readers", "hosts", "octree"}),
+                             ({"available": 25_000}, {"octree"})):
+            found = {piece for piece in machine.NEEDS if machine.enough(piece, desk | lack)}
+            self.assertEqual(found, pieces)
+
+    def test_rows_and_budgets_from_the_machine(self):
+        self.assertEqual(machine.rows((1, 4, 8, 16), 32), [1, 4, 8, 16])
+        self.assertEqual(machine.rows((1, 4, 8, 16), 12), [1, 4, 8])
+        self.assertEqual(machine.budgets((1024, 4096, 16384), 64_000), [1024, 4096, 16384])
+        self.assertEqual(machine.budgets((1024, 4096, 16384), 16_000), [1024, 4096])
+
+    def test_figures_of_two_machines(self):
+        self.assertTrue(machine.same(MACHINE, MACHINE | {"system": "Linux 8", "memory_mib": 91_000}))
+        for other in ({"cpu": "two"}, {"logical": 32}, {"virtual": "wsl"}):
+            self.assertFalse(machine.same(MACHINE, MACHINE | other))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            print(machine.told(MACHINE), machine.look(MACHINE | {"virtual": "wsl", "cores": 16}))
+        self.assertIn("one, 18 cores, 36 logical CPUs, 90 GiB of memory", out.getvalue())
+        self.assertIn("WSL", out.getvalue())
+        self.assertIn("fewer than 17 cores", out.getvalue())
 
 
 if __name__ == "__main__":

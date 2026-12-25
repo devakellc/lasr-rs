@@ -5,7 +5,7 @@
 #   sg docker -c 'tools/bench/whole.sh OUT [TILES]'
 #
 # TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It needs
-# the machine alone, 5 GB in /dev/shm, where the tiles are copied and the outputs
+# the machine alone, 5 GB in /dev/shm, or the directory WORK_IN, where the tiles are copied and the outputs
 # written, 15 GB of memory, the network for the parts `remote` and `second`, which fetch
 # about 5 and 2 GB, and docker with two images: that of tools/reference, and that of
 # tools/bench/lasr-ept, which has the lasR that QR-5 is held against.
@@ -35,7 +35,7 @@ for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_EPT_IMAGE:-lasr
 done
 cargo build --release -p lasr-cli
 cargo build --release -p lasr-engine --example compute
-WORK=$(mktemp -d /dev/shm/lasr-rs-whole-XXXXXX)
+WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-whole-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
