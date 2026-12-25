@@ -16,7 +16,7 @@ const BEYOND: f64 = 0.15;
 
 /// The threads, whether the chunks are loaded, their size, the output, and the
 /// budget in MiB.
-const CASES: [(usize, bool, f64, &str, u64); 12] = [
+const CASES: [(usize, bool, f64, &str, u64); 14] = [
     (1, false, 0.0, "all.las", 512),
     (1, true, 100.0, "all.laz", 512),
     (32, false, 0.0, "all.laz", 2048),
@@ -29,7 +29,13 @@ const CASES: [(usize, bool, f64, &str, u64); 12] = [
     (32, false, 0.0, "all.copc.laz", 2048),
     (32, true, 100.0, "all.copc.laz", 2048),
     (32, true, 100.0, "*.copc.laz", 2048),
+    (2, false, 0.0, "all.copc.laz", 300),
+    (2, false, 0.0, "all.copc.laz", 16384),
 ];
+
+/// Those of [`CASES`] with a COPC file of one node, which holds all 45 million points,
+/// and whether the run says that its memory was too little.
+const ONE_NODE: [(usize, bool); 2] = [(12, true), (13, false)];
 
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
@@ -58,10 +64,15 @@ fn one(case: usize) {
     let budget = budget << 20;
     // The directory for temporary files can be in memory.
     let out = made::directory();
+    let mut write = json!({"algoname": "write_las", "output": out.0.join(output)});
+    let one_node = ONE_NODE.iter().find(|(of, _)| *of == case);
+    if one_node.is_some() {
+        write["max_depth"] = json!(0);
+    }
     let document = json!({"pipeline": [
         {"algoname": "build_catalog", "files": [file], "chunk": chunk},
         {"algoname": "reader"},
-        {"algoname": "write_las", "output": out.0.join(output)},
+        write,
     ]});
     let on = On {
         threads,
@@ -84,8 +95,9 @@ fn one(case: usize) {
     // The chunks have a part of the budget, also beside a COPC file of the run.
     let alone = |warning: &String| warning.contains("0 bytes for chunks");
     assert!(!gave.warnings.iter().any(alone), "{:?}", gave.warnings);
-    assert!(
-        peak as f64 <= budget as f64 * (1.0 + BEYOND),
-        "{peak} of {budget}"
-    );
+    let said = |warning: &String| warning.contains("of memory more than there was");
+    let said = gave.warnings.iter().any(said);
+    assert_eq!(said, one_node.is_some_and(|(_, said)| *said));
+    let within = peak as f64 <= budget as f64 * (1.0 + BEYOND);
+    assert!(within || said, "{peak} of {budget}");
 }

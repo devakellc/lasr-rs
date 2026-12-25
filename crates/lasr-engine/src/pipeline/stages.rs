@@ -854,6 +854,20 @@ pub fn sort_points(spatial: bool) -> Result {
     plain(Operation::Sort { spatial })
 }
 
+/// Makes the spatial indexes (`.lax`) of the files of the run, before anything else
+/// is done (ST-37): beside each file, or inside a LAZ file with `embedded`. Files
+/// that have one are passed over without `overwrite`.
+///
+/// # Errors
+///
+/// None.
+pub fn write_lax(embedded: bool, overwrite: bool) -> Result {
+    plain(Operation::WriteLax {
+        embedded,
+        overwrite,
+    })
+}
+
 /// Does nothing but ask for points, for tests.
 ///
 /// # Errors

@@ -41,8 +41,9 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   files; `transform_with`, which moves points by a matrix or gives them heights
   above a raster or a triangulation; `local_maximum`, which finds the tops of
   trees among points or in a raster and writes them to a GeoJSON file;
-  `region_growing`, which finds the crowns of trees; and `neighborhood_metrics`
-  for the metrics of the points around each tree. The
+  `region_growing`, which finds the crowns of trees; `neighborhood_metrics` for
+  the metrics of the points around each tree; and `write_lax`, which makes the
+  spatial indexes of LAS and LAZ files. The
   [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.

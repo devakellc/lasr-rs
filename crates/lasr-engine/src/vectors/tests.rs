@@ -8,6 +8,7 @@ use lasr_core::vector::{Geometry, GeometryType, Position};
 
 use super::*;
 use crate::output::{Claims, OutputName};
+use crate::platform::Signal;
 use crate::runner::{Pool, Runner};
 use crate::trees::Owners;
 
@@ -46,7 +47,7 @@ fn expected(can_repeat: bool) -> Vec<Vec<Expected>> {
 }
 
 /// Runs chunks of six features each, whose pieces go to `sink`.
-fn push_all(sink: &Sink, files: &[Option<Arc<OfChunk>>], plan: &GeoJsonPlan, can_repeat: bool) {
+fn push_all(sink: &Sink, files: &[Option<Arc<OfChunk>>], plan: &Plan, can_repeat: bool) {
     let pool = Pool::separate(NonZeroUsize::new(2).unwrap()).unwrap();
     let outcome = Runner::new(&pool, 1 << 20).run(&[1; CHUNKS], &[sink], |chunk| {
         // The first gives its features once those of another wait.
@@ -108,7 +109,7 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
         let mut file = |name: &str| {
             let name = OutputName::of_vectors("stage", dir.join(name).to_str().unwrap()).unwrap();
             let path = claims.claim(&name, None).unwrap();
-            let plan = plan_of(&path, &layer);
+            let plan = Plan::new(path.name(), &layer, true).unwrap();
             OfChunk { path, plan }
         };
         let files = OutputFiles::new(false, None).unwrap();
@@ -136,7 +137,8 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
         assert_eq!(of_run.features - of_run.repeats, once().count() as u64);
         assert_eq!(of_run.repeats > 0, can_repeat);
         assert_eq!(grown.load(Ordering::Relaxed) > 0, can_repeat);
-        let ready = ReadyFile::of(of_run.writer, once().count() as u64).unwrap();
+        let count = once().count() as u64;
+        let ready = ReadyFile::of(of_run.writer, count, true, || Ok(())).unwrap();
         ready.commit().unwrap();
         check(&dir.join("a.geojson"), once());
 
@@ -166,7 +168,9 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
 fn a_piece_holds_its_keys() {
     use crate::runner::Piece as _;
     let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
-    let plan = GeoJsonPlan::new(&Location::Local("a.geojson".into()), layer);
+    let name = OutputName::of_vectors("stage", "a.geojson").unwrap();
+    let path = Claims::new([]).unwrap().claim(&name, None).unwrap();
+    let plan = Plan::new(path.name(), &layer, false).unwrap();
     let of = |keys: Vec<TreeKey>| Encoded {
         features: plan.encode(&[]).unwrap(),
         keys,
@@ -189,4 +193,47 @@ fn the_first_warnings_are_told() {
     let mut sum = VectorSum::default();
     let told = (0..100).filter(|_| sum.is_told()).count();
     assert_eq!((told, sum.warned), (MAX_WARNINGS_PER_KIND, 100));
+}
+
+/// EN-45: the file of a chunk whose turn it is asks while it is ended, and a signal is not
+/// the error of a file.
+#[test]
+fn a_signal_stops_a_file_in_its_turn() {
+    let dir = std::env::temp_dir().join(format!("lasr-vectors-{}-signal", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
+    let name = OutputName::of_vectors("stage", dir.join("a.fgb").to_str().unwrap()).unwrap();
+    let path = Claims::new([]).unwrap().claim(&name, None).unwrap();
+    let plan = Plan::new(path.name(), &layer, true).unwrap();
+    let features = (0..1_000).map(|i| Feature {
+        id: None,
+        geometry: Geometry::Point(Position::new(f64::from(i), 0.0)),
+        values: Vec::new(),
+    });
+    let features = plan.encode(&features.collect::<Vec<_>>()).unwrap();
+    let files = OutputFiles::new(false, None).unwrap();
+    let trees = OfTrees {
+        numbers: trees::Features::with(Owners::One),
+        grown: Arc::default(),
+    };
+    let mut turns = InTurn::new(files.in_turn(), trees);
+    let piece = Encoded {
+        features,
+        keys: Vec::new(),
+        file: Some(Arc::new(OfChunk { path, plan })),
+    };
+    turns.piece(0, piece).unwrap();
+    let asked = std::cell::Cell::new(0);
+    let check = || {
+        asked.set(asked.get() + 1);
+        match asked.get() {
+            500 => Err(Error::Interrupted(Signal::Terminate)),
+            _ => Ok(()),
+        }
+    };
+    let error = turns.end_chunk_asking(0, true, &check).unwrap_err();
+    assert!(matches!(error, Error::Interrupted(Signal::Terminate)));
+    assert_eq!(asked.get(), 500);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    std::fs::remove_dir(&dir).unwrap();
 }
