@@ -170,9 +170,10 @@ impl Neighbours {
         })
     }
 
-    /// Those that share trees out (D408): a query and a file run alone have all of
-    /// their own, whatever others have, so that only the pieces that one was cut into
-    /// (EN-12) are among each other.
+    /// Those whose chunks have the points of each other in their buffers and share out what
+    /// is there, as trees (D408) and points on the edges of files: a query and a file run
+    /// alone have all of their own, whatever others have, so that only the pieces that
+    /// one was cut into (EN-12) are among each other.
     pub(super) fn of_trees(
         chunks: &plan::Chunks,
         independent_files: bool,
@@ -262,7 +263,7 @@ impl Writer {
     }
 
     /// How far a place is from the core region.
-    fn away(&self, [x, y]: [f64; 2]) -> f64 {
+    pub(super) fn away(&self, [x, y]: [f64; 2]) -> f64 {
         match self.core {
             Core::Rectangle(b) => {
                 let away = |v: f64, low: f64, high: f64| (low - v).max(v - high).max(0.0);

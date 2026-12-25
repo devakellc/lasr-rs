@@ -369,6 +369,13 @@ pub enum Error {
         /// The cause.
         error: io::Error,
     },
+    /// A file that cannot hold its spatial index inside (IO-71).
+    IndexNotEmbedded {
+        /// The file.
+        location: String,
+        /// Why.
+        reason: String,
+    },
     /// A point that does not lie where the spatial index of its file says:
     /// the index was made for other points, and what it selects may miss
     /// some, in chunks that are done too: it ends the run (IO-48, D191).
@@ -381,6 +388,8 @@ pub enum Error {
         x: f64,
         /// Its Y.
         y: f64,
+        /// Whether the index is inside the file and not beside it.
+        is_inside: bool,
     },
     /// The inputs of a run make no catalog (IO-43): kinds that do not mix,
     /// nothing to read, or what no catalog can hold.
@@ -846,6 +855,7 @@ impl Error {
             | Self::InvalidRaster { .. }
             | Self::UnsupportedRaster { .. }
             | Self::PointValue { .. }
+            | Self::IndexNotEmbedded { .. }
             | Self::Catalog { .. }
             | Self::SameFile { .. }
             | Self::UnknownInput { .. }
@@ -1089,16 +1099,29 @@ impl fmt::Display for Error {
                  point format {format} cannot hold"
             ),
             Self::Output { location, error } => write!(f, "cannot write {location}: {error}"),
+            Self::IndexNotEmbedded { location, reason } => write!(
+                f,
+                "{location} cannot hold its spatial index inside: {reason}"
+            ),
             Self::IndexMismatch {
                 location,
                 record,
                 x,
                 y,
+                is_inside,
             } => write!(
                 f,
-                "the spatial index of {location} does not fit its points: record {record}, at \
+                "the spatial index {}{location} does not fit its points: record {record}, at \
                  {x}, {y}, lies outside the cell the index puts it in; what was read through it \
-                 may lack points: delete the `.lax` file beside it, or write it again"
+                 may lack points: {}",
+                if *is_inside { "inside " } else { "of " },
+                if *is_inside {
+                    "write the index again, with the stage `write_lax` and its keys `embedded` \
+                     and `overwrite`"
+                } else {
+                    "delete the `.lax` file beside it, or write it again, with the stage \
+                     `write_lax` and its key `overwrite`"
+                }
             ),
             Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
             Self::SameFile { first, second } if first == second => write!(

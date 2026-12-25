@@ -52,7 +52,6 @@ pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an o
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),
         "write_pcd" => Unsupported::Deferred("PCD files"),
         "aggregate" | "callback" => USER_CODE,

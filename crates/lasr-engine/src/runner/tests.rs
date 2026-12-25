@@ -1256,6 +1256,46 @@ fn a_run_that_keeps_going_lists_the_chunks_that_failed() {
     });
 }
 
+/// An output that takes long to end a chunk learns of a signal meanwhile (EN-45).
+#[test]
+fn an_interrupt_reaches_the_end_of_a_chunk_at_an_output() {
+    struct Slow<'a>(&'a OnceLock<Signal>);
+    impl Commit<Vec<u8>> for Slow<'_> {
+        fn piece(&mut self, _: usize, _: Vec<u8>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn end_chunk(&mut self, _: usize, _: bool) -> Result<(), Error> {
+            unreachable!("the sink calls the other")
+        }
+        fn end_chunk_asking(
+            &mut self,
+            _: usize,
+            _: bool,
+            check: &dyn Fn() -> Result<(), Error>,
+        ) -> Result<(), Error> {
+            check()?;
+            self.0.set(Signal::HangUp).unwrap();
+            loop {
+                check()?;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    ends(|| {
+        let pool = pool(1);
+        let interrupted = OnceLock::new();
+        let mut slow = Slow(&interrupted);
+        let sink = OrderedSink::new(&mut slow, 0, None);
+        let runner = Runner {
+            interrupted: &|| interrupted.get().copied(),
+            ..Runner::new(&pool, 100)
+        };
+        let outcome = runner.run(&[1; 2], &[&sink], |_| Ok(()));
+        let error = outcome.error.unwrap().error;
+        assert!(matches!(error, Error::Interrupted(Signal::HangUp)));
+    });
+}
+
 #[test]
 fn an_interrupt_ends_the_run() {
     ends(|| {

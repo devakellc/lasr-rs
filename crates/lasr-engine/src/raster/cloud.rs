@@ -214,6 +214,52 @@ impl Cloud<'_> {
         parts.filter_map(part).collect()
     }
 
+    /// The cells of a window beyond the aligned region of its query that are the query's:
+    /// a point of it lies in them, on an edge of the query, and where the raster streams
+    /// such points give them the value of the first band, that of the raster of the run.
+    /// Each comes once. `all` are the patches of the window.
+    pub fn beyond(&self, all: &[Patch]) -> Vec<Cell> {
+        if !self.cells.has_region() {
+            return Vec::new();
+        }
+        let passing = self.passing();
+        let flags = self.points.flags();
+        let bands = self.metrics.set.metrics();
+        let values = bands[0].operand().of(self.points);
+        let part = |part: usize| {
+            let points = part * POINTS..self.points.len().min((part + 1) * POINTS);
+            let mut found = Vec::new();
+            self.points.for_each_place(points, |i, x, y| {
+                if flags[i] & REMOVED == 0 && passing.contains(i) {
+                    let cell = self.cells.beyond(x, y);
+                    found.extend(cell.map(|cell| (cell, values.point(i) as f32)));
+                }
+            });
+            found
+        };
+        let parts = (0..self.points.len().div_ceil(POINTS)).into_par_iter();
+        let found: Vec<(Cell, f32)> = parts.flat_map_iter(part).collect();
+        let cells: Vec<Cell> = found.iter().map(|&(cell, _)| cell).collect();
+        let empty = || Patch::of_cells(self.layout, cells.clone());
+        let mut own = empty();
+        if self.metrics.streams() {
+            for &(cell, value) in &found {
+                if let Some(slot) = own.slot(cell) {
+                    own.add(0, slot, value);
+                }
+            }
+            let of_window = all.iter().fold(empty(), |mut to, patch| {
+                to.absorb(self.layout, patch);
+                to
+            });
+            let pairs = own.bits(0).iter().zip(of_window.bits(0));
+            let is_own: Vec<bool> = pairs.map(|(own, all)| own == all).collect();
+            return own.which(&is_own);
+        }
+        let count = own.bits(0).len();
+        own.which(&vec![true; count])
+    }
+
     fn of_part(&self, points: Range<usize>, counts: impl Fn(usize) -> bool) -> Option<Patch> {
         let bands = self.metrics.set.metrics();
         // Every metric that streams is one of Z (FX-13).
@@ -310,13 +356,18 @@ impl Cloud<'_> {
             let made = rows.map_init(Work::default, |work, row| {
                 self.row(row, &near, &passing, &room, &check, work)
             });
-            for (cells, values) in made.collect::<Result<Vec<_>, E>>()? {
+            for made in made.collect::<Result<Vec<_>, E>>()? {
                 let bands = self.layout.bands().len();
-                for (cell, values) in cells.iter().zip(values.chunks(bands)) {
+                for (cell, values) in made.cells.iter().zip(made.values.chunks(bands)) {
                     if let Some(slot) = patch.slot(*cell) {
                         for (band, &value) in values.iter().enumerate() {
                             patch.add(band, slot, value);
                         }
+                    }
+                }
+                for cell in made.defaults {
+                    if let Some(slot) = patch.slot(cell) {
+                        patch.set_default(slot);
                     }
                 }
             }
@@ -373,7 +424,7 @@ impl Cloud<'_> {
         Ok((Near { placed, least, off }, met_cells))
     }
 
-    /// The cells of a row that have points, with the values of their bands.
+    /// The cells of a row that have points.
     fn row<E>(
         &self,
         row: u32,
@@ -382,7 +433,7 @@ impl Cloud<'_> {
         room: &Room,
         check: &(impl Fn() -> Result<(), E> + Sync),
         work: &mut Work,
-    ) -> Result<(Vec<Cell>, Vec<f32>), E> {
+    ) -> Result<Row, E> {
         let all = self.cells.block();
         let metrics = self.metrics.set.metrics();
         let values = metrics.iter().map(|m| m.operand().of(self.points));
@@ -396,7 +447,8 @@ impl Cloud<'_> {
             .chunk_by(|a, b| a.row == b.row)
             .map(|line| (line, 0, 0))
             .collect();
-        let (mut cells, mut made) = (Vec::new(), Vec::new());
+        let mut made = Row::default();
+        let has_default = self.metrics.default != NODATA && self.cells.yields();
         let end = all.cols.len() as u32 + off;
         let mut next = off;
         while next < end {
@@ -442,13 +494,17 @@ impl Cloud<'_> {
             if !work.points.is_empty() && !is_none {
                 // In their order (EN-21).
                 work.points.sort_unstable();
-                cells.push(cell);
-                self.evaluate(passing, work, &mut made, |metric, point| {
+                made.cells.push(cell);
+                let passes = |&point: &u32| passing.contains(point as usize);
+                if has_default && !work.points.iter().any(passes) {
+                    made.defaults.push(cell);
+                }
+                self.evaluate(passing, work, &mut made.values, |metric, point| {
                     values[metric].point(point)
                 });
             }
         }
-        Ok((cells, made))
+        Ok(made)
     }
 
     /// The values of the bands for the points of a cell, of which `value` gives that of
@@ -498,6 +554,16 @@ impl Near {
             all.rows.start + p.row.saturating_sub(self.off).max(number)
         })
     }
+}
+
+/// The cells of a row that have points.
+#[derive(Debug, Default)]
+struct Row {
+    cells: Vec<Cell>,
+    /// Of each cell, those of its bands.
+    values: Vec<f32>,
+    /// Those of the cells whose values are the default, where that has to be told.
+    defaults: Vec<Cell>,
 }
 
 /// What a thread needs for a row, kept for the next one.

@@ -4989,3 +4989,47 @@ The sides of an outline are up to 0.97 a point, most where `max_edge` is just
 above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
 characters. A chunk that was planned at 304 MB so took 686 MB at its peak.
+
+## P5b-1: FlatGeobuf
+
+2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
+the times are provisional, and a second run at a lower priority took ten times as
+long. The memory is not. `spikes/flatgeobuf/run.sh` writes points with one
+attribute to a file, with the writer of `lasr-io` and with the `flatgeobuf` crate
+7.2.0, both with the index, each in a process of its own.
+
+```sh
+spikes/flatgeobuf/run.sh DIRECTORY             # 10 million points
+spikes/flatgeobuf/run.sh DIRECTORY 1000000
+```
+
+| Points | Writer | Seconds | Peak, MiB | File |
+|---|---|---|---|---|
+| 1 million | `lasr-io` | 2.6 | 61 | 162.7 MB |
+| 1 million | the crate | 9.5 | 65 | 146.7 MB |
+| 10 million | `lasr-io` | 69 | 62 | 1,626.7 MB |
+| 10 million | the crate | 69 | 636 | 1,466.7 MB |
+
+- The peak of `lasr-io` does not grow with the features: it sorts within 64 MiB,
+  and within 8 MiB for the file of a chunk (IO-70). That of the crate does, since
+  it keeps the box of each.
+- The file of `lasr-io` is larger by the 16 bytes that align each of these
+  features (IO-70). Its scratch file had 2,040 MB before the end.
+- A signal stopped the end of the file of 10 million points after 0.01 s. The
+  longest time between two questions whether to go on was 0.8 s in that run.
+
+## P5b-2: `write_lax`
+
+- *The indexes in lasR and LASlib* (2026-12-24, reference image). `write_lax`
+  made the indexes of seven files, four LAS and three LAZ, beside them and, for
+  the LAZ files, inside too. For each file one rectangle around all points and 24
+  rectangles and circles at random were asked of lasR with and without the index,
+  and of LASlib's reader with it: 175 regions, and no difference between lasR with
+  either index and without one. LASlib finds as many points as lasR, or as a count
+  over all points of a LAS file gives. The two are not one in
+  `header_bounds_stale.las`, whose header has a wrong box: 77 points lie in the
+  first region and LASlib finds them, and lasR finds 64, with an index or not.
+- *Memory.* A LAZ file of 59,552,763 points, 322 MB, on 4 threads (release
+  build): 27 MiB resident at the peak with the index beside it, and 35 MiB with
+  the index inside a new copy. The index has 198 KB. Times were not taken: the
+  machine was under load.

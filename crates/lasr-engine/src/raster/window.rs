@@ -22,6 +22,9 @@ pub struct RasterWindow {
     complete: Complete,
     /// Those of each band, at least one.
     values: Vec<Vec<f32>>,
+    /// Those beyond the region of the query that are the query's all the same, in order,
+    /// where the maker of the raster says it.
+    beyond: Option<Vec<Cell>>,
 }
 
 impl RasterWindow {
@@ -57,7 +60,19 @@ impl RasterWindow {
             cells: cells.clone(),
             complete: complete.into(),
             values: all.into_values().collect(),
+            beyond: None,
         }
+    }
+
+    /// The same, where these cells beyond the region of the query are the query's
+    /// ([`Cloud::beyond`](super::Cloud::beyond)); `None` where nothing says it.
+    #[must_use]
+    pub fn with_beyond(mut self, mut cells: Option<Vec<Cell>>) -> Self {
+        if let Some(cells) = &mut cells {
+            cells.sort_unstable_by_key(|cell| (cell.row, cell.col));
+        }
+        self.beyond = cells;
+        self
     }
 
     /// The place of a cell among the values.
@@ -78,7 +93,8 @@ impl Connectable for RasterWindow {
 
     fn held(&self) -> usize {
         let values = self.values.iter().map(Vec::capacity);
-        size_of::<f32>() * values.sum::<usize>() + self.complete.held()
+        let beyond = self.beyond.as_ref().map_or(0, Vec::capacity);
+        size_of::<f32>() * values.sum::<usize>() + size_of::<Cell>() * beyond + self.complete.held()
     }
 
     fn raster(&self) -> Option<&dyn RasterView> {
@@ -100,6 +116,13 @@ impl RasterView for RasterWindow {
         let value = values[self.slot(cell)?];
         // Not of a NaN either.
         (value != NODATA && !value.is_nan()).then_some(value)
+    }
+
+    fn beyond(&self, cell: Cell) -> Option<bool> {
+        let key = |cell: &Cell| (cell.row, cell.col);
+        let beyond = self.beyond.as_ref();
+        let beyond = beyond.filter(|_| !self.cells.is_of_region(cell))?;
+        Some(beyond.binary_search_by_key(&key(&cell), key).is_ok())
     }
 
     fn centre(&self, cell: Cell) -> [f64; 2] {

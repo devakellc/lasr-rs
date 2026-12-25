@@ -448,7 +448,10 @@ impl<'p> Raster<'p> {
                     key: TreeKey::of_cell(cell),
                     place: [x, y, height],
                     height,
-                    is_owned: owner.has([x, y]),
+                    is_owned: match raster.beyond(cell) {
+                        Some(is_own) => is_own && owner.is_nearest([x, y]),
+                        None => owner.has([x, y]),
+                    },
                 }
             };
             // As many as were counted, where growing takes up to twice that.
@@ -514,6 +517,19 @@ enum Owner {
 }
 
 impl Owner {
+    /// Whether no other piece of the query is nearer to a cell beyond its region, nor as
+    /// near and before this one.
+    fn is_nearest(&self, centre: [f64; 2]) -> bool {
+        match self {
+            Self::Writer { writer, others, .. } => {
+                let key = |writer: &Writer| (writer.away(centre), writer.cells().place());
+                let own = key(writer);
+                others.iter().all(|other| own < key(other))
+            }
+            Self::Nearest { .. } => self.has(centre),
+        }
+    }
+
     /// Whether the cell with this centre is one of the chunk. One that no chunk writes or
     /// touches is nobody's.
     fn has(&self, [x, y]: [f64; 2]) -> bool {

@@ -159,6 +159,13 @@ fn wood(count: usize, scale: f64, has: impl Fn(f64) -> bool) -> Vec<u8> {
     with_header(points, scale)
 }
 
+/// A file of points in steps of 1 cm.
+fn las(points: &[[i32; 3]]) -> Vec<u8> {
+    let points = points.iter().enumerate();
+    let points = points.map(|(number, &[x, y, z])| (number, [x, y, z, 0, 0]));
+    with_header(points.collect(), 0.01)
+}
+
 /// Points with their numbers, X, Y, Z, intensity and class.
 fn with_header(points: Vec<(usize, [i32; 5])>, scale: f64) -> Vec<u8> {
     let mut bytes = vec![0; 227];
@@ -779,6 +786,150 @@ fn files_that_are_run_alone_have_their_own_trees() {
         let all = written("all.geojson", &names).concat();
         assert_eq!(places(&all), alone.concat(), "{more}");
     }
+}
+
+/// A query on a cell line has a tree of the row beyond its edge only when a point of the
+/// query gives the cell its value, and so no other than alone where another query makes the
+/// raster larger. No piece of it takes a tree that another has.
+#[test]
+fn trees_beyond_the_edge_of_a_query_are_of_others() {
+    let ground = (0..900).map(|i| [i % 30 * 100 + 50, i / 30 * 100 + 50, 100]);
+    let trees = [
+        [1550, 1460, 900], // beyond the edge
+        [1150, 1500, 800], // on it
+        [1750, 1500, 700], // on it, with a higher one beyond
+        [1760, 1450, 750],
+        [1950, 1460, 600], // beyond, where the ground on the edge has another value
+        [1950, 1500, 100],
+        [1350, 1850, 500], // inside
+    ];
+    let points: Vec<[i32; 3]> = ground.chain(trees).collect();
+    let (dir, files) = file(&las(&points));
+    let catalog = json!({"files": files});
+    // A filter of single cells changes no value, and hands on whose a cell is.
+    for (method, from) in [("max", "r"), ("z_max", "r"), ("z_p100", "r"), ("max", "f")] {
+        let before = [
+            raster(&json!({"method": method, "output": dir.text("r.tif")})),
+            json!({"algoname": "focal", "uid": "f", "connect": "r", "size": 1, "fun": "max"}),
+        ];
+        let heights = |x: [[f64; 2]; 2], y: [[f64; 2]; 2], name: &str| {
+            let reader = json!({"xmin": x[0], "ymin": y[0], "xmax": x[1], "ymax": y[1]});
+            let more = json!({"connect": from, "ws": 3, "min_height": 2,
+                "output": dir.text(name)});
+            let files = written(&dir, &catalog, &reader, &before, tops(&more));
+            let height = |f: &Value| f["geometry"]["coordinates"][2].as_f64().unwrap();
+            let of = |file: &Vec<Value>| file.iter().map(height).collect::<Vec<_>>();
+            files.iter().map(of).collect::<Vec<_>>()
+        };
+        // Both the same, or one that goes on to the south beside the first.
+        let first = ([10.0, 25.0], [15.0, 25.0]);
+        let with = |x: [f64; 2], y: [f64; 2], name: &str| {
+            let (of_x, of_y) = first;
+            heights(
+                [[of_x[0], x[0]], [of_x[1], x[1]]],
+                [[of_y[0], y[0]], [of_y[1], y[1]]],
+                name,
+            )
+        };
+        let alone = with(first.0, first.1, "*_a.geojson");
+        assert_eq!(alone[0], alone[1]);
+        // Of 6 m the raster has another value there where it streams: that of the ground.
+        let of_edge = match method {
+            "max" | "z_max" => [5.0, 8.0].as_slice(),
+            _ => &[5.0, 8.0, 7.5, 6.0],
+        };
+        let beside = with([0.0, 8.0], [10.0, 20.0], "*_b.geojson");
+        assert_eq!(beside[0], of_edge, "{method} {from}");
+        // The last line of a query is no edge there, whatever is beside it.
+        assert_eq!(alone[0], of_edge, "{method} {from}");
+    }
+}
+
+/// The trees of the first of these queries, each by its cell and its height in hundredths,
+/// with chunks of about so many points, and into how many pieces it was cut.
+fn of_first(
+    files: &[String],
+    queries: &[[f64; 4]],
+    raster: Value,
+    target: u64,
+) -> (usize, Vec<[i64; 3]>) {
+    let side = |at: usize| queries.iter().map(|q| q[at]).collect::<Vec<_>>();
+    let reader = json!({"algoname": "reader", "xmin": side(0), "ymin": side(1),
+        "xmax": side(2), "ymax": side(3)});
+    let res = raster["res"].as_f64().unwrap();
+    let stages = json!({"pipeline": [{"algoname": "build_catalog", "files": files}, reader,
+        raster, tops(&json!({"connect": "r", "ws": 3.0 * res, "uid": "t"})),
+        {"algoname": "region_growing", "connect1": "r", "connect2": "t", "max_cr": 1e-6}]});
+    let input = Input::of(stages.to_string().as_bytes());
+    let mut settings = ReadSettings::default();
+    settings.split.target = target;
+    let (pipeline, catalog) = (&input.pipeline, &input.catalog);
+    let plan = ReadPlan::new(pipeline, catalog, &input.sources, settings, &[]).unwrap();
+    let is_first: Vec<bool> = plan.chunks().iter().map(|c| c.index() == 0).collect();
+    let found = Mutex::new(Vec::new());
+    let look = |place: usize, trees: &Trees, points: Option<&PointCloud>| {
+        if is_first[place] && points.is_none() {
+            let cell = |at: f64| (at / res).floor() as i64;
+            let of = |[x, y, z]: [f64; 3]| [cell(x), cell(y), (z * 100.0).round() as i64];
+            let own = trees.owned().map(|(_, tree)| of(tree.place));
+            found.lock().unwrap().extend(own);
+        }
+    };
+    let engine = Engine::with(&plan, |setup| {
+        (setup.index() == 3).then(|| Own::new(Taker(&look)))
+    });
+    let (threads, to) = (pool(4), no_files());
+    let ended = run(engine.unwrap(), &threads, &to, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let mut found = found.into_inner().unwrap();
+    found.sort_unstable();
+    (is_first.iter().filter(|&&is| is).count(), found)
+}
+
+/// A query with edges on cell lines has the same trees where another makes the raster
+/// larger: its points on the south line are a row lower in the window either way (DM-29).
+#[test]
+fn a_query_on_cell_lines_has_its_trees() {
+    let (_dir, files) = file(&wood(6000, 0.01, |_| true));
+    let query = [30.0, 40.0, 90.0, 80.0];
+    for method in ["max", "z_p95"] {
+        let of = |queries: &[[f64; 4]]| {
+            of_first(
+                &files,
+                queries,
+                raster(&json!({"method": method})),
+                u64::MAX,
+            )
+            .1
+        };
+        let (alone, beside) = (of(&[query]), of(&[query, [0.0, 0.0, 150.0, 60.0]]));
+        assert_eq!(alone, beside, "{method}");
+        let on_line = alone.iter().filter(|tree| tree[1] == 39).count();
+        assert!(alone.len() > 50 && on_line > 1, "{} {on_line}", alone.len());
+        // None from beyond the line.
+        assert!(beside.iter().all(|tree| tree[1] >= 39));
+    }
+}
+
+/// Into however many pieces a query is cut, each tree on its line is one piece's.
+#[test]
+fn the_pieces_of_a_query_have_the_trees_on_its_line() {
+    let files = [data("synthetic/pdrf6/dataset.copc.laz")];
+    let mut on_line = 0;
+    // Lines with two of the highest points each.
+    for (line, method) in [(1.5, "max"), (15.25, "max"), (20.5, "max"), (20.5, "z_p95")] {
+        let south = 4_400_000.0 + line;
+        let query = [500_017.0, south, 500_046.0, 4_400_030.0];
+        let all = [500_016.0, 4_400_000.0, 500_048.0, 4_400_032.0];
+        let raster = raster(&json!({"method": method, "res": 0.25}));
+        let of = |target| of_first(&files, &[query, all], raster.clone(), target);
+        let ((one, whole), (pieces, cut)) = (of(u64::MAX), of(200));
+        assert!(one == 1 && pieces > 3, "{pieces}");
+        assert_eq!(whole, cut, "{method} {line}");
+        let below = whole.iter().filter(|tree| tree[1] < (4.0 * south) as i64);
+        on_line += below.count();
+    }
+    assert!(on_line > 5, "{on_line}");
 }
 
 /// The pieces that a query is cut into for its size share its trees out (EN-12), whatever

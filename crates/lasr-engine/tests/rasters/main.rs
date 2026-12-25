@@ -24,6 +24,7 @@
 //! - `cog`: `write_cog`, which writes the raster of the run (IO-60);
 //! - `windows`: the raster of a chunk that later stages take;
 //! - `woods`: trees and crowns of whole runs in many chunks and in one;
+//! - `edges`: points on the edges of the files of chunks;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
 
@@ -38,6 +39,7 @@ mod corpus;
 mod crowns;
 mod cuts;
 mod dtm;
+mod edges;
 mod engine;
 mod filtered;
 mod gaps;

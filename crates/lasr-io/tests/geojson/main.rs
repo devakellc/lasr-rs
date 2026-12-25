@@ -2,6 +2,7 @@
 //!
 //! - `files`: the files of `tests/golden/geojson`, and what GDAL read from them
 //!   in the reference image;
+//! - `made`: the layers of these files;
 //! - `hostile`: layers and features made of any bytes, through the body of the
 //!   fuzz target, which reads the file back with a JSON parser.
 
@@ -14,6 +15,9 @@ mod budget;
 mod fuzz_geojson;
 #[path = "../golden/mod.rs"]
 mod golden;
+#[path = "../../../../fuzz/src/vectors.rs"]
+mod vectors;
 
 mod files;
 mod hostile;
+mod made;

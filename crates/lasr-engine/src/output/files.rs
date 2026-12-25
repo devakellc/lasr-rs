@@ -566,6 +566,11 @@ fn too_late() -> io::Error {
 }
 
 impl OutputFile {
+    /// Where it is until it has its name.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Which output it is.
     pub fn output(&self) -> &OutputPath {
         &self.output
@@ -598,7 +603,18 @@ impl OutputFile {
     ///
     /// What the system refuses, such as bytes that do not reach a full disk;
     /// a run that has ended. The file that was there is then still there.
-    pub fn commit(mut self) -> Result<(), OutputError> {
+    pub fn commit(self) -> Result<(), OutputError> {
+        self.commit_if(|| true).map(|_| ())
+    }
+
+    /// As [`commit`](Self::commit), when `may` still says so: it is asked directly before
+    /// the file takes its name, after all else that takes time. `false` when it did not,
+    /// and the file is gone.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`commit`](Self::commit).
+    pub(crate) fn commit_if(mut self, may: impl Fn() -> bool) -> Result<bool, OutputError> {
         self.close()?;
         let name = printable(self.output.name()).into_owned();
         let failed = |doing, error| OutputError::File {
@@ -613,7 +629,7 @@ impl OutputFile {
             // A share may have none: the file is whole all the same.
             let _ = fs::set_permissions(&self.path, mode);
         }
-        let renamed = rename(&self.run, &self.path, self.output.target(), |state| {
+        let renamed = rename_if(&self.run, &self.path, self.output.target(), may, |state| {
             state.open.remove(&self.id);
             state.settled(self.output.target());
             state.named.insert(self.output.target().to_owned());
@@ -705,6 +721,17 @@ fn rename(
     to: &Path,
     then: impl FnOnce(&mut State),
 ) -> Result<(), Option<io::Error>> {
+    rename_if(run, from, to, || true, then).map(|_| ())
+}
+
+/// As [`rename`], when `may` says so directly before; `false` when it does not.
+fn rename_if(
+    run: &Shared,
+    from: &Path,
+    to: &Path,
+    may: impl Fn() -> bool,
+    then: impl FnOnce(&mut State),
+) -> Result<bool, Option<io::Error>> {
     let mut wait = FIRST_WAIT;
     loop {
         // Held while the file is renamed, so that nothing appears after
@@ -713,10 +740,13 @@ fn rename(
         if state.ended {
             return Err(None);
         }
+        if !may() {
+            return Ok(false);
+        }
         match fs::rename(from, to) {
             Ok(()) => {
                 then(&mut state);
-                return Ok(());
+                return Ok(true);
             }
             Err(error) if may_pass(&error, wait) => {
                 drop(state);
@@ -1180,6 +1210,41 @@ mod tests {
             assert_eq!(is_held(&io::Error::from_raw_os_error(code)), held);
         }
         assert!(is_held(&ErrorKind::PermissionDenied.into()));
+    }
+
+    /// The last look is after the mode is set and while no other file gets its name, and a
+    /// file that may not get its own is gone.
+    #[cfg(unix)]
+    #[test]
+    fn the_last_look_is_directly_before_the_name() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::output::{Claims, OutputName};
+        let dir = std::env::temp_dir().join(format!("lasr-look-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("a.las");
+        fs::write(&target, "before").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o604)).unwrap();
+        let mut claims = Claims::new([]).unwrap();
+        let name = OutputName::new("w", target.to_str().unwrap()).unwrap();
+        let output = claims.claim(&name, None).unwrap();
+        let files = OutputFiles::new(false, None).unwrap();
+        for may in [false, true] {
+            let mut file = files.create(&output).unwrap();
+            file.write_all(b"after").unwrap();
+            let (run, path) = (Arc::clone(&file.run), file.path.clone());
+            let done = file.commit_if(|| {
+                assert!(run.state.try_lock().is_err());
+                let mode = fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o604);
+                may
+            });
+            assert_eq!(done.unwrap(), may);
+            let left = if may { "after" } else { "before" };
+            assert_eq!(fs::read_to_string(&target).unwrap(), left);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// A full disk, as `/dev/full` plays one.

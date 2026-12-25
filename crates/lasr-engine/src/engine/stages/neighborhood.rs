@@ -19,7 +19,7 @@ use crate::output::OutputFiles;
 use crate::pipeline::{ConnectKey, Metrics, Stage};
 use crate::plan;
 use crate::result::StageResult;
-use crate::runner::{Error, Ordered};
+use crate::runner::{self, Error, Ordered};
 use crate::trees::{Features, Owners, Tree, TreeKey, Trees};
 use crate::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
 
@@ -99,12 +99,11 @@ impl<'p> Neighborhood<'p> {
         let runner = chunk.runner();
         if let Near::Within(radius) = self.near {
             // Nothing said how many there are.
-            let count = |of: &&Tree| {
-                (!runner.is_stopped())
-                    .then(|| tree.count_within(&tree.at(of.place), radius, usize::MAX))
+            let count = |(): &mut (), of: &Tree| {
+                tree.count_within(&tree.at(of.place), radius, usize::MAX) as u64
             };
-            let most = (owned.par_iter().map(count)).try_reduce(|| 0, |a, b| Some(a.max(b)));
-            let most = most.ok_or(Error::Stopped)? as u64;
+            let counts = each(runner, &owned, count)?;
+            let most = counts.into_iter().max().unwrap_or(0);
             let threads = rayon::current_num_threads() as u64;
             runner.needs_more(most.saturating_mul(OF_NEIGHBOUR).saturating_mul(threads));
         }
@@ -115,10 +114,7 @@ impl<'p> Neighborhood<'p> {
         let mut all = Found::default();
         all.values.reserve_exact(set.metrics().len() * owned.len());
         for some in owned.chunks(TREES) {
-            let of = |(found, sample): &mut (Vec<Neighbour>, Sample), of: &&Tree| {
-                if runner.is_stopped() {
-                    return Err(Error::Stopped);
-                }
+            let of = |(found, sample): &mut (Vec<Neighbour>, Sample), of: &Tree| {
                 let kth = self.near.find(&tree, &tree.at(of.place), found);
                 // In the order of the points, in which a sum has the same last bit in every
                 // chunk.
@@ -126,10 +122,9 @@ impl<'p> Neighborhood<'p> {
                 let points = found.iter().map(|neighbour| neighbour.point);
                 let is_open = (known.as_ref())
                     .is_some_and(|k| !k.holds(of.place, kth.unwrap_or(f64::INFINITY)));
-                Ok((set.evaluate_points(cloud, points, sample), is_open))
+                (set.evaluate_points(cloud, points, sample), is_open)
             };
-            let made = some.par_iter().map_init(Default::default, of);
-            let made = made.collect::<Result<Vec<_>, Error>>()?;
+            let made = each(runner, some, of)?;
             for (tree, (values, is_open)) in some.iter().zip(made) {
                 all.values.extend(values);
                 all.open.extend(is_open.then_some(tree.key));
@@ -153,6 +148,20 @@ impl<'p> Neighborhood<'p> {
             values: values.iter().map(value).collect(),
         }
     }
+}
+
+/// What `of` makes of each tree, in their order, with something that a thread keeps from
+/// one to the next: nothing more once the chunk is to stop (EN-45).
+fn each<S: Default, T: Send>(
+    runner: &runner::Chunk<'_>,
+    trees: &[&Tree],
+    of: impl Fn(&mut S, &Tree) -> T + Sync,
+) -> Result<Vec<T>, Error> {
+    let of = |kept: &mut S, tree: &&Tree| {
+        runner.check()?;
+        Ok(of(kept, tree))
+    };
+    trees.par_iter().map_init(S::default, of).collect()
 }
 
 /// What the points around the trees of a chunk give.
@@ -284,5 +293,60 @@ impl Execute for Neighborhood<'_> {
         let files = self.vectors.result(run, sum)?;
         let key = "neighborhood_metrics";
         Ok(Some(StageResult::Vectors { key, files }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    use super::*;
+    use crate::platform::Signal;
+    use crate::runner::Pool;
+    use crate::trees::TreeKey;
+
+    /// EN-45: the signal comes with the hundredth tree, and no thread takes another one
+    /// after the run has heard it.
+    #[test]
+    fn no_tree_is_looked_at_after_a_stop() {
+        const THREADS: usize = 3;
+        let tree = |i: u32| Tree {
+            key: TreeKey::of_point(i.into(), 0.0),
+            place: [i.into(), 0.0, 0.0],
+            height: 0.0,
+            is_owned: true,
+        };
+        let trees: Vec<Tree> = (0..10_000).map(tree).collect();
+        let trees: Vec<&Tree> = trees.iter().collect();
+        let pool = Pool::separate(NonZeroUsize::new(THREADS).unwrap()).unwrap();
+        for stops in [false, true] {
+            let (has_signal, seen) = (AtomicBool::new(false), AtomicUsize::new(0));
+            let mut runner = runner::Runner::new(&pool, 1);
+            let interrupted = || has_signal.load(SeqCst).then_some(Signal::Interrupt);
+            runner.interrupted = &interrupted;
+            let outcome = runner.run(&[1], &[], |chunk| {
+                let look = |(): &mut (), tree: &Tree| {
+                    if seen.fetch_add(1, SeqCst) + 1 >= 100 && stops {
+                        has_signal.store(true, SeqCst);
+                        while !chunk.is_stopped() {
+                            std::thread::yield_now();
+                        }
+                    }
+                    tree.place[0]
+                };
+                chunk.compute(|| each(chunk, &trees, look))?
+            });
+            let seen = seen.into_inner();
+            if stops {
+                let error = outcome.error.unwrap().error;
+                assert!(matches!(error, Error::Interrupted(_)), "{error:?}");
+                assert!((100..100 + THREADS).contains(&seen), "{seen}");
+            } else {
+                assert!(outcome.error.is_none() && seen == trees.len());
+                let places = outcome.results[0].as_ref().unwrap();
+                assert!(places.iter().copied().eq((0..10_000).map(f64::from)));
+            }
+        }
     }
 }

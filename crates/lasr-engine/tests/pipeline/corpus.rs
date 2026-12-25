@@ -307,6 +307,10 @@ fn construct(json: &Value) -> Stage {
             stages::region_growing(raster, seeds, tree, seed, mean, most, output)
         }
         "sort" => stages::sort_points(boolean(take("spatial"))),
+        "write_lax" => {
+            let [embedded, overwrite] = ["embedded", "overwrite"].map(|k| boolean(take(k)));
+            stages::write_lax(embedded, overwrite)
+        }
         "classify_with_csf" => {
             let mut single = |k| number(take(k)) as f32;
             let cloth = Cloth {
@@ -588,6 +592,10 @@ fn absent_keys_take_the_defaults_of_lasr() {
             stages::classify_with_ivf(&[2.0, 3.0, 2.0], 6, 18, &[]),
         ),
         (json!({"algoname": "sort"}), stages::sort_points(true)),
+        (
+            json!({"algoname": "write_lax"}),
+            stages::write_lax(false, false),
+        ),
     ] {
         assert_eq!(of(stage.clone()), second(made.unwrap()), "{stage}");
     }
