@@ -1,18 +1,18 @@
-test-add_attribute.R	Cannot add an attribute with reserved keyword	text	'angle' cannot be the name of a new attribute	ERROR Error: error: stage 3, 'add_attribute', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: 'angle' cannot be the name of a new attribute: it means 'ScanAngle'
+test-add_attribute.R	Cannot add an attribute with reserved keyword	text	'angle' cannot be the name of a new attribute	another text: error: stage 3, 'add_attribute', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: 'angle' cannot be the name of a new attribute: it means 'ScanAngle' (the test wants 'is a reserved word interpreted as 'ScanAngle'')
 test-add_attribute.R	add_extrabytes produced writable and readable file (#2)	pass		
 test-add_attribute.R	add_extrabytes work in chain	refused:callback		ERROR Error: error: stage 5, 'callback' is not supported and not planned: it runs R or Python code
-test-add_attribute.R	callback and add_attribute work with EB of any type	refused:callback		`exec(pipeline, f)` threw an unexpected error. Message: error: stage 9, 'callback' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition | ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: File not found: <tmp>/file.las
+test-add_attribute.R	callback and add_attribute work with EB of any type	refused:callback		`object` threw an unexpected error. Message: error: stage 9, 'callback' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition | ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: File not found: <tmp>/file.las
 test-add_attribute.R	callback can add attribute with EB	refused:callback		ERROR Error: error: stage 4, 'callback' is not supported and not planned: it runs R or Python code
 test-add_attribute.R	callback cannot add attribute without EB	aside		
-test-add_attribute.R	hag() on a file with a different HAG fails with an informative error (#332)	text	D402: it says what to do too, in other words	ERROR Error: error: stage 4, 'add_attribute', on the points of <tmp>/file.las: the points already have an attribute 'HAG' with another type: give the new one another name, or remove 'HAG' first
+test-add_attribute.R	hag() on a file with a different HAG fails with an informative error (#332)	text	D402: it says what to do too, in other words	another text: error: stage 4, 'add_attribute', on the points of <tmp>/file.las: the points already have an attribute 'HAG' with another type: give the new one another name, or remove 'HAG' first (the test wants 'remove_attribute\('HAG'\)')
 test-add_rgb.R	add rgb works	pass		
 test-add_rgb.R	add rgb works with extra bytes	pass		
 test-add_rgb.R	add rgb works with extra bytes #2	pass		
 test-aggregate.R	aggregate catches params	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-aggregate.R	aggregate fails with unknown type	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-aggregate.R	aggregate finds attributes	refused:aggregate		`exec(agg, f)` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition
-test-aggregate.R	aggregate handles explicit errors	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-aggregate.R	aggregate handles inconsistancies	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
+test-aggregate.R	aggregate fails with unknown type	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'numbers')
+test-aggregate.R	aggregate finds attributes	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition
+test-aggregate.R	aggregate handles explicit errors	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'explicit error')
+test-aggregate.R	aggregate handles inconsistancies	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'inconsistant number of items') | another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'inconsistant number of items')
 test-aggregate.R	aggregate names each band	refused:aggregate		ERROR Error: error: stage 4, 'aggregate' is not supported and not planned: it runs R or Python code
 test-aggregate.R	aggregate works with a vector instead of a list	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
 test-aggregate.R	aggregate works with multiple filea	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
@@ -25,13 +25,13 @@ test-callback.R	callback edits and deletes the points	refused:callback		ERROR Er
 test-callback.R	callback exposes everything	aside		
 test-callback.R	callback exposes extrabytes	aside		
 test-callback.R	callback fails if an attribute is of incorrect type.	lasr	skip: Reason: No longer valid	Reason: No longer valid
-test-callback.R	callback fails nicely	refused:callback		ERROR Error: error: stage 3, 'callback' is not supported and not planned: it runs R or Python code
+test-callback.R	callback fails nicely	refused:callback		another text: error: stage 3, 'callback' is not supported and not planned: it runs R or Python code (the test wants 'error in test_stop')
 test-callback.R	callback returns one element per chunk when a chunk is emptied (#249)	refused:callback		ERROR Error: error: stage 3, 'callback' is not supported and not planned: it runs R or Python code
 test-callback.R	callback without ouput and multiple file	aside		
 test-callback.R	callback works if all the points are not exposed	aside		
 test-callback.R	callback works with default args	aside		
 test-callback.R	callback works with many args	aside		
-test-chunk.R	processing by chunks works	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test-chunk.R	processing by chunks works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans1$local_maximum) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
 test-classify_noise.R	classify noise with ipf fails if r < 0	builds		
 test-classify_noise.R	classify noise with ipf works	differs	V305: lasR looks as far as the root of the radius; a radius of 2 here gives its counts for 4	ans$npoints_per_class (`actual`) not equal to c(`1` = 60267, `2` = 7954, `9` = 3889, `18` = 1293) (`expected`). `actual`: 61332 8159 3897 15 `expected`: 60267 7954 3889 1293 | ans$npoints_per_class (`actual`) not equal to c(`1` = 56907, `2` = 7365, `9` = 3860, `18` = 5271) (`expected`). `actual`: 61313 8158 3897 35 `expected`: 56907 7365 3860 5271 | said: warning: stage 3, 'classify_with_ipf' looks for neighbours within its `radius`, 4, where lasR looks within the square root of the number: what lasR finds with 4 is found here with 2
 test-classify_noise.R	classify noise with ivf support filter	pass		
@@ -41,42 +41,42 @@ test-classify_noise.R	classify noise with ivf works with non cubic voxels	pass
 test-classify_noise.R	classify noise with ivf works with points on the edge of the grid (#354)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-classify_noise.R	classify noise with sor fails if k < 2	builds		
 test-classify_noise.R	classify noise with sor works	pass		
-test-cog.R	write_cog combines the files written per chunk with * or .vrt	waits:write_cog		ERROR Error: error: stage 6, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-cog.R	write_cog fails when the source raster is not on disk or is the same file	waits:write_cog		ERROR Error: error: stage 4, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-cog.R	write_cog fails with invalid arguments	waits:write_cog		ERROR Error: error: stage 4, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-cog.R	write_cog works on a collection of files processed in parallel	waits:write_cog		ERROR Error: error: stage 4, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-cog.R	write_cog works with a raster derived from another raster stage	waits:write_cog		ERROR Error: error: stage 5, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-cog.R	write_cog works with a source raster written in a user defined file	waits:write_cog		ERROR Error: error: stage 4, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-cog.R	write_cog writes a COG identical to the source raster	waits:write_cog		ERROR Error: error: stage 4, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs
-test-concurrent-files.R	Running pipelines in parallel works with R-based stages	refused:aggregate		`ans <- exec(rasterize(10, mean(Z)), on = f)` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
+test-cog.R	write_cog combines the files written per chunk with * or .vrt	pass		
+test-cog.R	write_cog fails when the source raster is not on disk or is the same file	differs	V415, D377: a raster without a file is written; the two other refusals have other words (D402)	no error, and the test wants 'not written on disk' | another text: error: stage 4, 'write_cog': cannot write '<tmp>/file.tif': it is the output of stage 3, 'rasterize' (the test wants 'must be different') | another text: error: stage 4, 'write_cog': cannot write '<tmp>/file.tif': it is the output of stage 3, 'rasterize' (the test wants 'must be different')
+test-cog.R	write_cog fails with invalid arguments	text	D402: each is refused, `output` missing and with a *	another text: error: stage 4, 'write_cog': `output`, the file to write, is missing (the test wants 'file name is required') | another text: error: stage 4, 'write_cog': `output` can hold no * and no tag: a run writes one file (the test wants 'wildcard') | said: error: stage 4, 'write_cog': `output` must end with `.tif` or `.tiff` | error: stage 4, 'write_cog': `resampling` must be `nearest`, `bilinear`, `cubic`, `cubicspline`, `lanczos`, `average` or `mode`, and is 'foo'
+test-cog.R	write_cog works on a collection of files processed in parallel	pass		
+test-cog.R	write_cog works with a raster derived from another raster stage	pass		
+test-cog.R	write_cog works with a source raster written in a user defined file	pass		
+test-cog.R	write_cog writes a COG identical to the source raster	differs	V418: Deflate, not ZSTD	any(grepl("ZSTD", d)) is not TRUE `actual`: FALSE `expected`: TRUE
+test-concurrent-files.R	Running pipelines in parallel works with R-based stages	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
 test-copc.R	Max depth in COPC	lasr	skip: Reason: COPC file does not exist	Reason: COPC file does not exist
 test-copc.R	Write COPC	lasr	skip: Reason: COPC file does not exist	Reason: COPC file does not exist
-test-copc.R	rewriting a COPC file does not duplicate the .copc suffix (#330)	waits:write_copc		ERROR Error: error: stage 3, 'write_las' to a `.copc.laz` file is not supported yet: it is planned for phase 5 of lasr-rs
+test-copc.R	rewriting a COPC file does not duplicate the .copc suffix (#330)	pass		
 test-copc.R	works with COPC	pass		
-test-copc.R	works with COPC #2	waits:write_copc		`exec(write_copc(o), f)` threw an unexpected error. Message: error: stage 3, 'write_las' to a `.copc.laz` file is not supported yet: it is planned for phase 5 of lasr-rs Class: simpleError/error/condition
+test-copc.R	works with COPC #2	pass		
 test-cppapi.R	test1 works	builds		
 test-cppapi.R	test2 works	builds		
-test-crs.R	Object are assigned a CRS	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test-crs.R	Object are assigned a CRS	gpkg:pass		
 test-crs.R	an invalid CRS does not silence the GDAL error messages	skipped	a gap of the front end: messages of GDAL come to R only from lasR's own library	Reason: the GDAL errors raised by lasR are not reported to R
-test-crs.R	set_crs fails with invalid epsg	text	EPSG code 12 is not in the EPSG table	ERROR Error: error: stage 3, 'set_crs': EPSG code 12 is not in the EPSG table of lasr-rs, which has no vertical CRS: give the WKT of the CRS
-test-crs.R	set_crs fails with invalid wkt	text	malformed WKT at byte 3	ERROR Error: error: stage 3, 'set_crs': malformed WKT at byte 3: an opening bracket was expected
+test-crs.R	set_crs fails with invalid epsg	text	EPSG code 12 is not in the EPSG table	another text: error: stage 3, 'set_crs': EPSG code 12 is not in the EPSG table of lasr-rs, which has no vertical CRS: give the WKT of the CRS (the test wants 'crs not found')
+test-crs.R	set_crs fails with invalid wkt	text	malformed WKT at byte 3	another text: error: stage 3, 'set_crs': malformed WKT at byte 3: an opening bracket was expected (the test wants 'WKT string')
 test-crs.R	set_crs works with epsg	differs	FX-9: `-keep_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-keep_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-crs.R	set_crs works with wkt	differs	FX-9: `-keep_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-keep_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-csf.R	CSF does not read past the ground index vector (#321)	pass		
 test-csf.R	CSF works	pass		
 test-csf.R	CSF works with a filter	pass		
-test-delete_points.R	delete point memory reallocation works	waits:svd		`exec(pipeline, on = f)` threw an unexpected error. Message: error: stage 4, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs Class: simpleError/error/condition
+test-delete_points.R	delete point memory reallocation works	pass		
 test-delete_points.R	delete_points works (batch)	pass		
 test-delete_points.R	delete_points works (streaming)	pass		
 test-delete_points.R	delete_points works when 0 point left # 46 (batch)	pass		
-test-edit.R	Edit attribute fails	text	the points have no attribute 'ABC'	ERROR Error: error: stage 3, 'edit_attribute', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: the points have no attribute 'ABC'
+test-edit.R	Edit attribute fails	text	the points have no attribute 'ABC'	another text: error: stage 3, 'edit_attribute', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: the points have no attribute 'ABC' (the test wants 'No attribute 'ABC' found') | another text: error: stage 4, 'edit_attribute', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: the points have no attribute 'ABC' (the test wants 'No attribute 'ABC' found')
 test-edit.R	Edit attribute works	pass		
 test-ept.R	EPT depth filtering works	pass		
 test-ept.R	EPT local read matches LAS source	pass		
 test-ept.R	EPT pipeline integration works	pass		
 test-ept.R	EPT reader detects non-laszip dataType	pass		error: cannot read <tmp>/ept-bad/ept.json: its dataType is 'binary', and lasr-rs reads EPT datasets of laszip tiles only
 test-ept.R	EPT spatial query fetches only needed tiles	differs	V2: lasR writes the points of the tiles that lie outside the query	quad$npoints (`actual`) not equal to 18806 (`expected`). `actual`: 16294 `expected`: 18806 | quad2$npoints (`actual`) not equal to 23306 (`expected`). `actual`: 20244 `expected`: 23306
-test-ept.R	Multiple EPT endpoints produce an error	text	a .vpc file or an ept.json is the only input of a run	ERROR Error: error: cannot build the catalog: a .vpc file or an ept.json is the only input of a run: it cannot be mixed with files, directories or another one
+test-ept.R	Multiple EPT endpoints produce an error	text	a .vpc file or an ept.json is the only input of a run	another text: error: cannot build the catalog: a .vpc file or an ept.json is the only input of a run: it cannot be mixed with files, directories or another one (the test wants 'single EPT')
 test-filter.R	Filters errors	builds		
 test-filter.R	R convient filters work	builds		
 test-filter.R	Usage works	builds		
@@ -88,42 +88,42 @@ test-filter.R	rasterize works with a filter (#29)	refused:aggregate		ERROR Error
 test-focal.R	focal works	pass		
 test-focal.R	focal works with 1 pixel	pass		
 test-focal.R	focal works with multibands	pass		
-test-gdaldataset.R	fails if wrong extension	text	a raster is a GeoTIFF, so '<name>.bla' must end in .tif	ERROR Error: error: stage 3, 'rasterize': a raster is a GeoTIFF, so '<tmp>/file.bla' must end in .tif or .tiff, or in .vrt for a VRT of one for each chunk
-test-hulls.R	hulls replaces tags in the file name	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-gdaldataset.R	fails if wrong extension	text	a raster is a GeoTIFF, so '<name>.bla' must end in .tif	another text: error: stage 3, 'rasterize': a raster is a GeoTIFF, so '<tmp>/file.bla' must end in .tif or .tiff, or in .vrt for a VRT of one for each chunk (the test wants 'file extension 'bla' not registered in the database') | another text: error: stage 3, 'rasterize': a raster is a GeoTIFF, so '< ... (426 characters, 3a1970a52ca10731)
+test-hulls.R	hulls replaces tags in the file name	gpkg:pass		
 test-hulls.R	hulls works with complex shapes	lasr	skip: Reason: Complex shapes for triangulation hulls not supported	Reason: Complex shapes for triangulation hulls not supported
-test-hulls.R	hulls works with multiple file and a buffer	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
-test-hulls.R	hulls works with multiple files	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
-test-hulls.R	hulls works with triangulation	lasr	fail: ERROR Error: 'st_exterior_ring' is not an exported object from 'namespace:sf'	ERROR Error: error: stage 4, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-hulls.R	hulls works with multiple file and a buffer	gpkg:pass		
+test-hulls.R	hulls works with multiple files	gpkg:pass		
+test-hulls.R	hulls works with triangulation	lasr	the image: its sf has no st_exterior_ring, which the test calls	ERROR Error: 'st_exterior_ring' is not an exported object from 'namespace:sf'
 test-lidR-compatibility.R	lasR supports a LAS from lidR	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
 test-lidR-compatibility.R	lasR supports a LAScatalog from lidR	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
-test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for	ERROR Error: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_dsm_5m.tif: it has 1 band, and band 2 is asked for | said: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_1.laz: it is no TIFF file: it starts with 'LASF'
+test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for	another text: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_dsm_5m.tif: it has 1 band, and band 2 is asked for (the test wants 'beyond the number of bands') | another text: error: stage 3, 'load_raster': the raster <tmp>/file.tif and the points do not meet (the test wants 'non overlaping bounding boxes') | said: error: stage 3, 'load_raster': cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts_1.laz: it is no TIFF file: it starts with 'LASF'
 test-load.R	load raster works	pass		
 test-local_maximum.R	.build_ws_lut handles scalar, function, and bad input	builds		
-test-local_maximum.R	local maximum can flag the points	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum does not confuse points with negative stored Y	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum records use_attribute as a vector field	waits:local_maximum		ERROR Error: error: stage 6, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works with a raster	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works with a raster with multiple files	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works with deleted points	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works with extra bytes	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works with multiple files	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	local maximum works with wildcard (#62)	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	variable window function detects tree tops	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test-local_maximum.R	local maximum can flag the points	differs	V380: 2 of 177 tops	sum(res$UserData) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177 | sum(res$lm) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177 | said: error: stage 3, 'local_maximum', on the points of /opt/lasr/rlib/lasR/extdata/MixedConifer.las: the points have no attribute 'lm'
+test-local_maximum.R	local maximum does not confuse points with negative stored Y	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
+test-local_maximum.R	local maximum records use_attribute as a vector field	gpkg:pass		
+test-local_maximum.R	local maximum works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 6 `expected`: 297 6 | dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
+test-local_maximum.R	local maximum works with a raster	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of both rasters agree within 1e-4	dim(ans[[2]]) (`actual`) not equal to c(258L, 1L) (`expected`). `actual`: 256 1 `expected`: 258 1 | dim(ans[[4]]) (`actual`) not equal to c(220L, 1L) (`expected`). `actual`: 206 1 `expected`: 220 1
+test-local_maximum.R	local maximum works with a raster with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of the raster agree within 1e-4	nrow(u$local_maximum) (`actual`) not equal to 2099L (`expected`). `actual`: 2093 `expected`: 2099
+test-local_maximum.R	local maximum works with deleted points	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177
+test-local_maximum.R	local maximum works with extra bytes	gpkg:pass		warning: stage 3, 'local_maximum': <tmp>/file.geojson: its CRS is not written, because it has no EPSG code: GDAL and other programs take the coordinates of a GeoJSON file without a CRS for longitude and latitude of WGS 84
+test-local_maximum.R	local maximum works with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(2234, 6) (`expected`). `actual`: 2230 6 `expected`: 2234 6
+test-local_maximum.R	local maximum works with wildcard (#62)	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 6 `expected`: 297 6
+test-local_maximum.R	variable window function detects tree tops	gpkg:pass		
 test-local_maximum.R	variable window roughly matches lidR lmf	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
 test-local_maximum.R	variable window sets the tile buffer from the widest window	builds		
-test-local_maximum.R	variable window with a constant function equals scalar ws	lasr	at times: lasR gives other tops from run to run, as V380 tells of several threads	ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-local_maximum.R	variable window works on a raster	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test-local_maximum.R	variable window with a constant function equals scalar ws	lasr	at times: lasR gives other tops from run to run, as V380 tells of several threads	
+test-local_maximum.R	variable window works on a raster	gpkg:pass		
 test-metric_engine.R	metric_engine with summarise with multiple file	pass		
 test-metric_engine.R	metric_engine works	pass		warning: the points have no attribute 'R'; it reads as 0 | warning: the points have no attribute 'B'; it reads as 0
 test-metric_engine.R	metric_engine works with extrabyte	pass		
 test-metric_engine.R	metric_engine works with non existing extrabyte	pass		warning: the points have no attribute 'plop'; it reads as 0
 test-miscellaneous.R	.onLoad	builds		
-test-miscellaneous.R	empty folder #160	text	there is nothing to read: the inputs hold no LAS or LAZ file	ERROR Error: error: cannot build the catalog: there is nothing to read: the inputs hold no LAS or LAZ file
+test-miscellaneous.R	empty folder #160	text	there is nothing to read: the inputs hold no LAS or LAZ file	another text: error: cannot build the catalog: there is nothing to read: the inputs hold no LAS or LAZ file (the test wants 'There is no file to read')
 test-miscellaneous.R	miscellaneous	builds		
 test-miscellaneous.R	temp files	builds		
-test-neighborhood_metrics.R	neighborhood metrics works	waits:local_maximum		ERROR Error: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-noprocess.R	it is possible to flag some files for not being processed	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-neighborhood_metrics.R	neighborhood metrics works	gpkg:pass		
+test-noprocess.R	it is possible to flag some files for not being processed	gpkg:pass		
 test-noprocess.R	the file not processed is used as buffer	aside		
 test-openmp.R	set_strategy works	builds		
 test-openmp.R	thread tools work	builds		
@@ -132,17 +132,17 @@ test-options.R	parallel stategy tools are working	builds
 test-parallel_read.R	LASlib transforms are read sequentially	aside		
 test-parallel_read.R	a truncated file is an R error, not a crash, with every strategy	pass		warning: <tmp>/file.laz: it seems to be cut short, as by a broken download, or the offset of its chunk table is damaged: the table should be at byte 369516, and the file has 258677 bytes; reading its points may fail | error: chunk 0, file: cannot read <tmp>/file.laz: at byte 421, the offset of its c ... (478 characters, d32d1c9166cfa1d0)
 test-parallel_read.R	parallel decoding applies LASlib filters in order	aside		
-test-parallel_read.R	parallel decoding reads only the intervals of a COPC index, in the same order	waits:write_copc		ERROR Error: error: stage 3, 'write_las' to a `.copc.laz` file is not supported yet: it is planned for phase 5 of lasr-rs
+test-parallel_read.R	parallel decoding reads only the intervals of a COPC index, in the same order	pass		
 test-parallel_read.R	parallel decoding reads only the intervals of a LAX index, in the same order	refused:write_lax		ERROR Error: error: stage 3, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs
 test-parallel_read.R	parallel decoding returns the same points in the same order (LAS with LAX)	aside		
 test-parallel_read.R	parallel decoding returns the same points in the same order (LAZ)	aside		
 test-parallel_read.R	parallel decoding works with several files and a buffer	pass		
 test-parallel_read.R	the reader uses threads with concurrent-points only	differs	it looks for a message of lasR on the threads that decode; lasr-rs says none	any(grepl("Decoding with 2 threads", x)) is not TRUE `actual`: FALSE `expected`: TRUE
-test-pipelines.R	buffer tiles	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-pipelines.R	buffer tiles	gpkg:pass		
 test-pipelines.R	independent_files processes overlapping files separately	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
-test-pipelines.R	normalize & dtm	waits:transform_with		ERROR Error: error: stage 6, 'transform_with': this version of lasr-rs does not run this stage yet
+test-pipelines.R	normalize & dtm	pass		
 test-pipelines.R	pipleline info works	builds		
-test-pipelines.R	processor does not fails without reader	waits:local_maximum		ERROR Error: error: stage 2, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test-pipelines.R	processor does not fails without reader	gpkg:differs	V474: `hulls` needs no point and can come before the reader; `local_maximum` there is refused in other words (D402)	another text: error: stage 2, 'local_maximum': it needs points, and no reader comes before it (the test wants 'not preceded by a reader stage') | no error, and the test wants 'A 'reader' stage is missing or is at an incorrect position in the pipeline'
 test-pits_fill.R	pits filling works (no streaming)	pass		
 test-pits_fill.R	pits filling works with multiple files	differs	V296: lasR's noise makes the triangulation anew in every run, so that two runs of lasR differ in 2,446 cells here; ours differs from one in 2,740, and one more cell has data	mean(chm[], na.rm = T) (`actual`) not equal to 334.963 (`expected`). `actual`: 334.963 `expected`: 334.963 | mean(sto[], na.rm = T) (`actual`) not equal to 334.995 (`expected`). `actual`: 334.996 `expected`: 334.995 | sum(is.na(sto[])) (`actual`) not equal to 88555L (`expected`). `actual`: 88554 `expected`: 88555 | said: warning: stage 5, 'pit_fill': 95382 cells of the raster have a value that points that their chunks did not read could change, and 73252 have none and could have one; a `buffer` larger than 31.75 makes them fewer
 test-print.R	convenient filters work	builds		
@@ -150,7 +150,7 @@ test-print.R	filter_usage works	builds
 test-print.R	prints works with complex pipeline	builds		
 test-ptd.R	PTD works	pass		
 test-ptd.R	PTD works with a filter	pass		
-test-queries.R	circle buffer is removed #142	differs	D394: at the rim of a query with a buffer `max` takes the core points alone; to pass once it is built	sum(is.na(ans[])) (`actual`) not equal to 146 (`expected`). `actual`: 160 `expected`: 146
+test-queries.R	circle buffer is removed #142	pass		
 test-queries.R	circle buffer is removed #80	pass		
 test-queries.R	circle query larger than the coverage returns the whole coverage #143 #147	pass		
 test-queries.R	circle query partially outside the coverage keeps its center #147	pass		
@@ -158,12 +158,12 @@ test-queries.R	reader_circle creates raster with minimal bbox	pass
 test-queries.R	reader_circle perform a queries	aside		
 test-queries.R	reader_circle works with a buffer (#141)	pass		
 test-queries.R	reader_circle works with no match	pass		warning: query 1 of the reader, the circle of radius 20 around (280000, 5280000), meets no source: it makes no chunk | warning: query 2 of the reader, the circle of radius 20 around (280000, 5280000), meets no source: it makes no chunk
-test-rasterize.R	rasterize captures the expression	refused:aggregate		`exec(met, on = f)` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition
-test-rasterize.R	rasterize captures the expression and handles error	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
+test-rasterize.R	rasterize captures the expression	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition
+test-rasterize.R	rasterize captures the expression and handles error	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'must only return a vector of numbers or a list of atomic numbers') | another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'user expression must only return numbers')
 test-rasterize.R	rasterize expression works	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
 test-rasterize.R	rasterize expression works multiband	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
 test-rasterize.R	rasterize expression works with extrabytes	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-rasterize.R	rasterize fails	text	invalid metric 'z_p101': a percentile lies between 0 and 100	ERROR Error: error: stage 3, 'rasterize': `method`: invalid metric 'z_p101': a percentile lies between 0 and 100
+test-rasterize.R	rasterize fails	text	invalid metric 'z_p101': a percentile lies between 0 and 100	another text: error: stage 3, 'rasterize': `method`: invalid metric 'z_p101': a percentile lies between 0 and 100 (the test wants 'Percentile out of range') | another text: error: stage 3, 'rasterize': `method`: invalid metric 'i_p101': a percentile lies between 0 and 100 (the test wants 'Percentile ... (812 characters, 90911e7f27343f62)
 test-rasterize.R	rasterize gives the same raster tiled or not when the resolution does not divide the tiles	refused:write_lax		ERROR Error: error: stage 3, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs
 test-rasterize.R	rasterize non streamed works	pass		
 test-rasterize.R	rasterize replaces tags in the file name	pass		error: stage 3, 'rasterize': cannot write '<tmp>/file/{XMIN}.vrt': a run writes one VRT, so that its name can hold no * and no tag
@@ -172,34 +172,34 @@ test-rasterize.R	rasterize streamed works	pass
 test-rasterize.R	rasterize triangulation works with 1 file	pass		
 test-rasterize.R	rasterize triangulation works with 4 files	pass		
 test-rasterize.R	rasterize works with absolute value	pass		
-test-rasterize.R	rasterize works with extrabyte	waits:transform_with		ERROR Error: warning: the points have no attribute 'plop'; it reads as 0 error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
+test-rasterize.R	rasterize works with extrabyte	pass		warning: the points have no attribute 'plop'; it reads as 0
 test-rasterize_buffered.R	Rasterize works with a moving window	pass		
 test-rasterize_buffered.R	Rasterize works with a moving window #2	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
 test-rasterize_buffered.R	Rasterize works with a moving window and multiple files	differs	V42: which points `-keep_every_nth` keeps; without the flag every cell is equal	mean(u[[1]][], na.rm = T) (`actual`) not equal to 334.079 (`expected`). `actual`: 334.079 `expected`: 334.079 | mean(u[[2]][], na.rm = T) (`actual`) not equal to 334.072 (`expected`). `actual`: 334.071 `expected`: 334.072
 test-rasterize_buffered.R	Rasterize works with a moving window and multiple files but is never streamable	builds		
 test-reader_dataframe.R	reader_dataframe propagates the CRS	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
-test-reader_dataframe.R	reader_dataframe works	refused:data_frame		`exec(pipeline, on = las)` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
+test-reader_dataframe.R	reader_dataframe works	refused:data_frame		`object` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-reader_dataframe.R	reader_dataframe works with NIR	lasr	skip: Reason: The problem is also in rlas	Reason: The problem is also in rlas
-test-reader_dataframe.R	reader_dataframe works with RGB	refused:data_frame		`ans <- exec(read + write, on = las)` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
-test-reader_dataframe.R	reader_dataframe works with extrabytes	refused:data_frame		`ans <- exec(read + write, on = las)` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
+test-reader_dataframe.R	reader_dataframe works with RGB	refused:data_frame		`object` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
+test-reader_dataframe.R	reader_dataframe works with extrabytes	refused:data_frame		`object` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
 test-reader_las.R	raw bytes and deprecated extra bytes do not shift the following attributes (#320)	pass		
 test-reader_las.R	read_las works (in memory)	pass		
-test-reader_las.R	reader can read a folder	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-reader_las.R	reader can read a folder	gpkg:pass		
 test-reader_las.R	reader does not segfault on a malformed Extra Bytes VLR (#117)	aside		
-test-reader_las.R	reader fails if file does not exist	text	cannot open missin.las: No such file or directory	ERROR Error: error: cannot open missin.las: No such file or directory (os error 2)
-test-reader_las.R	reader works with multiple files	differs	D73: the same file given twice is refused	`{ ... }` threw an unexpected error. Message: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
-test-reader_las.R	reader works with multiple files and filter	differs	D73: the same file given twice is refused	`{ ... }` threw an unexpected error. Message: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
+test-reader_las.R	reader fails if file does not exist	text	cannot open missin.las: No such file or directory	another text: error: cannot open missin.las: No such file or directory (os error 2) (the test wants 'File not found') | another text: error: cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts.gpkg: an input is a .las, .laz or .vpc file, a directory or an ept.json (the test wants 'Unknown file type')  ... (539 characters, 1ed40a9d4cb0e5a0)
+test-reader_las.R	reader works with multiple files	differs	D73: the same file given twice is refused	`object` threw an unexpected error. Message: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
+test-reader_las.R	reader works with multiple files and filter	differs	D73: the same file given twice is refused	`object` threw an unexpected error. Message: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
 test-reader_las.R	reader works with single file	pass		
 test-reader_las.R	reader_las works (filter case sensitive)	pass		
 test-reader_las.R	reader_las works (streamable)	pass		
-test-reader_pcd.R	Fails with collection	refused:pcd		`{ ... }` threw an unexpected error. Message: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
-test-reader_pcd.R	Fails with mixed format	refused:pcd		ERROR Error: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json
+test-reader_pcd.R	Fails with collection	refused:pcd		`object` threw an unexpected error. Message: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
+test-reader_pcd.R	Fails with mixed format	refused:pcd		another text: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json (the test wants 'Impossible to mix different file formats')
 test-reader_pcd.R	reader_pcd works (ascii in memory)	refused:pcd		ERROR Error: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_ascii.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json
 test-reader_pcd.R	reader_pcd works (binary in memory)	refused:pcd		ERROR Error: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json
 test-reader_pcd.R	reader_pcd works (binary in memory) #2	aside		
 test-reader_pcd.R	reader_pcd works (binary streamable)	refused:pcd		ERROR Error: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json
-test-region_growing.R	growing region works	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-region_growing.R	growing region works with multiple files	lasr	fail: sum(is.na(u$region_growing[])) (`actual`) not equal to 15996L (`expected`). `actual`: 15999 `expected`: 15996	ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test-region_growing.R	growing region works	gpkg:differs	V380: the 46 cells that differ are of the crowns of two tops that are not here	sum(!is.na(trees[])) (`actual`) not equal to 5967L (`expected`). `actual`: 5962 `expected`: 5967 | said: warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
+test-region_growing.R	growing region works with multiple files	lasr	lasR leaves 15,999 cells empty in this image. V380: the 69 cells that differ from it are within 5 m of a missing top	length(unique(u$region_growing[])) (`actual`) not equal to 2235L (`expected`). `actual`: 2231 `expected`: 2235 | nrow(u$local_maximum) is not more than 2234L. Difference: -4 | sum(is.na(u$region_growing[])) (`actual`) not equal to 15996L (`expected`). `actual`: 16018 `expected`: 15996 | said: warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
 test-remote.R	Build a VPC file from remote file	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho	ERROR Error: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84)
 test-remote.R	Spatial query from remote copc file	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho	ERROR Error: error: the request for bytes 0-65535 of https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz failed: the name of the host could not be resolved (6 attempts)
 test-remote.R	public remote COPC endpoint works	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho	ERROR Error: error: the request for bytes 0-65535 of https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz failed: the name of the host could not be resolved (6 attempts)
@@ -220,7 +220,7 @@ test-sampling.R	pixel sampling works with a point on the edge of the grid (#354)
 test-sampling.R	poisson sampling checks neighbour cells on large grids	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-sampling.R	poisson sampling respect filter	pass		
 test-sampling.R	poisson sampling works	pass		
-test-sampling.R	sampling stages fail with an invalid resolution	text	`res` must be a number above 0	ERROR Error: error: stage 3, 'sampling_voxel': `res` must be a number above 0
+test-sampling.R	sampling stages fail with an invalid resolution	differs	V63: no limit on the cells of a grid, so that `sampling_pixel` with 0.001 runs; the three other refusals have other words (D402)	another text: error: stage 3, 'sampling_voxel': `res` must be a number above 0 (the test wants 'res must be > 0') | another text: error: stage 3, 'sampling_pixel': `res` must be a number above 0 (the test wants 'res must be > 0') | another text: error: stage 3, 'sampling_poisson': `distance` must be ... (405 characters, 3b59a95dd253a3b6)
 test-sampling.R	voxel and poisson sampling do not write outside the grid (#354)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-sampling.R	voxel sampling does not merge distinct voxels on large grids	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-sampling.R	voxel sampling respect filter	pass		
@@ -230,7 +230,7 @@ test-sort_points.R	sort works	pass
 test-spikefree.R	Spikefree works	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 1027 (`expected`). `actual`: 1035 `expected`: 1027
 test-spikefree.R	Spikefree works with a filter	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 24822 (`expected`). `actual`: 24830 `expected`: 24822
 test-spikefree.R	Spikefree works with a filter #2	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 1027 (`expected`). `actual`: 1035 `expected`: 1027
-test-stop_if.R	stop_if works	waits:hulls		ERROR Error: error: stage 5, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-stop_if.R	stop_if works	gpkg:pass		
 test-summarise.R	summarise returns one row per chunk when a chunk is emptied (#249)	pass		
 test-summarise.R	summary area ignores circles north or south of the coverage but within the buffer	pass		
 test-summarise.R	summary area ignores queries outside the coverage but within the buffer	pass		
@@ -245,60 +245,60 @@ test-summarise.R	summary reports area, point density and pulse density	pass
 test-summarise.R	summary works on non streaming mode with buffer	pass		
 test-summarise.R	summary works with 1 file	pass		
 test-summarise.R	summary works with 4 files	pass		
-test-svd.R	geometry_features normals always up	waits:svd		ERROR Error: error: stage 3, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs
-test-svd.R	geometry_features overwrites	waits:svd		ERROR Error: error: stage 3, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs
-test-svd.R	geometry_features overwrites #2	waits:svd		ERROR Error: error: stage 4, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs
-test-svd.R	geometry_features works	waits:svd		ERROR Error: error: stage 3, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs
-test-svd.R	geometry_features works with radius	waits:svd		ERROR Error: error: stage 3, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs
-test-svd.R	knn with deleted points does not crash	waits:svd		`exec(pipeline, on = f)` threw an unexpected error. Message: error: stage 4, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs Class: simpleError/error/condition
-test-transform_with.R	hag() does not discard points outside the hull of the ground points (#270)	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
-test-transform_with.R	tw can normalize	waits:transform_with		ERROR Error: error: stage 4, 'transform_with': this version of lasr-rs does not run this stage yet
+test-svd.R	geometry_features normals always up	pass		
+test-svd.R	geometry_features overwrites	differs	V473: the signs of `coeff` and `normal`	mean(las$coeff00) (`actual`) not equal to 0.306148 (`expected`). `actual`: 0.1 `expected`: 0.3 | mean(las$coeff01) (`actual`) not equal to -0.165424 (`expected`). `actual`: 0.3 `expected`: -0.2 | mean(las$coeff02) (`actual`) not equal to -0.0482646 (`expected`). `actual`: 0.4 `expected`: -0.0
+test-svd.R	geometry_features overwrites #2	text	the points already have an attribute 'inclination' with another type	another text: error: stage 4, 'svd', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: the points already have an attribute 'inclination' with another type: give the new one another name, or remove 'inclination' first (the test wants 'Cannot add a second attribute 'inclination'')
+test-svd.R	geometry_features works	differs	V473: the signs of `coeff` and `normal`	mean(las$coeff00) (`actual`) not equal to 0.306148 (`expected`). `actual`: 0.1 `expected`: 0.3 | mean(las$coeff01) (`actual`) not equal to -0.165424 (`expected`). `actual`: 0.3 `expected`: -0.2 | mean(las$coeff02) (`actual`) not equal to -0.0482646 (`expected`). `actual`: 0.4 `expected`: -0.0 | mean ... (488 characters, 3888e8a88026256f)
+test-svd.R	geometry_features works with radius	differs	V305, V445: `r`, and the λ of a point without neighbours	sum(is.nan(las$lambda1)) (`actual`) not equal to 24 (`expected`). `actual`: 0 `expected`: 24 | said: warning: stage 3, 'svd' looks for neighbours within its `r`, 0.01, where lasR looks within the square root of the number: what lasR finds with 0.01 is found here with 0.1
+test-svd.R	knn with deleted points does not crash	pass		
+test-transform_with.R	hag() does not discard points outside the hull of the ground points (#270)	pass		
+test-transform_with.R	tw can normalize	pass		
 test-transform_with.R	tw can normalize with a raster	pass		
-test-transform_with.R	tw can normalize with extrabyte	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
-test-transform_with.R	tw can normalize with extrabyte and sets scale and offsets	waits:transform_with		ERROR Error: error: stage 5, 'transform_with': this version of lasr-rs does not run this stage yet
+test-transform_with.R	tw can normalize with extrabyte	pass		
+test-transform_with.R	tw can normalize with extrabyte and sets scale and offsets	pass		warning: stage 5, 'transform_with': 1999 points without a value are deleted
 test-transform_with.R	tw can rotate with a matrix 	pass		
 test-transform_with.R	tw can translate with a matrix 	pass		
-test-transform_with.R	tw fails with non orthogonal matrix	text	the matrix does not only turn and move points	ERROR Error: error: stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows
+test-transform_with.R	tw fails with non orthogonal matrix	text	the matrix does not only turn and move points	another text: error: stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows (the test wants 'the matrix is not orthogonal') | another text: error: stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows (the test wants 'the matrix is not orthogonal')
 test-transform_with.R	tw operator '=' requires store_in_attribute	pass		error: stage 5, 'transform_with': the operator `=` needs `store_in_attribute`
-test-transform_with.R	tw rejects an unsupported operator	text	D402	ERROR Error: error: stage 5, 'transform_with': `operator` must be `-`, `+` or `=`, and is '*'
+test-transform_with.R	tw rejects an unsupported operator	text	D402	another text: error: stage 5, 'transform_with': `operator` must be `-`, `+` or `=`, and is '*' (the test wants 'invalid operator')
 test-transform_with.R	tw with a raster extrapolates nodata with the nearest valid cell (#270)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-transform_with.R	tw with a triangulation extrapolates with the nearest ground point (#270)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-transform_with.R	tw with max_edge keeps the holes but extrapolates outside the hull (#270)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
-test-transform_with.R	tw with operator '=' stores raster value as-is into a per-point attribute	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-triangulation.R	interpolation fails with 0 points	waits:transform_with		`exec(mesh + trans, on = f)` threw an unexpected error. Message: error: stage 4, 'transform_with': this version of lasr-rs does not run this stage yet Class: simpleError/error/condition
+test-transform_with.R	tw with operator '=' stores raster value as-is into a per-point attribute	gpkg:pass		warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
+test-triangulation.R	interpolation fails with 0 points	pass		warning: stage 4, 'transform_with': 73403 points of chunk Topography, where there is no point to triangulate, are deleted
 test-triangulation.R	interpolation ignores degenerated triangles on collinear hull edges (#355)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
-test-triangulation.R	triangulate works	waits:triangulate		ERROR Error: error: stage 3, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 of lasr-rs
+test-triangulation.R	triangulate works	gpkg:pass		
 test-triangulation.R	triangulate works with gpstime	differs	FX-9: `-drop_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-triangulation.R	triangulate works with intensity	differs	FX-9: `-drop_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-triangulation.R	triangulate works with multiple files	differs	FX-9: `-drop_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-visual-programming.R	drawflow pipelines works	differs	Drawflow documents are refused by name (1.2)	ERROR Error: error: cannot read the pipeline: Drawflow documents are not supported
-test-vpc.R	vpc reader fails	text	it is not JSON	ERROR Error: error: cannot read <tmp>/file.vpc: it is not JSON: EOF while parsing a value at line 1 column 0
-test-vpc.R	vpc reader works	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
-test-vpc.R	vpc writer does not uses GPS time	refused:write_vpc		`exec(pipeline, on = f)` threw an unexpected error. Message: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84) Class: simpleError/error/condition
-test-vpc.R	vpc writer fails without CRS	refused:write_vpc		ERROR Error: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84)
+test-vpc.R	vpc reader fails	text	it is not JSON	another text: error: cannot read <tmp>/file.vpc: it is not JSON: EOF while parsing a value at line 1 column 0 (the test wants 'JSON parsing error')
+test-vpc.R	vpc reader works	gpkg:pass		
+test-vpc.R	vpc writer does not uses GPS time	refused:write_vpc		`object` threw an unexpected error. Message: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84) Class: simpleError/error/condition
+test-vpc.R	vpc writer fails without CRS	refused:write_vpc		another text: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84) (the test wants 'Invalid CRS. Cannot write a VPC file') | `object` threw an unexpected error. Message: error: stage 4, 'write_vpc' is not supported: it is de ... (409 characters, bafce510939d925a)
 test-vpc.R	vpc writer uses GPS time	refused:write_vpc		ERROR Error: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84)
 test-vpc.R	vpc writer works	refused:write_vpc		ERROR Error: error: stage 3, 'write_vpc' is not supported: it is deferred to a later version (it needs the footprints of the files in WGS 84)
-test-vrt.R	a .vrt output name cannot contain a wildcard	text	a run writes one VRT, so that its name can hold no * and no tag	ERROR Error: error: stage 3, 'rasterize': cannot write '<tmp>/*_dtm.vrt': a run writes one VRT, so that its name can hold no * and no tag
+test-vrt.R	a .vrt output name cannot contain a wildcard	text	a run writes one VRT, so that its name can hold no * and no tag	another text: error: stage 3, 'rasterize': cannot write '<tmp>/*_dtm.vrt': a run writes one VRT, so that its name can hold no * and no tag (the test wants 'wildcard')
 test-vrt.R	a .vrt output works for a raster stage that needs a buffer	differs	D356: one file has the cells between the files that `focal` reaches; the files of the chunks do not	terra::values(ans[[1]]) (`actual`) not equal to terra::values(ans[[2]]) (`expected`). actual vs expected [,1] actual[2, ] NaN actual[3, ] NaN actual[4, ] NaN - actual[5, ] NaN + expected[5, ] 389.92 - actual[6, ] NaN + expected[6, ] 391.255 actual[7, ] 390.89 actual[8, ] 390.293 actual[9, ] 388.854  ... (201959 characters, cc5f0148ae83c662)
 test-vrt.R	a .vrt output works with files processed in parallel	differs	V21, D266: a point on the south edge of a tile is in the cell below in one file, and in the last row of its tile in the VRT	terra::values(ans[[1]]) (`actual`) not equal to terra::values(ans[[2]]) (`expected`). actual vs expected [,1] actual[45451, ] 359.23 actual[45452, ] 359.66 actual[45453, ] 359.19 - actual[45454, ] 359.17 + expected[45454, ] 359.48 actual[45455, ] 358.45 actual[45456, ] 358.86 actual[45457, ] 359.21  ... (1962 characters, 4fe046fe5eb8eb0f)
 test-vrt.R	a .vrt output writes one file per chunk combined into a VRT	differs	V21, D266: a point on the south edge of a tile is in the cell below in one file, and in the last row of its tile in the VRT	terra::values(v) (`actual`) not equal to terra::values(ans[[2]]) (`expected`). actual vs expected [,1] [,2] actual[45355, ] 365.20 385.60 actual[45356, ] 365.84 385.13 actual[45357, ] 366.36 376.92 - actual[45358, ] 366.89 374.73 + expected[45358, ] 366.89 374.48 actual[45359, ] 365.14 375.75 actual ... (6767 characters, 3874e7558039adf4)
 test-vrt.R	two VRTs in the same folder do not overwrite each other	pass		
-test-withheld.R	stages are skipping withhelded points (2) (batch)	waits:local_maximum		ERROR Error: error: stage 4, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
-test-withheld.R	stages are skipping withhelded points (batch)	waits:triangulate		ERROR Error: error: stage 4, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 of lasr-rs
+test-withheld.R	stages are skipping withhelded points (2) (batch)	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans$local_maximum) (`actual`) not equal to 1516L (`expected`). `actual`: 1515 `expected`: 1516
+test-withheld.R	stages are skipping withhelded points (batch)	gpkg:pass		
 test-withheld.R	stages are skipping withhelded points (streaming)	pass		
-test-writelas.R	Cannot overwrite processed file	text	it is there and cannot be replaced	ERROR Error: error: stage 4, 'write_las': cannot write '/opt/lasr/rlib/lasR/extdata/MixedConifer.las': it is there and cannot be replaced: Permission denied (os error 13)
+test-writelas.R	Cannot overwrite processed file	text	it is there and cannot be replaced	another text: error: stage 4, 'write_las': cannot write '/opt/lasr/rlib/lasR/extdata/MixedConifer.las': it is there and cannot be replaced: Permission denied (os error 13) (the test wants 'Cannot override a file used as a source of point-cloud')
 test-writelas.R	writelas allow controlling format	pass		warning: stage 3, 'write_las': <tmp>/test.las: point format 0 has no field for gpstime, not written
 test-writelas.R	writelas replaces tags in the file name	pass		
 test-writelas.R	writelas works	pass		
 test-writelas.R	writelas writes 1 merged file	pass		
 test-writelas.R	writelas writes 4 files	pass		
-test-writelas.R	writelas writes 4 files with a buffered pipeline	waits:hulls		ERROR Error: error: stage 3, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs
+test-writelas.R	writelas writes 4 files with a buffered pipeline	gpkg:differs	V42: which points `-keep_every_nth` keeps; without the flag the files have the same points	as.numeric(sum(sf::st_area(h))) (`actual`) not equal to 122816.069 (`expected`). `actual`: 122821 `expected`: 122816
 test-writelax.R	write lax works before anything else (not on-the-fly)	refused:write_lax		ERROR Error: error: stage 4, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs
 test-writelax.R	write lax works by chunk	differs	V4: no .lax file is written beside an input	`indexed` (`actual`) not equal to `T` (`expected`). `actual`: FALSE `expected`: TRUE
 test-writelax.R	write lax works on-the-fly	differs	V4: no .lax file is written beside an input	`indexed` (`actual`) not equal to c(T, T, F, F) (`expected`). `actual`: FALSE FALSE FALSE FALSE `expected`: TRUE TRUE FALSE FALSE | `lax` has length 0, not length 2. | `indexed` (`actual`) not equal to c(T, T, F, T) (`expected`). `actual`: FALSE FALSE FALSE FALSE `expected`: TRUE TRUE FALSE TRUE
 test-writepcd.R	Write PCD works ascii	refused:write_pcd		ERROR Error: error: stage 3, 'write_pcd' is not supported: it is deferred to a later version (PCD files)
 test-writepcd.R	Write PCD works binary	refused:write_pcd		ERROR Error: error: stage 3, 'write_pcd' is not supported: it is deferred to a later version (PCD files)
-test-xptr.R	external pointer works	refused:xptr		`ans <- read_cloud(f, progress = FALSE)` threw an unexpected error. Message: error: stage 3, 'xptr' is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
+test-xptr.R	external pointer works	refused:xptr		`object` threw an unexpected error. Message: error: stage 3, 'xptr' is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
 test-zspeed.R	Computation speed is ok	lasr	skip: Reason: Skipping local tests	Reason: Skipping local tests
 test_basic_import.py	TestBasicImport.test_import_success	builds		
 test_basic_import.py	TestBasicImport.test_version_available	builds		
@@ -358,9 +358,9 @@ test_functions.py	TestWriters.test_write_lax	builds
 test_functions.py	TestWriters.test_write_pcd	builds		
 test_functions.py	TestWriters.test_write_vpc	builds		
 test_independent_files.py	TestIndependentFiles.test_json_option	pass		
-test_independent_files.py	TestIndependentFiles.test_reject_json_conflicts	text	`independent_files` requires a `buffer` and a `chunk` of 0	AssertionError: "independent_files requires buffer = 0 and chunk = 0" does not match "Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 "
-test_independent_files.py	TestIndependentFiles.test_reject_python_conflicts	text	`independent_files` requires a `buffer` and a `chunk` of 0	AssertionError: "independent_files requires buffer = 0 and chunk = 0" does not match "Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 "
-test_independent_files.py	TestIndependentFiles.test_reject_spatial_queries	text	`independent_files` cannot be combined with queries	AssertionError: "independent_files cannot be combined with spatial-query readers" does not match "Execution failed: error: stage 2, 'reader': `independent_files` cannot be combined with queries "
+test_independent_files.py	TestIndependentFiles.test_reject_json_conflicts	text	`independent_files` requires a `buffer` and a `chunk` of 0	another text: Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 (the test wants 'independent_files requires buffer = 0 and chunk = 0') | another text: Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk`  ... (753 characters, 8e8bb9b16ae8fffd)
+test_independent_files.py	TestIndependentFiles.test_reject_python_conflicts	text	`independent_files` requires a `buffer` and a `chunk` of 0	another text: Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 (the test wants 'independent_files requires buffer = 0 and chunk = 0') | another text: Execution failed: error: invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0 (the test wants 'independent_files requires buffer = 0 and chunk = 0')
+test_independent_files.py	TestIndependentFiles.test_reject_spatial_queries	text	`independent_files` cannot be combined with queries	another text: Execution failed: error: stage 2, 'reader': `independent_files` cannot be combined with queries (the test wants 'independent_files cannot be combined with spatial-query readers')
 test_independent_files.py	TestIndependentFiles.test_summary_and_writers	differs	V13: the points of two files over one place count once	AssertionError: 60 != 120
 test_integration.py	TestErrorHandling.test_invalid_stage_parameters	builds		
 test_integration.py	TestIntegrationWorkflows.test_actual_data_processing	pass		Source : LASF (v1.0) | Size : 900.00 B | Extent : 339002.89 339015.12 5248000.00 5248001.24 (xmin, xmax, ymin, ymax) | Points : 30.00 | Area : 15.2 m² | Density : 2.0 pts/m² | Coord. ref. : NAD83 / UTM zone 17N | Schema : | 16 attributes | 30 bytes per point | Name: X | int | Desc: X coordinate | Na ... (1290 characters, 8755f47561b3816c)
@@ -391,10 +391,10 @@ test_stage_results.py	LasRComprehensiveTestSuite.test_error_file_not_found_excep
 test_stage_results.py	LasRComprehensiveTestSuite.test_error_handling_infrastructure_exists	pass		
 test_stage_results.py	LasRComprehensiveTestSuite.test_error_invalid_las_file_exception	lasr	fail: AssertionError: 'LASlib internal error' not found in 'Execution failed: In the parser while reading the file collection: reading header.project_ID_GUID_data_4' 	AssertionError: 'LASlib internal error' not found in 'Execution failed: error: cannot read <tmp>/fake.las: at byte 0, this is not a LAS file: its first bytes are [84, 104, 105, 115], a LAS file starts with "LASF"\n' : Error should mention LAS reading issue
 test_stage_results.py	LasRComprehensiveTestSuite.test_error_invalid_output_directory_exception	text	cannot create a scratch file in '/nonexistent/path'	AssertionError: 'No such file or directory' not found in "Execution failed: error: cannot create a scratch file in '/nonexistent/path': Permission denied (os error 13)\n" : Error should mention directory issue
-test_stage_results.py	LasRComprehensiveTestSuite.test_geometry_features_stage	waits:svd		ValueError: Execution failed: error: stage 3, 'svd' is not supported yet: it is planned for phase 4 of lasr-rs
+test_stage_results.py	LasRComprehensiveTestSuite.test_geometry_features_stage	pass		
 test_stage_results.py	LasRComprehensiveTestSuite.test_json_serialization_roundtrip	pass		
 test_stage_results.py	LasRComprehensiveTestSuite.test_large_pipeline_scalability	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_local_maximum_stage	waits:local_maximum		ValueError: Execution failed: error: stage 3, 'local_maximum' is not supported yet: it is planned for phase 4 of lasr-rs
+test_stage_results.py	LasRComprehensiveTestSuite.test_local_maximum_stage	pass		
 test_stage_results.py	LasRComprehensiveTestSuite.test_memory_efficiency_no_leaks	pass		
 test_stage_results.py	LasRComprehensiveTestSuite.test_multi_stage_pipeline_comprehensive	pass		
 test_stage_results.py	LasRComprehensiveTestSuite.test_pipeline_with_invalid_parameters	differs	a cell of -1 is refused; the test itself calls it questionable	ValueError: Execution failed: error: stage 3, 'rasterize': `res` must be a number above 0

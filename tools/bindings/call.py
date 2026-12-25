@@ -11,17 +11,57 @@ LASR = os.environ.get("LASR", "/lasr/lasr")
 LOG = os.environ.get("CALLS")
 
 
+def lasr(path):
+    try:
+        return subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
+
+
 def run(path):
     """The status, the result and what was told on standard error."""
-    try:
-        ran = subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        ran = subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
-    names = [s["algoname"] for s in json.load(open(path)).get("pipeline", [])]
+    ran, pipeline, back = lasr(path), json.load(open(path)).get("pipeline", []), None
+    if ran.returncode == 2 and ".gpkg is no format of vector outputs" in ran.stderr:
+        # Refused by decision (IO-61). So that the test sees the values, lasr-rs
+        # writes GeoJSON, of which sf makes the file that the test reads.
+        path, back = as_geojson(path), []
+        ran = lasr(path)
+    result = json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout else []
+    if back is not None:
+        result = as_gpkg(result, back)
+        if back:
+            code = "for (f in commandArgs(TRUE)) { sf::st_write(sf::st_read(f, quiet = TRUE), sub('geojson$', 'gpkg', f), quiet = TRUE, delete_dsn = TRUE); unlink(f) }"
+            made = subprocess.run(["Rscript", "-e", code, *back], capture_output=True, text=True)
+            if made.returncode:
+                ran.returncode, ran.stderr = 1, "sf cannot turn the file: " + made.stderr
     if LOG:
         with open(LOG, "a") as log:
-            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr]) + "\n")
-    return ran.returncode, json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout else [], ran.stderr
+            names = [stage["algoname"] for stage in pipeline]
+            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr, back is not None]) + "\n")
+    return ran.returncode, result, ran.stderr
+
+
+def as_geojson(path):
+    """A copy of the pipeline with .geojson where it asks for .gpkg."""
+    whole = json.load(open(path))
+    for stage in whole["pipeline"]:
+        if str(stage.get("output", "")).endswith(".gpkg"):
+            stage["output"] = stage["output"].removesuffix(".gpkg") + ".geojson"
+    with open(path + ".geojson.json", "w") as out:
+        json.dump(whole, out)
+    return out.name
+
+
+def as_gpkg(value, files):
+    """The result with the names that the test asked for; `files` gets the others."""
+    if isinstance(value, str) and value.endswith(".geojson"):
+        files.append(value)
+        return value.removesuffix(".geojson") + ".gpkg"
+    if isinstance(value, list):
+        return [as_gpkg(v, files) for v in value]
+    if isinstance(value, dict):
+        return {k: as_gpkg(v, files) for k, v in value.items()}
+    return value
 
 
 def r(value):

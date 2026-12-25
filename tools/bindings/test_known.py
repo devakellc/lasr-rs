@@ -10,11 +10,11 @@ import known
 FAILS, PASSES = "test-a.R: one", "test-a.R: two"
 
 
-def status(fails="1 is not 2", said=("", ""), classes=("fail", "pass"), code=0):
+def status(fails="1 is not 2", said=("", ""), classes=("fail", "pass"), code=0, turned=False):
     """That of `check` after such a run, against the list of a run as the defaults say."""
     with tempfile.TemporaryDirectory() as runs:
         runs = Path(runs)
-        calls = [[FAILS, ["info"], code, said[0]], [PASSES, ["info"], 0, said[1]]]
+        calls = [[FAILS, ["info"], code, said[0], turned], [PASSES, ["info"], 0, said[1], False]]
         (runs / "calls.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
         lines = zip(("one", "two"), classes, (fails, ""))
         (runs / "ours.tsv").write_text("".join(f"test-a.R\t{t}\t{c}\t{w}\n" for t, c, w in lines))
@@ -36,4 +36,14 @@ assert status(classes=("pass", "pass"), fails="") == 0
 # Whatever the list says.
 assert status(code=-11) == 1
 assert status(fails="1 is not 2", said=("internal error: a panic\n", "")) == 1
+# Words alone are not what differed, and neither is a value behind a refused format.
+assert status(classes=("text", "pass")) == 1
+assert status(turned=True) == 1
+# A test that wants an error of a stage that is refused by decision is refused.
+refused = "another text: 'aggregate' is not supported and not planned: it runs R code"
+assert known.classify("text", refused, "pass") == "refused:aggregate"
+assert known.classify("text", "another text: no such file", "pass") == "text"
+# Python's tests look for the words after the error has come.
+missing = "AssertionError: 'File not found' not found in 'Execution failed: error: cannot open a.las'"
+assert known.classify("fail", missing, "pass") == "text"
 print("ok")

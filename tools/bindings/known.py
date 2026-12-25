@@ -12,7 +12,9 @@ standard error beside it. The classes:
                 lasr-rs; a reason that begins with "at times" stays when it passes once
   waits:<stage> the stage is planned and not there yet
   refused:<what> not supported by decision
-  text          fails by the words of an error alone (D402)
+  text          fails by the words of errors alone (D402): each is one, and each is seen
+  gpkg:<class>  asks for GeoPackage, which lasr-rs refuses (IO-61). The class is what the
+                test gives when lasr-rs writes GeoJSON, of which sf makes the .gpkg
   differs       anything else; the reason is written by hand, and begins with "open"
                 while it is not known whole
 `check` fails when a test is not of its class any more or gives something else,
@@ -60,9 +62,8 @@ def classify(status, why, ran):
         return "refused:data_frame"
     if ".pcd: an input is" in why:
         return "refused:pcd"
-    if ".gpkg" in why and "must end in" in why:
-        return "refused:gpkg"
-    return "differs"
+    words = re.match(r"AssertionError: '.*' not found in ['\"]Execution failed: error: ", why)
+    return "text" if status == "text" or words else "differs"
 
 
 def steady(text):
@@ -79,9 +80,11 @@ def steady(text):
 
 def results(runs):
     """The class of each test and what it gives, and the runs that broke."""
-    ran, told, broken = {}, collections.defaultdict(list), []
+    ran, told, broken, turned = {}, collections.defaultdict(list), [], set()
     for line in open(runs / "calls.jsonl", encoding="utf-8"):
-        test, stages, status, error = json.loads(line)
+        test, stages, status, error, as_geojson = json.loads(line)
+        if as_geojson:
+            turned.add(test)
         if stages != "lasR":
             ran[test] = "pass"
         ran.setdefault(test, "aside")
@@ -98,11 +101,12 @@ def results(runs):
         beside = [line for line in said if " ".join(line.split()) not in " ".join(why.split())]
         if beside:
             gives = " | said: ".join(filter(None, [gives, steady(" | ".join(beside))]))
-        out[key] = (classify(status, why, ran.get(test)), gives)
+        kind = classify(status, why, ran.get(test))
+        out[key] = (f"gpkg:{kind}" if test in turned else kind, gives)
     return out, broken
 
 
-BY_HAND = ("text", "differs", "missing", "skipped")
+BY_HAND = ("text", "differs", "missing", "skipped", "gpkg:text", "gpkg:differs")
 
 
 def write(runs, from_lasr=True):
@@ -120,14 +124,15 @@ def write(runs, from_lasr=True):
         reason = ""
         if status != "pass":
             kind = "lasr"
-            keeps = not from_lasr or old_reason.startswith("at times")
+            # What a person wrote stays; the text of lasR is asked anew.
+            keeps = not from_lasr or not old_reason.startswith(("fail: ", "skip: "))
             reason = old_reason if keeps and old_kind == "lasr" else f"{status}: {steady(why)[:160]}"
         elif old_reason.startswith("at times"):
             kind, reason = old_kind, old_reason
         elif kind in BY_HAND:
             reason = "?"
-            if old_kind == kind or old_kind == "text" and kind == "differs":
-                kind, reason = old_kind, old_reason or "?"
+            if old_kind == kind:
+                reason = old_reason or "?"
                 if gives != old_gives and not reason.startswith("?"):
                     reason = "? " + reason
             if reason.startswith("?"):
@@ -156,11 +161,11 @@ def check(runs):
         elif reason.startswith("open"):
             still_open.append((*key, reason))
         # In the classes of the list that a person chose it is what the test gives that counts.
-        same = kind == now or kind == "text" and now == "differs" or kind == "lasr" and now != "not run"
+        same = kind == now or kind == "lasr" and now != "not run"
         if same and found == gives:
             continue
         what = f"{kind} -> {now}\n    listed: {gives}\n    now:    {found}"
-        passes = now == "pass" and kind not in ("pass", "builds", "not listed")
+        passes = now in ("pass", "gpkg:pass") and kind not in ("pass", "gpkg:pass", "builds", "not listed")
         (better if passes else wrong).append((*key, what))
     for title, tests in (("with a reason that is open", still_open), ("pass now, which the list may say (run.sh update)", better), ("not as listed", wrong)):
         if tests:
