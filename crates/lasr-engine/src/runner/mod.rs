@@ -830,6 +830,8 @@ impl Chunk<'_> {
     /// Whether it is to stop. A long job asks this from time to time, on any
     /// thread, and gives [`Error::Stopped`].
     pub fn is_stopped(&self) -> bool {
+        #[cfg(test)]
+        tests::hear(self);
         self.shared.stop.stops(self.place)
     }
 

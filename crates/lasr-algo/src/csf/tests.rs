@@ -676,19 +676,24 @@ fn the_search_among_neighbours_is_that_of_lasr() {
 }
 
 /// Two points in opposite corners leave nearly every particle to search among
-/// its neighbours. lasR takes 24 s for this square of 60 m, and 2.5 s for one of
-/// 40 m.
+/// its neighbours. lasR takes 24 s for a square of 60 m, and for this one, whose searches
+/// take sixteen times as many steps for sixteen times as many particles, hours. How much
+/// is done is told by the questions, which come after so many steps, and not by a time.
 #[test]
-fn a_cloth_over_two_far_points_takes_no_time() {
-    let cloud = Cloud::new(&[[0.0, 0.0, 0.0], [60.0, 60.0, 1.0]]);
+fn a_cloth_over_two_far_points_takes_few_steps() {
+    let cloud = Cloud::new(&[[0.0, 0.0, 0.0], [240.0, 240.0, 1.0]]);
     let parameters = Parameters {
         iterations: 1,
         slope_smooth: true,
         ..Parameters::default()
     };
-    let start = std::time::Instant::now();
-    assert_eq!(cloud.classify(&parameters), Ok(vec![true, false]));
-    assert!(start.elapsed().as_secs() < 60);
+    const MOST: usize = 1000;
+    let asked = AtomicUsize::new(0);
+    let stop = || asked.fetch_add(1, Ordering::Relaxed) >= MOST;
+    let [x, y, z] = [&cloud.x, &cloud.y, &cloud.z];
+    let ground = classify(x, y, z, &parameters, NonZeroUsize::MIN, &stop);
+    println!("{asked:?} questions");
+    assert_eq!(ground.map(|g| g.points), Ok(vec![true, false]), "{asked:?}");
 }
 
 #[test]

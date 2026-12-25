@@ -20,6 +20,8 @@ mod raster_files;
 mod rasterize;
 mod shape;
 mod spikefree;
+#[cfg(test)]
+mod stops;
 mod summarise;
 mod tops;
 mod transform;

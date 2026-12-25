@@ -1,11 +1,9 @@
 //! `classify_with_csf` (ST-18) on the engine of the product: against its kernel and a
-//! plain rule in one chunk, with every number of threads in many, stopped in the middle,
-//! and against what lasR wrote.
+//! plain rule in one chunk, with every number of threads in many, and against
+//! what lasR wrote. That it stops in the middle is tested in `engine::stages::stops`.
 
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use lasr_algo::{Coordinates, csf};
 use lasr_core::flags::BUFFERED;
@@ -13,7 +11,6 @@ use lasr_core::{BoundingBox, PointCloud, Scaling, Schema, Values, ValuesMut};
 use lasr_engine::engine::{Ended, Engine, Message, Own, Points, Settings, Setup, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Cloth, Operation};
-use lasr_engine::platform::Signal;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
 use lasr_engine::runner::{Error, Pool};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
@@ -37,9 +34,8 @@ fn run_with(
     size: f64,
     stages: &[Value],
     threads: usize,
-    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
 ) -> Result<(Ended, Vec<PointCloud>), String> {
-    let (ended, points, _) = run_hooked(size, stages, threads, interrupted, &|_, _, _| Ok(()))?;
+    let (ended, points, _) = run_hooked(size, stages, threads, &|_, _, _| Ok(()))?;
     Ok((ended, points))
 }
 
@@ -48,7 +44,6 @@ fn run_hooked(
     size: f64,
     stages: &[Value],
     threads: usize,
-    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
     hook: Hook<'_>,
 ) -> Result<(Ended, Vec<PointCloud>, Vec<String>), String> {
     let path = golden::path(FILE);
@@ -93,7 +88,6 @@ fn run_hooked(
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();
     let files = OutputFiles::new(false, None).unwrap();
     let mut settings = Settings::new(&pool, 1 << 32, &files);
-    settings.interrupted = interrupted;
     settings.tell = &tell;
     let ended = engine.run(settings);
     let warnings = warnings.lock().unwrap().clone();
@@ -101,7 +95,7 @@ fn run_hooked(
 }
 
 fn run(size: f64, stages: &[Value], threads: usize) -> Vec<PointCloud> {
-    let (ended, points) = run_with(size, stages, threads, &|| None).unwrap();
+    let (ended, points) = run_with(size, stages, threads).unwrap();
     assert!(ended.message.is_none(), "{stages:?}: {:?}", ended.message);
     points
 }
@@ -273,45 +267,6 @@ fn chunks_side_by_side_give_the_same_classes() {
     }
 }
 
-/// EN-45: a cloth that falls all its steps, towards points 1.5 km away, which takes longer
-/// than the test allows.
-#[test]
-fn a_run_is_stopped_in_the_middle_of_a_cloth() {
-    let stages = [
-        json!({"algoname": "nothing", "loop": true}),
-        cloth(json!({"cloth_resolution": 0.04, "iterations": 150})),
-    ];
-    let lower = |_: usize, _: &StageChunk<'_>, points: &mut PointCloud| {
-        let scale = points.schema().coordinates()[2].scale();
-        let ValuesMut::I32(z) = points.values_mut(2) else {
-            panic!("Z is stored in 32 bits")
-        };
-        z[0] -= (1500.0 / scale) as i32;
-        Ok(())
-    };
-    for threads in [1, 8] {
-        let start = Instant::now();
-        let is_told = AtomicBool::new(false);
-        let told = Mutex::new(None);
-        let interrupted = || {
-            // Long after the points are read, and long before the end.
-            (start.elapsed() > Duration::from_millis(400)).then(|| {
-                if !is_told.swap(true, Ordering::Relaxed) {
-                    *told.lock().unwrap() = Some(Instant::now());
-                }
-                Signal::Interrupt
-            })
-        };
-        let (ended, points, _) = run_hooked(ONE, &stages, threads, &interrupted, &lower).unwrap();
-        let ended_after = told.lock().unwrap().expect("it ended before").elapsed();
-        assert!(points.is_empty());
-        assert!(ended.message.is_some(), "it was not stopped");
-        // A second is what the stage has; the machine of the test may have other work.
-        assert!(ended_after < Duration::from_secs(5), "{ended_after:?}");
-        println!("{threads} threads: {ended_after:?}");
-    }
-}
-
 /// EN-24: the plan counts the cloth over the chunk and its buffer, and the largest when
 /// there are two.
 #[test]
@@ -431,7 +386,7 @@ fn a_cloth_that_is_larger_than_the_plan_says_counts_with_that() {
             counted.lock().unwrap().push((now, cloth));
             Ok(())
         };
-        let (ended, _, _) = run_hooked(ONE, &stages, 2, &|| None, &hook).unwrap();
+        let (ended, _, _) = run_hooked(ONE, &stages, 2, &hook).unwrap();
         assert!(ended.message.is_none(), "{:?}", ended.message);
         let counted = counted.into_inner().unwrap();
         let [(before, more), (after, _)] = counted[..] else {
@@ -479,7 +434,7 @@ fn a_point_without_a_place_is_named_by_its_place_in_the_chunk() {
     };
     for more in [json!({}), json!({"filter": "Intensity == 5"})] {
         let stages = [nothing.clone(), cloth(more)];
-        let (ended, _, _) = run_hooked(ONE, &stages, 2, &|| None, &hook).unwrap();
+        let (ended, _, _) = run_hooked(ONE, &stages, 2, &hook).unwrap();
         let error = ended.message.unwrap();
         assert!(error.contains("a coordinate of point 1700 is"), "{error}");
     }
@@ -491,7 +446,7 @@ fn a_point_without_a_place_is_named_by_its_place_in_the_chunk() {
 fn cloths_that_do_not_arrive_are_told_once() {
     let warnings = |size: f64, more: Value| {
         let (ended, points, warnings) =
-            run_hooked(size, &[cloth(more)], 4, &|| None, &|_, _, _| Ok(())).unwrap();
+            run_hooked(size, &[cloth(more)], 4, &|_, _, _| Ok(())).unwrap();
         assert!(ended.message.is_none(), "{:?}", ended.message);
         (points.len(), warnings)
     };
@@ -527,19 +482,19 @@ fn cloths_that_do_not_arrive_are_told_once() {
 /// parameters tell is refused before anything is read.
 #[test]
 fn what_a_cloth_cannot_do_is_told() {
-    let refused = run_with(ONE, &[cloth(json!({"time_step": 0}))], 1, &|| None);
+    let refused = run_with(ONE, &[cloth(json!({"time_step": 0}))], 1);
     let error = refused.err().unwrap();
     assert!(
         error.contains("`time_step` must be a number above 0"),
         "{error}"
     );
     let gone = json!({"algoname": "remove_attributes", "names": ["Classification"]});
-    let error = run_with(ONE, &[gone, cloth(json!({}))], 1, &|| None);
+    let error = run_with(ONE, &[gone, cloth(json!({}))], 1);
     let error = error.err().unwrap();
     assert!(error.contains("Classification"), "{error}");
     // More particles than there can be.
     let fine = cloth(json!({"cloth_resolution": 1e-6}));
-    let (ended, _) = run_with(ONE, &[fine], 2, &|| None).unwrap();
+    let (ended, _) = run_with(ONE, &[fine], 2).unwrap();
     let error = ended.message.unwrap();
     assert!(error.contains("classify_with_csf"), "{error}");
     assert!(error.contains("cloth"), "{error}");
@@ -550,7 +505,7 @@ fn what_a_cloth_cannot_do_is_told() {
 #[test]
 fn a_cloth_that_cannot_be_has_an_estimate_that_can_be_read() {
     let fine = cloth(json!({"cloth_resolution": 1e-6}));
-    let (_, _, warnings) = run_hooked(ONE, &[fine], 2, &|| None, &|_, _, _| Ok(())).unwrap();
+    let (_, _, warnings) = run_hooked(ONE, &[fine], 2, &|_, _, _| Ok(())).unwrap();
     let [text] = &warnings[..] else {
         panic!("{warnings:?}")
     };
