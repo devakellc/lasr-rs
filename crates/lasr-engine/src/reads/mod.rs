@@ -1283,18 +1283,8 @@ impl<'c> ReadPlan<'c> {
 
     /// The stages that write the triangles that a chunk owns (ST-33, ST-34).
     pub(crate) fn writers_of_triangles(&self) -> impl Iterator<Item = usize> + '_ {
-        let writes = |(index, stage): (usize, &Stage)| {
-            let writes = match stage.operation() {
-                Operation::Triangulate { .. } => stage.output().is_some(),
-                Operation::Hulls => {
-                    let of = self.pipeline.connection(index, ConnectKey::Connect);
-                    of.is_some()
-                }
-                _ => false,
-            };
-            writes.then_some(index)
-        };
-        self.pipeline.stages().iter().enumerate().filter_map(writes)
+        let all = self.descriptions.iter().enumerate();
+        all.filter_map(|(index, d)| (d.triangles != Files::None).then_some(index))
     }
 
     /// Whether the points of a chunk keep which chunk owns them

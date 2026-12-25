@@ -22,7 +22,7 @@ use super::indexes::{self, Indexes};
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Description, Files, Names, Product, needs_one_chunk, replaces_gps_times};
+use crate::describe::{Description, Files, Names, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{
     Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
@@ -284,36 +284,37 @@ pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     }
 }
 
-/// That queries which share points get to all stages that write triangles or to none: a
-/// point keeps one owner, and a query that is stopped owns none (D424, D437).
+/// That no query is stopped between two stages that write triangles, the later of them for
+/// the run, where a query that goes on reads points of it: a point keeps one owner, that at
+/// the first of these stages, and the triangles that the two share would be in no file of
+/// the later one (D424, D437).
 pub(super) fn triangles(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
-    let mut writers = plan.writers_of_triangles();
-    let (Some(first), Some(last)) = (writers.next(), writers.last()) else {
+    let Some(first) = plan.writers_of_triangles().next() else {
         return Ok(());
     };
     if plan.pipeline.catalog().independent_files {
         return Ok(());
     }
     // Files of each query have its triangles whatever the others own (D423).
-    let mut all = plan.writers_of_triangles();
-    let is_of_run =
-        |writer: usize| plan.descriptions[writer].product == Product::Vectors(Files::Merged);
-    if !all.any(is_of_run) {
-        return Ok(());
+    let of_run = |writer: &usize| plan.descriptions[*writer].triangles == Files::Merged;
+    for chunk in plan.chunks.iter() {
+        let Some(stop) = plan.stopped_at(&chunk).filter(|&at| at > first) else {
+            continue;
+        };
+        let later = plan.writers_of_triangles().filter(|&writer| writer > stop);
+        let last = later.filter(of_run).find(|&writer| {
+            let goes_on = |place| plan.gets_to(place, writer);
+            Owners::is_read_by(&plan.chunks, &chunk, goes_on)
+        });
+        if let Some(last) = last {
+            return Err(ReadError::StopBetween {
+                stage: name(plan.pipeline, stop),
+                first: name(plan.pipeline, first),
+                last: name(plan.pipeline, last),
+            });
+        }
     }
-    let between = plan.chunks.iter().find_map(|chunk| {
-        let stop = plan
-            .stopped_at(&chunk)
-            .filter(|at| (first..last).contains(at))?;
-        Owners::is_shared(&plan.chunks, &chunk).then_some(stop)
-    });
-    between.map_or(Ok(()), |stop| {
-        Err(ReadError::StopBetween {
-            stage: name(plan.pipeline, stop),
-            first: name(plan.pipeline, first),
-            last: name(plan.pipeline, last),
-        })
-    })
+    Ok(())
 }
 
 /// That no stage which measures in space ([`measures_space`]) gets points with

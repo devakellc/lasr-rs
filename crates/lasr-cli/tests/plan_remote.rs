@@ -375,6 +375,12 @@ fn a_signal_ends_a_plan_that_waits() {
         ("plan", "INT", 130, "was interrupted"),
         ("run", "TERM", 143, "was told to terminate"),
         ("plan", "HUP", 129, "was stopped"),
+        (
+            "plan",
+            "XCPU",
+            152,
+            "was stopped, since it reached the soft limit",
+        ),
     ] {
         let server = TestServer::start();
         server.put("/a.las", fixture(WEST));
