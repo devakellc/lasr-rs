@@ -50,9 +50,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
-      # `+nightly` takes precedence over rust-toolchain.toml.
+      # `+nightly` takes precedence over rust-toolchain.toml. Each step runs whatever the
+      # earlier ones gave, so that a red one hides no other.
       # The unit tests of the C interface go through each of its `unsafe` blocks (QR-15).
       - run: cargo +nightly miri test -p lasr-capi --lib --no-default-features
+        if: ${{ !cancelled() }}
       # The program in C once more, now with the library itself built for the address
       # sanitizer: with the C compiler's alone it sees what the program and the system's
       # functions touch, and no read that Rust code makes of memory that it freed. A target
@@ -60,11 +62,13 @@ jobs:
       - run: >-
           cargo +nightly test -p lasr-capi --no-default-features
           --target x86_64-unknown-linux-gnu --test c_program the_address_sanitizer
+        if: ${{ !cancelled() }}
         env:
           RUSTFLAGS: -Zsanitizer=address
           LASR_CAPI_IS_SANITIZED: 1
       # The longest by far, up to 35 minutes: so it comes last.
       - run: cargo +nightly miri test -p lasr-core --no-fail-fast
+        if: ${{ !cancelled() }}
 
   # The interoperability job of plan 2.4: builds the reference image (lasR at
   # the reference commit, PDAL, GDAL) and runs the corpus through lasR. The
@@ -113,77 +117,116 @@ jobs:
         with:
           path: reference-image.tar.zst
           key: ${{ steps.image.outputs.cache-primary-key }}
+      # From here on each step runs whatever the earlier ones gave, so that one red
+      # comparison hides no other; the job is red all the same. Without the image
+      # none of those that need it runs.
       - name: Fetch lasR's large fixtures into data/
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         run: python3 tools/data/fetch.py --group lasr
       - run: python3 tools/reference/check_keys.py --strict
+        if: ${{ !cancelled() }}
       - run: tools/reference/run.sh corpus --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # The first point of each height of Topography.las (ST-16).
       - run: tools/reference/run.sh heights --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Two tiles of it, for the pipelines of users (user_* of the corpus).
       - run: tools/reference/run.sh terrain --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Small clouds with the spatial indexes of lasR (write_lax*, lax_of_lasr*).
       - run: tools/reference/run.sh indexes --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh run
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh cells --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh golden --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Grid alignment and cells computed by lasR's own Grid (DM-28, DM-29).
       - run: tools/reference/run.sh grid --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Triangulations made by lasR's own delaunator (AL-1).
       - run: tools/reference/run.sh delaunay --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What lasR's own focal and pit_fill make of rasters (ST-21, ST-22).
       - run: tools/reference/run.sh filters --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Neighbours and points of shapes found by lasR's own indexes (SX-1 to SX-5).
       - run: tools/reference/run.sh index --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # The crowns of trees that lasR's own region_growing grows (FX-33).
       - run: tools/reference/run.sh crowns --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What lasR's cloth simulation makes of clouds on one thread (ST-18).
       - run: tools/reference/run.sh csf --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # The points that lasR classifies as noise (FX-23, FX-24).
       - run: tools/reference/run.sh noise --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What lasR's transform_with stores with rasters that have holes (ST-13).
       - run: tools/reference/run.sh transform_with --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # The shapes of neighbours that lasR's svd finds (FX-35).
       - run: tools/reference/run.sh shape --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # The tops that lasR finds on points and on cells (FX-30 to FX-32).
       - run: tools/reference/run.sh tops --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # LAZ files made by laszip and PDAL, and what laszip decompresses from
       # every LAZ file of the tests (IO-28 to IO-30).
       - run: tools/reference/run.sh laz --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What LASlib selects with .lax files (IO-48), without the benchmark
       # tiles, which this job does not fetch.
       - run: tools/reference/run.sh lax --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # COPC files, and what lasR and PDAL read from them (IO-32 to IO-36).
       - run: tools/reference/run.sh copc --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What `lasr info --json` prints for every fixture, against `pdal info`
       # (CL-4).
       - run: tools/reference/run.sh info --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What lasR, PDAL and LAStools read from files that lasr-rs wrote.
       - run: tools/reference/run.sh written --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What lasR's stages on voxels and cells keep, classify and sort (FX-17
       # to FX-22).
       - run: tools/reference/run.sh voxels --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What GDAL reads from the rasters that lasr-rs wrote (IO-55, IO-56, IO-58).
       - run: tools/reference/run.sh geotiff --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Whether GDAL finds the outlines of triangles valid (FX-34).
       - run: tools/reference/run.sh outline --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # GDAL's validation of the Cloud Optimized GeoTIFF files of the writer and
       # of runs of `write_cog` (IO-60, the exit of phase 5), which are not kept.
       # Only `reference` has the container, so that they are written here.
       - run: cargo test -p lasr-io --test geotiff -- --ignored write_the_cog_files
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: cargo test -p lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh cog --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
       - run: tools/reference/run.sh geojson --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh flatgeobuf --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # lasR's own tests of R and Python with `lasr run` in the place of its engine
       # (P6c-1), against the list of what each of them gives; then with the C interface,
       # called by R and Python themselves, against the same list, and Ctrl-C in both (P6c-2).
       - name: lasR's own tests through lasr-rs
-        timeout-minutes: 30
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        # A first run builds the release, with one codegen unit, and the image of R and Python.
+        timeout-minutes: 60
         env:
           JOBS: 4
         run: |
@@ -215,7 +258,8 @@ jobs:
     name: Tests of the large fixtures
     if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Unoptimised they took from 24 to 54 minutes, by the machine that GitHub gives.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,6 +270,9 @@ jobs:
       # A program that fails hides none of the later ones.
       - run: cargo test --workspace --no-fail-fast -- --ignored large_fixtures --skip large_fixtures_benchmark
         env:
+          # The build takes 8 minutes more and the tests 18 less. Debug assertions
+          # and overflow checks stay on.
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
           LASR_RS_DATA: ${{ github.workspace }}/data
 
   # Reads through lasr-io from an S3 server that is not ours, with signed
@@ -327,6 +374,7 @@ jobs:
             } >> "$GITHUB_ENV"
           }
       - run: rustup toolchain install
+        id: toolchain
       # The test says "read" for each way to read, and "skipped" when it found
       # no server, which must not pass for a success here.
       - name: Read them through lasr-io
@@ -334,8 +382,10 @@ jobs:
           set -o pipefail
           cargo test -q -p lasr-io --test s3_store -- --nocapture | tee read.log
           [ "$(grep -c '^read ' read.log)" -eq 5 ]
-      # The command that reads a private bucket by hand, on the same server.
+      # The command that reads a private bucket by hand, on the same server. It runs
+      # also when the step above failed, but not without the server and its objects.
       - name: Read one with the example
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ env.LASR_S3_STORE_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ env.LASR_S3_STORE_SECRET }}
