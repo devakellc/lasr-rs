@@ -5049,6 +5049,9 @@ An error with other words than the test wants does not end a test any more, so
 that the errors after it are seen as well. That showed V474, and V63 in
 `sampling_pixel` with cells of 0.001.
 
+Of those that pass, 25 look at no value of a stage, but that no error comes or
+that a file is there; the list names them.
+
 With the stand-ins of P6-0, 75 tests did not pass through lasR. The reasons of
 all that differ are in `known.tsv`. In three of them a raster of `spikefree` on
 `Megaplot.las` has 8 cells without data that lasR fills. The outline of the

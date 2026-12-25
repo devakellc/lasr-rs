@@ -37,7 +37,8 @@ found, and is named each time.
 Two things are done so that a test shows all it can:
 
 - lasr-rs refuses GeoPackage (IO-61). A run that asks for it is made again with
-  GeoJSON, of which `sf` makes the file that the test reads. Such a test has the
+  GeoJSON in a temporary directory, of which `sf` makes the file that the test
+  reads. Such a test has the
   class `gpkg:` with what it gives then: `gpkg:pass`, `gpkg:differs`.
 - Where a test wants an error and it comes in other words, the words are noted
   and the test goes on. It has the class `text` when nothing else is wrong, and
@@ -61,6 +62,11 @@ made with that of `2873ac6c`.
 
 What the check does not see:
 
+- a wrong value in a test that looks at none: 25 of those that pass want no
+  error, any error, a file that is there or a result of some shape. Their reason
+  in the list begins with `no value` and says which. It is written by hand: a
+  test that passes for the first time has to be read. The others see a wrong
+  value beyond their own tolerance;
 - a test of class `builds` makes pipelines and runs none, and one of class
   `aside` reads its points back with lasR's `callback`, so that lasR alone ran;
 - the tests of class `lasr` do not pass through lasR here: some need the network
