@@ -7,6 +7,8 @@ docs/benchmarks.md are its.
     python3 tools/bench/stages.py run DIRECTORY LOG [--clouds NAME ...] [--stages NAME ...]
         [--threads 1 8] [--rounds N] [--seconds 600] [--gigabytes 16] [--together 1] [--cut]
     python3 tools/bench/stages.py tables LOG
+    python3 tools/bench/stages.py pairs DIRECTORY LASR LASR [--cloud tile-2] [--stages NAME ...]
+        [--rounds 5]
 
 `make` cuts squares of 0.5, 2 and 8 million points out of a benchmark tile, and makes the
 hard clouds, each of 0.25 and 1 million points: `even`, points at random as many to the
@@ -34,6 +36,11 @@ of its pipeline, for the largest cloud: where it is small, the exponent says lit
 and "load" the median of what the machine had to do at the end of the runs of the row.
 It builds nothing: `cargo build --release -p lasr-cli` comes before, and
 CARGO_TARGET_DIR is heeded.
+
+`pairs` compares two programs, such as the `lasr` of two commits: it runs them in turn on one
+thread and one processor, and prints for each stage the processor time of the whole run with
+either, the medians, and the second by the first. The same source can be compiled to slower
+code when another part of its crate grows, which no test shows: run it before a release.
 """
 
 import argparse
@@ -255,15 +262,16 @@ def points_of(path):
     """The number of points that the header of a LAS 1.4 file says."""
     with path.open("rb") as file:
         head = file.read(255)
-    if head[24:26] != b"\1\4":
-        sys.exit(f"{path} is not LAS 1.4: `make` needs a tile of that version")
     return struct.unpack_from("<Q", head, 247)[0] or struct.unpack_from("<I", head, 107)[0]
 
 
 def make(arguments):
+    source = arguments.tile
+    with open(source, "rb") as file:
+        if file.read(26)[24:] != b"\1\4":
+            sys.exit(f"{source} is not LAS 1.4: `make` needs a tile of that version")
     to = Path(arguments.directory)
     to.mkdir(parents=True, exist_ok=True)
-    source = arguments.tile
     done = subprocess.run([LASR, "info", source, "--json"], check=True, capture_output=True,
                           text=True)
     found = json.loads(done.stdout)["sources"][0]
@@ -417,6 +425,35 @@ def run(arguments):
             raise
 
 
+def pairs(arguments):
+    directory = Path(arguments.directory).resolve()
+    cloud, processor = arguments.cloud, max(os.sched_getaffinity(0))
+
+    def seconds(program, text, work):
+        (work / "p.json").write_text(text)
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        subprocess.run([program, "run", work / "p.json", "--threads=1", "--memory=12G",
+                        "--no-progress"], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL,
+                       preexec_fn=lambda: os.sched_setaffinity(0, [processor]))
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+
+    for name in arguments.stages or list(STAGES):
+        times = [], []
+        with tempfile.TemporaryDirectory(prefix="run-", dir=directory) as work:
+            text = json.dumps(pipeline(str(directory / f"{cloud}.las"),
+                                       stages_of(name) + [stage("summarise")]))
+            text = text.replace("@OUT@", str(Path(work) / "o"))
+            text = text.replace("@RASTER@", str(directory / f"{cloud}.tif"))
+            for turn in range(arguments.rounds):
+                for which in (0, 1) if turn % 2 == 0 else (1, 0):
+                    program = Path(arguments.programs[which]).resolve()
+                    times[which].append(seconds(program, text, Path(work)))
+        one, two = map(median, times)
+        print(f"{two / one:.2f}  {one:.2f}  {two:.2f}  {name}", flush=True)
+
+
 def exponent(small, large, points):
     if min(small, large) <= 0.05:
         return None
@@ -524,8 +561,14 @@ def main():
         one.add_argument(f"--{name}", type=int, default=default)
     one.add_argument("--cut", action="store_true")
     of.add_parser("tables").add_argument("log")
+    one = of.add_parser("pairs")
+    one.add_argument("directory")
+    one.add_argument("programs", nargs=2)
+    one.add_argument("--cloud", default="tile-2")
+    one.add_argument("--stages", nargs="+")
+    one.add_argument("--rounds", type=int, default=5)
     arguments = parser.parse_args()
-    {"make": make, "run": run, "tables": tables}[arguments.what](arguments)
+    {"make": make, "run": run, "tables": tables, "pairs": pairs}[arguments.what](arguments)
 
 
 if __name__ == "__main__":

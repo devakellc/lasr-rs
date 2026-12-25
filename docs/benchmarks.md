@@ -5249,6 +5249,12 @@ out.
   the cloth falls farther and needs 71 iterations at 2 million points and 102 at
   8, and the work in each is the same per particle. That is the method, which
   lasR has too.
+- The same stage took a third more time on 76f44a83 than in this table, hard 4.0
+  and 22.1 s at 2 and 8 million points, with the same source: `lasr-algo` had
+  grown, the compiler cut it into other units, and no longer worked on the lanes
+  of the cloth side by side. Built as one unit both commits are equal. Of the
+  stages that both have no other differs by more than 10 %, one pair of runs
+  each. `stages.py pairs` compares two programs in this way.
 - `spikefree` (1.15, hard 1.16) is above n log n by no more than its runs differ.
 - Where the share of the run is below half, the time is the difference of two that
   are not much apart, and the exponent says little; below a fifth it says nothing,
@@ -5276,8 +5282,8 @@ out.
   that of one chunk: up to two chunks for each thread are in work at once (D214),
   as far as the budget allows. `triangulate`, all, whose chunks each read the
   whole tile here and are planned at 0.81 GB, took 1.8 GB on one thread with a
-  budget of 12 GB, 1.1 with 1.5 and with 1.2 GB; on 8 threads 4.1 with 12 GB and
-  1.5 with 3. No run went beyond its budget.
+  budget of 12 GB, 1.1 with 1.5 and with 1.2 GB; on 8 threads 4.0 to 5.5 with
+  12 GB, and 1.5 with 3. No run went beyond its budget.
 
 Hard clouds of 1 million points, 0.25 million in brackets as an exponent, on one
 thread: `even`, at random; `cell`, all in one square metre; `lattice`; `same`,
@@ -5320,20 +5326,24 @@ middle:
 | `neighborhood_metrics`, hard | 6.22 (1.14) | 0.38 (1.04) | 0.25 (1.05) | 4.94 (1.16) | 1.17 (1.05) | 0.60 (0.96) |
 
 - No stage grew as the square of its points on any cloud of which both sizes
-  ended. Three exponents were above 1.2, and were looked into with 4 million
-  points too, on 76f44a83, three runs each. No search or walk gets longer:
-  - `classify_with_ptd` on `even`: 1.25 and then 1.19, hard 1.33 and then 1.17.
-    Passes (4, hard 5), looks and steps for each point and turned sides for each
-    vertex are the same from 62,500 to 4 million points.
-  - `spikefree` in one cell: 1.39 and then 1.18. Steps, turned sides and marked
-    cells for each point get fewer.
+  ended. Seven exponents of the table are above 1.2. They were looked into on
+  76f44a83 with 4 million points too, three runs each; the second number is from
+  1 to 4 million. No search or walk gets longer:
+  - `classify_with_ptd`, on `even` 1.25 and 1.19, hard 1.33 and 1.17; on `same`
+    1.29 and 1.21, hard 1.29 and 1.16. Passes (4, hard 5), looks and steps for
+    each point and turned sides for each vertex are the same on random points
+    from 62,500 to 4 million. `same` was not counted.
+  - `spikefree` in one cell: 1.39 and 1.18. Steps, turned sides and marked cells
+    for each point get fewer.
   - In both the time for a step grows, and less so in larger clouds. Points come
     in the order of their heights, each at another place in memory, so that this
     is taken to be the caches; it was not measured.
-  - `classify_with_ipf`, hard, on the strip: 1.49 and 1.47. The strip stays as
-    long and gets denser, so that more points lie within the radius: 92 were
-    looked at for each point, 240, and 632. In a strip that is longer with more
-    points it is 240 in all sizes, and at 16 million `n` ends the search.
+  - `classify_with_ipf`, hard, on `strip`: 1.49 and 1.47. The strip stays as long
+    and gets denser, so that more points lie within the radius: 92 were looked at
+    for each point, 240, and 632. In a strip that is longer with more points it
+    is 240 in all sizes, and at 16 million `n` ends the search.
+  - `sampling_poisson`, hard, on `spots`: 1.24 and 1.45. These get denser too. In
+    spots that are wider with more points it is 1.07 and 1.06.
 - `spots` costs the raster of all that lies between them, 50 million cells of
   1 m; `strip` its cells too. A raster holds about two rows of output tiles that
   the plan did not count: 98 MB with 40,000 columns, for 4 rows as for 280, and
