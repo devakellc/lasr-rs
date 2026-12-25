@@ -948,6 +948,8 @@ fn one_pipe_read_after_the_other() {
         let script = r#"test -n "$(cat "$0")" && cat "$1""#;
         set(&mut reader, &["-c", script, &first, &second]);
         let read = running::output(&mut reader);
+        // It does not come to the second when the first was empty, and `lasr` waits then.
+        assert!(!read.stdout.is_empty(), "{name}: the first pipe was empty");
         assert_eq!(child.status().code(), Some(0), "{name}: {}", child.error());
         let result = serde_json::from_slice::<Value>(&read.stdout);
         assert!(result.is_ok(), "{name}: {result:?}");

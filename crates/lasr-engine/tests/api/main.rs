@@ -369,7 +369,20 @@ fn stages_needs_and_a_plan_without_a_run() {
         })
     );
     assert_eq!(json["needs"]["buffer"], needs.buffer);
-    assert_eq!(json["progress"], pipeline.asks_for_progress());
+    for (asks, option) in [
+        (true, ""),
+        (true, r#""progress": true"#),
+        (false, r#""progress": false"#),
+    ] {
+        let text =
+            format!(r#"{{"processing": {{{option}}}, "pipeline": [{{"algoname": "reader"}}]}}"#);
+        let pipeline = Pipeline::from_text(&text).unwrap();
+        let json: Value = serde_json::from_str(&pipeline.to_json()).unwrap();
+        assert_eq!(
+            (pipeline.asks_for_progress(), &json["progress"]),
+            (asks, &asks.into())
+        );
+    }
     assert_eq!(json["warnings"], serde_json::json!([]));
 
     let outcome = Run::plan(pipeline, options("{}")).wait();
