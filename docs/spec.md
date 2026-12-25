@@ -7704,7 +7704,9 @@ cheap. What lasR's own front ends need was read in its sources and tried
   every program in Rust. It has a pool of threads of its own, which ends with it
   (D397), as do all of its other threads: whoever has the outcome has a process
   without them, but for those that a stop does not reach at once, which look up
-  a name or open a connection, for which the end waits a second. The global pool
+  a name or open a connection, for which the end waits a second. The HTTP library
+  looks a name up on one more thread, which nobody waits for: once it has given
+  its answer it can take a moment to go. An address needs none. The global pool
   is made once for a process, so that a second run with another `ncores` would
   keep the first number, and a process made by `fork` would have a pool without
   threads. A panic is an error of the run (EN-20); its place is noted by a hook
