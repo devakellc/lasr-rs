@@ -27,13 +27,17 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::{Operand, csf, focal, pit_fill, ptd};
+use lasr_algo::shape::{Features, Near};
+use lasr_algo::{Operand, csf, focal, octree, pit_fill, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
+use lasr_io::geotiff::Resampling;
+
+use crate::output::has_tag;
 
 pub use catalogue::Unsupported;
-pub use connect::{Links, ProductKind};
+pub use connect::{ConnectKey, Links, ProductKind, Takes};
 pub use error::{PipelineError, PipelineWarning, StageName};
 pub use json::{Document, read};
 pub use texts::{Filter, Metrics};
@@ -47,6 +51,8 @@ pub use lasr_algo::ptd::Parameters as Densification;
 pub use lasr_algo::sampling::Extreme;
 // The parameters of the cloth of `classify_with_csf`.
 pub use lasr_algo::csf::Parameters as Cloth;
+/// The windows of a `local_maximum` (FX-31), as `lasr-algo` has them.
+pub use lasr_algo::tops::{Tops, Windows, WindowsError};
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -145,7 +151,8 @@ pub struct Stage {
     uid: Option<Box<str>>,
     filter: Filter,
     output: Option<Box<str>>,
-    connect: Option<Box<str>>,
+    /// What its keys name, one of each at most, in their order.
+    connections: Vec<(ConnectKey, Box<str>)>,
     operation: Operation,
 }
 
@@ -158,14 +165,16 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
+    /// (D204), a `write_cog` whose output is not one `.tif` for the run, or what else
+    /// lasr-rs does not support.
     pub fn new(
-        operation: Operation,
+        mut operation: Operation,
         filter: Vec<String>,
         output: &str,
     ) -> Result<Self, PipelineError> {
+        let algoname = operation.algoname();
         let refused = |reason: String| PipelineError::Stage {
-            stage: StageName::new(None, operation.algoname()),
+            stage: StageName::new(None, algoname),
             reason,
         };
         operation.check().map_err(refused)?;
@@ -183,35 +192,46 @@ impl Stage {
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
         }
-        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
-            return Err(PipelineError::Unsupported {
-                stage: StageName::new(None, operation.algoname()),
-                form: Some("with an `output`"),
-                support: catalogue::VECTORS,
-            });
-        }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
-        if matches!(operation, Operation::WriteLas { .. }) {
+        if let Operation::WriteLas { version, copc, .. } = &mut operation {
             if output.is_empty() {
                 return Err(refused("`output`, the file to write, is missing".into()));
             }
-            if is_copc(output) {
-                return Err(PipelineError::Unsupported {
-                    stage: StageName::new(None, operation.algoname()),
-                    form: Some("to a `.copc.laz` file"),
-                    support: catalogue::COPC,
-                });
-            }
             if !ends_with(output, ".las") && !ends_with(output, ".laz") {
                 return Err(refused("`output` must end with `.las` or `.laz`".into()));
+            }
+            if !is_copc(output) {
+                if copc.is_some() {
+                    return Err(refused(
+                        "the output of `write_copc` must end with `.copc.laz`".into(),
+                    ));
+                }
+            } else if version.is_some_and(|version| version != 4) {
+                return Err(refused(
+                    "a `.copc.laz` file has `version` 4, and no other".into(),
+                ));
+            } else {
+                copc.get_or_insert_default();
+            }
+        }
+        if matches!(operation, Operation::WriteCog { .. }) {
+            if output.is_empty() {
+                return Err(refused("`output`, the file to write, is missing".into()));
+            }
+            if has_tag(output) {
+                let reason = "`output` can hold no * and no tag: a run writes one file";
+                return Err(refused(reason.into()));
+            }
+            if !ends_with(output, ".tif") && !ends_with(output, ".tiff") {
+                return Err(refused("`output` must end with `.tif` or `.tiff`".into()));
             }
         }
         Ok(Self {
             uid: None,
             filter,
             output: Some(output).filter(|o| !o.is_empty()).map(Box::from),
-            connect: None,
+            connections: Vec::new(),
             operation,
         })
     }
@@ -227,14 +247,30 @@ impl Stage {
     /// The same stage, which takes the product of the earlier stage that has this
     /// identifier (`connect`, ST-10). [`Pipeline::new`] checks that there is one and
     /// that it makes what this one takes.
-    pub fn with_connect(mut self, uid: &str) -> Self {
-        self.connect = Some(uid).filter(|uid| !uid.is_empty()).map(Box::from);
+    pub fn with_connect(self, uid: &str) -> Self {
+        self.with_connection(ConnectKey::Connect, uid)
+    }
+
+    /// As [`with_connect`](Self::with_connect), by any key: a `region_growing` has two.
+    /// An empty identifier names none.
+    pub fn with_connection(mut self, key: ConnectKey, uid: &str) -> Self {
+        self.connections.retain(|(of, _)| *of != key);
+        if !uid.is_empty() {
+            self.connections.push((key, uid.into()));
+            self.connections.sort_by_key(|(key, _)| *key);
+        }
         self
     }
 
     /// The identifier that `connect` names; [`Pipeline::connection`] is the stage.
     pub fn connect(&self) -> Option<&str> {
-        self.connect.as_deref()
+        self.names(ConnectKey::Connect)
+    }
+
+    /// The identifier that a key names.
+    pub fn names(&self, key: ConnectKey) -> Option<&str> {
+        let found = self.connections.iter().find(|(of, _)| *of == key);
+        found.map(|(_, uid)| &**uid)
     }
 
     /// The identifier: always there in a [`Pipeline`], where several stages
@@ -257,6 +293,19 @@ impl Stage {
     pub fn operation(&self) -> &Operation {
         &self.operation
     }
+}
+
+/// The resampling method of this name.
+fn resampling(name: &str) -> Result<Resampling, String> {
+    Resampling::from_name(name).ok_or_else(|| {
+        let all = Resampling::ALL.map(|method| format!("`{}`", method.name()));
+        let (last, others) = all.split_last().unwrap_or((&all[0], &[]));
+        format!(
+            "`resampling` must be {} or {last}, and is '{}'",
+            others.join(", "),
+            lasr_algo::quote(name)
+        )
+    })
 }
 
 /// Whether an output is a COPC file: its name ends with `.copc.laz`, in any
@@ -362,6 +411,9 @@ pub enum Operation {
         /// The band, counted from 1.
         band: u32,
     },
+    /// `hulls` (ST-33): the box of each chunk, or with `connect` the outline of its
+    /// triangles.
+    Hulls,
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -412,7 +464,7 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
-    /// `write_las` to a LAS or LAZ file (ST-9).
+    /// `write_las` to a LAS, LAZ or COPC file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
         keep_buffer: bool,
@@ -423,6 +475,14 @@ pub enum Operation {
         /// Which encoding the GPS times are of, whatever the headers of the
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
+        /// What a COPC file is: `None` for one of LAS or LAZ, and the defaults for
+        /// a `.copc.laz` output that comes without ([`Stage::new`]).
+        copc: Option<Box<CopcOptions>>,
+    },
+    /// `write_cog` (IO-60): a Cloud Optimized GeoTIFF of the raster of an earlier stage.
+    WriteCog {
+        /// How its overviews are made.
+        resampling: Resampling,
     },
     /// `sampling_voxel` (FX-18): one point of each voxel.
     SamplingVoxel {
@@ -491,6 +551,20 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `svd`, lasR's `geometry_features()` (ST-35, FX-35): attributes for the shape that
+    /// the neighbours of a point have.
+    Svd {
+        /// How many of the nearest neighbours count, the point among them; 0 for all
+        /// within `r`.
+        k: usize,
+        /// How near they are, in the unit of the coordinates: the distance itself, where
+        /// lasR looks as far as its square root (D288). 0 for any distance.
+        r: f64,
+        /// What is recorded.
+        features: Features,
+        /// Whether the normals look up.
+        always_up: bool,
+    },
     /// `classify_with_ipf` (FX-24): a class for the points with few others around.
     ClassifyWithIpf {
         /// How near a neighbour is, in the unit of the coordinates: the distance
@@ -501,6 +575,54 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `local_maximum` (ST-31): the tops of trees among the points, or among the cells of
+    /// the raster of `connect`, which has none of the attributes below.
+    LocalMaximum {
+        /// The windows, and the least height of a tree.
+        tops: Tops,
+        /// The attribute whose highest values are tops: `Z`, but for points.
+        attribute: String,
+        /// Whether a tree has other attributes of its point too.
+        record: bool,
+        /// The attribute that gets 1 at a top and 0 at every other point.
+        store_in: Option<String>,
+    },
+    /// `region_growing` (ST-32), whose raster is that of `connect1` and whose seeds are the
+    /// trees of `connect2`. Not run yet.
+    RegionGrowing {
+        /// The least height of a cell of a crown.
+        th_tree: f64,
+        /// The part of the height of the seed that a cell is above.
+        th_seed: f64,
+        /// The part of the mean of the crown that a cell is above.
+        th_cr: f64,
+        /// The largest diameter of a crown.
+        max_cr: f64,
+    },
+    /// `neighborhood_metrics` (ST-36): the metrics of the points around each tree of the
+    /// stage that `connect` names.
+    NeighborhoodMetrics {
+        /// How many of the nearest points count; 0 for all within `r`.
+        k: usize,
+        /// How near they are, in the unit of the coordinates: the distance itself, where
+        /// lasR looks as far as its square root (D288). 0 for any distance.
+        r: f64,
+        /// The metrics, an attribute each, at least one, and none twice.
+        metrics: Metrics,
+    },
+}
+
+/// Checks the choice of neighbours of ST-35.
+fn neighbours(k: usize, r: f64) -> Result<(), String> {
+    match Near::of(k, r) {
+        Ok(Some(_)) if r.is_finite() => Ok(()),
+        Ok(None) => Err(
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, \
+                         above 0"
+                .into(),
+        ),
+        _ => Err("`r` must be a number from 0".into()),
+    }
 }
 
 /// Which point of a cell `sampling_pixel` keeps.
@@ -572,9 +694,11 @@ impl Operation {
             Self::Focal { .. } => "focal",
             Self::PitFill { .. } => "pit_fill",
             Self::LoadRaster { .. } => "load_raster",
+            Self::Hulls => "hulls",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::WriteCog { .. } => "write_cog",
             Self::ClassifyWithPtd { .. } => "classify_with_ptd",
             Self::SamplingVoxel { .. } => "sampling_voxel",
             Self::SamplingPixel { .. } => "sampling_pixel",
@@ -585,6 +709,10 @@ impl Operation {
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
+            Self::LocalMaximum { .. } => "local_maximum",
+            Self::RegionGrowing { .. } => "region_growing",
+            Self::Svd { .. } => "svd",
+            Self::NeighborhoodMetrics { .. } => "neighborhood_metrics",
         }
     }
 
@@ -610,6 +738,8 @@ impl Operation {
             | Self::Focal { .. }
             | Self::PitFill { .. }
             | Self::LoadRaster { .. }
+            | Self::Hulls
+            | Self::WriteCog { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -641,12 +771,24 @@ impl Operation {
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
+                | Self::LocalMaximum { .. }
+                | Self::Svd { .. }
+                | Self::NeighborhoodMetrics { .. }
         )
     }
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        self.makes_raster() || matches!(self, Self::WriteLas { .. })
+        self.makes_raster()
+            || matches!(
+                self,
+                Self::WriteLas { .. }
+                    | Self::WriteCog { .. }
+                    | Self::Hulls
+                    | Self::Triangulate { .. }
+                    | Self::LocalMaximum { .. }
+                    | Self::NeighborhoodMetrics { .. }
+            )
     }
 
     /// Checks the parameters alone.
@@ -766,7 +908,15 @@ impl Operation {
                 store_in: None,
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
-            Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::WriteLas {
+                version,
+                pdrf,
+                copc,
+                ..
+            } => {
+                check_format(*version, *pdrf)?;
+                copc.as_ref().map_or(Ok(()), |copc| copc.check())
+            }
             Self::ClassifyWithPtd {
                 parameters, ring, ..
             } => {
@@ -826,6 +976,64 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
+            Self::NeighborhoodMetrics { k, r, metrics } => {
+                let names = metrics.names();
+                let mut seen = HashSet::new();
+                let again = names.iter().find(|name| !seen.insert(name.as_str()));
+                if names.is_empty() {
+                    return Err("`metrics` must name at least one metric".into());
+                } else if let Some(name) = again {
+                    let name = lasr_algo::quote(name);
+                    return Err(format!(
+                        "`metrics` has '{name}' twice, and a feature cannot have two attributes \
+                         of one name"
+                    ));
+                }
+                neighbours(*k, *r)
+            }
+            Self::LocalMaximum {
+                tops,
+                attribute,
+                store_in,
+                ..
+            } => {
+                if !tops.min_height.is_finite() {
+                    Err("`min_height` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute that is the highest at \
+                         a top, is empty"
+                            .into(),
+                    )
+                } else if store_in.as_deref().is_some_and(is_coordinate) {
+                    Err("editing the coordinates of points is not allowed".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Self::RegionGrowing {
+                th_tree,
+                th_seed,
+                th_cr,
+                max_cr,
+            } => {
+                for (name, value) in [("th_tree", th_tree), ("th_seed", th_seed), ("th_cr", th_cr)]
+                {
+                    if !value.is_finite() {
+                        return Err(format!("`{name}` must be a number"));
+                    }
+                }
+                positive("max_cr", *max_cr)
+            }
+            Self::Svd { k, r, .. } => match Near::of(*k, *r) {
+                Ok(Some(_)) if r.is_finite() => Ok(()),
+                Ok(None) => Err(
+                    "it needs a number of neighbours in `k`, a radius in `r`, or \
+                                 both, above 0"
+                        .into(),
+                ),
+                _ => Err("`r` must be a number from 0".into()),
+            },
             _ => Ok(()),
         }
     }
@@ -854,6 +1062,58 @@ fn single(of: &ptd::Parameters) -> ptd::Parameters {
 /// aliases of the other attributes are not read here (DM-5).
 pub(crate) fn is_coordinate(name: &str) -> bool {
     matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
+}
+
+/// What a COPC file is (IO-64).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CopcOptions {
+    /// How the octree is filled: `density`, `max_depth`, `max_extra_depth` and
+    /// `max_points_per_chunk`.
+    pub octree: octree::Options,
+    /// The box that the cube of the octree is made for in the place of that of the
+    /// points, `[xmin, ymin, zmin, xmax, ymax, zmax]`.
+    pub bbox: Option<[f64; 6]>,
+}
+
+impl CopcOptions {
+    fn check(&self) -> Result<(), String> {
+        let octree = &self.octree;
+        if ![64, 128, 256, 512].contains(&octree.density) {
+            return Err("`density` must be 64, 128, 256 or 512".into());
+        }
+        let deepest = octree::DEEPEST;
+        if octree.max_depth.is_some_and(|depth| depth > deepest) {
+            return Err(format!(
+                "`max_depth` must be a depth from 0 to {deepest}, or -1 for one that the points \
+                 decide"
+            ));
+        }
+        if octree.max_extra_depth.is_some_and(|depth| depth > deepest) {
+            return Err(format!(
+                "`max_extra_depth` must be a number of depths from 0 to {deepest}, or -1 for as \
+                 many as there may be"
+            ));
+        }
+        let least = octree::LEAST as u32;
+        if !(least..=i32::MAX as u32).contains(&octree.max_points) {
+            return Err(format!(
+                "`max_points_per_chunk` must be a number of points from {least} to {}, or -1 for \
+                 the default",
+                i32::MAX
+            ));
+        }
+        let Some(bbox) = self.bbox else {
+            return Ok(());
+        };
+        if !bbox.iter().all(|edge| edge.is_finite()) || (0..3).any(|i| bbox[i] > bbox[i + 3]) {
+            return Err(
+                "`bbox` must be xmin, ymin, zmin, xmax, ymax, zmax, each minimum no larger than \
+                 its maximum"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// The version and the point format of a file to write, each alone and
@@ -889,8 +1149,8 @@ pub struct Pipeline {
     catalog: CatalogOptions,
     options: Options,
     stages: Vec<Stage>,
-    /// The place of the stage that each connects to.
-    connections: Vec<Option<usize>>,
+    /// The places of the stages that each connects to.
+    connections: Vec<connect::Connections>,
     /// For each stage that makes a raster out of another, the place of the one with which
     /// they begin; its own for any other.
     makers: Vec<usize>,
@@ -974,7 +1234,8 @@ impl Pipeline {
         for (index, from) in connections.iter().enumerate() {
             let is_raster =
                 |of: &usize| stages[*of].operation.links().makes == Some(ProductKind::Raster);
-            let from = from.filter(|from| is_raster(&index) && is_raster(from));
+            let from = from.iter().map(|&(_, from)| from).find(is_raster);
+            let from = from.filter(|_| is_raster(&index));
             makers.push(from.map_or(index, |from| makers[from]));
         }
         let pipeline = Self {
@@ -991,7 +1252,9 @@ impl Pipeline {
                 let name = |of: usize| {
                     StageName::new(Some(first + of), pipeline.stages[of].operation.algoname())
                 };
-                let from = pipeline.connection(index).unwrap_or_default();
+                let from = pipeline
+                    .connection(index, ConnectKey::Connect)
+                    .unwrap_or_default();
                 // lasR finds it when it comes to the cells (ST-10).
                 return Err(PipelineError::Stage {
                     stage: name(index),
@@ -1015,16 +1278,23 @@ impl Pipeline {
         Some(StageName::new(place, stage.operation.algoname()))
     }
 
-    /// The place of the earlier stage whose product the stage at a place takes
+    /// The place of the earlier stage whose product the stage at a place takes by a key
     /// (ST-10).
-    pub fn connection(&self, index: usize) -> Option<usize> {
-        self.connections.get(index).copied().flatten()
+    pub fn connection(&self, index: usize, key: ConnectKey) -> Option<usize> {
+        let mut all = self.connections(index).iter();
+        all.find_map(|&(of, from)| (of == key).then_some(from))
+    }
+
+    /// All the earlier stages whose products the stage at a place takes, by their
+    /// places, each with its key, in the order of the keys.
+    pub fn connections(&self, index: usize) -> &[(ConnectKey, usize)] {
+        self.connections.get(index).map_or(&[], Vec::as_slice)
     }
 
     /// The matrix by which the stage at a place moves the points (ST-14); `None` for
     /// one that does not.
     pub fn moves_by(&self, index: usize) -> Option<&Matrix> {
-        match self.stages[self.connection(index)?].operation() {
+        match self.stages[self.connection(index, ConnectKey::Connect)?].operation() {
             Operation::LoadMatrix { matrix, .. } => Some(matrix),
             _ => None,
         }
@@ -1043,21 +1313,28 @@ impl Pipeline {
     /// The names of the bands of the raster that the stage at a place makes, in their
     /// order, an empty one for a band without a name; none for a stage that makes no
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
-    /// out of another those of that one, as in lasR; else one band without a name.
+    /// out of another those of that one, as in lasR, and for `region_growing` the first of
+    /// them; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
         if self.band_count(index) == 0 {
             return Vec::new();
         }
-        match self.stages[self.maker(index)].operation() {
+        let mut bands = match self.stages[self.maker(index)].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),
             _ => vec![String::new()],
-        }
+        };
+        bands.truncate(self.band_count(index));
+        bands
     }
 
     /// How many bands the raster has that the stage at a place makes.
     pub(crate) fn band_count(&self, index: usize) -> usize {
-        if self.stages[index].operation().links().makes != Some(ProductKind::Raster) {
+        let operation = self.stages[index].operation();
+        if operation.links().makes != Some(ProductKind::Raster) {
             return 0;
+        }
+        if matches!(operation, Operation::RegionGrowing { .. }) {
+            return 1;
         }
         match self.stages[self.maker(index)].operation() {
             Operation::Rasterize { method, .. } => method.names().len(),
@@ -1071,21 +1348,42 @@ impl Pipeline {
         self.makers[index]
     }
 
-    /// Whether a later stage writes a raster made out of that of the stage at a place, be
-    /// it through others.
+    /// Whether a raster made out of that of the stage at a place is written later, be it
+    /// through others: by the stage that makes it or by a `write_cog`.
     pub(crate) fn is_written_later(&self, index: usize) -> bool {
         let later = self.stages.iter().enumerate().skip(index + 1);
-        let mut written =
-            later.filter(|(_, stage)| stage.operation().makes_raster() && stage.output().is_some());
+        let mut written = later.filter(|(at, stage)| {
+            let is_written = stage.output().is_some() || self.taken_at_end(*at).is_some();
+            stage.operation().makes_raster() && is_written
+        });
         written.any(|(at, _)| {
-            let mut before = std::iter::successors(Some(at), |&at| self.connection(at));
+            let mut before = std::iter::successors(Some(at), |&at| {
+                // Not the crowns of trees, which hold no value of the raster they grow in.
+                self.connection(at, ConnectKey::Connect)
+            });
             before.any(|at| at == index)
         })
     }
 
-    /// Whether a later stage takes the product of the stage at a place.
+    /// The places of the later stages that take the product of the stage at a place.
+    pub fn takers(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let all = self.connections.iter().enumerate();
+        all.filter(move |(_, taken)| taken.iter().any(|&(_, from)| from == index))
+            .map(|(taker, _)| taker)
+    }
+
+    /// Whether a later stage takes the product of the stage at a place, in each chunk or
+    /// where it is one for the run.
     pub fn is_taken(&self, index: usize) -> bool {
-        self.connections.contains(&Some(index))
+        let mut takers = self.takers(index);
+        takers.any(|taker| !self.stages[taker].operation().links().at_end)
+    }
+
+    /// The first later stage that takes the raster of the stage at a place once every
+    /// chunk has ended ([`Links::at_end`]).
+    pub fn taken_at_end(&self, index: usize) -> Option<usize> {
+        let mut takers = self.takers(index);
+        takers.find(|&taker| self.stages[taker].operation().links().at_end)
     }
 
     /// The files and how they are cut into chunks.

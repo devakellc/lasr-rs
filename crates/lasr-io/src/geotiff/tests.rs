@@ -64,7 +64,7 @@ fn past_4_gib() -> (Sparse, GeoTiffSummary) {
         head: vec![0; plan.directory.len() as usize],
         tail: BTreeMap::new(),
     };
-    let mut writer = Writer::create(&plan.directory, plan.tiles, out).unwrap();
+    let mut writer = Writer::create(&plan.directory, out).unwrap();
     let noise = vec![0xAB; tile::MOST_BYTES - 1];
     for _ in 1..plan.tiles {
         writer.write(&noise).unwrap();

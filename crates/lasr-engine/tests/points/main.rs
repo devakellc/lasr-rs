@@ -20,6 +20,7 @@
 //!   many, and against lasR;
 //! - `noise`: `classify_with_sor` and `classify_with_ipf` (FX-23, FX-24), against loops
 //!   over all pairs of points and lasR, in one chunk and in many;
+//! - `shape`: `svd` (ST-35), in one chunk and in many, and against lasR;
 //! - `deviating`: what the specification says of the fields that a deviation
 //!   names, computed otherwise than by the product;
 //! - `pruning`: pipelines made at random, with and without what is not decoded;
@@ -41,4 +42,5 @@ mod engine;
 mod noise;
 mod pipeline;
 mod pruning;
+mod shape;
 mod stages;

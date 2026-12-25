@@ -1,0 +1,20 @@
+# A throwaway measurement for OQ-4: the `flatgeobuf` crate beside the writer of lasr-io.
+# Not a member of the workspace, nor of `spikes`, since the crate has a licence that
+# `deny.toml` does not list. run.sh runs it; the results are in docs/benchmarks.md, P5b-1.
+[package]
+name = "flatgeobuf-spike"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+flatgeobuf = { version = "=7.2.0", default-features = false }
+geozero = { version = "0.15.1", default-features = false, features = ["with-wkt"] }
+lasr-core = { path = "../../crates/lasr-core" }
+lasr-io = { path = "../../crates/lasr-io", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

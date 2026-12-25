@@ -5,6 +5,7 @@ use std::path::Path;
 
 use lasr_core::BoundingBox;
 use lasr_io::Location;
+use lasr_io::geojson::VectorFormat;
 
 use super::{OutputError, shown};
 use crate::printable;
@@ -107,6 +108,11 @@ fn next_tag(text: &str) -> Option<(Range<usize>, Tag)> {
         })
 }
 
+/// Whether a name has a tag, and so stands for one file for each chunk.
+pub(crate) fn has_tag(text: &str) -> bool {
+    next_tag(text).is_some()
+}
+
 /// A coordinate in a name: the nearest integer, halves away from zero, as
 /// `std::llround` gives it to lasR.
 fn rounded(value: f64) -> String {
@@ -196,6 +202,18 @@ impl OutputName {
         }
     }
 
+    /// The name of an output of features, whose extension says its format (IO-61).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`new`](Self::new), and an extension that no format has.
+    pub fn of_vectors(owner: impl ToString, text: &str) -> Result<Self, OutputError> {
+        let name = Self::new(owner, text)?;
+        let format = VectorFormat::of_name(Path::new(text));
+        format.map_err(|reason| name.refused(text, &reason))?;
+        Ok(name)
+    }
+
     /// The names of a VRT and of the raster files that it lists, one for each chunk:
     /// `<chunk>_<stem>.tif` beside it (IO-58).
     ///
@@ -220,7 +238,7 @@ impl OutputName {
 
     /// Whether each chunk has a file of its own.
     pub fn is_per_chunk(&self) -> bool {
-        next_tag(&self.text).is_some()
+        has_tag(&self.text)
     }
 
     /// The name as it was given, but for what [`of_las`](Self::of_las) changes.

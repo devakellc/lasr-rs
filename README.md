@@ -6,10 +6,11 @@ engine in Rust.
 Status: the engine and the command line are there, with the stages that read,
 filter, count, describe and write points, that change their attributes or their
 CRS, that thin and order them, that find noise and the ground, that move points
-by a matrix, that make rasters of their metrics or of the canopy and that filter
-rasters. There is no release yet. A pipeline with a stage that is not there is
-refused before anything is read. The [changelog](CHANGELOG.md) says what the
-first release has.
+by a matrix or give them heights above the ground, by a raster or by a
+triangulation, that make rasters of their metrics, of the terrain or of the
+canopy and that filter rasters. There is no release yet. A pipeline with a stage
+that is not there is refused before anything is read. The
+[changelog](CHANGELOG.md) says what the first release has.
 
 ## Installing
 
@@ -84,7 +85,7 @@ chunk, and without it one file is written for the run; `clipped/` is made:
 The result goes to standard output, or to the file of `--result`; progress,
 warnings and errors go to standard error. The exit status is 0 when all went
 well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
-143 or 129 after a signal.
+143, 129 or 152 after a signal.
 
 [docs/pipelines.md](docs/pipelines.md) is the reference: every stage and its
 keys with examples, filters, metrics, options, result and report. `lasr help`

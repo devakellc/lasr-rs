@@ -1,0 +1,12 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/rectangles_rim.tif"
+    ]
+  },
+  {
+    "rasterize": [
+      "@OUT@/rectangles_rim_mean.tif"
+    ]
+  }
+]

@@ -8,6 +8,7 @@ use lasr_algo::pit_fill::Parameters;
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun, Triangulation};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
@@ -296,7 +297,7 @@ fn chunks_against_one(
     let said: Mutex<BTreeMap<[i64; 2], (bool, usize, bool)>> = Mutex::default();
     let looked = Mutex::new([0_usize; 2]);
     let of_triangles = |chunk: &StageChunk<'_>| {
-        let made: &Triangulation = chunk.connected().unwrap();
+        let made: &Triangulation = chunk.connected(ConnectKey::Connect).unwrap();
         let mut lookup = made.lookup();
         let grid = Grid::aligned(&chunk.plan().frame(), res).unwrap();
         for row in 0..grid.nrows() {
@@ -316,7 +317,7 @@ fn chunks_against_one(
         }
     };
     let of_raster = |chunk: &StageChunk<'_>| {
-        let raster = chunk.connected_raster().unwrap();
+        let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
         let [rows, cols] = raster.complete();
         let mut looked = looked.lock().unwrap();
         looked[1] += raster.rows().len() * raster.cols().len();
@@ -567,7 +568,7 @@ fn stages_that_decide_by_chunk_are_named() {
 }
 
 /// A LAS 1.2 file of points in whole centimetres.
-fn las(points: &[[i32; 3]]) -> Vec<u8> {
+pub fn las(points: &[[i32; 3]]) -> Vec<u8> {
     let mut bytes = vec![0; 227];
     bytes[..4].copy_from_slice(b"LASF");
     bytes[24..26].copy_from_slice(&[1, 2]);
@@ -871,7 +872,7 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             let said: Mutex<BTreeMap<[i64; 2], (u64, usize, bool)>> = Mutex::default();
             let looked = Mutex::new([0_usize; 2]);
             let look = |chunk: &StageChunk<'_>| {
-                let raster = chunk.connected_raster().unwrap();
+                let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
                 let [rows, cols] = [raster.rows(), raster.cols()];
                 let mut looked = looked.lock().unwrap();
                 looked[1] += rows.len() * cols.len();
@@ -1036,14 +1037,15 @@ fn each_last_raster_of_a_triangulation_warns() {
     let from = Dir::new();
     std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
     let files = [from.text("a.las")];
-    // The stages after the triangulation that are written, of which each takes another.
+    // The stages after the triangulation that are written, of which each takes another. A
+    // `write_cog` writes one of them as it is, and its maker has the word.
     let warned = |written: &[&str]| -> Vec<(String, String)> {
         let made = in_ways(&FAR[..1], &|dir| {
             let to = |uid: &str| match written.contains(&uid) {
                 true => dir.text(&format!("{uid}.tif")),
                 false => String::new(),
             };
-            let stages = json!([
+            let mut stages = json!([
                 {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
                 {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
                     "output": to("r")},
@@ -1054,6 +1056,11 @@ fn each_last_raster_of_a_triangulation_warns() {
                 {"algoname": "focal", "size": 5, "connect": "b", "uid": "c",
             "output": to("c")},
             ]);
+            for uid in written.iter().filter_map(|of| of.strip_prefix("cog of ")) {
+                let output = dir.text(&format!("{uid}_cog.tif"));
+                let cog = json!({"algoname": "write_cog", "connect": uid, "output": output});
+                stages.as_array_mut().unwrap().push(cog);
+            }
             String::from_utf8(text(&files, &json!({"chunk": 20, "buffer": 2}), &stages)).unwrap()
         });
         let of_cells = made
@@ -1067,7 +1074,7 @@ fn each_last_raster_of_a_triangulation_warns() {
         all.sort();
         all
     };
-    let written: [&[&str]; 10] = [
+    let written: [&[&str]; 14] = [
         &["r"],
         &["a"],
         &["b"],
@@ -1078,9 +1085,13 @@ fn each_last_raster_of_a_triangulation_warns() {
         &["r", "c"],
         &["r", "b", "c"],
         &[],
+        &["cog of r"],
+        &["r", "cog of r"],
+        &["r", "cog of c"],
+        &["cog of a", "b"],
     ];
     let [r, a, b, c, rest @ ..] = &at_once(&written, |of| warned(of))[..] else {
-        panic!("ten of them")
+        panic!("fourteen of them")
     };
     let stages = [r, a, b, c].map(|of| of.iter().map(|w| w.0.as_str()).collect::<Vec<_>>());
     let names = ["4, 'rasterize'", "5, 'focal'", "6, 'focal'", "7, 'focal'"];
@@ -1090,7 +1101,18 @@ fn each_last_raster_of_a_triangulation_warns() {
     let both = |b: &[(String, String)]| [&a[..], b].concat();
     assert_eq!(
         rest,
-        [a.clone(), both(b), both(c), c.clone(), c.clone(), vec![]]
+        [
+            a.clone(),
+            both(b),
+            both(c),
+            c.clone(),
+            c.clone(),
+            vec![],
+            r.clone(),
+            r.clone(),
+            c.clone(),
+            both(b)
+        ]
     );
 }
 
@@ -1270,4 +1292,203 @@ fn each_cell_counts_once() {
     ]});
     let made = made(&document.to_string(), &dir, WAYS[0], &|| false).well();
     assert!((230..300).contains(&counted(&made)), "{:?}", made.warnings);
+}
+
+/// The cells of rasters by their south-west corners, of several at one place that of the
+/// first that has a value.
+fn first_of<'a>(images: impl IntoIterator<Item = &'a Image>) -> BTreeMap<[i64; 2], f32> {
+    let mut cells = BTreeMap::new();
+    for image in images {
+        let [west, north, res] = image.origin;
+        assert_eq!(res, 1.0);
+        for (at, &value) in (0..).zip(&image.bands[0].1) {
+            let [row, col] = [at / image.size[0] as i64, at % image.size[0] as i64];
+            if value != NODATA {
+                let place = [west as i64 + col, north as i64 - row - 1];
+                cells.entry(place).or_insert(value);
+            }
+        }
+    }
+    cells
+}
+
+/// Two halves of a square, cut along its diagonal and with a strip in both: a triangle
+/// of each lies in the box of the other, where it has no points. With `independent_files`
+/// each file has cells without a value there, sure as they are, and the value of the other
+/// wins (DM-32). In a file for each chunk nothing comes from the other.
+#[test]
+fn a_file_without_a_value_leaves_the_cell_to_another() {
+    let half = |is_in: fn(i32) -> bool, height: fn(i32) -> i32| {
+        let all = (0..=10).flat_map(|x| (0..=10).map(move |y| [x, y]));
+        let of_half = all.filter(|[x, y]| is_in(x + y));
+        let points = of_half.map(|[x, y]| [100 * x, 100 * y, height(x)]);
+        las(&points.collect::<Vec<_>>())
+    };
+    let from = Dir::new();
+    let halves = [
+        half(|at| at < 12, |x| 100 * x),
+        half(|at| at > 8, |x| 5000 + 30 * x),
+    ];
+    let catalog = json!({"independent_files": true});
+    // The corners that a half does not have are of triangles with longer edges.
+    let of = |files: &[String], output: &str| {
+        let made = in_ways(&FAR, &|dir| {
+            let stages = json!([
+                {"algoname": "triangulate", "max_edge": 2, "use_attribute": "Z", "uid": "t"},
+                {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                    "output": dir.text(&format!("r{output}"))},
+                {"algoname": "focal", "connect": "r", "size": 1, "fun": "max",
+                    "output": dir.text(&format!("f{output}"))},
+            ]);
+            String::from_utf8(text(files, &catalog, &stages)).unwrap()
+        });
+        assert_eq!(made.warnings, Vec::<String>::new());
+        made
+    };
+    for order in [[0, 1], [1, 0]] {
+        let files = order.map(|half| {
+            let name = format!("{}{half}.las", ["a", "b"][usize::from(half != order[0])]);
+            std::fs::write(from.0.join(&name), &halves[half]).unwrap();
+            from.text(&name)
+        });
+        let both = of(&files, ".tif");
+        let parts = of(&files, "_*.tif");
+        for stage in ["r", "f"] {
+            let alone = files.each_ref().map(|file| {
+                let made = of(std::slice::from_ref(file), ".tif");
+                made.image(&format!("{stage}.tif"))
+            });
+            let [first, second] = alone.each_ref().map(|one| first_of([one]).len());
+            let expected = first_of(&alone);
+            assert!(first < 100 && second < 100 && first + second > 100);
+            assert_eq!(expected.len(), 100);
+            let found = first_of([&both.image(&format!("{stage}.tif"))]);
+            assert_eq!(found, expected, "{stage} {order:?}");
+            for (half, alone) in order.iter().zip(&alone) {
+                let letter = ["a", "b"][usize::from(*half != order[0])];
+                let part = parts.image(&format!("{stage}_{letter}{half}.tif"));
+                assert!(part == *alone, "{stage} {order:?}");
+            }
+        }
+    }
+}
+
+/// Queries that overlap read other points, and one writes and counts a cell. Where it has
+/// no value and another is sure of one, the cell has that; one that is not sure of its own
+/// leaves the cell empty, as the first could be sure that it is (DM-32, ST-12).
+#[test]
+fn a_query_without_a_value_leaves_the_cell_to_a_sure_one() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(4000))).unwrap();
+    let one = json!({"reader": {"xmin": [20], "ymin": [10], "xmax": [80], "ymax": [50]}});
+    let parts = json!({"reader": {"xmin": [20, 40, 30], "ymin": [10, 10, 20],
+        "xmax": [60, 80, 70], "ymax": [50, 50, 40]}});
+    let files = [from.text("a.las")];
+    let (unsure, differ) = chunks_against_one(&files, [&parts, &one], &[], "", 0.0, 1.0);
+    println!("{unsure} not sure, {differ} differ");
+
+    // Points on both sides of 54 m without any.
+    let sides = [0, 200, 400, 600, 800, 6200, 6400, 6600, 6800, 7000];
+    let points = sides.map(|x| (0..=35).map(move |y| [x, 200 * y, x]));
+    let points: Vec<_> = points.into_iter().flatten().collect();
+    std::fs::write(from.0.join("b.las"), las(&points)).unwrap();
+    let files = [from.text("b.las")];
+    // The first query reads no point, and the second those of both sides.
+    let of = |second: [f64; 4], [a, b]: [usize; 2], output: &str| {
+        let first = [30.2, 30.2, 39.8, 39.8];
+        let at = |side: usize| {
+            let of = [first[side], second[side]];
+            json!([of[a], of[b]])
+        };
+        let reader = json!({"xmin": at(0), "ymin": at(1), "xmax": at(2), "ymax": at(3)});
+        in_ways(&FAR, &|dir| {
+            let stages = json!([
+                {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+                {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                    "output": dir.text(&format!("r{output}"))},
+                {"algoname": "focal", "connect": "r", "size": 1, "fun": "max",
+                    "output": dir.text(&format!("f{output}"))},
+            ]);
+            let text = text_of(&files, &json!({"reader": reader}), &stages);
+            String::from_utf8(text).unwrap()
+        })
+    };
+    // High enough for the circles of the triangles in the middle, or not.
+    for (second, is_sure) in [
+        ([2.2, 2.2, 67.8, 67.8], true),
+        ([10.2, 30.2, 59.8, 39.8], false),
+    ] {
+        let orders = [[0, 1], [1, 0]];
+        let [empty, full] = orders.map(|order| of(second, order, ".tif"));
+        for file in ["r.tif", "f.tif"] {
+            let [empty, full] = [&empty, &full].map(|made| first_of([&made.image(file)]));
+            let lacks = full.len() - empty.len();
+            assert_eq!(lacks, if is_sure { 0 } else { 100 }, "{file}");
+            assert!(empty.iter().all(|(place, value)| full[place] == *value));
+        }
+        // It counts what its own query does not know.
+        assert!(counted(&empty) >= 100, "{:?}", empty.warnings);
+        // In files of their own the order says nothing.
+        let cells = orders.map(|order| {
+            let made = of(second, order, "_*.tif");
+            let cells = made.files.keys().map(|f| first_of([&made.image(f)]));
+            let mut cells: Vec<_> = cells.collect();
+            cells.sort_by_key(BTreeMap::len);
+            cells
+        });
+        assert_eq!(cells[0], cells[1]);
+        let full = first_of([&full.image("r.tif")]).len();
+        let found: Vec<_> = cells[0].iter().map(BTreeMap::len).collect();
+        assert_eq!(found, [0, 0, full, full]);
+    }
+}
+
+/// Of three queries the first is stopped, the second has no value and the third is sure of
+/// one: the first writes and counts nothing (D424), so that the raster has the values of the
+/// third, and the warning the cells of the second (D427), as without the first. The filter
+/// over it does the same.
+#[test]
+fn a_stopped_query_leaves_its_cells_to_a_sure_one() {
+    let from = Dir::new();
+    let sides = [0, 200, 400, 600, 800, 6200, 6400, 6600, 6800, 7000];
+    let points = sides.map(|x| (0..=35).map(move |y| [x, 200 * y, x]));
+    let points: Vec<_> = points.into_iter().flatten().collect();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let files = [from.text("a.las")];
+    let (large, empty) = ([2.2, 2.2, 67.8, 67.8], [30.2, 30.2, 39.8, 39.8]);
+    let of = |queries: &[[f64; 4]], stops: bool| {
+        let side = |at: usize| json!(queries.iter().map(|query| query[at]).collect::<Vec<_>>());
+        let reader = json!({"xmin": side(0), "ymin": side(1), "xmax": side(2), "ymax": side(3)});
+        in_ways(&FAR, &|dir| {
+            let mut stages = vec![
+                json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+                    "uid": "t"}),
+                json!({"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                    "output": dir.text("r.tif")}),
+                json!({"algoname": "focal", "connect": "r", "size": 1, "fun": "max",
+                    "output": dir.text("f.tif")}),
+            ];
+            if stops {
+                let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below",
+                    "index": 2});
+                stages.insert(0, stop);
+            }
+            let text = text_of(&files, &json!({"reader": reader}), &json!(stages));
+            String::from_utf8(text).unwrap()
+        })
+    };
+    let without = of(&[empty, large], false);
+    // The first alone would have written every cell; or none, where it has no points.
+    for first in [large, empty] {
+        let made = of(&[first, empty, large], true);
+        for file in ["r.tif", "f.tif"] {
+            assert!(made.image(file) == without.image(file), "{file}");
+            assert!(first_of([&made.image(file)]).len() > 4000);
+        }
+        assert_eq!(counted(&made), counted(&without));
+        assert!(counted(&made) >= 100);
+    }
+    // Stopped too, the only one with values leaves none.
+    let made = of(&[large, empty], true);
+    assert!(first_of([&made.image("r.tif")]).is_empty());
 }

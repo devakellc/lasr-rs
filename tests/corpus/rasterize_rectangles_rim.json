@@ -1,0 +1,83 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 10.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Megaplot.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "aa29c750de07"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "c492a8f2c4c2",
+      "xmax": [
+        684860.5,
+        684870.0
+      ],
+      "xmin": [
+        684850.0,
+        684860.5
+      ],
+      "ymax": [
+        5017919.0,
+        5017919.0
+      ],
+      "ymin": [
+        5017900.0,
+        5017900.0
+      ]
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max",
+        "min",
+        "count"
+      ],
+      "output": "@OUT@/rectangles_rim.tif",
+      "res": 1.0,
+      "uid": "0072ec4212a7",
+      "window": 1.0
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "z_mean"
+      ],
+      "output": "@OUT@/rectangles_rim_mean.tif",
+      "res": 1.0,
+      "uid": "ec44fe602974",
+      "window": 1.0
+    }
+  ],
+  "processing": {
+    "buffer": 10.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

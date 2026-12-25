@@ -52,6 +52,9 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 laz = { version = "0.14.0", default-features = false }
 # Reads the tiles of the rasters that the tests write; lasr-io brings it.
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+# Counts what outlines and triangles take (engine/stages/triangulate/tests.rs); an
+# allocator is `unsafe` code, which no file here may hold (QR-15).
+peak_alloc = "=0.3.0"
 
 [lints]
 workspace = true

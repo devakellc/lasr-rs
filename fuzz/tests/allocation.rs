@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{copc, crs, ept, filter, geotiff, las, lax, laz, meter, pipeline, s3, vpc};
+use lasr_fuzz::{
+    copc, crs, ept, filter, flatgeobuf, geojson, geotiff, las, lax, laz, meter, pipeline, s3, vpc,
+};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -124,6 +126,10 @@ fn the_seeds_stay_within_the_budgets() {
             assert!(any || read != name.contains("refused"), "{name}");
             rasters += 1;
         }
+        if any {
+            geojson::write(&data, meter::peak);
+            flatgeobuf::write(&data, meter::peak);
+        }
         if any || has(&["lax"]) {
             assert!(lax::index(&data, meter::peak) || any);
             indexes += 1;
@@ -232,6 +238,23 @@ fn the_rasters_stay_within_what_the_reader_says() {
         }
     }
     assert!(read >= 110, "{read}");
+}
+
+#[test]
+fn the_vectors_stay_within_what_they_become() {
+    let _alone = alone();
+    let seeds = files("tests/golden/geojson");
+    assert!(seeds.len() > 10);
+    let binary = files("tests/golden/flatgeobuf");
+    assert!(binary.len() > 10);
+    // Any bytes make a layer: golden files, and rasters, whose bytes are any.
+    let any = files("tests/golden/geotiff");
+    for path in seeds.into_iter().chain(binary).chain(any) {
+        let _shown = Shown(&path);
+        let data = std::fs::read(&path).expect("a file");
+        geojson::write(&data, meter::peak);
+        flatgeobuf::write(&data, meter::peak);
+    }
 }
 
 /// The most bytes held at once while `work` runs.

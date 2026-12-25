@@ -972,6 +972,361 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "crowns_chunks": {
+      "description": "region_growing() in chunks of 50 m, with crowns that reach over the buffer of lasR.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V382"
+          ],
+          "touches": "numbers with gaps",
+          "fields": [
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V388",
+            "V382"
+          ],
+          "touches": "44 cells and the numbers",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_files": {
+      "description": "local_maximum() and region_growing() with a file for each chunk of 50 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V382"
+          ],
+          "touches": "numbers with gaps",
+          "fields": [
+            "tops_MixedConifer_0.geojson#ids",
+            "crowns_MixedConifer_0.tif",
+            "tops_MixedConifer_1.geojson#ids",
+            "crowns_MixedConifer_1.tif",
+            "tops_MixedConifer_2.geojson#ids",
+            "crowns_MixedConifer_2.tif",
+            "tops_MixedConifer_3.geojson#ids",
+            "crowns_MixedConifer_3.tif",
+            "tops_MixedConifer_4.geojson#ids",
+            "crowns_MixedConifer_4.tif",
+            "tops_MixedConifer_5.geojson#ids",
+            "crowns_MixedConifer_5.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns_MixedConifer_0.tif.json",
+        "crowns_MixedConifer_0.tif.f32",
+        "crowns_MixedConifer_1.tif.json",
+        "crowns_MixedConifer_1.tif.f32",
+        "crowns_MixedConifer_2.tif.json",
+        "crowns_MixedConifer_2.tif.f32",
+        "crowns_MixedConifer_3.tif.json",
+        "crowns_MixedConifer_3.tif.f32",
+        "crowns_MixedConifer_4.tif.json",
+        "crowns_MixedConifer_4.tif.f32",
+        "crowns_MixedConifer_5.tif.json",
+        "crowns_MixedConifer_5.tif.f32",
+        "tops_MixedConifer_0.geojson.json",
+        "tops_MixedConifer_1.geojson.json",
+        "tops_MixedConifer_2.geojson.json",
+        "tops_MixedConifer_3.geojson.json",
+        "tops_MixedConifer_4.geojson.json",
+        "tops_MixedConifer_5.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_label": {
+      "description": "transform_with() that gives each point the number of the tree whose crown is over it, as the help of lasR shows.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        },
+        {
+          "ids": [
+            "V447"
+          ],
+          "touches": "points as near to one tree as to another",
+          "fields": [
+            "labels.laz#attribute:tree_id"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "labels.laz.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_megaplot": {
+      "description": "region_growing() on Megaplot.las, where trees lie at the edge of the file.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380",
+            "V383"
+          ],
+          "touches": "7 of 954 tops have an equal height before them, and 8 are not written",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "the crowns of the 7",
+          "fields": [
+            "crowns_megaplot.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns_megaplot.tif.json",
+        "crowns_megaplot.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_parameters": {
+      "description": "region_growing() with other limits and small crowns.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_pit_fill": {
+      "description": "Tops and crowns on a pit-filled raster of the highest points, as the tutorial of lasR has them on one of a triangulation, which lasR does not repeat (V296).",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "4 of 288 tops have an equal height before them",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "their crowns, and the numbers after them",
+          "fields": [
+            "crowns.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "filled.tif.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_points": {
+      "description": "region_growing() from tops of the points.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "2 of 177 tops",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "their crowns, and the numbers after them",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_raster": {
+      "description": "region_growing() from the tops of the raster that it grows on.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_raster_chunks": {
+      "description": "region_growing() in chunks of 50 m from tops of a raster, some of which share a number.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V381",
+            "V382"
+          ],
+          "touches": "numbers of two trees, and gaps",
+          "fields": [
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V381",
+            "V388"
+          ],
+          "touches": "crowns with the number of another tree",
+          "fields": [
+            "crowns.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_two_in_a_cell": {
+      "description": "region_growing() on cells of 5 m from tops in windows of 2 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "6 of 771 tops",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V389"
+          ],
+          "touches": "the last seed has the cell",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "crs_geotiff_custom_projection": {
       "description": "The synthetic file crs/geotiff_custom_projection.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
       "handwritten": false,
@@ -10125,6 +10480,80 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "hulls_chunks": {
+      "description": "hulls() of a triangulation in chunks of 100 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V393"
+          ],
+          "touches": "the triangles of the buffer too",
+          "fields": [
+            "hulls.geojson"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "hulls.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "hulls_files": {
+      "description": "hulls() of two files.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "hulls.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "hulls_parts": {
+      "description": "hulls() of a triangulation that falls into parts with holes.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V392"
+          ],
+          "touches": "all rings in one polygon",
+          "fields": [
+            "hulls.geojson"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "hulls.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "hulls_topography": {
+      "description": "hulls() of a triangulation in one chunk.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V392"
+          ],
+          "touches": "a multipolygon of one part here",
+          "fields": [
+            "hulls.geojson#header:geometries"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "hulls.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "info_example": {
       "description": "info on Example.las: lasR prints the header on standard output and returns nothing.",
       "handwritten": false,
@@ -10266,10 +10695,150 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "mesh_chunks": {
+      "description": "triangulate() with an output, in chunks of 100 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V391"
+          ],
+          "touches": "other triangles belong to a chunk",
+          "fields": [
+            "mesh.geojson"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "mesh.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "mesh_topography": {
+      "description": "triangulate() with an output: the long triangles alone.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "mesh.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "neighborhood_nearest": {
+      "description": "neighborhood_metrics() of the 10 nearest points of each top.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "ST-36"
+          ],
+          "touches": "features without a number",
+          "fields": [
+            "metrics.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V306"
+          ],
+          "touches": "the tenth neighbour of a tree with two at its distance",
+          "fields": [
+            "metrics.geojson#attribute:z_mean"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "metrics.geojson.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "neighborhood_none": {
+      "description": "neighborhood_metrics() of tops of a raster within 0.01 m, where most have no point.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "ST-36"
+          ],
+          "touches": "features without a number",
+          "fields": [
+            "metrics.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V395"
+          ],
+          "touches": "the metrics of no point",
+          "fields": [
+            "metrics.geojson#attribute:count",
+            "metrics.geojson#attribute:z_mean"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "metrics.geojson#z",
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "metrics.geojson.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "neighborhood_sphere": {
+      "description": "neighborhood_metrics() within 1 m, for which lasR is right.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "ST-36"
+          ],
+          "touches": "features without a number",
+          "fields": [
+            "metrics.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "metrics.geojson.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "normalize_add": {
       "description": "transform_with() a triangulation with the operator +: the height of the ground is added to that of each point.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "added.laz#records",
+            "added.laz#header:global_encoding",
+            "added.laz#header:number_of_vlrs",
+            "added.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "added.laz.json",
@@ -10281,7 +10850,42 @@
     "normalize_attribute": {
       "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another. HAG, an integer of scale 1, takes the scale of Z, 0.00025 (ST-13).",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "the last digits of the heights of the ground, by less than 10^-9 m but for one point, 0.09 mm beside a triangle whose plane lasR takes, by 5 * 10^-6 m",
+          "fields": [
+            "hag.laz#attribute:ground",
+            "hag.laz#extra_bytes",
+            "hag.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "hag.laz#records",
+            "hag.laz#header:global_encoding",
+            "hag.laz#header:number_of_vlrs",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "hag.laz#header:version",
+            "hag.laz#header:header_size",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "hag.laz.json",
@@ -10293,7 +10897,30 @@
     "normalize_bcts_chunks": {
       "description": "normalize() on the four bcts tiles by file, a strip of 1.05 m across the edges between them written to one file.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "one height that lies halfway between two steps of the file",
+          "fields": [
+            "strip.laz#attribute:Z",
+            "strip.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "strip.laz.json",
@@ -10305,7 +10932,18 @@
     "normalize_collinear": {
       "description": "Heights above 30 ground points on one line, which make no triangle: lasR keeps all points, each above the ground point nearest to it.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "line.las#header:guid",
+            "line.las#header:file_source_id"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "line.las.json",
@@ -10317,7 +10955,20 @@
     "normalize_max_edge": {
       "description": "Heights above a triangulation without the triangles whose longest edge is 12 m or more: the points in its holes are deleted, those outside its hull not.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_max_edge.laz#records",
+            "normalized_max_edge.laz#header:global_encoding",
+            "normalized_max_edge.laz#header:number_of_vlrs",
+            "normalized_max_edge.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "normalized_max_edge.laz.json",
@@ -10329,7 +10980,31 @@
     "normalize_no_ground": {
       "description": "transform_with() a triangulation of no point: = changes nothing, and - deletes every point.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "kept.las#records",
+            "kept.las#header:global_encoding",
+            "kept.las#header:number_of_vlrs",
+            "kept.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "kept.las#header:version",
+            "kept.las#header:header_size",
+            "kept.las#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "kept.las.json",
@@ -10472,7 +11147,20 @@
     "normalize_topography": {
       "description": "normalize(): heights above the triangulation of ground and water, on 100 by 100 m of Topography.las.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized.laz#records",
+            "normalized.laz#header:global_encoding",
+            "normalized.laz#header:number_of_vlrs",
+            "normalized.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "normalized.laz.json",
@@ -20286,6 +20974,32 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_circle_rim": {
+      "description": "max, min, count and z_mean at 1 m on a circle of Megaplot.las with a buffer of 10 m, in two rasters.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "circle_rim.tif.json",
+        "circle_rim.tif.f32",
+        "circle_rim_mean.tif.json",
+        "circle_rim_mean.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_circle_rim_streaming": {
+      "description": "max, min and count at 1 m on a circle of Megaplot.las with a buffer of 10 m, with nothing that needs the points loaded.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "circle_rim.tif.json",
+        "circle_rim.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_circles_buffer": {
       "description": "rasterize z_mean at 1 m on two circles of Megaplot.las with a buffer of 10 m, merged.",
       "handwritten": false,
@@ -24703,6 +25417,96 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_rectangles_rim": {
+      "description": "max, min, count and z_mean at 1 m on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m, in two rasters.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose points on the south edge y = 5017900 are lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:min",
+            "rectangles_rim.tif#band:count",
+            "rectangles_rim_mean.tif#band:z_mean"
+          ],
+          "cells": {
+            "rectangles_rim.tif#band:max": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:min": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:count": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim_mean.tif#band:z_mean": [
+              [
+                19,
+                1
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "rectangles_rim.tif.json",
+        "rectangles_rim.tif.f32",
+        "rectangles_rim_mean.tif.json",
+        "rectangles_rim_mean.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_rectangles_rim_streaming": {
+      "description": "max, min and count at 1 m, of first returns alone, on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose point on the south edge y = 5017900 is lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:count"
+          ],
+          "cells": {
+            "rectangles_rim.tif#band:max": [
+              [
+                19,
+                1
+              ]
+            ],
+            "rectangles_rim.tif#band:count": [
+              [
+                19,
+                1
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "rectangles_rim.tif.json",
+        "rectangles_rim.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_scales_chunks": {
       "description": "rasterize the count at 2 m on two overlapping files of other scales, cut into 10 m chunks.",
       "handwritten": false,
@@ -25761,6 +26565,28 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "spikefree_megaplot": {
+      "description": "spikefree() of 3 m on Megaplot.las, with the options of a test of lasR's own (test-spikefree.R). The outline of the points runs through the centres of 401 cells of the first row, and most points share their height with another.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V341"
+          ],
+          "touches": "8 of the 401 cells on the north side of the outline, to which lasR gives a value",
+          "fields": [
+            "megaplot_spikefree.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "megaplot_spikefree.tif.json",
+        "megaplot_spikefree.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "spikefree_mixed": {
       "description": "spikefree() at 1 m with its default distances. All but 236 of the 37,657 points share their height with another, and lasR leaves their order open: tests/golden/README.md gives the tolerance.",
       "handwritten": false,
@@ -26808,6 +27634,433 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "svd_both": {
+      "description": "geometry_features() of the 10 nearest of the points within 1 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V445"
+          ],
+          "touches": "fewer than three neighbours, and the sign of a direction (FX-35)",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:planarity",
+            "features.las#attribute:sphericity",
+            "features.las#attribute:inclination",
+            "features.las#attribute:normalX",
+            "features.las#attribute:normalY",
+            "features.las#attribute:normalZ"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_chunks": {
+      "description": "geometry_features() of points on both sides of the edges of chunks of 50 m, for which lasR has no buffer.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V394"
+          ],
+          "touches": "neighbours in another chunk",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:anisotropy",
+            "features.las#attribute:inclination"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_few": {
+      "description": "geometry_features() of 30 points, most of them alone within 1 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V445"
+          ],
+          "touches": "fewer than three neighbours, and the sign of a direction (FX-35)",
+          "fields": [
+            "features.las#attribute:coeff00",
+            "features.las#attribute:coeff01",
+            "features.las#attribute:coeff02",
+            "features.las#attribute:coeff10",
+            "features.las#attribute:coeff11",
+            "features.las#attribute:coeff12",
+            "features.las#attribute:coeff20",
+            "features.las#attribute:coeff21",
+            "features.las#attribute:coeff22",
+            "features.las#attribute:normalX",
+            "features.las#attribute:normalY",
+            "features.las#attribute:normalZ",
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:anisotropy",
+            "features.las#attribute:planarity",
+            "features.las#attribute:sphericity",
+            "features.las#attribute:linearity",
+            "features.las#attribute:omnivariance",
+            "features.las#attribute:curvature",
+            "features.las#attribute:eigensum",
+            "features.las#attribute:inclination"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_letters": {
+      "description": "geometry_features() with some of its letters and normals that look up.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_nearest": {
+      "description": "geometry_features() of the 10 nearest points, all features, with a buffer in which lasR is right.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "FX-35"
+          ],
+          "touches": "the sign of a direction",
+          "fields": [
+            "features.las#attribute:coeff00",
+            "features.las#attribute:coeff01",
+            "features.las#attribute:coeff02",
+            "features.las#attribute:coeff10",
+            "features.las#attribute:coeff11",
+            "features.las#attribute:coeff12",
+            "features.las#attribute:coeff20",
+            "features.las#attribute:coeff21",
+            "features.las#attribute:coeff22",
+            "features.las#attribute:normalX",
+            "features.las#attribute:normalY",
+            "features.las#attribute:normalZ"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_sphere": {
+      "description": "geometry_features() of the points within 1 m, for which lasR is right.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V445"
+          ],
+          "touches": "fewer than three neighbours, and the sign of a direction (FX-35)",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:planarity",
+            "features.las#attribute:sphericity",
+            "features.las#attribute:inclination",
+            "features.las#attribute:normalX",
+            "features.las#attribute:normalY",
+            "features.las#attribute:normalZ"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_attribute": {
+      "description": "local_maximum() of the intensity.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "equal values in one window",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_chunks": {
+      "description": "local_maximum() on Megaplot.las in chunks of 50 m, where tops lie on the edges of chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380",
+            "V383"
+          ],
+          "touches": "tops on an edge twice, and equal heights",
+          "fields": [
+            "tops.geojson#features"
+          ]
+        },
+        {
+          "ids": [
+            "V382"
+          ],
+          "touches": "numbers with gaps",
+          "fields": [
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_copies": {
+      "description": "local_maximum() on two copies of a file in one chunk.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V384",
+            "V380"
+          ],
+          "touches": "each top twice",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_filter": {
+      "description": "local_maximum() of the points of a high intensity.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "equal heights in one window",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_megaplot": {
+      "description": "local_maximum() on the points of Megaplot.las, where most heights occur more than once.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "5 of 1,007 tops have an equal height before them",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_none": {
+      "description": "local_maximum() above a height that no point has: a file without a feature.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_points": {
+      "description": "local_maximum() on points, a window of 5 m and one of 3 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "2 of 177 tops have an equal height before them",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "3 of 297 tops",
+          "fields": [
+            "tops_3.geojson#features",
+            "tops_3.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json",
+        "tops_3.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_raster": {
+      "description": "local_maximum_raster() on the highest Z of cells of 1 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_record": {
+      "description": "local_maximum() with the attributes of the points.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V385"
+          ],
+          "touches": "the time, the class and the angle are 0",
+          "fields": [
+            "tops.geojson#attribute:gpstime",
+            "tops.geojson#attribute:Classification",
+            "tops.geojson#attribute:ScanAngle"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "2 of 177 tops",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_store": {
+      "description": "local_maximum() that marks the tops in an attribute.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "stored.laz.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "tops_windows": {
+      "description": "local_maximum() with a window that grows with the height, which lasR writes as a table.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "equal heights in one window",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "transform_matrix_rotate": {
       "description": "transform_with() a matrix that turns by 30 degrees around Z and moves.",
       "handwritten": false,
@@ -26995,7 +28248,19 @@
     "user_plots": {
       "description": "Plots of an inventory: circles of 11.28 m, each written as it is and normalised, with metrics of its heights. The second lies on both tiles.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V404"
+          ],
+          "touches": "the area of the circles, by 6 * 10^-9 of 1,199 square metres, and the densities by it",
+          "fields": [
+            "/1/summary/area",
+            "/1/summary/density",
+            "/1/summary/pulse_density"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "plot_east_2.las.json",
@@ -27017,7 +28282,17 @@
     "user_products": {
       "description": "All products in one run, as in lasR's benchmark, without the trees: normalised points, terrain and canopy model.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V403"
+          ],
+          "touches": "the terrain model, made after the normalisation, is 0 everywhere in lasR, which takes the heights that the points have by then, and the terrain in lasr-rs",
+          "fields": [
+            "dtm.tif"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "chm.tif.json",

@@ -4,10 +4,11 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, ReadTiles};
 
-use super::contract::{Connectable, Execute, Needs, RunKind, StageChunk, StageRun};
+use super::contract::{Connectable, Ending, Execute, Needs, RunKind, StageChunk, StageRun};
 use crate::output::OutputFiles;
+use crate::pipeline::ConnectKey;
 use crate::plan;
 use crate::result::StageResult;
 use crate::runner::{Error, Ordered};
@@ -19,9 +20,12 @@ pub(super) type Made = Box<dyn Any + Send>;
 pub(super) trait AnyStage: Sync {
     fn told(&mut self, run: RunKind);
     fn needs(&self, threads: usize) -> Needs;
+    fn ending(&self, threads: usize, spare: u64) -> Ending;
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error>;
     fn product(&self) -> Option<&dyn Connectable>;
     fn sink(&self) -> Option<&dyn Ordered>;
+    fn grown(&self) -> u64;
+    fn numbers(&self) -> Option<ConnectKey>;
     fn begin<'e>(&'e self, chunk: &StageChunk<'_>) -> Result<Box<dyn InChunk + 'e>, Error>;
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Made, Error>;
     /// Its sum, before the first chunk.
@@ -47,6 +51,7 @@ pub(super) trait InRun: Send {
         output: Option<Made>,
     ) -> Result<(), Error>;
     fn finish(&mut self, run: &StageRun<'_>) -> Result<(), Error>;
+    fn raster(&self) -> Option<&dyn ReadTiles>;
     fn result(self: Box<Self>, run: &StageRun<'_>) -> Result<Option<StageResult>, Error>;
 }
 
@@ -62,6 +67,10 @@ impl<S: Execute> AnyStage for S {
         Execute::needs(self, threads)
     }
 
+    fn ending(&self, threads: usize, spare: u64) -> Ending {
+        Execute::ending(self, threads, spare)
+    }
+
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
         Execute::prepare(self, files)
     }
@@ -72,6 +81,14 @@ impl<S: Execute> AnyStage for S {
 
     fn sink(&self) -> Option<&dyn Ordered> {
         Execute::sink(self)
+    }
+
+    fn grown(&self) -> u64 {
+        Execute::grown(self)
+    }
+
+    fn numbers(&self) -> Option<ConnectKey> {
+        Execute::numbers(self)
     }
 
     fn begin<'e>(&'e self, chunk: &StageChunk<'_>) -> Result<Box<dyn InChunk + 'e>, Error> {
@@ -152,6 +169,10 @@ impl<S: Execute> InRun for OfRun<'_, S> {
 
     fn finish(&mut self, run: &StageRun<'_>) -> Result<(), Error> {
         self.stage.finish(run, &mut self.sum)
+    }
+
+    fn raster(&self) -> Option<&dyn ReadTiles> {
+        self.stage.raster(&self.sum)
     }
 
     fn result(self: Box<Self>, run: &StageRun<'_>) -> Result<Option<StageResult>, Error> {

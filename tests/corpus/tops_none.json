@@ -1,0 +1,52 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "dcd5fabfc4d9"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "1d1488613065"
+    },
+    {
+      "algoname": "local_maximum",
+      "filter": [
+        ""
+      ],
+      "min_height": 1000.0,
+      "output": "@OUT@/tops.geojson",
+      "record_attributes": false,
+      "store_in_attribute": "",
+      "uid": "fea1e7d3161b",
+      "use_attribute": "Z",
+      "ws": 5.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

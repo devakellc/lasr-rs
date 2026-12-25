@@ -343,6 +343,13 @@ pub enum Error {
         /// Why.
         reason: String,
     },
+    /// A vector file that cannot be written as it is asked for (IO-61, IO-62).
+    VectorNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
     /// A value of a point that its field of a LAS or LAZ file cannot hold
     /// (IO-25, V39, V55).
     PointValue {
@@ -812,6 +819,8 @@ impl Error {
             | Self::IndexMismatch { .. }
             | Self::UnitTooLarge { .. }
             | Self::ChunksTooMany { .. }
+            // A disk that takes nothing fails every later chunk as well (D419).
+            | Self::Output { .. }
             | Self::NotTheFile { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
@@ -833,10 +842,10 @@ impl Error {
             | Self::PointRange { .. }
             | Self::LasNotWritten { .. }
             | Self::RasterNotWritten { .. }
+            | Self::VectorNotWritten { .. }
             | Self::InvalidRaster { .. }
             | Self::UnsupportedRaster { .. }
             | Self::PointValue { .. }
-            | Self::Output { .. }
             | Self::Catalog { .. }
             | Self::SameFile { .. }
             | Self::UnknownInput { .. }
@@ -1065,7 +1074,8 @@ impl fmt::Display for Error {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::LasNotWritten { location, reason }
-            | Self::RasterNotWritten { location, reason } => {
+            | Self::RasterNotWritten { location, reason }
+            | Self::VectorNotWritten { location, reason } => {
                 write!(f, "cannot write {location}: {reason}")
             }
             Self::PointValue {
@@ -1486,6 +1496,12 @@ mod tests {
             reason: "x".into(),
         };
         assert!(!damaged.concerns_run());
+        // What cannot be written is no matter of one source (D419).
+        let output = Error::Output {
+            location: "x".into(),
+            error: io::Error::from(io::ErrorKind::StorageFull),
+        };
+        assert!(output.concerns_run());
     }
 
     /// An error of how the run is set up is of no unit (IO-17, D145).

@@ -6,7 +6,7 @@ use lasr_algo::Matrix;
 use lasr_core::{PointCloud, RasterView};
 
 use crate::engine::{Connectable, Execute, Points, StageChunk, StageRun};
-use crate::pipeline::ProductKind;
+use crate::pipeline::{ConnectKey, ProductKind};
 use crate::plan;
 use crate::result::StageResult;
 use crate::runner::Error;
@@ -73,7 +73,7 @@ impl Execute for Load {
 /// with the chunk that owned it (D251).
 pub(super) fn transform() -> impl Execute {
     Points(|chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
-        let matrix: &Matrix = chunk.connected()?;
+        let matrix: &Matrix = chunk.connected(ConnectKey::Connect)?;
         matrix
             .apply(cloud)
             .map_err(|error| Error::Stage(Box::new(error)))

@@ -10,20 +10,23 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::shape::Features;
 use lasr_algo::{focal, pit_fill, ptd, quote};
+use lasr_core::attribute::canonical;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
+use lasr_io::geotiff::Resampling;
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
-use lasr_algo::csf;
+use lasr_algo::{csf, octree};
 
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
-    CatalogOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator, Options,
-    Pipeline, PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName, StopCondition,
-    UNUSED_FILTER, as_single, single,
+    CatalogOptions, CopcOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator,
+    Options, Pipeline, PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName,
+    StopCondition, Tops, UNUSED_FILTER, Windows, WindowsError, as_single, single,
 };
 
 /// What a document holds.
@@ -307,19 +310,24 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
             reason,
         });
     }
-    let connect = match operation.links().takes {
-        [] => None,
-        _ => object.text("connect").map_err(|r| refused(r.into()))?,
-    };
+    let mut connections = Vec::new();
+    for takes in operation.links().takes {
+        let uid = object.text(takes.key.as_str());
+        if let Some(uid) = uid.map_err(|r| refused(r.into()))? {
+            connections.push((takes.key, uid));
+        }
+    }
     warnings.unknown(Some(&stage_name), object);
-    let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
+    let mut stage = Stage::new(operation, filter, &output).map_err(|error| match error {
         PipelineError::Stage { reason, .. } => refused(reason.into()),
         PipelineError::Unsupported { form, support, .. } => {
             refused(Fault::Unsupported(form, support))
         }
         other => other,
     })?;
-    let stage = stage.with_connect(&connect.unwrap_or_default());
+    for (key, uid) in connections {
+        stage = stage.with_connection(key, &uid);
+    }
     Ok(match uid {
         Some(uid) => stage.with_uid(&uid),
         None => stage,
@@ -467,6 +475,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                     .map_err(|_| format!("`band` counts from 1, and is {band}"))?,
             }
         }
+        "hulls" => Operation::Hulls,
         "load_matrix" => {
             let numbers =
                 object.required("matrix", |object, key| object.list(key, NUMBERS, number))?;
@@ -573,6 +582,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             }
         }
         "write_las" => {
+            let copc = copc(object)?;
             let mut small = |key| -> Result<Option<u8>, String> {
                 // What does not fit is out of the range of both keys too.
                 let value = object.integer(key)?;
@@ -582,6 +592,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 version: small("version")?,
                 pdrf: small("pdrf")?,
                 keep_buffer: object.boolean("keep_buffer")?.unwrap_or(false),
+                copc,
                 gps_time_type: match object.text("gps_time_type")?.as_deref() {
                     None => None,
                     Some("week") => Some(GpsTimeType::Week),
@@ -596,6 +607,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "write_cog" => Operation::WriteCog {
+            resampling: match object.text("resampling")? {
+                Some(name) => super::resampling(&name)?,
+                None => Resampling::default(),
+            },
+        },
         "sampling_voxel" => {
             // lasR has one method here, and reads none.
             pixel_method(object, &["random"])?;
@@ -689,6 +706,34 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             n: count(object, "n", 0, "points from 0")?,
             class: class(object, 18)?,
         },
+        "neighborhood_metrics" => Operation::NeighborhoodMetrics {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            metrics: object.metrics("metrics")?.unwrap_or_default(),
+        },
+        "local_maximum" => Operation::LocalMaximum {
+            tops: Tops {
+                min_height: object.number("min_height")?.unwrap_or(2.0),
+                windows: windows(object)?,
+            },
+            attribute: object
+                .text("use_attribute")?
+                .unwrap_or_else(|| canonical::Z.into()),
+            record: object.boolean("record_attributes")?.unwrap_or(false),
+            store_in: (object.text("store_in_attribute")?).filter(|name| !name.is_empty()),
+        },
+        "region_growing" => Operation::RegionGrowing {
+            th_tree: object.number("th_tree")?.unwrap_or(2.0),
+            th_seed: object.number("th_seed")?.unwrap_or(0.45),
+            th_cr: object.number("th_cr")?.unwrap_or(0.55),
+            max_cr: object.number("max_cr")?.unwrap_or(20.0),
+        },
+        "svd" => Operation::Svd {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            features: features(&object.text("features")?.unwrap_or_default())?,
+            always_up: object.boolean("always_up")?.unwrap_or(false),
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
@@ -719,6 +764,13 @@ fn shuffle_size(object: &mut Object<'_>) -> Result<i32, Fault> {
     Ok(i32::try_from(size).map_err(|_| "`shuffle_size` is out of range")?)
 }
 
+/// The features of an `svd`, by their letters.
+pub(super) fn features(letters: &str) -> Result<Features, String> {
+    Features::parse(letters).map_err(|unknown| {
+        format!("`features` must hold letters of `CEapslocein`, or `*` for all: {unknown}")
+    })
+}
+
 /// A number of points; `what` says of which, and from where on.
 fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Result<usize, Fault> {
     let count = object.integer(key)?.map(usize::try_from);
@@ -726,11 +778,71 @@ fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Resul
     Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
 }
 
+/// The windows of a `local_maximum`: those of a table when it gives one, whatever `ws`
+/// says, as in lasR (FX-31).
+fn windows(object: &mut Object<'_>) -> Result<Windows, Fault> {
+    let table = object.list("ws_lut", NUMBERS, number)?;
+    let min = object.number("ws_lut_min")?.unwrap_or(0.0);
+    let step = object.number("ws_lut_step")?.unwrap_or(0.5);
+    let windows = match table.filter(|table| !table.is_empty()) {
+        Some(table) => {
+            object.number("ws")?;
+            Windows::table(min, step, table).map_err(|error| match error {
+                WindowsError::Step(_) => "`ws_lut_step` must be a number above 0",
+                WindowsError::Min(_) => "`ws_lut_min` must be a number",
+                _ => "`ws_lut` must hold numbers above 0",
+            })
+        }
+        None => Windows::fixed(object.required("ws", Object::number)?)
+            .map_err(|_| "`ws` must be a number above 0"),
+    };
+    Ok(windows?)
+}
+
 /// The `class` that a stage gives.
 fn class(object: &mut Object<'_>, default: u8) -> Result<u8, Fault> {
     let class = object.integer("class")?;
     let class = class.map_or(Ok(default), u8::try_from);
     Ok(class.map_err(|_| "`class` must be a class from 0 to 255")?)
+}
+
+/// The keys of `write_las` for a COPC file (IO-64); `None` when it writes none, and
+/// they are keys that it does not know.
+fn copc(object: &mut Object<'_>) -> Result<Option<Box<CopcOptions>>, Fault> {
+    let output = object.members.get("output").and_then(|raw| text(raw.get()));
+    if !output.is_some_and(|output| super::is_copc(&output)) {
+        return Ok(None);
+    }
+    let of = octree::Options::default();
+    // -1 is what lasR writes for a value that was not given. What does not fit is out
+    // of the range of every key.
+    let mut whole = |key| -> Result<Option<Option<u32>>, String> {
+        let value = object.integer(key)?;
+        Ok(value.map(|v| (v != -1).then(|| u32::try_from(v).unwrap_or(u32::MAX))))
+    };
+    let options =
+        CopcOptions {
+            octree: octree::Options {
+                density: match whole("density")? {
+                    Some(density) => density.unwrap_or(0),
+                    None => of.density,
+                },
+                max_depth: whole("max_depth")?.flatten(),
+                max_extra_depth: whole("max_extra_depth")?.unwrap_or(of.max_extra_depth),
+                max_points: whole("max_points_per_chunk")?
+                    .flatten()
+                    .unwrap_or(of.max_points),
+            },
+            bbox: match object.list("bbox", NUMBERS, number)?.as_deref() {
+                None => None,
+                Some(edges) => Some(edges.try_into().map_err(|_| {
+                    format!("`bbox` must hold 6 numbers, and holds {}", edges.len())
+                })?),
+            },
+        };
+    // lasR has two writers, and asks which.
+    object.boolean("experimental_writer")?;
+    Ok(Some(Box::new(options)))
 }
 
 /// The queries of a reader, circles first (DM-19).

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use lasr_core::Scaling;
+use lasr_core::{Owner, Scaling, Whose};
 use lasr_io::las::Region;
 
 use super::boxes::TESTED;
@@ -291,6 +291,79 @@ impl Points {
     }
 }
 
+/// Every chunk says of each point that it reads whose it is as all chunks together have it
+/// (D407, D420): the first that has it in its core region; and as the pieces of its query
+/// have it (D423). Gives how many points were of nobody, later, own and earlier in the run,
+/// and of how many the query says another thing.
+fn agree_on_owners(chunks: &Chunks, points: &[Points]) -> [usize; 5] {
+    // Some queries are stopped (D424), in runs that split none.
+    if chunks.iter().all(|chunk| chunk.piece().is_none()) {
+        owners_without(chunks, points, |place| place % 3 != 0);
+        owners_without(chunks, points, |place| place % 2 != 0);
+    }
+    owners_without(chunks, points, |_| true)
+}
+
+/// The same where the chunks of some places are stopped: of these a query owns no points.
+fn owners_without(
+    chunks: &Chunks,
+    points: &[Points],
+    goes_on: impl Fn(usize) -> bool,
+) -> [usize; 5] {
+    let mut counts = [0; 5];
+    for (source, points) in points.iter().enumerate() {
+        let read = chunks.iter().filter(|c| {
+            let mut sources = c.sources().iter();
+            sources.any(|s| s.index == source)
+        });
+        let read: Vec<_> = read.collect();
+        let places: Vec<_> = read.iter().map(|c| points.places(c, source)).collect();
+        let owners: Vec<_> = read
+            .iter()
+            .map(|c| Owners::new(chunks, c, &goes_on))
+            .collect();
+        for i in 0..points.x.len() {
+            let [x, y] = points.at(i);
+            let is_core = |at: &usize| {
+                let counts = read[*at].query().is_none() || goes_on(read[*at].place());
+                counts && places[*at][i] == Place::Core
+            };
+            for (at, chunk) in read.iter().enumerate() {
+                if !goes_on(chunk.place()) {
+                    continue;
+                }
+                let found = match places[at][i] {
+                    Place::Dropped => continue,
+                    Place::Core => owners[at].of_core(source, x, y),
+                    Place::Buffer => owners[at].whose(source, x, y),
+                };
+                let whose = |first: Option<usize>| match first {
+                    None => Whose::Nobody,
+                    Some(first) if first < at => Whose::Earlier,
+                    Some(first) if first == at => Whose::Own,
+                    Some(_) => Whose::Later,
+                };
+                let of_run = whose((0..read.len()).find(is_core));
+                let pieces = |at: &usize| read[*at].index() == chunk.index();
+                let of_query = match chunk.query() {
+                    Some(_) => whose((0..read.len()).filter(pieces).find(is_core)),
+                    None => of_run,
+                };
+                let what = || format!("{x} {y} of {source} in {}", chunk.name());
+                assert_eq!(found, Owner::new(of_run, of_query), "{}", what());
+                counts[of_run as usize] += 1;
+                counts[4] += usize::from(of_query != of_run);
+            }
+        }
+    }
+    counts
+}
+
+/// Adds them up.
+fn add(sums: &mut [usize; 5], more: [usize; 5]) {
+    sums.iter_mut().zip(more).for_each(|(sum, n)| *sum += n);
+}
+
 /// Boxes on a lattice of whole metres: they share edges, overlap, lie apart
 /// and can have no width.
 fn some_boxes(random: &mut Random) -> Vec<Edges> {
@@ -324,7 +397,7 @@ fn some_queries(random: &mut Random) -> Vec<Query> {
 fn random_runs_follow_the_rules_written_out() {
     let mut random = Random::new(3);
     let (mut lost, mut owned_outside, mut empty, mut discs, mut shared) = (0, 0, 0, 0, 0);
-    let mut touching = 0;
+    let (mut touching, mut whose) = (0, [0; 5]);
     for _ in 0..700 {
         let boxes = some_boxes(&mut random);
         let kind = random.below(3);
@@ -381,6 +454,13 @@ fn random_runs_follow_the_rules_written_out() {
         }
         if kind == 2 {
             assert_eq!(chunks.missed().len(), queries.len() - chunks.len());
+        }
+        if chunks.len() < 200 {
+            let some = boxes.iter().map(|_| Points::some(&mut random, 20));
+            add(
+                &mut whose,
+                agree_on_owners(&chunks, &some.collect::<Vec<_>>()),
+            );
         }
         // Points of each source, wherever they are, in all chunks that read it.
         for (source, b) in boxes.iter().enumerate() {
@@ -448,6 +528,7 @@ fn random_runs_follow_the_rules_written_out() {
     ] {
         assert!(count > 30, "{count} {what}");
     }
+    assert!(whose.iter().all(|&count| count > 100), "{whose:?}");
 }
 
 /// The pieces of chunks split along an octree, by an estimate from the points
@@ -458,6 +539,7 @@ fn random_runs_follow_the_rules_written_out() {
 fn random_splits_own_what_the_whole_did() {
     let mut random = Random::new(4);
     let (mut cut, mut deepest, mut unsplit) = (0, 0, 0);
+    let mut whose = [0; 5];
     for round in 0..2400 {
         let mut boxes = some_boxes(&mut random);
         let queries = some_queries(&mut random);
@@ -597,6 +679,10 @@ fn random_splits_own_what_the_whole_did() {
             }
         }
         assert_eq!(at, chunks.len());
+        // The buffer reaches past the next piece, and the one after it.
+        if round % 4 < 2 && chunks.len() < 60 {
+            add(&mut whose, agree_on_owners(&chunks, &points));
+        }
         // What a seed is drawn from tells every two chunks apart (EN-41).
         let ids = chunks
             .iter()
@@ -614,6 +700,7 @@ fn random_splits_own_what_the_whole_did() {
         cut > 300 && deepest > 50 && unsplit > 300,
         "{cut} {deepest} {unsplit}"
     );
+    assert!(whose.iter().all(|&count| count > 100), "{whose:?}");
 }
 
 /// EN-12: the order of the cells and their names, those of a file whose box
@@ -916,6 +1003,63 @@ fn a_point_on_the_rim_of_a_disc_is_read_and_owned() {
 
 /// The box for the names of outputs and for `outside_bbox`: that of the core
 /// region, and the query's own when the core region is empty.
+/// D403: a point goes to the first query that owns it, among those that made a chunk,
+/// whether few or many of them meet that of the chunk.
+#[test]
+fn a_query_knows_the_earlier_ones_that_it_meets() {
+    let of = |queries: &[Query], buffer: f64| {
+        let cutting = Cutting {
+            queries,
+            buffer: asked(buffer),
+            ..Cutting::default()
+        };
+        Chunks::new(sources(&[[0.0, 0.0, 10.0, 10.0]]), &cutting).unwrap()
+    };
+    let rectangle = |b: Edges| Query::Rectangle(bounds(b));
+    // The first is beside the box of the source. The last meets the second in a line.
+    let queries = [
+        rectangle([11.0, 0.0, 14.0, 10.0]),
+        rectangle([0.0, 0.0, 2.0, 10.0]),
+        rectangle([5.0, 0.0, 14.0, 10.0]),
+        rectangle([2.0, 0.0, 4.0, 10.0]),
+    ];
+    let chunks = of(&queries, 0.0);
+    let earlier: Vec<Earlier> = chunks
+        .iter()
+        .map(|chunk| chunks.earlier(&chunk, |_| true))
+        .collect();
+    let empty: Vec<bool> = earlier.iter().map(Earlier::is_empty).collect();
+    assert_eq!(empty, [true, true, false]);
+    assert!(earlier[2].own(2.0, 5.0) && !earlier[2].own(2.01, 5.0));
+    // The second, whose chunk is the first, is stopped.
+    let third = chunks.iter().find(|chunk| chunk.index() == 3).unwrap();
+    assert!(chunks.earlier(&third, |place| place != 0).is_empty());
+    // With a buffer the first reads too, and owns what the header does not tell of.
+    let chunks = of(&queries, 2.0);
+    let third = chunks.iter().find(|chunk| chunk.index() == 2).unwrap();
+    assert!(chunks.earlier(&third, |_| true).own(12.0, 5.0));
+    // Many: a circle in each square, and one query over all.
+    let circle = |i: u32| Query::Circle {
+        x: f64::from(i % 5) * 2.0 + 1.0,
+        y: f64::from(i / 5) * 2.0 + 1.0,
+        radius: 1.0,
+    };
+    let mut queries: Vec<Query> = (0..25).map(circle).collect();
+    queries.push(rectangle([0.0, 0.0, 10.0, 10.0]));
+    queries.push(circle(0));
+    let chunks = of(&queries, 0.0);
+    let chunk = chunks.iter().find(|chunk| chunk.index() == 25).unwrap();
+    let earlier = chunks.earlier(&chunk, |_| true);
+    for at in 0..1600 {
+        let [x, y] = [at % 40, at / 40].map(|v| f64::from(v) * 0.25);
+        let holds = |i| {
+            let [a, b] = [f64::from(i % 5), f64::from(i / 5)].map(|v| v * 2.0 + 1.0);
+            (x - a).powi(2) + (y - b).powi(2) <= 1.0
+        };
+        assert_eq!(earlier.own(x, y), (0..25).any(holds), "{x} {y}");
+    }
+}
+
 #[test]
 fn the_frame_of_an_empty_core_is_the_box_of_the_query() {
     let queries = [

@@ -1,0 +1,75 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Megaplot.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "0a541d3fbc7d"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "14b49feec170"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "",
+      "res": 1.0,
+      "uid": "33d955eb55d1",
+      "window": 1.0
+    },
+    {
+      "algoname": "local_maximum",
+      "connect": "33d955eb55d1",
+      "filter": [
+        ""
+      ],
+      "min_height": 2.0,
+      "output": "@OUT@/tops.geojson",
+      "uid": "55cbdc539ece",
+      "ws": 5.0
+    },
+    {
+      "algoname": "region_growing",
+      "connect1": "33d955eb55d1",
+      "connect2": "55cbdc539ece",
+      "filter": [],
+      "max_cr": 20.0,
+      "output": "@OUT@/crowns_megaplot.tif",
+      "th_cr": 0.55,
+      "th_seed": 0.45,
+      "th_tree": 2.0,
+      "uid": "49ad602d93c3"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

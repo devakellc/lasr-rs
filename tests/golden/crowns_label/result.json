@@ -1,0 +1,17 @@
+[
+  {
+    "local_maximum": [
+      "@OUT@/tops.geojson"
+    ]
+  },
+  {
+    "region_growing": [
+      "@OUT@/crowns.tif"
+    ]
+  },
+  {
+    "write_las": [
+      "@OUT@/labels.laz"
+    ]
+  }
+]

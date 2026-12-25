@@ -16,7 +16,7 @@ const BEYOND: f64 = 0.15;
 
 /// The threads, whether the chunks are loaded, their size, the output, and the
 /// budget in MiB.
-const CASES: [(usize, bool, f64, &str, u64); 8] = [
+const CASES: [(usize, bool, f64, &str, u64); 12] = [
     (1, false, 0.0, "all.las", 512),
     (1, true, 100.0, "all.laz", 512),
     (32, false, 0.0, "all.laz", 2048),
@@ -25,6 +25,10 @@ const CASES: [(usize, bool, f64, &str, u64); 8] = [
     (32, true, 100.0, "all.laz", 2048),
     (32, true, 100.0, "*.laz", 2048),
     (32, true, 100.0, "*.laz", 16384),
+    (1, false, 0.0, "all.copc.laz", 512),
+    (32, false, 0.0, "all.copc.laz", 2048),
+    (32, true, 100.0, "all.copc.laz", 2048),
+    (32, true, 100.0, "*.copc.laz", 2048),
 ];
 
 #[test]
@@ -77,6 +81,9 @@ fn one(case: usize) {
         start.elapsed(),
         gave.warnings,
     );
+    // The chunks have a part of the budget, also beside a COPC file of the run.
+    let alone = |warning: &String| warning.contains("0 bytes for chunks");
+    assert!(!gave.warnings.iter().any(alone), "{:?}", gave.warnings);
     assert!(
         peak as f64 <= budget as f64 * (1.0 + BEYOND),
         "{peak} of {budget}"
