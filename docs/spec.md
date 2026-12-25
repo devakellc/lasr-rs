@@ -459,10 +459,11 @@ with evidence; the step is named.
 | D429 | The exit line of normalised heights and a point at the hull | The 0.1 m stay for every point. One beyond them counts as explained only if the script shows its cause by exact arithmetic: in lasr-rs it lies outside the hull of the ground points, by no more than what lasR takes for inside (V329, 0.14 mm), and its value is that of the nearest ground point (D250). Any other point beyond 0.1 m fails the line, and so do more than 10 explained ones in 1,000,000. lasR is not followed: beside several triangles its value is that of the one that comes last. Answers OQ-341 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D430 | A point on the south or east edge of a file for each chunk, when the chunk has a buffer | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell; lasR loses it (V435). A point must not vanish because a later stage asks for a buffer. An exception to D266 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D431 | A filter over a `load_raster` in a run by file whose files do not touch | It writes the cells of the regions of the files alone (DM-30) and leaves the gap between them without data: a run answers for the regions of its chunks and reads no more than they need. One `chunk`, or a query over the whole area, gives the gap too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D433 | The memory of a chunk when no stage needs points | Its cells are counted in the plan and in the run in this mode too, with the warning of EN-25 for a chunk that is over its share. The warning names a `chunk` with which the plan of the same run warns of none, or says that no such size was found. A chunk that `stop_if` stops before any stage has its points reads none either, and counts so in every run. Such chunks are not split by the engine: its split goes by the points and octrees of the sources (EN-12), and one by cells would need rules of its own | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D433 | The memory of a chunk when no stage needs points | Its cells are counted in the plan and in the run in this mode too, with the warning of EN-25 for a chunk that is over its share. The warning names a `chunk` with which the plan of the same run warns of none, or says that no such size was found. A chunk that `stop_if` stops before any stage has its points reads none either, and counts so in every run. The engine did not split such chunks; D438 changes that | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D434 | A limit on the size of files | `lasr` itself takes `SIGXFSZ`, in the way it takes `SIGTERM` (D216, EN-45), so that a write beyond the limit of `ulimit -f`, which batch systems set, fails with its error: the run then ends as on a full disk, with exit status 1, and leaves no temporary file. By default the signal ends a program at once. The library changes no signal of the program that uses it (phase 6) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
+| D438 | How a run without points is split when the user names no `chunk` | The engine cuts them along the lines of the largest `chunk`, 1, 2 or 5 with zeros, with which the plan of the run has no chunk over its share (D433), where the result does not depend on it; `lasr plan` and the report say which was taken and why. The lines cut each file and not the box around all, so that the cells between files stay as they were (D431). Where the result would depend on the chunks, with a file name with `*`, `independent_files`, queries, a matrix, or a stage that shows them, nothing is split and the warning stays | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -4292,10 +4293,9 @@ Before reading any point the planner decides what to read and how.
   (EN-42, OQ-141). The split target is a
   number of points, a setting with a fixed default (8 million, OQ-7): it does
   not depend on the machine, so the same pipeline gives the same chunks
-  everywhere. Nothing is split:
+  everywhere, but where no point is read (below). Nothing is split:
   - in streaming mode, where memory does not depend on the chunk, but for the
     cells of a raster that a run with `--keep-going` gathers (D269);
-  - when no stage needs points, whatever the cells of a chunk take (D433);
   - when a stage writes one file per chunk, returns one value per chunk
     (`summarise` with metrics), or uses `stop_if`, whose `chunk_id_below`
     tests the index of the chunk and whose `outside_bbox` tests its box,
@@ -4315,6 +4315,17 @@ Before reading any point the planner decides what to read and how.
   `classify_with_sor` (ST-17) do. Its description says so, and one warning when
   the run is planned names each such stage and what it has one of for each piece
   (D333). With the option `chunk` nothing is cut.
+
+  When no stage needs points, a by-file chunk whose cells take more memory than
+  there is for chunks (EN-13, EN-23) is cut instead along the lines whose X or Y
+  is a multiple of one number: the largest of 1, 2 or 5 with zeros with which
+  every chunk is small enough, which EN-25 would name for `chunk` (D438). It
+  goes by the budget, and so may differ from machine to machine; the files are
+  the same with any, since every filter has the cells that it takes (EN-15). The
+  pieces are named and numbered as those of an octree. Nothing is split where a
+  stage of the list above keeps the chunks whole, with queries, `chunk`,
+  `independent_files` or a matrix, where no number is small enough or where
+  there would be more than 1,000,000 pieces: EN-25 applies.
 
   An `info` does not prevent it: its text describes the source and needs no
   point, and is printed once for the pieces of a chunk (ST-2).
@@ -4414,6 +4425,8 @@ Before reading any point the planner decides what to read and how.
     where points are dense, and too high elsewhere, also more than the points
     there are, since those of buffers count for each chunk. The memory of a chunk
     in loaded mode follows from it and errs with it;
+  - `squares`: the side of the squares that chunks were cut into for what their
+    cells take (EN-12), null when none was;
   - `requested`: the `requests` made of servers for the plan and the `bytes` that
     came, for headers, tables of chunks and hierarchies (EN-14); 0 for local
     sources, whose hierarchies cost no request. A run asks for them again.
@@ -5071,7 +5084,8 @@ pub trait Execute: Sync {
   time and points in and out; the time that the engine waited for the disk to
   have the outputs, which is in that of no stage, that of chunks side by side
   added up; the I/O counters of IO-13; the peak memory; the plan estimates
-  beside the measured values; skipped units (IO-17), failed chunks (EN-44),
+  beside the measured values, and the squares that chunks were cut into for what
+  their cells take (EN-12); skipped units (IO-17), failed chunks (EN-44),
   points outside declared bounds (DM-24), the warnings, the partial outputs
   that were kept (EN-39) and the files that a failed run had given their names
   (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
@@ -10339,3 +10353,10 @@ The limit on the size of files (2026-12-24):
 The limit on processor time (2026-12-25):
 
 - EN-45 and CL-1 have `SIGXCPU`, with the exit status 152. New: D439.
+
+D433 and D438, the memory of runs that read no point (2026-12-25):
+
+- EN-13, EN-17 and EN-25: the cells of a chunk count where no point is read, and
+  the warning names a `chunk` with which none is too large.
+- EN-12: such a run cuts its chunks into squares itself where the files do not
+  depend on it. EN-17 and EN-49 have the side of the squares.

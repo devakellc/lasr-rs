@@ -27,5 +27,6 @@
   "sources": [
     {"kind":"ept","location":"lasr/ept-test-multi/ept.json","point_count":73403}
   ],
+  "squares": null,
   "threads": 1
 }

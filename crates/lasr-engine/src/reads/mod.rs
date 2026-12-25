@@ -99,6 +99,19 @@ pub struct ReadSettings {
     /// The threads of the pool of the run, by which it is told how many chunks can run
     /// side by side; `None` for one chunk after the other.
     pub threads: Option<NonZeroUsize>,
+    /// Into what the chunks of a run that reads no point are split; `None` for none. It
+    /// has no effect where the result could change
+    /// ([`split_to_fit`](crate::engine::split_to_fit)).
+    pub squares: Option<Squares>,
+}
+
+/// How chunks are split by what their cells take, in a run that reads no point (D438).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Squares {
+    /// The lines that cut a chunk lie at the multiples of this.
+    pub side: f64,
+    /// A chunk that takes no more bytes than these stays whole.
+    pub within: u64,
 }
 
 /// Why a chunk is whole (EN-12).
@@ -640,6 +653,7 @@ impl<'c> ReadPlan<'c> {
             chunks,
         };
         plan.whole = plan.keeps_whole();
+        plan.split_into_squares();
         if mode != Mode::NoPoints {
             plan.fill()?;
             if plan.whole.is_none() {
@@ -1064,6 +1078,70 @@ impl<'c> ReadPlan<'c> {
         )?;
         self.chunks = chunks;
         Ok(())
+    }
+
+    /// Splits the chunks whose cells take more than the settings say (D438). They stay
+    /// whole where there would be too many pieces: such a run warns of its memory (EN-25).
+    fn split_into_squares(&mut self) {
+        let squares = self.settings.squares.filter(|_| self.can_have_squares());
+        let Some(Squares { side, within }) = squares else {
+            return;
+        };
+        let mut chunks = self.chunks.clone();
+        let is_too_large = |chunk: &Chunk| self.without_points(chunk).memory > within;
+        if chunks.split_into_squares(side, is_too_large).is_ok() {
+            self.chunks = chunks;
+        }
+    }
+
+    /// Whether the run may split its chunks by their cells: it reads no point, has a chunk
+    /// for each file, and writes the same with any chunks. Around its cells a filter has
+    /// all that it takes, by the buffer (EN-15).
+    pub(crate) fn can_have_squares(&self) -> bool {
+        let keeps = self.descriptions.iter().any(|d| d.keeps_chunks.is_some());
+        self.cells_decide() && !keeps && self.pipeline.catalog().chunk == 0.0
+    }
+
+    /// Whether the chunks take what their cells do, and an option `chunk` would change it.
+    fn cells_decide(&self) -> bool {
+        let is_moved = self
+            .pipeline
+            .moved_before(self.descriptions.len())
+            .is_some();
+        self.mode == Mode::NoPoints
+            && !is_moved
+            && !self.pipeline.catalog().independent_files
+            && queries(self.pipeline).is_empty()
+    }
+
+    /// The same plan with its chunks split so, or whole.
+    pub(crate) fn split_again(
+        self,
+        squares: Option<Squares>,
+        inputs: &[Location],
+    ) -> Result<Self, ReadError> {
+        let settings = ReadSettings {
+            squares,
+            ..self.settings
+        };
+        let described = (self.descriptions, self.rasters);
+        Self::of(
+            self.pipeline,
+            self.catalog,
+            self.sources,
+            settings,
+            inputs,
+            described,
+        )
+    }
+
+    /// The side of the squares that chunks were split into for what their cells take;
+    /// `None` when none was.
+    pub fn squares(&self) -> Option<f64> {
+        let side = self.settings.squares?.side;
+        let mut chunks = self.chunks.iter();
+        let is_split = self.mode == Mode::NoPoints && chunks.any(|c| c.piece().is_some());
+        is_split.then_some(side)
     }
 
     /// The warning that chunks were cut, when a stage has one of something for each
@@ -1723,36 +1801,11 @@ impl<'c> ReadPlan<'c> {
     /// this run `fits`. Each is planned as a run plans it, so that it holds wherever the
     /// rasters lie and the chunks begin (D433).
     pub(crate) fn chunk_that_fits(&self, fits: impl Fn(&ReadPlan<'_>) -> bool) -> Smaller {
-        /// With more chunks than so many a value is not tried: planning takes long.
-        const MOST: f64 = 200_000.0;
-        let options = self.pipeline.catalog();
-        let is_moved = self
-            .pipeline
-            .moved_before(self.descriptions.len())
-            .is_some();
-        let is_whole = is_moved || options.independent_files || !queries(self.pipeline).is_empty();
-        if self.mode != Mode::NoPoints || is_whole {
+        if !self.cells_decide() {
             return Smaller::Unknown;
         }
-        let sides = |of: &BoundingBox| [of.xmax() - of.xmin(), of.ymax() - of.ymin()];
-        let chunks = self.chunks.iter().filter_map(|c| c.core().bounds());
-        let longest = chunks.flat_map(|b| sides(&b)).fold(0.0, f64::max);
-        let power = longest.log10().ceil();
-        let sizes = (0..=9).flat_map(|less| {
-            let unit = 10f64.powi(power as i32 - less);
-            [5.0, 2.0, 1.0].map(|size| size * unit)
-        });
-        // Much less than what is read around a chunk, or less than a cell, helps little.
-        let cells = self.rasters.iter().flatten().flat_map(RasterFile::cell);
-        let least = cells.fold(f64::INFINITY, f64::min);
-        let least = least.max(self.chunks.buffer().reach() / 10.0);
         let mut rasters = None;
-        for size in sizes.filter(|size| (least..longest).contains(size)) {
-            let sources = self.catalog.sources().iter().map(|source| source.bounds());
-            let count = sources.map(|b| sides(&b).map(|side| side / size + 1.0));
-            if count.map(|[x, y]| x * y).sum::<f64>() > MOST {
-                break;
-            }
+        for size in self.sizes() {
             let of_run = rasters.take();
             let opened = of_run.map_or_else(|| open_rasters(self.pipeline, self.sources), Ok);
             let Ok(opened) = opened else {
@@ -1771,6 +1824,32 @@ impl<'c> ReadPlan<'c> {
             rasters = Some(plan.rasters);
         }
         Smaller::None
+    }
+
+    /// The sides of chunks that are worth a try where cells decide, the largest first: 1, 2
+    /// or 5 with zeros.
+    pub(crate) fn sizes(&self) -> Vec<f64> {
+        /// With more chunks than so many a value is not tried: planning takes long.
+        const MOST: f64 = 200_000.0;
+        let sides = |of: &BoundingBox| [of.xmax() - of.xmin(), of.ymax() - of.ymin()];
+        let chunks = self.chunks.iter().filter_map(|c| c.core().bounds());
+        let longest = chunks.flat_map(|b| sides(&b)).fold(0.0, f64::max);
+        let power = longest.log10().ceil();
+        let sizes = (0..=9).flat_map(|less| {
+            let unit = 10f64.powi(power as i32 - less);
+            [5.0, 2.0, 1.0].map(|size| size * unit)
+        });
+        // Much less than what is read around a chunk, or less than a cell, helps little.
+        let cells = self.rasters.iter().flatten().flat_map(RasterFile::cell);
+        let least = cells.fold(f64::INFINITY, f64::min);
+        let least = least.max(self.chunks.buffer().reach() / 10.0);
+        let is_few = |size: &f64| {
+            let sources = self.catalog.sources().iter().map(|source| source.bounds());
+            let count = sources.map(|b| sides(&b).map(|side| side / size + 1.0));
+            count.map(|[x, y]| x * y).sum::<f64>() <= MOST
+        };
+        let sizes = sizes.filter(|size| (least..longest).contains(size));
+        sizes.take_while(is_few).collect()
     }
 
     /// The memory of a chunk that reads this.
