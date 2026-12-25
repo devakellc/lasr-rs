@@ -1703,6 +1703,11 @@ impl<'c> ReadPlan<'c> {
                 }
             };
             cells += of_area(d.memory.per_area);
+            if let Some(tiles) = d.memory.in_tiles
+                && let Some(core) = self.box_at(index, chunk, 0.0)
+            {
+                cells += tiles.beyond_cells(&core, self.area_at(index, chunk));
+            }
             let of_window = d.memory.product_per_area + d.memory.taken_per_area;
             if of_window > 0.0 {
                 cells += of_window * self.product_area(index, chunk);

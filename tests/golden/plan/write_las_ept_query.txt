@@ -1,6 +1,7 @@
 mode         streaming, in batches of points
 threads      1
 memory       4.0 GiB, of which 3.7 GiB for chunks
+             68.9 MiB for what the stages keep for the run
 buffer       0
 sources      1
 chunks       1

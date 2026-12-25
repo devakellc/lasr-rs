@@ -19,7 +19,7 @@ use lasr_algo::focal::Window;
 use lasr_algo::lookup::PER_CELL;
 use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, spikefree, tops};
 use lasr_core::attribute::canonical;
-use lasr_core::{Attribute, Schema, StorageType};
+use lasr_core::{Attribute, BoundingBox, Schema, StorageType, TILE_SIZE};
 
 use crate::engine::{Heights, Triangulation};
 use crate::pipeline::{
@@ -364,6 +364,10 @@ pub struct Memory {
     /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
     /// cells in.
     pub per_area: f64,
+    /// The raster of a chunk that has a file of its own. It is held in whole tiles, however
+    /// few cells of them it has: what they take beyond the cells comes on top of
+    /// [`per_area`](Self::per_area).
+    pub in_tiles: Option<InTiles>,
     /// For each unit of area of the raster that it takes from an earlier stage, which has
     /// the cells of the buffer too.
     pub taken_per_area: f64,
@@ -388,6 +392,38 @@ pub struct Memory {
     /// The surface of a `spikefree`, whose memory goes by the points and by the area that
     /// they lie in (AL-9).
     pub surface: Option<spikefree::Parameters>,
+}
+
+/// A raster that a chunk holds in whole tiles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InTiles {
+    /// The sides of a cell.
+    pub cell: [f64; 2],
+    /// Its bands.
+    pub bands: usize,
+}
+
+impl InTiles {
+    /// The bytes that the tiles of the grid around this box take beyond the cells of an
+    /// area, which are counted by it.
+    pub fn beyond_cells(&self, core: &BoundingBox, area: f64) -> f64 {
+        let along = |low: f64, high: f64, cell: f64| {
+            // As the grid is aligned; a side without an extent has a cell.
+            let cells = ((high / cell).ceil() - (low / cell).floor()).max(1.0);
+            let side = f64::from(TILE_SIZE);
+            (cells / side).ceil() * side
+        };
+        let [width, height] = self.cell;
+        let cols = along(core.xmin(), core.xmax(), width);
+        let rows = along(core.ymin(), core.ymax(), height);
+        let beyond = CELL * self.bands as f64 * (cols * rows - area / (width * height));
+        // A box without end has none.
+        if beyond.is_finite() {
+            beyond.max(0.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 impl Memory {
@@ -575,6 +611,13 @@ pub fn describe_with(
                     cell,
                     ..BufferNeed::of(cell)
                 });
+            }
+            if description.product == Product::Raster(Files::PerChunk)
+                && description.memory.in_tiles.is_none()
+            {
+                let cell = sides(pipeline, index, &cell_of);
+                let bands = pipeline.band_count(index);
+                description.memory.in_tiles = cell.map(|cell| InTiles { cell, bands });
             }
             description
         })
@@ -1232,6 +1275,22 @@ impl Description {
         d.memory.per_point += added.map(|a| width(a.storage())).sum::<f64>();
         if files == Files::PerChunk && operation.takes_output() {
             d.keeps_chunks = Some(KeepsChunks::FilePerChunk);
+        }
+        if d.product == Product::Raster(Files::PerChunk) {
+            let in_tiles = |res: f64, bands| InTiles {
+                cell: [res; 2],
+                bands,
+            };
+            // `describe` knows the cells of the others, those of the raster that they take.
+            d.memory.in_tiles = match operation {
+                Operation::Rasterize { res, method, .. } => {
+                    Some(in_tiles(*res, method.names().len()))
+                }
+                Operation::RasterizeTriangulation { res } | Operation::Spikefree { res, .. } => {
+                    Some(in_tiles(*res, 1))
+                }
+                _ => None,
+            };
         }
         description
     }

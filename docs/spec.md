@@ -4344,7 +4344,9 @@ Before reading any point the planner decides what to read and how.
   coordinates of the file can be. The footprint of a unit is the part of its
   cube in the declared box of the source. Of a sequential unit (IO-29) the
   memory of decoding is that of a batch of 1,000,000 points and what the cursor
-  holds: 16 MiB, or a chunk of formats 6 to 10 when that is longer.
+  holds: 16 MiB, or a chunk of formats 6 to 10 when that is longer. The raster
+  of a chunk that has a file of its own counts in the whole tiles of 512 × 512
+  cells that hold it: of a long, narrow chunk they are many times its cells.
   The units of a chunk are listed when they are asked for, for some chunks that
   follow each other at a time, and not kept for all (EN-42, OQ-176).
 - **EN-14.** Planning of a remote EPT source is incremental: the hierarchy is
@@ -4395,7 +4397,8 @@ Before reading any point the planner decides what to read and how.
   JSON object, with a line for each chunk and each source:
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
     and `memory`, in bytes, as the run has them (EN-23): the `budget`, what is
-    left of it for `chunks`, what `ending` the run takes at most, once the chunks
+    left of it for `chunks`, what the stages keep for the whole `run`, the raster
+    of the run among it, what `ending` the run takes at most, once the chunks
     are gone, to write its rasters, and the most that their `scratch` files take
     on the disk, 0 when there are none;
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
