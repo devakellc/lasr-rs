@@ -326,7 +326,7 @@ fn a_filter_of_cells_has_the_bands_of_what_it_takes() {
     for index in [2, 3, 5, 6, 8] {
         assert_eq!(found[index].loads, Some(Loads::Connection));
         assert!(!found[index].reads_points && found[index].attributes.reads.is_empty());
-        assert!(found[index].memory.per_area > 0.0);
+        assert!(found[index].memory.working_per_area > 0.0);
     }
     let taken = found[2].memory.product_per_area;
     assert_eq!((taken, found[3].memory.product_per_area), (2.0, 0.0));

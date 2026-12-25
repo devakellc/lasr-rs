@@ -1,7 +1,7 @@
 //! Runs that read no point and are split by what their cells take (EN-12, D438): the files
 //! are those of the run whose chunks are whole.
 
-use lasr_engine::engine::Engine;
+use lasr_engine::engine::{Engine, RunKind, split_to_fit};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings, Squares};
 use serde_json::{Value, json};
@@ -144,6 +144,83 @@ fn are_those_of_whole_chunks(layouts: &[&[[f64; 4]]], fill: &Value, ways: &[(f64
                 );
             }
         }
+    }
+}
+
+/// D438: the largest side, 1, 2 or 5 with zeros, with which all chunks fit; whole chunks
+/// where none does. A file of 100 m in cells of 0.1 m.
+///
+/// The sides are worked out by hand, in MB. Every chunk takes 5.7 to read the file and to
+/// write. Each cell takes 4 bytes in the window of the file and, of each stage, 4 in the
+/// patch for the raster of the run and 4 in the raster that later stages take. Beside them
+/// it takes, of the stage that works in most, 4 for the results of `focal` and 18 for those
+/// of `pit_fill`. `focal` works in rows of 8 bytes a cell, 264 at most, and `pit_fill` in 23
+/// cells more to each side. The memory for chunks is the budget without what the run keeps.
+#[test]
+fn chunks_are_split_by_the_largest_side_that_fits() {
+    let from = Dir::new();
+    let sources = written(&from, &[tile(&mut Rng(2), [0.0, 0.0, 100.0, 100.0], 100)]);
+    let raster = json!([{"algoname": "rasterize", "res": 0.1, "method": ["max"],
+        "output": from.text("r.tif")}]);
+    let document = String::from_utf8(text(&sources, &json!({}), &raster)).unwrap();
+    made(&document, &from, WAYS[0], &|| false).well();
+
+    let load = json!({"algoname": "load_raster", "uid": "r", "file": from.text("r.tif")});
+    let stage = |name: &str, connect: &str, uid: &str| {
+        json!({"algoname": name, "connect": connect, "uid": uid,
+            "output": from.text(&format!("{uid}.tif"))})
+    };
+    let focal = |fun: &str, size: f64| {
+        let mut focal = stage("focal", "r", "a");
+        focal["fun"] = fun.into();
+        focal["size"] = size.into();
+        focal
+    };
+    let mean = json!([load, focal("mean", 0.3)]);
+    // Each thread sorts 41 rows of 296 cells of 13 bytes: 0.16.
+    let median = json!([load, focal("median", 4.1)]);
+    let pits = json!([load, stage("pit_fill", "r", "a")]);
+    let chain = json!([
+        load,
+        focal("mean", 0.3),
+        stage("pit_fill", "a", "b"),
+        stage("pit_fill", "b", "c")
+    ]);
+    for (what, stages, mebibytes, threads, side) in [
+        // 8.6 for chunks: 6.5 with 20 m, 9.7 with 50.
+        ("mean", &mean, 12, 1, Some(20.0)),
+        // 11.5 for them.
+        ("mean", &mean, 16, 1, Some(50.0)),
+        // 23.0, and the whole file takes 19.7.
+        ("mean", &mean, 32, 1, None),
+        // 11.4: 10.2 with 50 m. And 9.5 beside 16 threads that sort.
+        ("median", &median, 16, 1, Some(50.0)),
+        ("median", &median, 16, 16, Some(20.0)),
+        // 3.2 beside them, less than any chunk takes: no small ones for nothing.
+        ("median", &median, 8, 16, None),
+        // 11.5: 7.8 with 20 m and 13.8 with 50, of which 3.5 are the 14 bytes of each cell
+        // that `pit_fill` works in and gives back.
+        ("pits", &pits, 16, 1, Some(20.0)),
+        // 24.5: 23.5 with 50 m. The two that fill pits do not work at once: 5.5 more.
+        ("chain", &chain, 34, 1, Some(50.0)),
+        // 59.1: 54.7 whole. With what each stage works in until the end, 62.7.
+        ("chain", &chain, 82, 1, None),
+    ] {
+        let input = Input::new(&sources, &json!({}), stages);
+        let run = RunKind {
+            budget: mebibytes << 20,
+            keep_going: false,
+        };
+        let plan = split_to_fit(planned(&input, None), run, threads, &[]).unwrap();
+        let what = format!("{what}, {mebibytes} MiB, {threads} threads");
+        assert_eq!(plan.squares(), side, "{what}");
+        let count = side.map_or(1, |side| (100.0 / side) as usize);
+        // The points at the right and at the top edge have chunks of their own.
+        let chunks = plan.chunks().len();
+        assert!(
+            (count * count..=(count + 1) * (count + 1)).contains(&chunks),
+            "{what}: {chunks}"
+        );
     }
 }
 

@@ -507,9 +507,10 @@ pub fn describe_with(
                 && let Some(around) = cells_around(stage.operation(), res)
             {
                 let bands = pipeline.band_count(index);
-                of_cells(&mut description, res, around, bands);
+                let is_merged = pipeline.taken_at_end(index).is_some();
+                of_cells(&mut description, res, around, bands, is_merged);
                 if matches!(stage.operation(), Operation::PitFill { .. }) {
-                    description.memory.working_per_area = PIT_FILL_CELL as f64 / (res * res);
+                    description.memory.working_per_area += PIT_FILL_CELL as f64 / (res * res);
                 }
                 let maker = &pipeline.stages()[pipeline.maker(index)];
                 let is_of_triangles =
@@ -645,18 +646,25 @@ pub(crate) fn beyond(pipeline: &Pipeline, stage: usize, res: f64) -> (f64, u32) 
 }
 
 /// What a filter of the cells of a raster of resolution `res` needs, which takes the
-/// cells `around` each and makes these bands (ST-21, ST-22).
-fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
+/// cells `around` each and makes these bands (ST-21, ST-22). `is_merged` says whether a later
+/// stage takes its raster of the run.
+fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize, is_merged: bool) {
     d.buffer = (around > 0).then(|| BufferNeed {
         cell: res,
         ..BufferNeed::of(f64::from(around) * res)
     });
-    // The results, the patch of the chunk, and the raster that has a file.
-    let copies = match d.product {
-        Product::Raster(Files::PerChunk) => 3.0,
-        _ => 2.0,
+    // The results, the patch of the chunk, and the raster that has a file. The patch for the
+    // raster of the run alone stays until the chunk ends; the one that later stages take is
+    // counted as the product.
+    let (stays, works) = match d.product {
+        Product::Raster(Files::PerChunk) => (0.0, 3.0),
+        Product::Raster(Files::Merged) => (1.0, 1.0),
+        _ if is_merged => (1.0, 1.0),
+        _ => (0.0, 2.0),
     };
-    d.memory.per_area = copies * CELL * bands as f64 / (res * res);
+    let values = CELL * bands as f64 / (res * res);
+    d.memory.per_area = stays * values;
+    d.memory.working_per_area = works * values;
 }
 
 /// The size of the cells of the raster that a stage makes, the longer side: how far beyond
