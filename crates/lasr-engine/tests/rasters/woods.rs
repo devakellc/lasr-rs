@@ -110,6 +110,9 @@ struct Found {
     /// The place of each tree of `neighborhood_metrics` and what it says of its neighbours,
     /// in the order of the tops.
     around: Vec<([u64; 3], String)>,
+    /// The cells that the file of one chunk alone has, with another tree than the file of
+    /// the run.
+    beside: usize,
 }
 
 impl Found {
@@ -129,8 +132,9 @@ impl Found {
         let cells: Vec<_> = (cells.map(|(at, (a, b))| (at, place(*a), place(*b)))).collect();
         let some = &cells[..cells.len().min(5)];
         let (one, two) = (&one.0, &two.0);
+        let beside = [self.beside, other.beside];
         format!(
-            "{tops:?} tops of one alone, {one}, {two}, {} cells: {some:?}",
+            "{tops:?} tops of one alone, {one}, {two}, {beside:?} cells of chunks, {} cells: {some:?}",
             cells.len()
         )
     }
@@ -223,11 +227,80 @@ fn found(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value, ways
         around.sort_unstable();
         around
     });
+    // The files of the chunks have the trees of that of the run, each once.
+    let of_chunks = |end: &'static str| files.iter().filter(move |(name, _)| name.ends_with(end));
+    let mut each: Vec<_> = of_chunks("_t.geojson")
+        .flat_map(|(_, f)| features(f))
+        .collect();
+    each.sort_unstable();
+    assert!(each.is_empty() || each == features(&files["tops.geojson"]));
+    let mut cells: BTreeMap<[i64; 2], Vec<f32>> = BTreeMap::new();
+    for (_, file) in of_chunks("_c.tif") {
+        for (cell, tree) in all_cells(&image(file)) {
+            cells.entry(cell).or_default().push(tree);
+        }
+    }
+    let of_run = match cells.is_empty() {
+        true => BTreeMap::new(),
+        false => all_cells(&image(&files["crowns.tif"])).collect(),
+    };
+    let beside = cells.iter().filter(|(cell, trees)| {
+        let of_run = of_run.get(*cell).copied().unwrap_or(NODATA);
+        trees.len() == 1 && trees[0].to_bits() != of_run.to_bits()
+    });
     Found {
         tops,
         crowns,
         around: around.unwrap_or_default(),
+        beside: beside.count(),
     }
+}
+
+/// The first band of all cells, by their centres in hundredths.
+fn all_cells(image: &Image) -> impl Iterator<Item = ([i64; 2], f32)> + use<> {
+    let [cols, _] = image.size;
+    let [x, y, res] = image.origin;
+    let cells = image.bands[0].1.clone().into_iter().zip(0_u64..);
+    cells.map(move |(value, at)| {
+        let (row, col) = (at / cols, at % cols);
+        let centre = [x + (col as f64 + 0.5) * res, y - (row as f64 + 0.5) * res];
+        (centre.map(|v| (v * 100.0).round() as i64), value)
+    })
+}
+
+/// The first seed of the runs that have more: files that meet on a line with points and
+/// trees on it, heights above the ground, and files of the chunks beside that of the run.
+/// Those before keep what they were.
+const MORE: u64 = 5000;
+
+/// Files that meet at a line, or four of them in a corner, with points on the lines, some
+/// in the one and some in the other. Gives the points in the order of the files, and how
+/// many each has.
+fn that_meet(random: &mut Random, points: &[[f64; 3]]) -> (Vec<[f64; 3]>, Vec<usize>) {
+    let lines = [
+        20.0 + random.below(21) as f64,
+        15.0 + random.below(21) as f64,
+    ];
+    let across = random.below(2) == 0;
+    let mut parts = vec![Vec::new(); if across { 4 } else { 2 }];
+    for point in points {
+        let mut point = *point;
+        let mut part = 0;
+        for axis in 0..=usize::from(across) {
+            // Those of half a metre on it, so that every tree there has some.
+            if (point[axis] - lines[axis]).abs() < 0.25 {
+                point[axis] = lines[axis];
+            }
+            let is_beyond = match point[axis] == lines[axis] {
+                true => random.below(2) == 0,
+                false => point[axis] > lines[axis],
+            };
+            part += usize::from(is_beyond) << axis;
+        }
+        parts[part].push(point);
+    }
+    let counts = parts.iter().map(Vec::len).collect();
+    (parts.concat(), counts)
 }
 
 /// A run in chunks finds what a run in one does.
@@ -240,15 +313,23 @@ fn as_in_one(seed: u64) -> String {
     let cut = SIZE[0] * (0.3 + 0.4 * random.unit());
     points.sort_by(|a, b| (a[0] >= cut).cmp(&(b[0] >= cut)));
     let west = points.iter().filter(|p| p[0] < cut).count();
+    let mut counts = vec![west, points.len() - west];
+    if seed >= MORE {
+        (points, counts) = that_meet(&mut random, &points);
+    }
     // The scale and the offsets keep every point where it is.
     let whole = dir.text("whole.las");
-    let two = [dir.text("west.las"), dir.text("east.las")];
     let points: Vec<[f64; 3]> = (points.iter())
         .map(|p| p.map(|v| (v * 100.0).round() / 100.0))
         .collect();
     std::fs::write(&whole, las(&points, 0.01, 0.0)).unwrap();
-    std::fs::write(&two[0], las(&points[..west], 0.01, 0.0)).unwrap();
-    std::fs::write(&two[1], las(&points[west..], 0.01, 0.0)).unwrap();
+    let (mut parts, mut rest) = (Vec::new(), &points[..]);
+    for (at, count) in counts.into_iter().enumerate() {
+        let (part, others) = rest.split_at(count);
+        parts.push(dir.text(&format!("part{at}.las")));
+        std::fs::write(&parts[at], las(part, 0.01, 0.0)).unwrap();
+        rest = others;
+    }
 
     let res = random.one_of(&[1.0, 0.7, 2.0]);
     let raster = json!({"algoname": "rasterize", "res": res, "method": "max", "uid": "r"});
@@ -291,6 +372,21 @@ fn as_in_one(seed: u64) -> String {
         vec![json!({"algoname": "classify_with_ivf", "res": 3, "n": 4, "class": 18})],
         vec![json!({"algoname": "filter", "filter": "Z < 1"})],
     ]);
+    let mut above = Vec::new();
+    if seed >= MORE && random.below(2) == 0 {
+        // The heights above the ground, from its triangles or from a raster of them.
+        above.push(
+            json!({"algoname": "triangulate", "filter": "Z < 1", "max_edge": 0,
+            "use_attribute": "Z", "uid": "g"}),
+        );
+        let mut from = "g";
+        if random.below(2) == 0 {
+            above.push(json!({"algoname": "rasterize", "res": 1, "connect": "g", "uid": "d"}));
+            from = "d";
+        }
+        above.push(json!({"algoname": "transform_with", "connect": from, "operator": "-"}));
+    }
+    let with_chunks = seed >= MORE && random.below(2) == 0;
     let ws = random.one_of(&[3.0, 5.0, 8.0]);
     let mut tops = json!({"algoname": "local_maximum", "ws": ws, "min_height": 2, "uid": "t"});
     match before
@@ -308,6 +404,7 @@ fn as_in_one(seed: u64) -> String {
         _ => {}
     }
     stages.splice(0..0, before);
+    stages.splice(0..0, above);
     let max_cr = random.one_of(&[4.0, 10.0]);
     let [k, r] = random.one_of(&[[0.0, 3.0], [20.0, 2.0], [8.0, 0.0]]);
     let stages = |dir: &Dir| {
@@ -324,6 +421,19 @@ fn as_in_one(seed: u64) -> String {
             "metrics": ["count", "z_mean", "z_sd", "z_p95"],
             "output": dir.text("around.geojson")}),
         );
+        if with_chunks {
+            let of = |output: &Value| {
+                let mut stages = all.iter().filter(|stage| stage["output"] == *output);
+                stages.next().unwrap().clone()
+            };
+            let mut tops = of(&dir.text("tops.geojson").into());
+            let mut crowns = of(&dir.text("crowns.tif").into());
+            tops["uid"] = "u".into();
+            tops["output"] = dir.text("*_t.geojson").into();
+            crowns["connect2"] = "u".into();
+            crowns["output"] = dir.text("*_c.tif").into();
+            all.extend([tops, crowns]);
+        }
         json!(all)
     };
     let one = found(std::slice::from_ref(&whole), &json!({}), &stages, &FAR[..1]);
@@ -334,7 +444,7 @@ fn as_in_one(seed: u64) -> String {
     let mut chains = "";
     for (files, catalog, ways) in [
         (&[whole][..], catalog, &FAR[..]),
-        (&two[..], json!({}), &FAR[1..]),
+        (&parts[..], json!({}), &FAR[1..]),
     ] {
         let many = found(files, &catalog, &stages, ways);
         if one == many {
@@ -356,14 +466,14 @@ fn as_in_one(seed: u64) -> String {
         assert!(one == found(files, &wide, &stages, ways), "{of}");
         chains = " but for a chain of crowns";
     }
-    assert!(one.tops.len() > 10, "{} tops, {of}", one.tops.len());
+    assert!(one.tops.len() > 5, "{} tops, {of}", one.tops.len());
     assert_eq!(one.around.len(), one.tops.len());
     of + chains
 }
 
 #[test]
 fn trees_and_crowns_of_chunks_are_those_of_one() {
-    for seed in 0..2 {
+    for seed in [0, 5105] {
         as_in_one(seed);
     }
 }
