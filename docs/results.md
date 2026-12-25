@@ -282,18 +282,6 @@ After a signal no report goes to a pipe or a device, but one that goes to a file
 is written. A second Ctrl-C, half a second or more after the first signal, ends
 the program at once, and then there may be no report at all.
 
-A program that has lasr-rs inside goes on after a run that it stopped, and a run
-that reads from a server can leave something there for a while:
-
-- a thread that looks up a name or opens a connection, for up to 20 s;
-- on Windows also a thread, its connection and what came of the body for each
-  request in flight whose server is silent, 64 at most, for up to 30 s. A read
-  there cannot be interrupted from another thread; on Linux and macOS it can.
-
-These are the times with the default timeouts. The run waits for such threads at
-its end, a second at most. They write no file, and the next run
-can start beside them. The program `lasr` ends without waiting for them.
-
 | Key | Type | Holds |
 |---|---|---|
 | `format` | integer | The number of this form: 1 |
@@ -410,6 +398,20 @@ the disk:
   "new_files": {"listed": [], "others": 0}
 }
 ```
+
+### What a stopped run can leave for a while
+
+A program that has lasr-rs inside goes on after a run that it stopped, and a run
+that reads from a server can leave something there for a while:
+
+- a thread that looks up a name or opens a connection, for up to 20 s;
+- on Windows also a thread, its connection and what came of the body for each
+  request in flight whose server is silent, 64 at most, for up to 30 s. A read
+  there cannot be interrupted from another thread; on Linux and macOS it can.
+
+These are the times with the default timeouts. The run waits for such threads at
+its end, a second at most. They write no file, and the next run can start beside
+them. The program `lasr` ends without waiting for them.
 
 ## What a pipeline says before a run
 
