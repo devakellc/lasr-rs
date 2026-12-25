@@ -78,7 +78,8 @@ notices first:
   strategies of a pipeline are read and give that number.
 - With `independent_files` a large COPC file or EPT dataset gives what it gives
   whole, though it is run in pieces: these see the points of their own file
-  around them.
+  around them. And a raster from `load_raster` goes on beside each file, where
+  lasR cuts it at the edge.
 - No `.lax` file is written beside the sources, unless the pipeline has a
   `write_lax`.
 - `classify_with_ipf` looks as far as its `radius`, and `svd` and

@@ -959,9 +959,10 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The part of the plane that a chunk needs of the raster of a `load_raster`: its
-    /// core region and its buffer, for every stage that takes it.
+    /// core region and its buffer, for every stage that takes it. A file that is run alone
+    /// has no buffer of points, but the cells around it as a run over it has (D457).
     fn raster_area(&self, stage: usize, chunk: &Chunk) -> Option<Area> {
-        let areas = self.raster_areas(stage, chunk, self.chunks.buffer_of(chunk).width());
+        let areas = self.raster_areas(stage, chunk, self.chunks.buffer_of_rasters().width());
         areas.reduce(|a, b| {
             [
                 a[0].min(b[0]),

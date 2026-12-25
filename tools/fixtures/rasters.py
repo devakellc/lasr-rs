@@ -5,14 +5,16 @@
     python3 tools/fixtures/rasters.py           # write the files
     python3 tools/fixtures/rasters.py --check   # fail if one would change
 
-Both lie over lasR's Topography.las, in its CRS (EPSG:2949), with cells of 10 m
+All lie over lasR's Topography.las, in its CRS (EPSG:2949), with cells of 10 m
 of `f32`, uncompressed, in strips of 8 rows, the bands one after the other.
 Neighbouring cells hold other values, so that a value tells its cell:
 
 - `topo_10m.tif`: one band, its origin on a multiple of 10 m, the no-data value
   -9999 in a block of 3 by 3 cells;
 - `topo_10m_beside.tif`: two bands, the origin 4 m east and north of such a
-  multiple, no no-data value.
+  multiple, no no-data value;
+- `topo_10m_wide.tif`: one band of 58 by 58 cells, 14 more than the file of points
+  on each side and as those of `topo_10m.tif` on multiples of 10 m, no no-data value.
 """
 
 import argparse
@@ -22,6 +24,7 @@ from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[2] / "tests" / "data" / "raster"
 WIDTH, HEIGHT, SIZE, ROWS = 32, 32, 10.0, 8
+WIDE = 58
 WEST, NORTH = 273340.0, 5274660.0
 NODATA = -9999.0
 
@@ -35,13 +38,15 @@ def height(band: int, row: int, col: int) -> float:
 
 def geotiff(bands: list, west: float, north: float, nodata) -> bytes:
     """A little-endian classic TIFF of bands of rows of values."""
-    strips = [struct.pack(f"<{ROWS * WIDTH}f", *(v for r in band[i:i + ROWS] for v in r))
-              for band in bands for i in range(0, HEIGHT, ROWS)]
+    height, width = len(bands[0]), len(bands[0][0])
+    parts = [[v for r in band[i:i + ROWS] for v in r]
+             for band in bands for i in range(0, height, ROWS)]
+    strips = [struct.pack(f"<{len(part)}f", *part) for part in parts]
     # Version 1.1.0: a projected CRS, cells as areas, the code of the CRS.
     keys = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 2949]
     n = len(bands)
     tags = [
-        (256, SHORT, [WIDTH]), (257, SHORT, [HEIGHT]), (258, SHORT, [32] * n),
+        (256, SHORT, [width]), (257, SHORT, [height]), (258, SHORT, [32] * n),
         (259, SHORT, [1]), (262, SHORT, [1]), (273, LONG, None),
         (277, SHORT, [n]), (278, SHORT, [ROWS]),
         (279, LONG, [len(s) for s in strips]), (284, SHORT, [2]),
@@ -87,9 +92,12 @@ def files() -> dict:
     for r in range(16, 19):
         for c in range(9, 12):
             holes[r][c] = NODATA
+    wide = [[height(0, r, c) for c in range(WIDE)] for r in range(WIDE)]
+    beside = (WIDE - WIDTH) // 2 * SIZE
     return {
         "topo_10m.tif": geotiff([holes], WEST, NORTH, NODATA),
         "topo_10m_beside.tif": geotiff([band(1), band(2)], WEST + 4, NORTH + 4, None),
+        "topo_10m_wide.tif": geotiff([wide], WEST - beside, NORTH + beside, None),
     }
 
 

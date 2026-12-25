@@ -378,6 +378,13 @@ impl Chunks {
         self.of_pieces
     }
 
+    /// How far around it a chunk has the rasters that are loaded from files: the buffer of
+    /// the run, also for files that are run alone, which exclude the points of their
+    /// neighbours and not a raster (D457).
+    pub(crate) fn buffer_of_rasters(&self) -> Buffer {
+        self.of_pieces.unwrap_or(self.buffer)
+    }
+
     /// The buffer of a chunk: that of the run, or that of a piece.
     pub fn buffer_of(&self, chunk: &Chunk) -> Buffer {
         self.buffer_at(chunk.piece().is_some())
