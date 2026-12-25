@@ -185,10 +185,11 @@ python3 binding.py target/release/liblasr_capi.so pipeline.json
   works, before the run has a name: that is what the class `Run` is for, which
   frees a run that nobody holds. A button in a window calls `lasr_run_stop`
   instead, from any thread, and the loop ends by itself.
-- **At the end of the program** a run that still goes on ends with it, and leaves
-  the files that it had begun, whose names end in `.part`. It happens in Python to
-  a run in a daemon thread, and to one that nobody closed: close each run, and
-  start none in a daemon thread. R frees what is left by its finalisers.
+- **At the end of the program** a run that still goes on ends with it, and
+  leaves the files that it had begun, whose names end in `.part`. It happens in
+  Python to a run in a daemon thread, and to one that nobody closed: close each
+  run, and start none in a daemon thread. R frees what is left by its
+  finalisers.
 - **What went wrong** is always in `lasr_run_error`, also a file that is no
   pipeline and a wrong option: there is one place to look. A run that lost some
   chunks (`keep-going`) has an error and a result both; who wants that result
