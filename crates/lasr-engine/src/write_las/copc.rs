@@ -423,7 +423,7 @@ impl Copc {
         let bounds = self.bounds();
         self.check_box(bounds)?;
         let tree = self.file.tree(self.points, bounds);
-        let memory = self.sampling(&tree, bounds, pool.threads().get() as u64);
+        let (memory, beyond) = self.sampling(&tree, bounds, pool.threads().get() as u64);
         // Every chunk has ended, and with it what gave points.
         let input = Arc::into_inner(self.input);
         let input = input.ok_or(Error::Misused("points come to a file that ends"))?;
@@ -435,6 +435,7 @@ impl Copc {
             largest: AtomicU64::new(0),
         };
         let over = (input.input).finish(&tree, memory, pool.own(), &nodes, check)?;
+        let over = over.saturating_add(beyond);
         let crowded = nodes.crowded(tree.deepest());
         let octree = Octree {
             center: tree.space().center(),
@@ -449,8 +450,9 @@ impl Copc {
     /// What there is for the passes and for sampling on so many threads: what the
     /// process leaves of the budget, and encoding the nodes. The process holds more
     /// than its parts say, since what the chunks gave back does not all go to the
-    /// system.
-    fn sampling(&self, tree: &Tree, bounds: [f64; 6], threads: u64) -> Sampling {
+    /// system. Beside it, by how much what is there and the encoding alone are more
+    /// than the budget.
+    fn sampling(&self, tree: &Tree, bounds: [f64; 6], threads: u64) -> (Sampling, u64) {
         // Beside the first pass, which is one of those that `all` is for.
         let beside = match resident() {
             Some(now) => (now.saturating_sub(self.before)).saturating_sub(self.input.input.held()),
@@ -459,10 +461,11 @@ impl Copc {
         let beside = beside.saturating_add(self.file.encoding_memory(threads, self.points));
         let first = Pass::memory(tree, DEPTHS, bounds);
         let asked = self.memory.sampling.saturating_add(first);
-        Sampling {
+        let sampling = Sampling {
             all: asked.min(self.memory.all.saturating_sub(beside)),
             least: self.memory.sampling.min(LEAST_MEMORY),
-        }
+        };
+        (sampling, beside.saturating_sub(self.memory.all))
     }
 
     /// The box of the points that came.

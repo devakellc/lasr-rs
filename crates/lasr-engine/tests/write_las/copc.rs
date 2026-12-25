@@ -141,7 +141,8 @@ fn a_file_says_when_its_memory_was_too_little() {
 }
 
 /// What the process holds beside the file counts, and so does what encodes its nodes on
-/// each thread: either alone can leave too little (IO-66).
+/// each thread: either alone can leave too little (IO-66). The warning has all of it, also
+/// what these alone are over the budget.
 #[test]
 fn a_file_counts_what_the_process_holds_and_what_encodes() {
     let dir = Dir::new();
@@ -165,14 +166,21 @@ fn a_file_counts_what_the_process_holds_and_what_encodes() {
         };
         let done = run(&document, how).unwrap();
         assert_eq!(done.error, None);
-        done.warnings
+        let said = done
+            .warnings
             .iter()
-            .any(|w| w.contains("exceeded the budget"))
+            .find(|w| w.contains("exceeded the budget"));
+        said.cloned()
     };
-    assert!(warns(1, 256 << 20, 512 << 20));
+    let said = warns(1, 256 << 20, 512 << 20).unwrap();
+    let more = said.split(" needed ").nth(1).unwrap();
+    let (more, unit) = more.split_once(' ').unwrap();
+    let more: f64 = more.replace(',', "").parse().unwrap();
+    let is_all = unit.starts_with("GiB") || more >= 256.0;
+    assert!(is_all && !unit.starts_with("KiB"), "{said}");
     // More than 2 MiB for each thread, and no test beside this one holds so much.
-    assert!(warns(64, 128 << 20, 1));
-    assert!(!warns(1, 1 << 40, 1));
+    assert!(warns(64, 128 << 20, 1).is_some());
+    assert_eq!(warns(1, 1 << 40, 1), None);
 }
 
 /// `bbox` holds every point up to the rounding of a coordinate, half a step; the cube
