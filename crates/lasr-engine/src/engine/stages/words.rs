@@ -57,7 +57,12 @@ pub(super) struct Seen {
 /// What a stage takes, when it was made of points and the chunks of the run read all of
 /// them: no query and no file is left out, and no chunk stops before.
 #[derive(Debug)]
-pub(super) struct Root(Arc<Seen>);
+pub(super) struct Root {
+    seen: Arc<Seen>,
+    /// Whether every triangle shorter than the `max_edge` over the core of a chunk is one of
+    /// its own: the buffer has its corners, and no stage before moved or judged the points.
+    sees_all: bool,
+}
 
 impl Root {
     pub(super) fn of(setup: &Setup<'_, '_>, making: &Making<'_>) -> Option<Self> {
@@ -69,21 +74,33 @@ impl Root {
             .connection(first, ConnectKey::Connect)
             .unwrap_or(first);
         let is_whole = !plan.chunks().by_query() && pipeline.catalog().noprocess.is_none();
+        let sees_all = match pipeline.stages()[first].operation() {
+            Operation::Triangulate { max_edge, .. } => {
+                let is_within = *max_edge > 0.0 && *max_edge <= plan.chunks().buffer().width();
+                is_within && plan.judged(first) == 0.0 && pipeline.moved_before(first).is_none()
+            }
+            _ => false,
+        };
         let mut chunks = plan.chunks().iter();
         let is_whole = is_whole && chunks.all(|chunk| plan.gets_to(chunk.place(), first));
         making
             .seen
             .get(&first)
             .filter(|_| is_whole)
-            .cloned()
-            .map(Self)
+            .map(|seen| Self {
+                seen: Arc::clone(seen),
+                sees_all,
+            })
     }
 
-    /// Whether there was no point at all, so that none that a chunk did not read can
-    /// change anything.
-    pub(super) fn has_no_point(&self) -> bool {
+    /// Whether there was no point at all, or no triangle that counts, so that no point that
+    /// a chunk did not read can change anything.
+    pub(super) fn is_nothing(&self) -> bool {
         let is = |of: &AtomicBool| of.load(Relaxed);
-        is(&self.0.has_ended) && !is(&self.0.has_failed) && !is(&self.0.has_points)
+        let seen = &self.seen;
+        // Points on a line give their values to others at their places.
+        let has_none = self.sees_all && !is(&seen.has_made) && !is(&seen.has_lines);
+        is(&seen.has_ended) && !is(&seen.has_failed) && (has_none || !is(&seen.has_points))
     }
 }
 

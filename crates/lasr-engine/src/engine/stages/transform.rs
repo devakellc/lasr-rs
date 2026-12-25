@@ -450,9 +450,9 @@ impl Execute for Transform<'_, '_> {
                 Points(sum.changed),
             ));
         }
-        // Without a point in the whole run no buffer finds one (D455).
-        let has_points = !self.root.as_ref().is_some_and(Root::has_no_point);
-        if sum.unsure > 0 && has_points {
+        // Where the whole run has nothing no buffer finds more (D455).
+        let can_change = !self.root.as_ref().is_some_and(Root::is_nothing);
+        if sum.unsure > 0 && can_change {
             let gaps = self.source.gaps();
             let helps = match self.plan.pipeline().catalog().independent_files {
                 true => format!("without `independent_files`, {}", helps(gaps)),

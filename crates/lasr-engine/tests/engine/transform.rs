@@ -855,7 +855,8 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
             }
             told += usize::from(unsure > 0);
         }
-        assert!(told > 0);
+        // Where no triangle counts in the whole run every point is sure to have none.
+        assert_eq!(told > 0, max_edge != 8.0);
     }
 }
 

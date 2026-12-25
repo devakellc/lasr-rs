@@ -1502,9 +1502,9 @@ impl Execute for Rasterize<'_, '_> {
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         let width = self.plan.chunks().buffer().width();
-        // Without a point in the whole run no buffer finds one (D455).
-        let has_points = !self.root.as_ref().is_some_and(Root::has_no_point);
-        let says = self.says_unsure.as_ref().filter(|_| has_points);
+        // Where the whole run has nothing no buffer finds more (D455).
+        let can_change = !self.root.as_ref().is_some_and(Root::is_nothing);
+        let says = self.says_unsure.as_ref().filter(|_| can_change);
         let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.enough));
         if let Some(warning) = warning {
             run.warn(warning);

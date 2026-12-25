@@ -225,9 +225,61 @@ fn no_buffer_is_advised_where_there_is_no_point() {
         let of = |dir: &Dir| json!([triangles(NOBODY), heights(dir), with("r", operator)]);
         assert!(!advised(&of, all()));
     }
+    // What a source without chunks, a stopped chunk and a failed one had is not known.
+    let some = |catalog: Value, before: Option<Value>, fails: Option<usize>| {
+        let dir = Dir::new();
+        let mut first = json!({"algoname": "build_catalog", "files": files});
+        let catalog = catalog.as_object().unwrap().clone();
+        first.as_object_mut().unwrap().extend(catalog);
+        let mut stages = vec![first, all()];
+        stages.extend(before);
+        stages.extend([triangles(NOBODY), heights(&dir)]);
+        let text = json!({"pipeline": stages}).to_string();
+        let made = made_failing(&text, &dir, WAYS[2], &|| false, fails);
+        assert_eq!(made.ended.failed.len(), usize::from(fails == Some(1)));
+        let mut warnings = made.warnings.iter();
+        warnings.any(|w| w.contains("could change cells of the raster"))
+    };
+    let kept = || Some(json!({"algoname": "filter", "filter": "Z < 0"}));
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    assert!(!some(json!({}), None, None));
+    assert!(some(json!({"noprocess": [false, true]}), None, None));
+    assert!(some(json!({}), Some(stop), None));
+    assert!(!some(json!({}), kept(), Some(9)));
+    assert!(some(json!({}), kept(), Some(1)));
     // Two points in one chunk: others could make triangles with them.
     let few = |dir: &Dir| json!([triangles("X < 0.05"), heights(dir)]);
     assert!(advised(&few, all()));
+    // No triangle counts, and each chunk read more than the edge of one that would. With a
+    // larger edge than the buffer one can be missing.
+    let edges = |max_edge: f64, buffer: f64, taker: fn(&Dir) -> Vec<Value>| {
+        let dir = Dir::new();
+        let mut small = triangles("");
+        small["max_edge"] = json!(max_edge);
+        let mut stages = vec![
+            json!({"algoname": "build_catalog", "files": files, "buffer": buffer}),
+            all(),
+            small,
+        ];
+        stages.extend(taker(&dir));
+        let text = json!({"pipeline": stages}).to_string();
+        let warnings = made(&text, &dir, WAYS[1], &|| false).well().warnings;
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("leaves out every triangle"))
+        );
+        warnings.iter().any(|w| w.contains("`buffer`"))
+    };
+    let takers: [fn(&Dir) -> Vec<Value>; 3] = [
+        |dir| vec![heights(dir)],
+        |_| vec![with("g", "=")],
+        |dir| vec![heights(dir), with("r", "-")],
+    ];
+    for taker in takers {
+        assert!(!edges(0.01, 0.0, taker));
+        assert!(edges(-1000.0, 0.0, taker));
+    }
 }
 
 /// The filter of the reader leaves out points of every stage, and is named with the class

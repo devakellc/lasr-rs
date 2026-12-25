@@ -16,6 +16,7 @@ use lasr_engine::trees::{Tree, Trees};
 use serde_json::{Value, json};
 
 use super::made::{Dir, Input, data, hooked, no_files, pool, run};
+use super::rasters::tiff;
 
 /// What the run gives of each chunk: its place, its trees, and its points where the taker
 /// is.
@@ -367,6 +368,23 @@ fn a_window_smaller_than_the_cells_around_is_told() {
         ]
     );
     assert_eq!(table(16.0), [""; 0]);
+    // Cells of 3 by 4 m have a diagonal of 5, and at half the window one is outside.
+    let path = dir.text("oblong.tif");
+    let cells = [vec![0; 256 * 256 * 4]];
+    std::fs::write(&path, tiff(1, [3.0, 4.0], [0.0, 1000.0], 1, &cells)).unwrap();
+    let of = |ws: f64| {
+        let load = json!({"algoname": "load_raster", "file": path, "uid": "r"});
+        told(&[load, tops(&json!({"ws": ws, "connect": "r"}))])
+    };
+    let [at_limit] = &of(10.0)[..] else {
+        panic!("no warning")
+    };
+    assert!(
+        at_limit.contains("a `res` of 3 by 4 not with all")
+            && at_limit.contains("a `ws` of 10.1 or more"),
+        "{at_limit}"
+    );
+    assert_eq!(of(10.1), [""; 0]);
     // The cells of a file are known once it is open, and those of a filter are its own.
     let input = Input::new(
         &files,
