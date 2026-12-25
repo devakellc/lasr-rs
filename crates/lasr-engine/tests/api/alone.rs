@@ -345,17 +345,21 @@ fn a_program_may_leave_its_directory() {
         });
         (outcome, said)
     };
-    let raster = |output: &str| {
+    let raster = |uid: &str, output: &str| {
         format!(
             r#"{{"algoname": "rasterize", "res": 10, "window": 10, "method": ["max"],
-                "output": "{output}"}}"#
+                "uid": "{uid}", "output": "{output}"}}"#
         )
     };
     let stages = [
-        raster("dsm.tif"),
-        raster("out/tiles.vrt"),
+        raster("r", "dsm.tif"),
+        raster("v", "out/tiles.vrt"),
         r#"{"algoname": "write_las", "output": "out/all.las"}"#.into(),
         r#"{"algoname": "write_las", "output": "out/*.laz"}"#.into(),
+        r#"{"algoname": "write_las", "output": "out/all.copc.laz"}"#.into(),
+        r#"{"algoname": "write_cog", "connect": "r", "output": "out/cog.tif"}"#.into(),
+        r#"{"algoname": "hulls", "output": "out/hulls.geojson"}"#.into(),
+        r#"{"algoname": "local_maximum", "ws": 5, "output": "out/tops.fgb"}"#.into(),
     ];
     let of_run = options(
         r#"{"temp-dir": "tmp", "report": "report.json", "result": "out/result.json",
@@ -385,10 +389,14 @@ fn a_program_may_leave_its_directory() {
                 { "rasterize": ["out/tiles.vrt"] },
                 { "write_las": ["out/all.las"] },
                 { "write_las": ["out/east.laz", "out/west.laz"] },
+                { "write_las": ["out/all.copc.laz"] },
+                { "write_cog": ["out/cog.tif"] },
+                { "hulls": ["out/hulls.geojson"] },
+                { "local_maximum": ["out/tops.fgb"] },
             ])
         );
         let out = home.join("out");
-        assert_eq!(names(&out).len(), 7, "{:?}", names(&out));
+        assert_eq!(names(&out).len(), 11, "{:?}", names(&out));
         assert!(home.join("report.json").is_file() && home.join("dsm.tif").is_file());
         assert_eq!(names(&elsewhere), [""; 0]);
 
@@ -421,7 +429,7 @@ fn a_program_may_leave_its_directory() {
         "{said:?}"
     );
     std::fs::write(home.join("file"), "").unwrap();
-    let wrong = text(&two, 0.0, &raster("file/a.tif"));
+    let wrong = text(&two, 0.0, &raster("r", "file/a.tif"));
     let job = || Run::start(Pipeline::from_text(&wrong).unwrap(), options("{}"));
     let (outcome, said) = start(&job);
     assert_eq!(outcome.kind(), Kind::Refused);
