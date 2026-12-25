@@ -4683,7 +4683,8 @@ Before reading any point the planner decides what to read and how.
   the run, from the first chunk to the end of its stages, and reports the peak:
   the one that the system keeps, when it rose during the run, and otherwise,
   when the process held more before the run, the highest of what was seen every
-  50 ms while chunks ran and at the end.
+  50 ms while chunks ran and once at the end: what the end of the run took and
+  freed is not in it then.
 
 ### 6.5 Stage contract
 

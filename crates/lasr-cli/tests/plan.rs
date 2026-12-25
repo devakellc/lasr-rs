@@ -904,10 +904,25 @@ fn cells_without_points(side: u32, budget: &str, is_measured: bool) {
         )
     };
     let budget = ["--memory", budget, "--threads", "1"];
-    for (stages, small, output) in [
+    // What each of them works in is gone before the next one begins.
+    let chain = |name: &str| {
+        let pit_fill = |connect: &str, uid: &str, output: &str| {
+            format!(
+                r#", {{"algoname": "pit_fill", "connect": "{connect}", "uid": "{uid}",
+                    "output": "{output}"}}"#
+            )
+        };
+        let last = pit_fill("b", "c", &at("chain.tif"));
+        load(name) + &pit_fill("r", "a", "") + &pit_fill("a", "b", "") + &last
+    };
+    let mut all = vec![
         (focal("made.tif", res), focal("small.tif", 5.0), "focal.tif"),
         (cog("made.tif"), cog("small.tif"), "cog.tif"),
-    ] {
+    ];
+    if is_measured {
+        all.push((chain("made.tif"), chain("small.tif"), "chain.tif"));
+    }
+    for (stages, small, output) in all {
         let with = |stages: &str, chunk: Option<f64>| {
             let mut document = json(&pipeline(WEST, stages));
             if let Some(chunk) = chunk {
@@ -937,9 +952,9 @@ fn cells_without_points(side: u32, budget: &str, is_measured: bool) {
         assert_eq!(plan["chunks"][0]["estimate"]["memory"], largest);
         assert_eq!(plan["chunks"][0]["estimate"]["points_decoded"], 0);
         assert_eq!(report["plan"]["estimated"]["chunk_memory"], largest);
-        // The window of the file and as many cells again for a COG, and at most what
-        // `pit_fill` works in for a filter.
-        assert!((2 * window..8 * window).contains(&largest), "{largest}");
+        // The window of the file and as many cells again for a COG, and at most what a
+        // chain of `pit_fill` takes.
+        assert!((2 * window..12 * window).contains(&largest), "{largest}");
         // What is written for people says it too.
         let file = at("p.json");
         let (status, shown, _) = run(&[&["plan", &file], &budget[..]].concat());
