@@ -172,7 +172,7 @@ fn files_of_run(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> BTreeMap<String,
 }
 
 /// The number and the place of each feature of a file.
-fn features(file: &[u8]) -> Vec<(usize, [u64; 3])> {
+pub fn features(file: &[u8]) -> Vec<(usize, [u64; 3])> {
     let layer: Value = serde_json::from_slice(file).unwrap();
     let features = layer["features"].as_array().unwrap().iter();
     features
@@ -929,6 +929,13 @@ fn a_file_of_a_chunk_that_cannot_be_written_ends_the_run() {
                 message.contains(&blocked) && message.ends_with(&count),
                 "{message}"
             );
+            // The report names them (D454), those too that are written in turn.
+            let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+            let listed = report["new_files"]["listed"].as_array().unwrap().iter();
+            let mut listed: Vec<_> = listed.map(|name| name.as_str().unwrap()).collect();
+            listed.sort_unstable();
+            let names = made.files.keys().map(|name| dir.text(name));
+            assert!(names.eq(listed), "{format}: {report}");
             most = most.max(there);
         }
         assert!(most > 1, "{format}: {most} files");

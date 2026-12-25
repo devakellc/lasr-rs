@@ -1509,6 +1509,48 @@ fn large_fixtures_crowns_of_chunks_are_those_of_one() {
     }
 }
 
+/// The exit of phase 4: where tops and crowns are both found in chunks of 50 and 100 m, on
+/// any number of threads, the trees are as many as those of one chunk and have its places,
+/// and each cell has the crown of the tree of the same place.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_trees_and_crowns_of_chunks_are_those_of_one() {
+    for (id, file, trees, least) in [
+        ("crowns_raster", "crowns.tif", 169, 5000),
+        ("crowns_megaplot", "crowns_megaplot.tif", 947, 30_000),
+    ] {
+        // The places of the trees, and that of the tree of each cell.
+        let run = |chunk: f64, way| {
+            let dir = Dir::new();
+            let mut runs = Runs::new(From::Points, &[], way);
+            runs.finds = true;
+            let made = runs.made(&of_case(id, chunk, &dir), &dir).well();
+            let tops: Value = serde_json::from_slice(&made.files["tops.geojson"]).unwrap();
+            let features = tops["features"].as_array().unwrap().iter();
+            let of = |feature: &Value| {
+                let place = feature["geometry"]["coordinates"].to_string();
+                (feature["id"].as_i64().unwrap() as i32, place)
+            };
+            let of: BTreeMap<i32, String> = features.map(of).collect();
+            assert_eq!(of.len(), trees, "{id} {chunk}");
+            let cells = made.image(file).bands.remove(0).1.into_iter();
+            let place = |value: f32| (value != NODATA).then(|| of[&(value as i32)].clone());
+            let cells: Vec<_> = cells.map(place).collect();
+            (of.into_values().collect::<BTreeSet<_>>(), cells)
+        };
+        let one = run(0.0, WAYS[0]);
+        assert_eq!(one.0.len(), trees, "{id}");
+        assert!(one.1.iter().flatten().count() > least, "{id}");
+        for chunk in [50.0, 100.0] {
+            for way in WAYS {
+                let (places, cells) = run(chunk, way);
+                assert!(places == one.0, "{id} {chunk} {way:?}: other trees");
+                assert!(cells == one.1, "{id} {chunk} {way:?}: other crowns");
+            }
+        }
+    }
+}
+
 /// The exit of phase 4: from the tops that are found here, the crowns are those of lasR,
 /// matched by the places of their tops, in every cell on the one cloud, and on the other
 /// but for those around the 7 tops that are not found here, since they have an equal height beside them (V380).

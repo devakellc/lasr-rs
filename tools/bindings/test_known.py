@@ -47,6 +47,15 @@ assert known.classify("text", "another text: no such file", "pass") == "text"
 # Python's tests look for the words after the error has come.
 missing = "AssertionError: 'File not found' not found in 'Execution failed: error: cannot open a.las'"
 assert known.classify("fail", missing, "pass") == "text"
+# Two records mixed into each other are told by their line, and no result is given.
+with tempfile.TemporaryDirectory() as runs:
+    runs = Path(runs)
+    (runs / "calls.jsonl").write_text(json.dumps([PASSES, ["info"], 0, "", False]) + '\n["["test-a.R: onetest-b.R: one", "lasR", 0, "", false]\n')
+    try:
+        known.results(runs)
+        raise AssertionError("a broken line was taken")
+    except SystemExit as told:
+        assert "line 2 " in str(told) and "onetest-b.R" in str(told)
 # The reason of a test that passes and looks at no value stays when the list is made anew.
 with tempfile.TemporaryDirectory() as runs:
     runs = Path(runs)

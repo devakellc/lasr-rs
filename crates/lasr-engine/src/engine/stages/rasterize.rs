@@ -62,6 +62,8 @@ pub(super) struct Rasterize<'p, 'c> {
     /// What a filter of cells or the crowns of trees need for a chunk beside what goes by
     /// its area.
     working: u64,
+    /// What each thread of the run needs for a filter of cells.
+    of_thread: u64,
     /// The raster of the run, when it has a file or a `write_cog` takes it.
     merged: Option<Box<Merged>>,
     /// Of the values of a triangulation, which chunk writes which cell of it.
@@ -144,7 +146,7 @@ enum To {
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
         largest: Option<Box<GeoTiffPlan>>,
-        vrt: Option<Mosaic>,
+        vrt: Option<Box<Mosaic>>,
     },
 }
 
@@ -300,6 +302,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Ok(file)
         };
         let of_run = || cells_of_run(plan, index, (res, window), moved);
+        let independent = plan.pipeline().catalog().independent_files;
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -309,22 +312,25 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             false => None,
         };
         // What a surface or a triangulation has between files goes by the points that its
-        // chunk has, and is not in the raster of the run either (D354, D357).
+        // chunk has, and is not in the raster of the run either (D354, D357). The window of
+        // a file that is run alone has no cell beyond its region (D442).
         let beyond = match &makes {
             Makes::Surface(_) => Some(Beyond::Points),
             Makes::Triangles(_) => Some(Beyond::Nothing),
             Makes::Metrics(..) | Makes::Filtered(_) | Makes::Crowns(_) => None,
         };
         let regions = match (&windows, beyond) {
-            (Some(windows), Some(beyond)) if !chunks.by_query() && moved.is_none() => {
+            (Some(windows), Some(beyond))
+                if !chunks.by_query() && !independent && moved.is_none() =>
+            {
                 Some(Regions::new(windows, chunks, beyond)?)
             }
             _ => None,
         };
-        let working = match &makes {
+        let [working, of_thread] = match &makes {
             Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
-            Makes::Crowns(crowns) => crowns.memory(chunks, &of_run()?)?,
-            _ => 0,
+            Makes::Crowns(crowns) => [crowns.memory(chunks, &of_run()?)?, 0],
+            _ => [0; 2],
         };
         let own = plan.outputs().of_run(index);
         // Without a file of its own it spills beside that of whoever takes it.
@@ -399,7 +405,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let vrt = vrt.map(|path| -> Result<_, Refusal> {
                 let vrt = Mosaic::new(path)?;
                 if listed.is_empty() {
-                    return Ok(vrt);
+                    return Ok(Box::new(vrt));
                 }
                 let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &makes, crs.as_ref())?;
                 // GDAL would read the VRT itself so as well.
@@ -408,9 +414,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     shown.check_name(&vrt.name_of(file)?)?;
                 }
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
-                Ok(vrt)
+                Ok(Box::new(vrt))
             });
-            let independent = plan.pipeline().catalog().independent_files;
             To::Chunks {
                 cells: Box::new(cells),
                 neighbours: Neighbours::of_trees(chunks, independent, |place| {
@@ -421,10 +426,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
-        let independent = plan.pipeline().catalog().independent_files;
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
-        // With `independent_files` each cell is sure, with a value or without, and the
-        // others may have one where this has none: the ranks decide (DM-32).
+        // With `independent_files` each cell of a file that was not split is sure, with a
+        // value or without, and the others may have one where this has none: the ranks
+        // decide (DM-32).
         let shares = match &makes {
             Makes::Triangles(_) => true,
             Makes::Filtered(filtered) => filtered.is_of_triangles(),
@@ -465,6 +470,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             windows,
             regions,
             working,
+            of_thread,
             neighbours,
             merged,
             to,
@@ -1163,6 +1169,7 @@ impl Execute for Rasterize<'_, '_> {
         Needs {
             // One after the other.
             chunk: needs.chunk.max(self.working),
+            run: needs.run + self.of_thread.saturating_mul(threads as u64),
             ..needs
         }
     }
@@ -1550,6 +1557,7 @@ impl Execute for Rasterize<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use lasr_core::BoundingBox;
@@ -1944,6 +1952,64 @@ pub(super) mod tests {
                 let ended = engine.unwrap().run(settings);
                 assert_eq!(ended.message, None);
                 assert_eq!(gathered.into_inner(), gathers, "{method}, {keep_going}");
+            });
+        }
+    }
+
+    /// EN-23: the end of a run works in the memory that the chunks leave. Without any it
+    /// holds one tile at a time, and each is in the file before the next is read; a run is
+    /// asked whether it goes on before each. The questions and the writes are counted, and no
+    /// length of a file is looked at: a system may tell it late, and scratch files have names
+    /// on Windows, beside the raster.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_raster_is_written_in_the_memory_that_is_left() {
+        use serde_json::json;
+
+        use crate::engine::{Engine, Settings};
+        use crate::output::WRITES;
+
+        // Of 3 by 2 tiles, fewer than four threads take at once, all with values.
+        const TILES: usize = 6;
+        for (budget, is_cog) in [(1, false), (1, true), (1 << 32, false), (1 << 32, true)] {
+            let directory = Directory::new("memory-left");
+            let output = directory.0.join("a.tif");
+            let raster = |output: &Path| {
+                json!({"algoname": "rasterize", "res": 0.15, "window": 2, "method": "max",
+                    "uid": "r", "output": output})
+            };
+            let stages = match is_cog {
+                true => json!([raster(Path::new("")),
+                    {"algoname": "write_cog", "connect": "r", "output": output}]),
+                false => json!([raster(&output)]),
+            };
+            planned(&stages, |plan| {
+                let grid = *raster_of_run(&Setup::of(plan, 1)).unwrap().unwrap().grid();
+                assert_eq!([grid.tile_cols(), grid.tile_rows()], [3, 2]);
+                let pool = Pool::separate(std::num::NonZeroUsize::new(4).unwrap()).unwrap();
+                let files = OutputFiles::new(false, None).unwrap();
+                // The writes before each question, once the file has its beginning. This
+                // thread ends the run, and asks and writes by itself then.
+                let (thread, before) = (std::thread::current().id(), WRITES.get());
+                let questions = Mutex::new(Vec::new());
+                let look = || {
+                    if std::thread::current().id() == thread && WRITES.get() > before {
+                        questions.lock().unwrap().push(WRITES.get());
+                    }
+                    None
+                };
+                let mut settings = Settings::new(&pool, budget, &files);
+                settings.interrupted = &look;
+                let ended = Engine::new(plan).unwrap().run(settings);
+                assert_eq!(ended.message, None);
+                let questions = questions.into_inner().unwrap();
+                let of_tiles = &questions[..TILES];
+                let has_one_at_once = of_tiles.windows(2).all(|pair| pair[0] < pair[1]);
+                assert_eq!(has_one_at_once, budget == 1, "cog {is_cog}: {questions:?}");
+                // The last one is in the file before the run is asked again.
+                if budget == 1 {
+                    assert!(of_tiles[TILES - 1] < questions[TILES], "{questions:?}");
+                }
             });
         }
     }

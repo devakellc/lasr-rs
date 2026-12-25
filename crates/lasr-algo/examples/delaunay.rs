@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! delaunay KIND N [OUT]   KIND: spread, grid, strip, rows, sites, circle, line,
-//!                         parabola, outlier
+//!                         parabola, outlier, squares, lines, slanted, apart
 //! delaunay IN [OUT]       pairs of i32, X and Y, little-endian
 //! ```
 //!
@@ -69,6 +69,17 @@ fn generate(kind: &str, n: usize) -> (Vec<i32>, Vec<i32>) {
                     let x = i as f64 - n as f64 / 2.0;
                     (x, x * x / n as f64 * 1000.0)
                 }
+                // Four squares, as far apart as 2.7 of their sides.
+                "squares" => {
+                    let [east, north] = [i % 2, i / 2 % 2].map(|k| k as f64 * 3.7 * side / 2.0);
+                    (u * side / 2.0 + east, v * side / 2.0 + north)
+                }
+                // Two lines a side apart, along an axis or not.
+                "lines" => (u * side, (i % 2) as f64 * side),
+                "slanted" => (u * side, u * side + (i % 2) as f64 * side),
+                // One point in a hundred in a square of its own, far away.
+                "apart" if i % 100 == 0 => (u * side / 10.0, v * side / 10.0 + 3.0 * side),
+                "apart" => (u * side, v * side),
                 "outlier" if i == 0 => (side * 100.0, 0.0),
                 "outlier" => (u * side, v * side),
                 _ => panic!("see the head of the source"),
@@ -143,7 +154,10 @@ fn main() {
             found += usize::from(d.interpolate(position, place, |_| true, height).is_some());
         }
         let each = start.elapsed().as_secs_f64() * 1e9 / f64::from(all);
-        println!("{name}: {found} of {all} places have a value, in {each:.0} ns each");
+        let steps = cursor.steps() as f64 / f64::from(all);
+        println!(
+            "{name}: {found} of {all} places have a value, in {each:.0} ns and {steps:.1} steps each"
+        );
     };
     let points = x.iter().zip(&y);
     let mut moved = points.map(|(&x, &y)| [f64::from(x) * 0.01 + 0.003, f64::from(y) * 0.01]);

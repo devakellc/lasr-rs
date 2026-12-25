@@ -8,10 +8,10 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
-it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 40 KB,
-`crowns/` 0.7 MB, `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
+They take about 12 MB: 339 cases, of which 4.8 MB of raster cells, the largest
+rasters those of the `bcts` tiles at 1 m and of `spikefree_megaplot`; `inputs/`
+takes 0.3 MB more and `written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/`
+1.0 MB, `cog/` 40 KB, `crowns/` 0.7 MB, `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
 
 ## Layout
 
@@ -145,7 +145,9 @@ area of its triangles.
 `cog/` has the digests of files that are not kept: a test of `lasr-io`
 ([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
 compares the digests, what GDAL read with what was written, and that no cell of
-an overview is `unequal` to that of GDAL.
+an overview is `unequal` to that of GDAL. A test of `lasr-engine`
+([cog.rs](../../crates/lasr-engine/tests/rasters/cog.rs)) does so with the files
+`run_*`, which the stage `write_cog` writes in runs: the exit of phase 5.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

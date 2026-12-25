@@ -259,7 +259,8 @@ mod tests {
         let interrupt = watch.interrupt.clone().unwrap();
         let run = watch.over(|| {
             let id = process::id().to_string();
-            let sent = process::Command::new("kill").args(["-INT", &id]).status();
+            // Not SIGINT, which a shell has its jobs in the background ignore.
+            let sent = process::Command::new("kill").args(["-TERM", &id]).status();
             assert!(sent.unwrap().success());
             while interrupt.signal().is_none() {
                 thread::yield_now();
@@ -286,10 +287,10 @@ mod tests {
             .output()
             .unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(130), "{error}");
+        assert_eq!(output.status.code(), Some(143), "{error}");
         assert!(error.contains("held\n"), "{error}");
         assert!(
-            error.ends_with("error: the run was interrupted\n"),
+            error.ends_with("error: the run was told to terminate\n"),
             "{error}"
         );
     }

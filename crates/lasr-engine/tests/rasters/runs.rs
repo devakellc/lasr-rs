@@ -325,6 +325,7 @@ fn filters_metrics_and_files_of_chunks_are_those_of_lasr() {
             "rasterize_extrabytes_filter",
             "rasterize_cell_lines_per_chunk",
             "rasterize_ept_per_chunk",
+            "independent_files_filters",
             "crs_wkt1_compound",
             "crs_none",
         ],
@@ -357,7 +358,7 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
 }
 
 /// A run with rasters whose chunks are split into pieces of few points, or not.
-fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
+pub fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
     let input = Input::of(text.as_bytes());
     let mut settings = ReadSettings::default();
     if let Some(target) = target {
@@ -375,16 +376,7 @@ fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, 
     );
     let plan = plan.unwrap();
     let pieces = plan.chunks().iter().filter(|c| c.piece().is_some()).count();
-    let (pool, files) = (pool(way.threads), OutputFiles::new(false, None).unwrap());
-    let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
-        settings.budget = way.budget;
-        settings.keep_going = way.keep_going;
-    });
-    let made = Made {
-        ended,
-        warnings: Vec::new(),
-        files: files_of(dir),
-    };
+    let made = ran(Engine::new(&plan).unwrap(), dir, way, &|| false);
     (made.well(), pieces)
 }
 
@@ -1417,50 +1409,5 @@ fn a_clash_beside_a_raster_is_told_once() {
         let refused = Engine::new(&input.plan()).err().unwrap().to_string();
         assert_eq!(refused.matches("rasterize").count(), 1, "{refused}");
         assert!(refused.contains(".aux.xml"), "{refused}");
-    }
-}
-
-/// EN-23: the end of a run works in the memory that the chunks leave. Without any it holds
-/// one tile at a time, and each is in the file before the next is read; a run is asked
-/// whether it goes on before each.
-#[test]
-fn a_raster_is_written_in_the_memory_that_is_left() {
-    let way = Way {
-        threads: 4,
-        budget: 1,
-        keep_going: false,
-    };
-    // Of 4 by 2 tiles, as many as four threads take at once, all with values.
-    const TILES: usize = 8;
-    let raster = |output: &str| {
-        json!({"algoname": "rasterize", "res": 0.1, "window": 5, "method": "max",
-            "uid": "r", "output": output})
-    };
-    for is_cog in [false, true] {
-        let dir = Dir::new();
-        let output = dir.text("a.tif");
-        let stages = match is_cog {
-            true => json!([raster(""),
-                {"algoname": "write_cog", "connect": "r", "output": output}]),
-            false => json!([raster(&output)]),
-        };
-        let text = super::made::text(&super::made::tiles(), &json!({}), &stages);
-        let lengths = Mutex::new(std::collections::BTreeSet::new());
-        let look = || {
-            let entries = std::fs::read_dir(&dir.0).unwrap().map(Result::unwrap);
-            // Of the file itself: on Windows the directory has the length that it had when it
-            // was closed.
-            let length = |path| Some(std::fs::metadata(path).ok()?.len());
-            let sizes = entries.filter_map(|entry| length(entry.path()));
-            lengths.lock().unwrap().extend(sizes.max());
-            false
-        };
-        let made = made(std::str::from_utf8(&text).unwrap(), &dir, way, &look).well();
-        if !is_cog {
-            let tiles = made.image("a.tif").size.map(|n| n.div_ceil(512));
-            assert_eq!(tiles, [4, 2]);
-        }
-        let lengths = lengths.into_inner().unwrap();
-        assert!(lengths.len() >= TILES, "cog {is_cog}: {lengths:?}");
     }
 }

@@ -12,5 +12,6 @@
   "sources": [
     {"kind":"copc","location":"synthetic/pdrf6/dataset.copc.laz","point_count":3002}
   ],
+  "squares": null,
   "threads": 1
 }

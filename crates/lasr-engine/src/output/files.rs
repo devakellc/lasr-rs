@@ -15,6 +15,7 @@ use lasr_io::LocalPath;
 use super::name::System;
 use super::{OutputError, OutputName, OutputPath, shown};
 use crate::printable;
+use crate::report::MAX_LISTED;
 use crate::runner::Error;
 
 /// The output files of one run: it creates them, and removes whatever is not
@@ -68,6 +69,9 @@ struct State {
     named: HashSet<PathBuf>,
     /// How many those of chunks that ended well were.
     of_chunks: usize,
+    /// The place of the chunk and the stage of the first of those, as many as a report
+    /// lists: a run may have a million.
+    first_of_chunks: BTreeSet<(usize, usize)>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
     /// Those in which files or directories got names that may not be on the disk yet.
@@ -383,7 +387,8 @@ impl OutputFiles {
             use std::os::windows::fs::OpenOptionsExt;
             // FILE_FLAG_DELETE_ON_CLOSE and FILE_ATTRIBUTE_TEMPORARY, which
             // keeps it from the disk while memory lasts. Nobody else opens it,
-            // as the mode has it on Unix.
+            // as the mode has it on Unix. It has its name until it is closed: who
+            // lists the directory finds it beside the output.
             options
                 .custom_flags(0x0400_0000 | 0x0000_0100)
                 .share_mode(0);
@@ -473,17 +478,29 @@ impl OutputFiles {
         self.run.lock().named.contains(output.target())
     }
 
-    /// The chunk of an output ended well: nobody will ask for it.
-    pub(crate) fn settle(&self, output: &OutputPath) {
+    /// The chunk at `place`, whose `stage` has this output, ended well, and nothing can
+    /// fail for it any more: the output is counted from here on, and only the first ones
+    /// are known.
+    pub(crate) fn settle(&self, output: &OutputPath, place: usize, stage: usize) {
         let mut state = self.run.lock();
         if state.named.remove(output.target()) {
             state.of_chunks += 1;
+            state.first_of_chunks.insert((place, stage));
+            if state.first_of_chunks.len() > MAX_LISTED {
+                state.first_of_chunks.pop_last();
+            }
         }
     }
 
     /// How many files of chunks that ended well were committed by then.
     pub(crate) fn of_chunks(&self) -> usize {
         self.run.lock().of_chunks
+    }
+
+    /// The first of these in the order of the chunks and then of the stages, whatever
+    /// chunk ended first: the place of the chunk and the stage of each.
+    pub(crate) fn first_of_chunks(&self) -> BTreeSet<(usize, usize)> {
+        self.run.lock().first_of_chunks.clone()
     }
 
     /// Ends the run, well or not: every file that is not committed is removed,
@@ -714,8 +731,16 @@ impl Drop for OutputFile {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has written to a file of an output, scratch files aside.
+    pub(crate) static WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl Write for OutputFile {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        WRITES.set(WRITES.get() + 1);
         self.written()?.write(bytes)
     }
 

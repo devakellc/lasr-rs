@@ -326,7 +326,7 @@ impl Grown<'_> {
         let shown = || (0..trees.len()).filter(|&tree| are_shown[tree]);
         let given = chunk
             .numbers(ConnectKey::Connect2)?
-            .provisional(chunk.plan().place(), shown().map(|tree| &trees[tree]))?;
+            .provisional(chunk.plan().index(), shown().map(|tree| &trees[tree]))?;
         let mut numbers = vec![crowns::NONE; trees.len()];
         for (tree, number) in shown().zip(&given) {
             numbers[tree] = *number;

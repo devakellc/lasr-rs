@@ -278,14 +278,20 @@ impl GeoTiff {
     /// [`store_for`](Self::store_for).
     #[must_use]
     pub fn with_store(mut self, bytes: u64) -> Self {
+        self.store = Store::new(self.store_of(bytes));
+        self
+    }
+
+    /// The [`store_memory`](Self::store_memory) that the file would have
+    /// [`with_store`](Self::with_store) of so many bytes.
+    pub fn store_of(&self, bytes: u64) -> u64 {
         let b = &self.blocks;
         let block = self.block_bytes(b.height).saturating_add(ENTRY);
         let planes = u64::from(self.bands / b.samples);
         let all = block.saturating_mul(b.of_plane.saturating_mul(planes));
         // Nothing is unpacked in a file that is not compressed.
         let none = self.codec == Codec::None || bytes < block;
-        self.store = Store::new(if none { 0 } else { bytes.min(all) });
-        self
+        if none { 0 } else { bytes.min(all) }
     }
 
     /// The most bytes that the store of [`with_store`](Self::with_store) holds,

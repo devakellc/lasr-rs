@@ -110,16 +110,16 @@ The other 60:
 | `delete_points`, `delete_noise`, `delete_ground` | [`filter`](#filter) |
 | `filter_with_grid` | [`filter_grid`](#filter_grid) |
 | `add_extrabytes` | [`add_attribute`](#add_attribute) |
-| `keep_attributes` | [`remove_attributes`](#remove_attribute) with `keep` |
+| `keep_attributes` | [`keep_attributes`](#keep_attributes), which lasR writes as `remove_attributes` with `keep` |
 | `sort_points` | [`sort`](#sort) |
 | `stop_if_outside` | [`stop_if`](#stop_if) |
 | `dtm` | [`triangulate`](#triangulate) and [`rasterize`](#rasterize) with `connect` |
 | `dsm`, `chm` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm`, of the first returns |
 | `normalize` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 | `hag` | [`triangulate`](#triangulate), [`add_attribute`](#add_attribute) and [`transform_with`](#transform_with) |
-| `write_copc` | `write_las` to a `.copc.laz` file, [not here yet](#stages-of-lasr-that-are-not-here) |
-| `local_maximum_raster` | `local_maximum`, [not here yet](#stages-of-lasr-that-are-not-here) |
-| `geometry_features` | `svd`, [not here yet](#stages-of-lasr-that-are-not-here) |
+| `write_copc` | [`write_las`](#write_las) to a `.copc.laz` file |
+| `local_maximum_raster` | [`local_maximum`](#local_maximum) with `connect` |
+| `geometry_features` | [`svd`](#svd) |
 | `temptif`, `templas`, `templaz`, `temppcd`, `tempgpkg`, `tempshp` | None: name the file |
 | `read_cloud`, `install_cmd_tools` | None: they serve R alone |
 
@@ -234,14 +234,44 @@ result is the same, but for the few stages that judge a chunk as a whole,
 warning names them then, and with `chunk` nothing is cut. `sampling_poisson` can
 keep a few other points at the new edges.
 
-The buffer is what a stage sees beyond the edge of its chunk, so that a result
-has no seam there. Its points are read for the stages that look at neighbours
-and are never counted or written unless asked for. A stage that needs more
-buffer than `buffer` gets it by itself, which `lasr plan` and the `log_file` say
-when `buffer` is not 0. So `buffer` is for `write_las` with
+The buffer is what a stage sees beyond the edge of its chunk. Its points are read
+for the stages that look at neighbours and are never counted or written unless
+asked for. With it most stages give the same whatever the chunks are. These do
+not:
+
+- `classify_with_csf`, `classify_with_ptd` and `classify_with_sor` judge each
+  chunk by itself, and what is made of their classes differs with them. With the
+  cloths of `classify_with_csf` it can be much: on 120 m of a hilly tile, with
+  a `cloth_resolution` of 1, squares of 40 m gave 94,930 points of ground in
+  place of 182,118. Set no `chunk` for these stages, so that each file is a chunk
+  as it is, except for the very large COPC files and EPT datasets above.
+- `spikefree`, `region_growing` and `sampling_poisson` can differ in a few cells
+  or points near the edges.
+- What is made of a `triangulate`, or takes heights from it or from a raster, can
+  differ where points are far apart. A warning counts these cells or points.
+
+A stage that needs more buffer than `buffer` gets it by itself; `lasr plan` and
+the `log_file` say how much is read. So `buffer` is for `write_las` with
 `keep_buffer`, and for when a warning asks for a larger one, as those of a raster
 of a [`triangulate`](#triangulate) do.
-With `independent_files` there is none, and results have seams.
+With `independent_files` there is none, and results have seams. Each file then
+gives what it gives alone, whatever other files are in the run: filters of a
+raster, tops, crowns and heights taken from a raster. A COPC or EPT source of more
+than 8 million points can be cut into pieces, and then has seams along the cuts
+too. In one raster for the run,
+`rasterize` puts a point on the south or east edge of a file, where that is a line
+between cells, into the cell beyond. What `focal`, `pit_fill` and
+`region_growing` make has no value beyond the file: they take the point in its
+last row or column, so it is not lost. A raster from `load_raster` goes on beside
+a file: a crown at its edge whose top lies in the next file then has a number
+that no feature has, and in one raster for the run such a tree has two numbers,
+one on each side of the edge.
+
+Most stages share out the points of one chunk among all threads. `triangulate`,
+`spikefree` and `classify_with_ptd` sort them on all threads, but join them to
+triangles on one, which is most of their work. More threads help there with more
+chunks: for one large file set `chunk`, for example so that there are as many
+squares as threads or a few more.
 
 ## Processing
 
@@ -275,11 +305,10 @@ The number of threads changes how long a run takes and never what it gives.
 
 `filter` is a condition or an array of conditions, of which a point must meet
 all. A stage works on the points that meet them and leaves the others as they
-are. Two stages differ: the `reader` drops the points that do not meet them, and
-the stage `filter` deletes those that do.
+are. Three stages differ: the `reader` drops the points that do not meet them,
+`filter_grid` deletes them, and the stage `filter` deletes those that do.
 
-A condition is an attribute, an operator and its values, with spaces between
-them:
+A condition is an attribute, an operator and its values:
 
 | Condition | A point meets it when |
 |---|---|
@@ -746,12 +775,13 @@ unchanged when the square root of twice the resolution is larger.
 
 ### `hulls`
 
-Writes the outline of what each chunk covers, as polygons in a GeoJSON file.
+Writes the outline of what each chunk covers, as polygons in a GeoJSON or a
+FlatGeobuf file.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
-| `output` | none | A `.geojson` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the run, or [one for each chunk](#write_las) with a `*` in its name |
 
 Without `connect` a chunk has its box, for a circle the box around it, and no
 point is read for that. With `connect` it has the outline of its triangles, with
@@ -950,7 +980,7 @@ Z, and later stages can take them.
 | `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
 | `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
 | `filter` | none | The points looked at: the others are no tops and hide none |
-| `output` | none | The file of the tops, `.geojson` or `.json`; with a `*` one for each chunk |
+| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk |
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
@@ -1021,7 +1051,7 @@ and writes them as points with an attribute for each metric.
 | `k` | 0 | How many of the nearest points count; 0 for all within `r` |
 | `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
 | `filter` | none | The points that count |
-| `output` | none | The file, `.geojson` or `.json`; with a `*` one for each chunk. Without it the stage does nothing |
+| `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk. Without it the stage does nothing |
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
@@ -1748,7 +1778,9 @@ A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
 what the chunk read, as can points that would change its triangles: a warning
 then counts the points whose value is not sure, and a larger `buffer` makes them
-fewer. When none of the
+fewer. A file that is run alone, with `independent_files`, is sure of all of
+them but where a raster from `load_raster` goes on beside it, and where a large
+COPC or EPT source is cut into pieces, which have no buffer then. When none of the
 cells that a chunk read has a value, its points get none, although a cell
 farther away may have one: `-` and `+` delete them, and `=` leaves them as they
 are. With `-` and `+` a warning names the chunk and counts the points that are
@@ -1846,7 +1878,7 @@ whose corners a later stage reads heights or another value:
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
-| `output` | none | A `.geojson` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the triangles, or [one for each chunk](#write_las) with a `*` in its name |
 
 It needs a reader before it, and reads by itself a buffer of 20 metres. Of
 several points at one place in x and y the highest counts. A chunk whose points
@@ -2072,7 +2104,7 @@ LAStools read the same indexes.
 | Key | Default | Meaning |
 |---|---|---|
 | `embedded` | `false` | `true` puts the index into each LAZ file; an uncompressed file gets it beside, all the same |
-| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over |
+| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over, and so is one with something else of that name beside it, with a warning |
 
 It takes neither `filter` nor `output`, and may stand before the reader, which
 every pipeline has. Wherever it stands, the indexes are made first, of all files,
@@ -2176,9 +2208,9 @@ lasr run pipeline.json [options]
 
 `lasr plan` makes every check of a run and prints its chunks, the attributes
 that are decoded, and estimates of points, bytes and memory, and of the room that
-rasters take in scratch files on the disk while the run goes on. It reads no point
-and writes no file. `lasr info tiles/` prints what the headers of the sources
-say. `run` and `plan` take these options:
+rasters and COPC files take in scratch files on the disk while the run goes on.
+It reads no point and writes no file. `lasr info tiles/` prints what the headers
+of the sources say. `run` and `plan` take these options:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -2197,10 +2229,13 @@ The value of an option follows it, or is joined to it: `--threads=4`.
 
 **Memory.** As many chunks run at once as the budget has room for, by their
 estimates. One that is larger than the budget runs alone, with a warning; a
-smaller `chunk` helps then, also where a pipeline reads rasters alone, whose cells
-count. A pipeline whose stages all work batch by batch
-needs little memory whatever the size of the chunks: `lasr plan` calls its mode
-`streaming`.
+smaller `chunk` helps then. A pipeline that takes rasters from files and reads no
+point is cut into small enough squares without being asked, unless it has
+queries, `chunk`, `independent_files`, a `stop_if` or a file for each chunk; the
+files that it writes are the same. `lasr plan` and the report give the side of
+these squares, under `squares` in their JSON. A pipeline whose stages all work
+batch by batch needs little memory whatever the size of the chunks: `lasr plan`
+calls its mode `streaming`.
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
@@ -2208,10 +2243,14 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: `load_matrix`, `local_maximum`,
-`rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `summarise`,
-`write_cog` and `write_las`. A pipeline without such a stage gives `[]`.
-Progress, warnings, errors and the text of `info` go to standard error.
+something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,
+`local_maximum`, `neighborhood_metrics`, `pit_fill`, `rasterize`,
+`region_growing`, `spikefree`, `summarise`, `triangulate`, `write_cog` and
+`write_las`. One that writes files gives their names, and nothing without an
+`output`. A pipeline without such a stage gives `[]`. Progress, warnings, errors
+and the text of `info` go to standard error. Of the warnings the first 1,000 are
+printed, those before a run and those during it counted together, and a last
+line says how many more there were; `lasr plan` prints no more either.
 
 [results.md](results.md) describes both documents key by key, for programs that
 read them, and has a JSON Schema of each.
@@ -2222,15 +2261,17 @@ read them, and has a JSON Schema of each.
 |---|---|
 | `outcome` | `completed`; `incomplete`, when a chunk failed in a run with `--keep-going`; `failed`; or `interrupted`, by a signal |
 | `error` | Why it failed, else `null` |
+| `signal` | The signal that ended it, such as `SIGTERM`, else `null` |
+| `lasr_rs` | The version of the program |
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
 | `memory`, `threads`, `seconds` | The budget and the peak in bytes, the threads, the time |
 | `seconds_syncing` | The time that the run waited for the disk to have its files, which is in that of no stage |
 | `io` | Requests, bytes, retries and waits, in total and for each server |
 | `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
-| `new_files` | The files of the run that had got their names when it failed; those of a chunk are with the chunk in `failed_chunks` |
+| `new_files` | Of a run that failed or was interrupted: the files that it had written whole and that are there. Those of a chunk that failed are with the chunk in `failed_chunks` alone |
 | `outside_bounds` | Points outside the box that the header of their file declares |
-| `warnings` | Every warning |
+| `warnings` | The first 1,000 warnings, and how many more there were |
 
 **The exit status** is
 
@@ -2253,11 +2294,22 @@ in seconds, and so may a batch system. A plain `ulimit -t` sets both alike, and
 Linux then kills the program: there is no message, and incomplete files whose
 names end in `.part` stay behind.
 
+On Windows the scratch files are to be seen too while a run goes on, under names
+that end in `.part`; the system removes them when the program ends, also when it
+is killed.
+
+**Named pipes on macOS.** Now and then the reader of a pipe made with `mkfifo`,
+such as that of a `progress_file`, is not told its end: the run has closed the
+pipe, the reader has every byte, and still it waits. It is more likely with many
+runs at once. This comes from the system, and happens without lasr-rs too.
+`: > PIPE` in a shell, once the run has closed the pipe, opens and closes it
+again, which woke the reader each time that it was tried. A file in the place of
+the pipe does not have this.
+
 ## Stages of lasR that are not here
 
 A pipeline with one of these is refused before anything is read, with a message
-that names the stage. The phases are steps of the [plan](plan.md): each comes with
-a later version.
+that names the stage.
 
 | Stages | State |
 |---|---|
@@ -2270,7 +2322,7 @@ Most of a pipeline gives what lasR gives, which continuous integration checks.
 What a user can notice, beside the "Unlike lasR" of the stages:
 
 - A point on the edge between two chunks or two tiles is counted once, not
-  twice.
+  twice, except in rasters with [a file for each chunk](#rasterize).
 - An error in the pipeline, a missing source or a wrong value is told before
   anything is read. Text after the number of a condition, such as `Z > 5m`, is
   an error.

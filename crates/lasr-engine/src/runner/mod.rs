@@ -77,14 +77,15 @@ pub use self::error::Error;
 pub(crate) use self::error::note_places;
 pub use self::memory::{Given, UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
+pub(crate) use self::sink::chunks_written;
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
 pub use self::spill::Spill;
 pub(crate) use self::spill::{Extent, Space as Free};
 
 use crate::platform::Signal;
 
-pub(crate) use self::memory::Bytes;
-use self::memory::Peak;
+use self::memory::LOOK;
+pub(crate) use self::memory::{Bytes, Peak};
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
 use self::stop::{Place, Stop};
@@ -195,7 +196,7 @@ impl<'a> Runner<'a> {
             at_most: &|_| 0,
             beside: &|| 0,
             ended: &|_, _| {},
-            look: Duration::from_millis(50),
+            look: LOOK,
         }
     }
 

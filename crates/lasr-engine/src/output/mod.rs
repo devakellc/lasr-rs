@@ -27,6 +27,8 @@ use crate::printable;
 
 pub use claims::{Claims, OutputPath};
 pub(crate) use files::LineFile;
+#[cfg(test)]
+pub(crate) use files::WRITES;
 pub use files::{Leftovers, OutputFile, OutputFiles, ScratchFile, held_open, write_text};
 pub(crate) use name::has_tag;
 pub use name::{ChunkTags, OutputName};
