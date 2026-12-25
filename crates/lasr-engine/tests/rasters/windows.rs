@@ -115,12 +115,24 @@ fn window(chunk: &StageChunk<'_>) -> Window {
     window
 }
 
-/// The windows of the chunks of a run, by their names.
+/// The windows of the chunks of a run over the two files, by their names.
 fn windows(catalog: &Value, reader: &Value, stages: &[Value]) -> BTreeMap<String, Window> {
+    windows_of(&["coarse.las", "fine.las"], catalog, reader, stages)
+}
+
+fn windows_of(
+    files: &[&str],
+    catalog: &Value,
+    reader: &Value,
+    stages: &[Value],
+) -> BTreeMap<String, Window> {
     let mut all = vec![reader.clone()];
     all.extend(stages.iter().cloned());
     all.push(json!({"algoname": "transform_with", "connect": "r"}));
-    let files = ["coarse.las", "fine.las"].map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let files = files
+        .iter()
+        .map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let files: Vec<_> = files.collect();
     let mut pipeline = vec![json!({"algoname": "build_catalog", "files": files})];
     let catalog = catalog.as_object().unwrap().clone();
     pipeline[0].as_object_mut().unwrap().extend(catalog);
@@ -221,8 +233,36 @@ fn a_complete_cell_is_that_of_one_chunk() {
             (json!({"independent_files": true}), &whole),
         ] {
             let mut compared = 0;
+            let is_alone = catalog["independent_files"] == true;
             for (name, window) in windows(&catalog, reader, &raster) {
+                // The last row and column of a file that is run alone.
+                let mut last_line = [f64::MIN, f64::MAX];
+                if is_alone {
+                    // It has the values that it has without the other file (D442).
+                    let (_, file) = name.split_once(' ').unwrap();
+                    let own = windows_of(&[&format!("{file}.las")], &catalog, reader, &raster);
+                    let own = own.into_values().next().unwrap();
+                    let values = |window: &Window| -> Vec<_> {
+                        let cells = window.values.iter();
+                        cells
+                            .map(|(at, (values, _))| (*at, values.clone()))
+                            .collect()
+                    };
+                    assert!(values(&window) == values(&own), "{name}");
+                    for place in window.values.keys() {
+                        let [x, y] = place.map(f64::from_bits);
+                        last_line = [last_line[0].max(x), last_line[1].min(y)];
+                    }
+                }
                 for (place, (values, is_complete)) in &window.values {
+                    // These cells have the points on the edges of the file, and a filter
+                    // takes them from there, which the raster of both files has beyond.
+                    let [x, y] = place.map(f64::from_bits);
+                    if is_alone && (last > 0 || x == last_line[0] || y == last_line[1]) {
+                        partial += usize::from(!is_complete);
+                        compared += usize::from(values[0].is_some());
+                        continue;
+                    }
                     if !is_complete {
                         partial += 1;
                         continue;
@@ -236,7 +276,7 @@ fn a_complete_cell_is_that_of_one_chunk() {
             }
             // At the rim of a small circle a filter lacks the points beside the corners of
             // its window, as `rasterize` does those of its cells (D143), and where another file is in its reach all of them.
-            let lacks = *reader == circle || catalog["independent_files"] == true;
+            let lacks = *reader == circle || is_alone;
             let is_small = last > 0 && lacks;
             assert!(compared > 10 || is_small, "{catalog} {reader}");
         }
