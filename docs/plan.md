@@ -1271,8 +1271,8 @@ State on 2026-12-25: not met.
 | Line | State |
 |---|---|
 | Conformance | Held by the corpus: `run.rs` and `rasters.rs` of `lasr-cli`, and `rasters/corpus.rs`, `rasters/runs.rs`, `points/cases.rs` and `write_las/corpus.rs` of `lasr-engine`, with their large fixtures |
-| QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`; `docs/benchmarks.md`, "QR-4 through the engine" |
-| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR, which runs on the owner's PC once the work has moved there (User, 2026-12-25), and not before the owner says so |
+| QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`, which needs the recording and is run by hand, in no nightly job; `docs/benchmarks.md`, "QR-4 through the engine" |
+| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR, which runs on the owner's PC once the work has moved there (User, 2026-12-25), and not before the owner says so (User, 2026-12-24) |
 | Version 0.1.0 | Waits for these numbers, and for the owner: the second host of OQ-6 and the publishing. The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
 
 ## 8. Phase 3: terrain
