@@ -89,6 +89,26 @@ pub enum ReadError {
         /// How many there are.
         chunks: usize,
     },
+    /// A stage that takes the crowns of a `region_growing`, in a run of several chunks
+    /// (D387).
+    Crowns {
+        /// The stage.
+        stage: StageName,
+        /// The one that makes the crowns.
+        maker: StageName,
+        /// How many chunks there are.
+        chunks: usize,
+    },
+    /// A `stop_if` that stops a query between two stages that write triangles, where
+    /// queries share points (D437).
+    StopBetween {
+        /// The `stop_if`.
+        stage: StageName,
+        /// The first stage that writes triangles.
+        first: StageName,
+        /// The last one.
+        last: StageName,
+    },
     /// A stage that measures in space, and points with geographic coordinates (D343).
     Geographic {
         /// The stage.
@@ -266,6 +286,23 @@ impl fmt::Display for ReadError {
                 })?;
                 write!(f, " runs over one chunk alone, and this run has {chunks}")
             }
+            Self::Crowns {
+                stage,
+                maker,
+                chunks,
+            } => write!(
+                f,
+                "{stage}: it takes the numbers of trees from {maker}, which are known in a run of \
+                 one chunk alone, and this run has {chunks}: write the crowns to a file, and take \
+                 them in a second run by `load_raster`"
+            ),
+            Self::StopBetween { stage, first, last } => write!(
+                f,
+                "{stage}: it stops a query between {first} and {last}, which both write \
+                 triangles, and queries of this run share points, whose triangles would be \
+                 lost from one of the files: put it before {first}, or write them in two \
+                 runs"
+            ),
             Self::RasterFile { stage, error } => write!(f, "{stage}: {error}"),
             Self::RasterBeside { stage, file } => {
                 write!(f, "{stage}: the raster {file} and the points do not meet")
@@ -404,6 +441,8 @@ pub enum ReadWarning {
     Radius {
         /// The first stage with one.
         stage: StageName,
+        /// The key that has it.
+        key: &'static str,
         /// Its radius.
         radius: f64,
     },
@@ -511,9 +550,9 @@ impl fmt::Display for ReadWarning {
                  depends on how the run is cut into chunks, and two on either side of an edge \
                  can be nearer than its distance; a random order avoids both"
             ),
-            Self::Radius { stage, radius } => write!(
+            Self::Radius { stage, key, radius } => write!(
                 f,
-                "{stage} looks for neighbours within its `radius`, {radius}, where lasR looks \
+                "{stage} looks for neighbours within its `{key}`, {radius}, where lasR looks \
                  within the square root of the number: what lasR finds with {radius} is found \
                  here with {}",
                 radius.sqrt()

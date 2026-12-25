@@ -516,8 +516,14 @@ fn other_programs_read_what_the_writer_wrote() {
     let mut problems = Vec::new();
     let files = files();
     let names: Vec<Value> = files.iter().map(|f| f.0.clone().into()).collect();
-    let listed = manifest["files"].as_array().unwrap();
-    assert!(names.iter().all(|n| listed.contains(n)) && names.len() == listed.len());
+    // The COPC files there are those of `tests/copc/written.rs`.
+    let listed: Vec<&Value> = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| !n.as_str().unwrap().ends_with(".copc.laz"))
+        .collect();
+    assert!(names.iter().all(|n| listed.contains(&n)) && names.len() == listed.len());
     let mut compared = [0; 3];
     for (name, cloud, codes, data) in &files {
         // The bytes, but the version of lasr-rs in the header.

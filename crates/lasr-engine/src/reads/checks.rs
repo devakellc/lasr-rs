@@ -22,12 +22,12 @@ use super::indexes::{self, Indexes};
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Description, Names, needs_one_chunk, replaces_gps_times};
+use crate::describe::{Description, Files, Names, Product, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{
     Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
 };
-use crate::plan::{Chunk, box_to_read};
+use crate::plan::{Chunk, Owners, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
 
@@ -179,6 +179,9 @@ fn compared(operation: &Operation) -> Option<Operand> {
             use_attribute,
             ..
         } => Operand::parse(use_attribute),
+        Operation::Triangulate { attribute, .. } | Operation::LocalMaximum { attribute, .. } => {
+            Some(Operand::canonical(attribute))
+        }
         _ => None,
     }
 }
@@ -210,6 +213,14 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        Operation::Svd { features, .. } => {
+            let every_point = stage.filter().is_empty();
+            attributes::plan_give(schema, &features.attributes(), every_point, descriptors)
+        }
+        Operation::LocalMaximum {
+            store_in: Some(name),
+            ..
+        } => attributes::plan_edit(schema, name, true, descriptors),
         // A matrix moves the points and stores nothing in an attribute.
         Operation::TransformWith { store_in, .. } if pipeline.moves_by(index).is_none() => {
             let name = store_in.as_deref().unwrap_or(canonical::Z);
@@ -221,7 +232,7 @@ pub(crate) fn change(
 
 /// The schemas of the points before each stage, given that of the points read,
 /// which every stage can work on.
-pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
     for index in 0..pipeline.stages().len() {
@@ -253,6 +264,56 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
         }),
         _ => Ok(()),
     }
+}
+
+/// That crowns are taken in a run of one chunk alone: in one of several the numbers of
+/// their trees are known when all chunks have ended (D387).
+pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let chunks = plan.chunks.len();
+    let stages = plan.pipeline.stages().iter().enumerate();
+    let mut crowns =
+        stages.filter(|(_, stage)| matches!(stage.operation(), Operation::RegionGrowing { .. }));
+    let taken = crowns.find_map(|(maker, _)| Some((plan.pipeline.takers(maker).next()?, maker)));
+    match taken {
+        Some((stage, maker)) if chunks > 1 => Err(ReadError::Crowns {
+            stage: name(plan.pipeline, stage),
+            maker: name(plan.pipeline, maker),
+            chunks,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// That queries which share points get to all stages that write triangles or to none: a
+/// point keeps one owner, and a query that is stopped owns none (D424, D437).
+pub(super) fn triangles(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let mut writers = plan.writers_of_triangles();
+    let (Some(first), Some(last)) = (writers.next(), writers.last()) else {
+        return Ok(());
+    };
+    if plan.pipeline.catalog().independent_files {
+        return Ok(());
+    }
+    // Files of each query have its triangles whatever the others own (D423).
+    let mut all = plan.writers_of_triangles();
+    let is_of_run =
+        |writer: usize| plan.descriptions[writer].product == Product::Vectors(Files::Merged);
+    if !all.any(is_of_run) {
+        return Ok(());
+    }
+    let between = plan.chunks.iter().find_map(|chunk| {
+        let stop = plan
+            .stopped_at(&chunk)
+            .filter(|at| (first..last).contains(at))?;
+        Owners::is_shared(&plan.chunks, &chunk).then_some(stop)
+    });
+    between.map_or(Ok(()), |stop| {
+        Err(ReadError::StopBetween {
+            stage: name(plan.pipeline, stop),
+            first: name(plan.pipeline, first),
+            last: name(plan.pipeline, last),
+        })
+    })
 }
 
 /// That no stage which measures in space ([`measures_space`]) gets points with
@@ -341,9 +402,9 @@ pub(super) fn rasters(
             });
         }
         let mut crs = None;
-        for taker in plan.takers(index) {
-            let makes = plan.pipeline.stages()[taker].operation().links().makes;
-            if makes == Some(ProductKind::Raster)
+        for taker in plan.pipeline.takers(index) {
+            let links = plan.pipeline.stages()[taker].operation().links();
+            if (links.makes == Some(ProductKind::Raster) || links.at_end)
                 && let Some(reason) = file.grid().beside()
             {
                 return Err(ReadError::RasterGrid {
@@ -417,8 +478,23 @@ pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
         // Both are the same for 1.
         Operation::ClassifyWithIpf { radius, .. } if *radius != 1.0 => Some(ReadWarning::Radius {
             stage: name(pipeline, index),
+            key: "radius",
             radius: *radius,
         }),
+        Operation::NeighborhoodMetrics { r, .. } if *r > 0.0 && *r != 1.0 => {
+            Some(ReadWarning::Radius {
+                stage: name(pipeline, index),
+                key: "r",
+                radius: *r,
+            })
+        }
+        Operation::Svd { r, features, .. } if *r > 0.0 && *r != 1.0 && !features.is_empty() => {
+            Some(ReadWarning::Radius {
+                stage: name(pipeline, index),
+                key: "r",
+                radius: *r,
+            })
+        }
         _ => None,
     })
 }
@@ -488,11 +564,15 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
             keep_buffer,
             pdrf,
             gps_time_type: None,
+            copc,
             ..
         } = stage.operation()
-            && pdrf
-                .and_then(PointFormat::new)
-                .is_none_or(PointFormat::has_gps_time)
+            // The formats of a COPC file all have times, whatever `pdrf` they are
+            // promoted from (IO-69).
+            && (copc.is_some()
+                || pdrf
+                    .and_then(PointFormat::new)
+                    .is_none_or(PointFormat::has_gps_time))
         {
             writers.push(TimedWriter {
                 stage: index,
@@ -774,9 +854,7 @@ fn stages(
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
         }
-        if let Operation::Triangulate { attribute, .. } = stage.operation() {
-            unread.extend(Operand::canonical(attribute).unread(&schema));
-        }
+
         if let Some(value) = compared(stage.operation()) {
             unread.extend(value.unread(&schema));
         }
@@ -883,7 +961,7 @@ fn points_at_most(
 }
 
 /// Claims every file that the run writes, but for those of the chunks that are
-/// stopped before (EN-47), and of a raster without core region (EN-46).
+/// stopped before (EN-47), and of a raster or of features without core region (EN-46).
 pub(super) fn outputs(
     plan: &ReadPlan<'_>,
     inputs: &[Location],
@@ -900,7 +978,9 @@ pub(super) fn outputs(
         let output = stage.output().filter(|_| stage.operation().takes_output());
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
-            let is_raster = stage.operation().makes_raster();
+            let is_raster = stage.operation().makes_raster()
+                || matches!(stage.operation(), Operation::WriteCog { .. });
+            let is_points = matches!(stage.operation(), Operation::WriteLas { .. });
             let is_vrt = Path::new(output)
                 .extension()
                 .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));
@@ -910,13 +990,15 @@ pub(super) fn outputs(
                 files
             } else if is_raster {
                 OutputName::new(owner, output)?
-            } else {
+            } else if is_points {
                 OutputName::of_las(owner, output)?
+            } else {
+                OutputName::of_vectors(owner, output)?
             };
             if output.is_per_chunk() {
                 for chunk in plan.chunks.iter() {
                     let stopped = plan.stopped_at(&chunk).is_some_and(|stage| stage <= index);
-                    if stopped || (is_raster && chunk.core().bounds().is_none()) {
+                    if stopped || (!is_points && chunk.core().bounds().is_none()) {
                         continue;
                     }
                     let tags = ChunkTags {

@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use lasr_core::attribute::canonical;
-use lasr_core::crs::{CrsInfo, CrsKind};
+use lasr_core::crs::{Crs, CrsInfo, CrsKind};
 use lasr_core::{Cell, NODATA, PointCloud, RasterView};
 use lasr_io::geotiff::{GeoTiff, Placement};
 use lasr_io::{ByteSources, Error, Location, Warning};
@@ -220,6 +220,11 @@ impl RasterFile {
     /// What its CRS says, when it has one.
     pub fn crs(&self) -> Option<&CrsInfo> {
         self.file.crs().map(|crs| crs.info())
+    }
+
+    /// Its CRS, when it has one.
+    pub(crate) fn whole_crs(&self) -> Option<&Crs> {
+        self.file.crs()
     }
 
     /// Why it has no CRS when there may be one beside it.

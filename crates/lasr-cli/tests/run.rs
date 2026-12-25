@@ -1,10 +1,9 @@
 //! `lasr run` as a user runs it (section 9, EN-9, EN-39, EN-44, EN-45): the corpus
 //! against what lasR returned, the exit statuses, what goes to which stream, and
 //! what is left on the disk.
-//!
-//! A case with a stage that this version does not have yet is refused with a
-//! message that says so, and is left out here; it joins once the stage is there.
 
+mod cases;
+mod features;
 mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
@@ -22,12 +21,10 @@ use std::time::Instant;
 use running::Running;
 use serde_json::Value;
 
-/// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (153, 23);
-const LEAST_LARGE: (usize, usize) = (125, 24);
+const LEAST: (usize, usize) = (162, 39);
+const LEAST_LARGE: (usize, usize) = (135, 28);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -39,6 +36,34 @@ const REFUSED: [&str; 8] = [
     "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
+];
+
+/// The cases whose files agree with lasR's within a tolerance and not to the byte, which
+/// the tests of the engine compare (`points::shape`).
+const WITHIN: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
+
+/// Records of `labels.laz` of `crowns_label` with the numbers that lasR stores in them:
+/// each point lies exactly as near to a cell of one tree as to one of another (V447).
+const TIES: [(usize, i32); 12] = [
+    (3841, 9400),
+    (3991, 3300),
+    (4510, 900),
+    (9798, 9900),
+    (12578, 1600),
+    (19264, 15200),
+    (24807, 13700),
+    (28290, 9400),
+    (28583, 900),
+    (30196, 15200),
+    (30453, 15200),
+    (36829, 5300),
 ];
 
 fn repository() -> PathBuf {
@@ -213,10 +238,11 @@ impl Case<'_> {
 
     /// Compares the point records of a written file with what lasR wrote, and says
     /// whether it did: where a deviation names the points it is left to the tests of
-    /// the engine, which compare each attribute that no deviation names.
+    /// the engine, which compare each attribute that no deviation names, and so are the
+    /// cases of [`WITHIN`].
     fn compare_points(&self, path: &Path) -> bool {
         let name = path.file_name().unwrap().to_str().unwrap();
-        if self.names(name, "points") {
+        if self.names(name, "points") || WITHIN.contains(&self.id) {
             return false;
         }
         let id = self.id;
@@ -246,6 +272,14 @@ impl Case<'_> {
         assert_eq!(counted, count, "{id}: {name}");
         let start = number(96) as usize;
         let mut records = bytes[start..start + count as usize * length].to_vec();
+        if id == "crowns_label" {
+            // The number of the tree ends a record. With these every byte is that of lasR.
+            for (record, number) in TIES {
+                let place = &mut records[(record + 1) * length - 4..][..4];
+                assert_ne!(place, number.to_le_bytes(), "{id}: {name}: {record}");
+                place.copy_from_slice(&number.to_le_bytes());
+            }
+        }
         let mut key = "records_sha256";
         if self.names(name, "order") {
             let mut sorted: Vec<&[u8]> = records.chunks_exact(length).collect();
@@ -258,9 +292,19 @@ impl Case<'_> {
         true
     }
 
-    /// Runs the case, and says whether this version has its stages, and of how many
-    /// files it compared the points.
-    fn runs(&self, text: &str) -> Option<usize> {
+    /// Compares the features of a written file with those that lasR wrote, but for what
+    /// deviations name.
+    fn compare_features(&self, path: &Path) {
+        let (id, name) = (self.id, path.file_name().unwrap().to_str().unwrap());
+        let golden = repository().join("tests/golden").join(id);
+        let golden = json(&golden.join(format!("{name}.json")));
+        let is_named = |field: &str| self.names(name, field);
+        let compared = features::compare(&fs::read_to_string(path).unwrap(), &golden, &is_named);
+        compared.unwrap_or_else(|difference| panic!("{id}: {name}: {difference}"));
+    }
+
+    /// Runs the case, and says of how many files it compared the points.
+    fn runs(&self, text: &str) -> usize {
         let id = self.id;
         let mut compared = 0;
         let scratch = Scratch::new();
@@ -274,10 +318,6 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if NOT_YET.iter().any(|text| error.contains(text)) {
-            assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
-            return None;
-        }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
         assert_eq!(once.len(), lines.len(), "{id}: told twice: {error}");
@@ -302,6 +342,10 @@ impl Case<'_> {
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
+                    let is_vector = file.extension().is_some_and(|e| e == "geojson");
+                    if is_vector && self.of["expect"]["outcome"] == "ok" {
+                        self.compare_features(file);
+                    }
                     let is_cloud = file.extension().is_some_and(|e| e == "las" || e == "laz");
                     if is_cloud && self.of["expect"]["outcome"] == "ok" {
                         compared += usize::from(self.compare_points(file));
@@ -319,47 +363,39 @@ impl Case<'_> {
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
         assert!(part.is_empty(), "{id}: {part:?}");
-        Some(compared)
+        compared
     }
 }
 
 /// Runs the cases of the corpus, those on the data directory or the others,
-/// several at a time, and gives how many this version has the stages for, and of how
-/// many files the points were compared.
+/// several at a time, and gives how many, and of how many files the points were
+/// compared.
 fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
-    let next = AtomicUsize::new(0);
     let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                while let Some(of) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let file = repository().join(of["file"].as_str().unwrap());
-                    let mut text = fs::read_to_string(file).unwrap();
-                    if text.contains("@DATA@") != large.is_some() {
-                        continue;
-                    }
-                    if let Some(dir) = large {
-                        text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
-                    }
-                    let id = of["id"].as_str().unwrap();
-                    let of_manifest = manifest["cases"][id]["deviations"].as_array();
-                    let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
-                    let case = Case { id, of, deviations };
-                    // Of a run that does not end only the first line is there.
-                    println!("{id} starts");
-                    let start = Instant::now();
-                    if let Some(files) = case.runs(&text) {
-                        done.fetch_add(1, Ordering::Relaxed);
-                        compared.fetch_add(files, Ordering::Relaxed);
-                    }
-                    println!("{id} took {:.1?}", start.elapsed());
-                }
-            });
+    let name = |of: &Value| of["id"].as_str().unwrap().to_owned();
+    cases::each(cases, threads, name, |of| {
+        let file = repository().join(of["file"].as_str().unwrap());
+        let mut text = fs::read_to_string(file).unwrap();
+        if text.contains("@DATA@") != large.is_some() {
+            return;
         }
+        if let Some(dir) = large {
+            text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
+        }
+        let id = of["id"].as_str().unwrap();
+        let of_manifest = manifest["cases"][id]["deviations"].as_array();
+        let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
+        let case = Case { id, of, deviations };
+        // Of a run that does not end only the first line is there.
+        println!("{id} starts");
+        let start = Instant::now();
+        compared.fetch_add(case.runs(&text), Ordering::Relaxed);
+        done.fetch_add(1, Ordering::Relaxed);
+        println!("{id} took {:.1?}", start.elapsed());
     });
     (done.into_inner(), compared.into_inner())
 }
@@ -367,6 +403,7 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
+    println!("{done:?} ran and compared");
     assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
@@ -375,6 +412,7 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
+    println!("{done:?} ran and compared");
     assert!(
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
@@ -472,6 +510,22 @@ fn a_cloth_finds_the_ground() {
         assert_eq!((status, printed.as_str()), (Some(2), ""), "{error}");
         let expected = "'classify_with_csf': `time_step` must be a number above 0";
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// A COPC file of few points needs little memory, however many threads there are, and
+/// the run does not say that it had too little (IO-66).
+#[test]
+fn a_small_copc_file_has_enough_memory() {
+    let scratch = Scratch::new();
+    let output = in_json(Path::new(&scratch.at("a.copc.laz")));
+    let stages = format!(r#", {{"algoname": "write_las", "output": {output}}}"#);
+    let file = scratch.pipeline(&[&data("synthetic/pdrf6/dataset.las")], &stages);
+    let few = ["--threads", "8", "--memory", "100M"];
+    for options in [few, ["--threads", "36", "--memory", "512M"]] {
+        let (status, _, error) = run(&[&["run", &file, "--no-progress"], &options[..]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        assert!(!error.contains("more than there was"), "{error}");
     }
 }
 
@@ -1046,6 +1100,209 @@ fn a_signal_ends_a_run_that_triangulates() {
         let names = ["many.las", "p.json"].map(String::from);
         assert_eq!(scratch.names(), BTreeSet::from(names), "{signal}");
     }
+}
+
+/// A disk that is full in the middle of the file of a chunk, which a limit on the size of
+/// a file plays: the run ends, also with `--keep-going` (D419). It ends with its error, not
+/// by the signal of the limit (D434), says which file it was and leaves nothing of it, but
+/// what had that name before. The files of other chunks are whole or not there: how far
+/// these are when the run ends is up to the machine.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_during_a_run() {
+    for (name, stage) in [
+        (
+            "*_x.las",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.copc.laz",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.tif",
+            r#", {"algoname": "rasterize", "res": 1, "method": "max", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.geojson",
+            r#", {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "output": OUTPUT}"#,
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let sources = ["a.las", "b.las", "c.las"].map(|name| scratch.0.join(name));
+        for (source, count) in sources.iter().zip([40, 20_000, 40]) {
+            fs::write(source, many_points(count)).unwrap();
+        }
+        let files: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let output = in_json(&scratch.0.join(name));
+        let file = scratch.pipeline(&files, &stage.replace("OUTPUT", &output));
+        let arguments = ["run", &file, "--threads=1", "--keep-going"];
+        let [first, refused, last] = ["a", "b", "c"].map(|chunk| name.replace('*', chunk));
+        let (status, _, error) = ran(&mut lasr(&arguments));
+        assert_eq!(status, Some(0), "{error}");
+        let whole = [&first, &last].map(|name| (name, fs::read(scratch.0.join(name)).unwrap()));
+        for (name, _) in &whole {
+            fs::remove_file(scratch.0.join(name)).unwrap();
+        }
+        fs::write(scratch.0.join(&refused), "of before").unwrap();
+        // 64 blocks of 512 or 1,024 bytes: more than the files of the first and the last
+        // chunk need, and less than that of the one between them.
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let mut shell = Command::new("sh");
+        set(
+            &mut shell,
+            &[&["-c", script, program], &arguments[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        for part in ["chunk 1, b: ", &refused, "os error", "; the run ends, and "] {
+            assert!(told.contains(part), "{part}: {told}");
+        }
+        let left = fs::read(scratch.0.join(&refused)).unwrap();
+        assert_eq!(left, b"of before", "{told}");
+        let mut names = scratch.names();
+        for (name, whole) in &whole {
+            if names.remove(*name) {
+                assert!(
+                    fs::read(scratch.0.join(name)).unwrap() == *whole,
+                    "{name}: {told}"
+                );
+            }
+        }
+        let others = ["a.las", "b.las", "c.las", "p.json", &refused].map(String::from);
+        assert_eq!(names, BTreeSet::from(others), "{told}");
+    }
+}
+
+/// The same limit in the files of a run, a COPC file and a COG, and in the scratch files
+/// that they need: nothing is left, but what had the name before (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_at_the_end_of_a_run() {
+    let copc = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let cog = r#", {"algoname": "rasterize", "res": 1, "method": "max", "uid": "r"},
+        {"algoname": "write_cog", "connect": "r", "output": OUTPUT}"#;
+    // With the smaller budget the points wait on the disk.
+    for (name, stages, points, memory, refused) in [
+        ("x.copc.laz", copc, 20_000, "4G", "x.copc.laz: "),
+        ("x.copc.laz", copc, 600_000, "1M", "a scratch file in "),
+        ("x.tif", cog, 20_000, "4G", "x.tif: "),
+    ] {
+        let scratch = Scratch::new();
+        let (source, output) = (scratch.0.join("a.las"), scratch.0.join(name));
+        let waiting = scratch.0.join("waiting");
+        fs::create_dir(&waiting).unwrap();
+        fs::write(&source, many_points(points)).unwrap();
+        fs::write(&output, "of before").unwrap();
+        let file = scratch.pipeline(&[&source], &stages.replace("OUTPUT", &in_json(&output)));
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let (memory, directory) = (format!("--memory={memory}"), waiting.to_str().unwrap());
+        let mut shell = Command::new("sh");
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let options = [
+            "run",
+            &file,
+            "--threads=1",
+            &memory,
+            "--temp-dir",
+            directory,
+        ];
+        set(
+            &mut shell,
+            &[&["-c", script, program], &options[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        assert!(
+            told.contains(refused) && told.contains("os error"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");
+        assert_eq!(fs::read_dir(&waiting).unwrap().count(), 0, "{error}");
+        let names = ["a.las", "p.json", "waiting", name].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{error}");
+    }
+}
+
+/// The same limit where a file of the user is to be replaced by a copy with its index
+/// (ST-37): it stays as it was, and one that is small enough has its index (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_leaves_the_files_that_are_indexed() {
+    let scratch = Scratch::new();
+    let [a, b, points] = ["a.laz", "b.laz", "p.las"].map(|name| scratch.0.join(name));
+    fs::copy(data("lasr/Example.laz"), &a).unwrap();
+    fs::write(&points, many_points(100_000)).unwrap();
+    let stage = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let file = scratch.pipeline(&[&points], &stage.replace("OUTPUT", &in_json(&b)));
+    let (status, _, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let before = [&a, &b].map(|path| fs::read(path).unwrap());
+    // More than the 64 blocks of 512 or 1,024 bytes.
+    assert!(before[1].len() > 1 << 16, "{}", before[1].len());
+    let names = scratch.names();
+    let file = scratch.pipeline(
+        &[&a, &b],
+        r#", {"algoname": "write_lax", "embedded": true}"#,
+    );
+    let script = r#"ulimit -f 64; exec "$0" "$@""#;
+    let mut shell = Command::new("sh");
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(
+        &mut shell,
+        &[
+            "-c",
+            script,
+            program,
+            "run",
+            &file,
+            "--threads=1",
+            "--keep-going",
+        ],
+    );
+    let (status, out, error) = ran(&mut shell);
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+    let told = error.lines().find(|line| line.starts_with("error: "));
+    let told = told.unwrap_or_else(|| panic!("{error}"));
+    assert!(
+        told.contains("b.laz") && told.contains("os error"),
+        "{told}"
+    );
+    assert!(fs::read(&b).unwrap() == before[1], "{told}");
+    // Whole without the index, or with it.
+    let first = fs::read(&a).unwrap();
+    assert!(first == before[0] || first.len() > before[0].len());
+    assert_eq!(scratch.names(), names, "{told}");
+    // Without the limit both have it.
+    let (status, _, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let lengths = [&a, &b].map(|path| fs::read(path).unwrap().len());
+    assert!(lengths[0] > before[0].len() && lengths[1] > before[1].len());
+    assert_eq!(scratch.names(), names);
+}
+
+/// The same limit where standard output is the file: an error, and no end by a signal
+/// (D434).
+#[cfg(unix)]
+#[test]
+fn a_standard_output_that_is_too_large() {
+    let scratch = Scratch::new();
+    let script = r#"ulimit -f 1; exec "$0" version --licenses > "$1""#;
+    let mut shell = Command::new("sh");
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(&mut shell, &["-c", script, program, &scratch.at("out")]);
+    let (status, _, error) = ran(&mut shell);
+    assert_eq!(status, Some(1), "{error}");
+    assert!(
+        error.starts_with("error: ") && error.contains("os error"),
+        "{error}"
+    );
 }
 
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when

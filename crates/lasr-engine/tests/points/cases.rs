@@ -327,10 +327,20 @@ pub const NOISE: [&str; 4] = [
     "hw_classify_sor_filter",
 ];
 
+/// The cases of `svd`, which `shape` compares.
+pub const SHAPES: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 27] = [
+    const STAGES: [&str; 28] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
@@ -358,6 +368,7 @@ fn every_case_of_point_stages_is_named() {
         "sort",
         "stop_if",
         "summarise",
+        "svd",
     ];
     let mut named: Vec<&str> = Vec::new();
     named.extend(HERE.iter().chain(&LARGE).map(|(id, _)| id));
@@ -368,6 +379,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(CELLS);
     named.extend(CLOTH);
     named.extend(NOISE);
+    named.extend(SHAPES);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);

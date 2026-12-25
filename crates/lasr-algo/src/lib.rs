@@ -25,13 +25,21 @@
 //! [`isolated`] and [`sorting`] (FX-17 to FX-22). The spatial indexes of phase 3
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
-//! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18).
+//! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18), and
+//! the shape that the neighbours of a point have by [`shape`] (FX-35).
+//! The crowns of trees grow in [`crowns`] (FX-33).
+//! The tops of trees, on points and on cells, are those of [`tops`] (FX-30 to
+//! FX-32).
+//!
+//! What a COPC file holds at each depth of its octree is decided in [`octree`]
+//! (IO-63 to IO-69).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
 pub mod cells;
 pub mod counts;
+pub mod crowns;
 pub mod csf;
 pub mod delaunay;
 mod error;
@@ -45,15 +53,18 @@ pub mod mask;
 pub mod matrix;
 pub mod metric;
 mod number;
+pub mod octree;
 pub mod operand;
 pub mod pit_fill;
 pub mod plane;
 pub mod ptd;
 pub mod removal;
 pub mod sampling;
+pub mod shape;
 pub mod sor;
 pub mod sorting;
 pub mod spikefree;
+pub mod tops;
 mod voxels;
 
 pub use attributes::{AttributeError, Change, Descriptors};

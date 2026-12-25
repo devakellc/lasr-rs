@@ -28,13 +28,14 @@
 
 use lasr_algo::focal::Function;
 use lasr_algo::pit_fill::Parameters;
+use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
-    Cloth, Densification, Extreme, Matrix, Metrics, Operation, Operator, PipelineError,
-    PixelMethod, Query, Stage, StageName, StopCondition,
+    Cloth, ConnectKey, CopcOptions, Densification, Extreme, Matrix, Metrics, Operation, Operator,
+    PipelineError, PixelMethod, Query, Stage, StageName, StopCondition, Tops, Windows,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -387,18 +388,18 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
 }
 
 /// Triangulates the points that match the filter, for the stages that connect to it
-/// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. It has
-/// no output yet.
+/// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. With
+/// an `ofile` it writes them too (ST-34).
 ///
 /// # Errors
 ///
 /// A `max_edge` that is not finite, no attribute.
-pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str) -> Result {
+pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str, ofile: &str) -> Result {
     let operation = Operation::Triangulate {
         max_edge,
         attribute: use_attribute.to_owned(),
     };
-    Stage::new(operation, owned(filter), "")
+    Stage::new(operation, owned(filter), ofile)
 }
 
 /// Reads the band `band`, lasR's 1, of a GeoTIFF file for a [`transform_with`]
@@ -411,6 +412,30 @@ pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str) -> Resul
 pub fn load_raster(file: &str, band: u32) -> Result {
     let file = Location::parse(file).map_err(|e| refused("load_raster", e.to_string()))?;
     plain(Operation::LoadRaster { file, band })
+}
+
+/// Writes the box of each chunk, or the outline of the triangles of the stage whose
+/// identifier is `connect` (ST-33).
+///
+/// # Errors
+///
+/// None for now.
+pub fn hulls(connect: Option<&str>, ofile: &str) -> Result {
+    let stage = Stage::new(Operation::Hulls, Vec::new(), ofile)?;
+    Ok(stage.with_connect(connect.unwrap_or_default()))
+}
+
+/// Writes the raster of the stage whose `uid` is `connect` as one Cloud Optimized GeoTIFF
+/// (IO-60). `resampling`, lasR's `"bilinear"`, makes the overviews.
+///
+/// # Errors
+///
+/// An unknown method, no output, or one that is no `.tif` or that has a tag.
+pub fn write_cog(connect: &str, output: &str, resampling: &str) -> Result {
+    let resampling =
+        super::resampling(resampling).map_err(|reason| refused("write_cog", reason))?;
+    let stage = Stage::new(Operation::WriteCog { resampling }, Vec::new(), output)?;
+    Ok(stage.with_connect(connect))
 }
 
 /// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]
@@ -463,16 +488,17 @@ pub fn summarise(zwbin: f64, iwbin: f64, metrics: &[&str], filter: &[&str]) -> R
     Stage::new(operation, owned(filter), "")
 }
 
-/// Writes LAS or LAZ files (ST-9). lasR writes no buffer point, and chooses
+/// Writes LAS, LAZ or, to a `.copc.laz` name, COPC files (ST-9), those as
+/// [`write_copc`] does by default. lasR writes no buffer point, and chooses
 /// the version and the format when they are not given. The encoding of the GPS
 /// times is what the headers of the sources say: `gps_time_type` (D140), which
 /// lasR does not have, is a key of the JSON alone.
 ///
 /// # Errors
 ///
-/// No `ofile`, one that ends neither with `.las` nor with `.laz`, a `.copc.laz`
-/// file, a version or a format that LAS does not
-/// have, or that do not go together.
+/// No `ofile`, one that ends neither with `.las` nor with `.laz`, a version or a
+/// format that LAS does not have, or that do not go together, or a version other
+/// than 4 for a COPC file.
 pub fn write_las(
     ofile: &str,
     filter: &[&str],
@@ -485,6 +511,25 @@ pub fn write_las(
         version,
         pdrf,
         gps_time_type: None,
+        copc: None,
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// Writes COPC files (ST-9, IO-64). The version is 1.4, and the point format 6, 7
+/// or 8 is chosen from the attributes. The defaults of `options` are those of lasR,
+/// but for the `density`, which its function has at 256 (OQ-21).
+///
+/// # Errors
+///
+/// An `ofile` that does not end with `.copc.laz`, and options that make no octree.
+pub fn write_copc(ofile: &str, filter: &[&str], keep_buffer: bool, options: CopcOptions) -> Result {
+    let operation = Operation::WriteLas {
+        keep_buffer,
+        version: None,
+        pdrf: None,
+        gps_time_type: None,
+        copc: Some(Box::new(options)),
     };
     Stage::new(operation, owned(filter), ofile)
 }
@@ -666,6 +711,137 @@ pub fn classify_with_ipf(r: f64, n: usize, classification: u8, filter: &[&str]) 
         class: classification,
     };
     Stage::new(operation, owned(filter), "")
+}
+
+/// Gives the points attributes for the shape of their neighbours (ST-35, FX-35): the `k`
+/// nearest, the point itself among them, those nearer than `r`, or the nearest `k` of
+/// these; 0 stands for none. lasR's `features` are none and its `always_up` is false; it
+/// takes no filter.
+///
+/// `features` holds letters: `C` for the directions, `coeff00` to `coeff22`, `E` for the
+/// eigenvalues, `lambda1` to `lambda3`, `a` for `anisotropy`, `p` for `planarity`, `s` for
+/// `sphericity`, `l` for `linearity`, `o` for `omnivariance`, `c` for `curvature`, `e` for
+/// `eigensum`, `i` for `inclination` and `n` for `normalX` to `normalZ`; `*` for all.
+/// Without one the stage does nothing.
+///
+/// `r` is the distance, in the unit of the coordinates. lasR looks as far as its square
+/// root (D288).
+///
+/// # Errors
+///
+/// Neither a `k` nor an `r`, an `r` below 0, another letter, a filter that cannot be read.
+pub fn geometry_features(
+    k: usize,
+    r: f64,
+    features: &str,
+    always_up: bool,
+    filter: &[&str],
+) -> Result {
+    let operation = Operation::Svd {
+        k,
+        r,
+        features: super::json::features(features).map_err(|reason| refused("svd", &reason))?,
+        always_up,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Gives the [`metrics`](Metrics) of the points around each tree (ST-36) of the stage with
+/// the identifier `connect`, a feature in the vector file `ofile`: of the `k` nearest, of
+/// those nearer than `r`, or of the nearest `k` of these; 0 stands for none.
+///
+/// `r` is the distance, in the unit of the coordinates. lasR looks as far as its square
+/// root (D288), and takes no filter.
+///
+/// # Errors
+///
+/// No metric, one that is there twice or that cannot be read, neither a `k` nor an `r`, an
+/// `r` below 0, a filter that cannot be read.
+pub fn neighborhood_metrics(
+    connect: &str,
+    metrics: &[&str],
+    k: usize,
+    r: f64,
+    filter: &[&str],
+    ofile: &str,
+) -> Result {
+    let name = "neighborhood_metrics";
+    let metrics =
+        Metrics::new(owned(metrics)).map_err(|e| refused(name, format!("`metrics`: {e}")))?;
+    let operation = Operation::NeighborhoodMetrics { k, r, metrics };
+    Ok(Stage::new(operation, owned(filter), ofile)?.with_connect(connect))
+}
+
+/// Finds the tops of trees among the points (ST-31). `ws` is one window or a table of them
+/// (`ws_lut` of lasR). lasR's `min_height` is 2 and its `use_attribute` `Z`; it records and
+/// stores nothing. Without `ofile`, empty, the tops are not written.
+///
+/// # Errors
+///
+/// A `min_height` that is not finite, a `use_attribute` that is empty, a coordinate in
+/// `store_in_attribute`, a filter that cannot be read.
+pub fn local_maximum(
+    ws: Windows,
+    min_height: f64,
+    filter: &[&str],
+    ofile: &str,
+    use_attribute: &str,
+    record_attributes: bool,
+    store_in_attribute: Option<&str>,
+) -> Result {
+    let operation = Operation::LocalMaximum {
+        tops: Tops {
+            min_height,
+            windows: ws,
+        },
+        attribute: use_attribute.to_owned(),
+        record: record_attributes,
+        store_in: store_in_attribute.map(str::to_owned),
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// The same among the cells of the raster of the stage whose identifier is `connect_uid`.
+/// It takes no filter: `min_height` leaves out the low cells (D374).
+///
+/// # Errors
+///
+/// A `min_height` that is not finite.
+pub fn local_maximum_raster(
+    connect_uid: &str,
+    ws: Windows,
+    min_height: f64,
+    ofile: &str,
+) -> Result {
+    let stage = local_maximum(ws, min_height, &[], ofile, canonical::Z, false, None)?;
+    Ok(stage.with_connect(connect_uid))
+}
+
+/// Finds the crowns of trees (ST-32) in the raster of the stage whose identifier is
+/// `raster`, from the tops of that whose identifier is `seeds`. lasR's `th_tree`,
+/// `th_seed`, `th_cr` and `max_cr` are 2, 0.45, 0.55 and 20.
+///
+/// # Errors
+///
+/// A number that is not finite, a `max_cr` that is not above 0.
+pub fn region_growing(
+    raster: &str,
+    seeds: &str,
+    th_tree: f64,
+    th_seed: f64,
+    th_cr: f64,
+    max_cr: f64,
+    ofile: &str,
+) -> Result {
+    let operation = Operation::RegionGrowing {
+        th_tree,
+        th_seed,
+        th_cr,
+        max_cr,
+    };
+    let stage = Stage::new(operation, Vec::new(), ofile)?;
+    let stage = stage.with_connection(ConnectKey::Connect1, raster);
+    Ok(stage.with_connection(ConnectKey::Connect2, seeds))
 }
 
 /// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's

@@ -680,3 +680,31 @@ fn groups_of_cells_are_the_points_of_a_raster() {
         assert_eq!((a.row, a.col).cmp(&(b.row, b.col)), Ordering::Less);
     }
 }
+
+/// A tree is stopped at whichever question, and is that of [`KdTree::new`] when it is not.
+#[test]
+fn a_tree_can_be_stopped() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut r = Random(8);
+    let [x, y, _] = columns(2000, |_| [0; 3].map(|_| r.around(3000)));
+    let points = Points::new([&x, &y], [steps(0.01); 2], None).unwrap();
+    let asked = AtomicUsize::new(0);
+    let until = |last: usize| {
+        asked.store(0, Ordering::Relaxed);
+        KdTree::new_unless(&points, &|| asked.fetch_add(1, Ordering::Relaxed) >= last)
+    };
+    let (tree, whole) = (until(usize::MAX).unwrap(), KdTree::new(&points));
+    let questions = asked.load(Ordering::Relaxed);
+    assert!(questions > 30, "{questions}");
+    for i in 0..x.len() {
+        let of = |tree: &KdTree<2>| {
+            let near = tree.nearest(&tree.at_stored([x[i] + 1, y[i]])).unwrap();
+            (near.point, near.distance)
+        };
+        assert_eq!(of(&tree), of(&whole));
+    }
+    for last in 0..questions {
+        assert!(until(last).is_none(), "{last}");
+    }
+}

@@ -4,7 +4,9 @@
 # Covers: one triangulation that two stages take, one of them after the points were
 #   normalised (ST-10 to ST-13)
 # Golden: yes
-# Deviations: none
+# Deviations: V403: the terrain model, made after the normalisation, is 0
+# everywhere in lasR, which takes the heights that the points have by then,
+# and the terrain in lasr-rs [dtm.tif]
 del <- triangulate(filter = keep_ground())
 norm <- transform_with(del)
 pipeline <- reader() + del + norm + write_las(out("*_norm.laz")) +

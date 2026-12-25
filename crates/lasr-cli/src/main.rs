@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 
+use lasr_engine::platform::outlive_file_size_limit;
 use lasr_engine::prepare::RunOptions;
 use lasr_engine::{ByteSources, Environment, HttpSettings, Info, Location, printable};
 use lexopt::{Arg, Parser, ValueExt};
@@ -111,6 +112,8 @@ enum Failure {
 }
 
 fn main() -> ExitCode {
+    // Before anything is written: standard output may be a file too.
+    outlive_file_size_limit();
     panic::set_hook(Box::new(tell_panic));
     let failure = match parse(std::env::args_os().skip(1)).and_then(execute) {
         Ok(()) => return ExitCode::SUCCESS,

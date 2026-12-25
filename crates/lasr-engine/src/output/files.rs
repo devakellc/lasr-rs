@@ -64,6 +64,8 @@ struct State {
     /// The names of those that were committed, but for the ones of chunks that ended
     /// well.
     named: HashSet<PathBuf>,
+    /// How many those of chunks that ended well were.
+    of_chunks: usize,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
     /// Those in which files or directories got names that may not be on the disk yet.
@@ -179,6 +181,12 @@ impl OutputFiles {
             run: Arc::clone(&self.run),
             of: Some(place),
         }
+    }
+
+    /// The same files, of which an ordered output creates those of chunks as it comes to
+    /// them: they are none of what a chunk itself sends to the disk.
+    pub(crate) fn in_turn(&self) -> Self {
+        self.of_chunk(usize::MAX)
     }
 
     /// Sends the files that are still open to the disk, those of the chunk or, for the
@@ -444,7 +452,15 @@ impl OutputFiles {
 
     /// The chunk of an output ended well: nobody will ask for it.
     pub(crate) fn settle(&self, output: &OutputPath) {
-        self.run.lock().named.remove(output.target());
+        let mut state = self.run.lock();
+        if state.named.remove(output.target()) {
+            state.of_chunks += 1;
+        }
+    }
+
+    /// How many files of chunks that ended well were committed by then.
+    pub(crate) fn of_chunks(&self) -> usize {
+        self.run.lock().of_chunks
     }
 
     /// Ends the run, well or not: every file that is not committed is removed,
