@@ -453,6 +453,7 @@ with evidence; the step is named.
 | D425 | A COPC file whose hierarchy has more entries than lasr-rs reads | The writer refuses to finish it, with a message that names a smaller depth or more points in a chunk as the way out: no run writes what the next one refuses (D87). Answers OQ-398 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D426 | The order of the entries in a page of a COPC hierarchy, and the spacing | By depth, X, Y and Z in each page, and `spacing` is the side of the cube over `density`, both asserted of our files and asked of no file that is read: the same points give the same bytes (IO-67). Answers OQ-399 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D427 | A cell of the merged raster of a triangulation where queries overlap, and the chunk that writes it has no value | It takes the value of another chunk only if that chunk is sure of it; otherwise it is no data, and is counted in the warning if the chunk that writes it is not sure either. The count is that of the chunk that writes the cell, which does not know what the others gave: it may count a cell that another filled with a sure value, so too many, never too few. A value that is not sure could be wrong without a word, since the first can be sure that there is none (ST-12). Answers OQ-340 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D428 | A default value and a value in one cell of a merged raster | The value wins, whichever chunk is earlier; the default stands where no chunk has a value and one has points (FX-14, DM-32). Chunks can differ so with `independent_files` and where queries overlap. Files or squares that are run together agree on the points of a cell, and there nothing is told apart: only where `head n` (FX-16) or a condition near a step (DM-16) makes them differ, the default of the earlier one stays. Before, the default of an earlier file took the place of the value of a later one. It holds for the raster of a `rasterize` in one file. In a `.vrt` the default in the file of one chunk can hide the value in that of another. `focal` and `pit_fill` take a default as a value within each chunk and do not pass on that it was one: their merged raster can keep what an earlier chunk made of a default where the raster before them has a value. Decided so, all three: files that are run together differ too seldom for every run to pay for the mark, a window that mixes defaults and values has no clear answer to which it is, and the files of a `.vrt` hold the default as an ordinary value | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; the three exceptions: Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D429 | The exit line of normalised heights and a point at the hull | The 0.1 m stay for every point. One beyond them counts as explained only if the script shows its cause by exact arithmetic: in lasr-rs it lies outside the hull of the ground points, by no more than what lasR takes for inside (V329, 0.14 mm), and its value is that of the nearest ground point (D250). Any other point beyond 0.1 m fails the line, and so do more than 10 explained ones in 1,000,000. lasR is not followed: beside several triangles its value is that of the one that comes last. Answers OQ-341 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D430 | A point on the south or east edge of a file for each chunk, when the chunk has a buffer | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell; lasR loses it (V435). A point must not vanish because a later stage asks for a buffer. An exception to D266 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D431 | A filter over a `load_raster` in a run by file whose files do not touch | It writes the cells of the regions of the files alone (DM-30) and leaves the gap between them without data: a run answers for the regions of its chunks and reads no more than they need. One `chunk`, or a query over the whole area, gives the gap too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -1083,12 +1084,13 @@ ymax' = round((ymax − r/2) / r) × r + r
     of every cell a chunk writes. The chunks then agree on the points of a cell
     (DM-29) and, but for the conversions named below, on its value. A value
     wins over no-data, and between two values the chunk that is earlier in
-    the order wins. With `independent_files` the chunks do not agree: a value
-    from a chunk's aligned core region wins over one from the cells of its
-    closed box
-    (DM-30), which can hold a few points of its edge only; then the earlier one
-    wins. Of a triangulation a chunk gives another's cell only a value that is
-    sure (ST-12).
+    the order wins. The `default_value` (FX-14) is not one of these values: it
+    stands where no chunk has another, and points of some are in the cell, with
+    `independent_files` and with queries (D428). With `independent_files` the
+    chunks do not agree: a value from a chunk's aligned core region wins over
+    one from the cells of its closed box (DM-30), which can hold a few points of
+    its edge only; then the earlier one wins. Of a triangulation a chunk gives
+    another's cell only a value that is sure (ST-12).
 
   The result does not depend on the order of execution (V8). For chunks made by
   file, by grid or by an automatic split, of sources whose points lie in their
@@ -5200,7 +5202,8 @@ added (FX-16).
   buffer they take the points of the buffer as well (DM-32, D394).
 - **FX-14.** `default_value` applies to the other metrics only, as in lasR: it
   is written in a cell that contains points of which none passes the stage
-  filter. A cell without any point holds no-data.
+  filter. A cell without any point holds no-data. In a merged raster the value of
+  any chunk wins over it (DM-32).
 - **FX-15.** A `window` larger than `res` makes each point count in every
   cell that the square of half side `h = (window − res) / 2` around it
   meets: the columns from `floor((x − h − xmin') / r)` to

@@ -16,7 +16,8 @@ pub enum Merge {
     /// a whole number, and ends at 4,294,967,295.
     Count,
     /// The value of one chunk, for a metric that does not stream: that of the
-    /// better [`Rank`](super::Rank), then that of the chunk that comes first.
+    /// better [`Rank`](super::Rank), then that of the chunk that comes first. The
+    /// default of a raster comes after every value (D428).
     First,
 }
 
@@ -68,6 +69,8 @@ impl Merge {
 pub struct Patch {
     place: Place,
     bands: Vec<(Merge, Vec<u32>)>,
+    /// A bit for each slot that [`has_default`](Self::has_default); empty when none has.
+    defaults: Vec<u64>,
 }
 
 /// Which cells it has.
@@ -146,7 +149,23 @@ impl Patch {
         Self {
             place,
             bands: rules.map(|r| (r, vec![r.empty(); cells])).collect(),
+            defaults: Vec::new(),
         }
+    }
+
+    /// Says that a cell, by its slot, has the default of the raster in every band and no
+    /// value of points: that of any other chunk takes its place (D428).
+    pub fn set_default(&mut self, slot: usize) {
+        let cells = self.bands[0].1.len();
+        self.defaults.resize(cells.div_ceil(64), 0);
+        self.defaults[slot / 64] |= 1 << (slot % 64);
+    }
+
+    /// Whether it was said of a slot.
+    #[inline]
+    pub(super) fn has_default(&self, slot: usize) -> bool {
+        let bits = self.defaults.get(slot / 64);
+        bits.is_some_and(|bits| bits >> (slot % 64) & 1 == 1)
     }
 
     /// The place of a cell in the patch; `None` when it has not the cell.
@@ -199,6 +218,7 @@ impl Patch {
         Self {
             place: Place::Block(block),
             bands: vec![(*rule, bits)],
+            defaults: Vec::new(),
         }
     }
 
@@ -221,12 +241,19 @@ impl Patch {
             other.bands.len(),
             "a patch of other bands"
         );
+        self.without_defaults(other);
         for ((rule, to), (other, from)) in self.bands.iter_mut().zip(&other.bands) {
             assert_eq!(rule, other, "a patch of other bands");
             for (to, &from) in to.iter_mut().zip(from) {
                 *to = rule.reduce(*to, from);
             }
         }
+    }
+
+    /// Patches are put together where rasters stream, which have no default (FX-14).
+    fn without_defaults(&self, other: &Self) {
+        let has_none = self.defaults.is_empty() && other.defaults.is_empty();
+        assert!(has_none, "a default in a part of a chunk");
     }
 
     /// Merges what another patch of the same bands has into the cells that are here
@@ -237,6 +264,7 @@ impl Patch {
     /// When it is of other bands.
     pub fn absorb(&mut self, layout: &Layout, other: &Self) -> Option<Self> {
         assert!(self.rules().eq(other.rules()), "a patch of other bands");
+        self.without_defaults(other);
         let (mut slots, mut rest) = (Vec::new(), Vec::new());
         for tile in other.tiles() {
             other.any_in(tile, |cell, from| {
@@ -288,7 +316,7 @@ impl Patch {
             Place::Cells(cells) => cells.len() * size_of::<Cell>(),
         };
         let bands = self.bands.iter().map(|(_, cells)| 4 * cells.len());
-        (cells + bands.sum::<usize>()) as u64
+        (cells + bands.sum::<usize>() + 8 * self.defaults.len()) as u64
     }
 
     pub(super) fn rules(&self) -> impl ExactSizeIterator<Item = Merge> + '_ {
