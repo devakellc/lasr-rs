@@ -34,7 +34,8 @@ struct State {
     /// Warnings of the run as a whole, whose moment depends on time: the report has
     /// them after those of the chunks.
     of_run: Vec<String>,
-    /// How many warnings and how many failed chunks were told.
+    /// How many warnings, those before the run too, and how many failed chunks were
+    /// told.
     told: [u64; 2],
 }
 
@@ -98,7 +99,7 @@ impl<'t, 'c> Telling<'t, 'c> {
                 running: BTreeMap::new(),
                 report: begun(plan, settings),
                 of_run: Vec::new(),
-                told: [0; 2],
+                told: [settings.warnings.len() as u64, 0],
             }),
         })
     }

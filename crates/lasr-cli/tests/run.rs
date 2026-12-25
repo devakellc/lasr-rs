@@ -1100,6 +1100,36 @@ fn a_warning_of_an_index_is_told_once() {
     }
 }
 
+/// Of many warnings `run` and `plan` print the first 1,000, those before the run counted
+/// with those during it, and then how many more there are (EN-49).
+#[test]
+fn many_warnings_are_counted() {
+    let scratch = Scratch::new();
+    let points = fs::read(data("indexes/plain/sparse.las")).unwrap();
+    for n in 0..1003 {
+        fs::write(scratch.0.join(format!("{n}.las")), &points).unwrap();
+        fs::write(scratch.0.join(format!("{n}.lax")), "nothing").unwrap();
+    }
+    // A warning of the catalog, before those of the plan.
+    let defect = data("synthetic/defects/count_smaller_than_file.las");
+    fs::copy(defect, scratch.0.join("t.las")).unwrap();
+    let pipeline = scratch.pipeline(&[&scratch.0], r#", {"algoname": "write_lax"}"#);
+    let report = scratch.at("report.json");
+    let ran = run(&["run", &pipeline, "--no-progress", "--report", &report]);
+    for (status, _, error) in [ran, run(&["plan", &pipeline])] {
+        assert_eq!(status, Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(lines.len(), 1001);
+        let unused = lines[..1000].iter().filter(|l| l.contains("is not used"));
+        assert_eq!(unused.count(), 999);
+        let last = "warning: 4 more warnings are not printed";
+        assert!(lines[1000].ends_with(last), "{}", lines[1000]);
+    }
+    let warnings = &json(Path::new(&report))["warnings"];
+    assert_eq!(warnings["listed"].as_array().unwrap().len(), 1000);
+    assert_eq!(warnings["others"], 4);
+}
+
 /// `plan` names the buffer of the stages that find noise and `run` gives the points their
 /// class; both warn of a radius that lasR takes for a square, once (ST-17, D288).
 #[test]

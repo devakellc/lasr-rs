@@ -5106,12 +5106,14 @@ pub trait Execute: Sync {
   (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
   and 1,000 tiles, the first in the order of the chunks or of the catalog, and
   counts the others. Of warnings and of failed chunks no more than these are
-  printed either. The time of a stage that gets batches (EN-26, EN-27) is the
-  sum over them, several of which run at once. The points of a stage are those
-  of the chunks that did not fail. A value that is not known is `null`: the
-  bytes read when a source is local (OQ-213), and what a chunk took in truth.
-  The report is the same for any number of threads, but for times, memory and
-  what depends on time by its nature, such as the counters of IO-13.
+  printed either, those before the run counted with those during it, and `lasr
+  plan` prints no more; a last line says how many were not. The time of a stage
+  that gets batches (EN-26, EN-27) is the sum over them, several of which run at
+  once. The points of a stage are those of the chunks that did not fail. A value
+  that is not known is `null`: the bytes read when a source is local (OQ-213),
+  and what a chunk took in truth. The report is the same for any number of
+  threads, but for times, memory and what depends on time by its nature, such as
+  the counters of IO-13.
 
 ## 7. Filters, metrics and spatial indexes
 
