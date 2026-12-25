@@ -5021,7 +5021,7 @@ step that builds the program and the image and runs them takes 3.8 minutes.
 Three runs of the program gave every test the same class and, but for the names
 of temporary files and ports, the same text.
 
-The list is that of lasr-rs at 97d00267, which has trees, outlines, `svd` and
+The list is that of lasr-rs at 5a1d9bab, which has trees, outlines, `svd` and
 `write_cog`. At 0b81a458, without them, 105 tests passed with a run and 56
 waited for a stage; none waits now.
 
@@ -5054,9 +5054,12 @@ has lasR read with it. The third stops at `write_vpc`. Its first part, run alone
 on four files of `bcts`: lasR finds the index in each, the same points as before
 in each file, and 6,368 in a circle with its buffer, as with its own indexes.
 
-The reasons of
-all that differ are in `known.tsv`. In three of them a raster of `spikefree` on
-`Megaplot.las` has 8 cells without data that lasR fills. The outline of the
+Of those that pass, 25 look at no value of a stage, but that no error comes or
+that a file is there; the list names them.
+
+The reasons of all that differ are in `known.tsv`. In three of them a raster of
+`spikefree` on `Megaplot.las` has 8 cells without data that lasR fills. The
+outline of the
 points runs through the centres of 401 cells, of which lasR leaves 393 empty and
 fills these 8, by the triangle that its index names first; here none has a value
 (V341, D421). Beside these, 297, 178 and 202 cells of the three tests have

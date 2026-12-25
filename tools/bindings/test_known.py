@@ -5,6 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
+import call
 import known
 
 FAILS, PASSES = "test-a.R: one", "test-a.R: two"
@@ -46,4 +47,27 @@ assert known.classify("text", "another text: no such file", "pass") == "text"
 # Python's tests look for the words after the error has come.
 missing = "AssertionError: 'File not found' not found in 'Execution failed: error: cannot open a.las'"
 assert known.classify("fail", missing, "pass") == "text"
+# The reason of a test that passes and looks at no value stays when the list is made anew.
+with tempfile.TemporaryDirectory() as runs:
+    runs = Path(runs)
+    (runs / "calls.jsonl").write_text(json.dumps([PASSES, ["info"], 0, "", False]) + "\n")
+    (runs / "ours.tsv").write_text("test-a.R\ttwo\tpass\t\n")
+    known.LIST = runs / "known.tsv"
+    known.LIST.write_text("test-a.R\ttwo\tpass\tno value: no error comes\t\n")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert known.write(runs, from_lasr=False) == 0
+    assert "\tno value: no error comes\t" in known.LIST.read_text()
+# The GeoJSON behind a .gpkg lies in a directory of its own, and one that the
+# pipeline asks for itself keeps its name.
+with tempfile.TemporaryDirectory() as beside:
+    path = Path(beside) / "asked.json"
+    outputs = ["/d/x.gpkg", "/d/x.geojson", "/e/*.gpkg", ""]
+    path.write_text(json.dumps({"pipeline": [{"output": o} for o in outputs]}))
+    path, places = call.as_geojson(path, beside)
+    turned = [stage["output"] for stage in json.load(open(path))["pipeline"]]
+    assert turned[1::2] == outputs[1::2] and all(t.startswith(beside) for t in turned[::2])
+    made = {}
+    asked = [{"a": turned[0]}, {"b": "/d/x.geojson"}, {"c": [turned[2].replace("*", "t")]}]
+    assert call.as_gpkg(asked, places, made) == [{"a": "/d/x.gpkg"}, {"b": "/d/x.geojson"}, {"c": ["/e/t.gpkg"]}]
+    assert sorted(made.values()) == ["/d/x.gpkg", "/e/t.gpkg"]
 print("ok")

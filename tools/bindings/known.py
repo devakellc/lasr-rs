@@ -4,7 +4,9 @@ that list anew: known.py check|write|update <directory of the runs>
 A line of the list has the file, the test, its class, why, and what it gives: the
 expectations that fail with their values, or the error, and what lasr-rs told on
 standard error beside it. The classes:
-  pass          with at least one run of lasr-rs
+  pass          with at least one run of lasr-rs; a reason that begins with "no value"
+                is written by hand, for a test that looks at no value of a stage: it
+                would not notice a wrong one
   builds        passes without a run: the test only makes pipelines
   aside         passes, but lasR alone ran: what it reads with `callback` is no
                 output of lasr-rs
@@ -106,6 +108,7 @@ def results(runs):
     return out, broken
 
 
+NO_VALUE = "no value"
 BY_HAND = ("text", "differs", "missing", "skipped", "gpkg:text", "gpkg:differs")
 
 
@@ -137,6 +140,8 @@ def write(runs, from_lasr=True):
                     reason = "? " + reason
             if reason.startswith("?"):
                 print(kind, *key, reason, gives, sep=" # ")
+        elif kind == old_kind and old_reason.startswith(NO_VALUE):
+            reason = old_reason
         lines.append("\t".join([*key, kind, reason, gives]) + "\n")
     LIST.write_text("".join(lines), encoding="utf-8")
     for kind, n in collections.Counter(line.split("\t")[2] for line in lines).most_common():
@@ -174,6 +179,8 @@ def check(runs):
                 print(f"  {file}: {test}: {what}")
     counts = collections.Counter(kind.split(":")[0] for kind, _ in ours.values())
     print(f"{len(ours)} tests:", ", ".join(f"{n} {k}" for k, n in counts.most_common()))
+    blind = sum(kind in ("pass", "gpkg:pass") and known.get(key, ("", ""))[1].startswith(NO_VALUE) for key, (kind, _) in ours.items())
+    print(f"{blind} of those that pass look at no value of a stage, builds and aside at none of lasr-rs")
     return tell_broken(broken) or (1 if wrong else 0)
 
 

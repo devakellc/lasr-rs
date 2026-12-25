@@ -52,8 +52,8 @@ test-concurrent-files.R	Running pipelines in parallel works with R-based stages	
 test-copc.R	Max depth in COPC	lasr	skip: Reason: COPC file does not exist	Reason: COPC file does not exist
 test-copc.R	Write COPC	lasr	skip: Reason: COPC file does not exist	Reason: COPC file does not exist
 test-copc.R	rewriting a COPC file does not duplicate the .copc suffix (#330)	pass		
-test-copc.R	works with COPC	pass		
-test-copc.R	works with COPC #2	pass		
+test-copc.R	works with COPC	pass	no value: that no warning comes	
+test-copc.R	works with COPC #2	pass	no value: that no error comes	
 test-cppapi.R	test1 works	builds		
 test-cppapi.R	test2 works	builds		
 test-crs.R	Object are assigned a CRS	gpkg:pass		
@@ -65,7 +65,7 @@ test-crs.R	set_crs works with wkt	differs	FX-9: `-keep_random_fraction` is refus
 test-csf.R	CSF does not read past the ground index vector (#321)	pass		
 test-csf.R	CSF works	pass		
 test-csf.R	CSF works with a filter	pass		
-test-delete_points.R	delete point memory reallocation works	pass		
+test-delete_points.R	delete point memory reallocation works	pass	no value: that no error comes	
 test-delete_points.R	delete_points works (batch)	pass		
 test-delete_points.R	delete_points works (streaming)	pass		
 test-delete_points.R	delete_points works when 0 point left # 46 (batch)	pass		
@@ -73,7 +73,7 @@ test-edit.R	Edit attribute fails	text	the points have no attribute 'ABC'	another
 test-edit.R	Edit attribute works	pass		
 test-ept.R	EPT depth filtering works	pass		
 test-ept.R	EPT local read matches LAS source	pass		
-test-ept.R	EPT pipeline integration works	pass		
+test-ept.R	EPT pipeline integration works	pass	no value: that the file is there	
 test-ept.R	EPT reader detects non-laszip dataType	pass		error: cannot read <tmp>/ept-bad/ept.json: its dataType is 'binary', and lasr-rs reads EPT datasets of laszip tiles only
 test-ept.R	EPT spatial query fetches only needed tiles	differs	V2: lasR writes the points of the tiles that lie outside the query	quad$npoints (`actual`) not equal to 18806 (`expected`). `actual`: 16294 `expected`: 18806 | quad2$npoints (`actual`) not equal to 23306 (`expected`). `actual`: 20244 `expected`: 23306
 test-ept.R	Multiple EPT endpoints produce an error	text	a .vpc file or an ept.json is the only input of a run	another text: error: cannot build the catalog: a .vpc file or an ept.json is the only input of a run: it cannot be mixed with files, directories or another one (the test wants 'single EPT')
@@ -127,10 +127,10 @@ test-noprocess.R	it is possible to flag some files for not being processed	gpkg:
 test-noprocess.R	the file not processed is used as buffer	aside		
 test-openmp.R	set_strategy works	builds		
 test-openmp.R	thread tools work	builds		
-test-options.R	Options are working	pass		
+test-options.R	Options are working	pass	no value: that no error comes	
 test-options.R	parallel stategy tools are working	builds		
 test-parallel_read.R	LASlib transforms are read sequentially	aside		
-test-parallel_read.R	a truncated file is an R error, not a crash, with every strategy	pass		warning: <tmp>/file.laz: it seems to be cut short, as by a broken download, or the offset of its chunk table is damaged: the table should be at byte 369516, and the file has 258677 bytes; reading its points may fail | error: chunk 0, file: cannot read <tmp>/file.laz: at byte 421, the offset of its c ... (478 characters, d32d1c9166cfa1d0)
+test-parallel_read.R	a truncated file is an R error, not a crash, with every strategy	pass	no value: that any error comes	warning: <tmp>/file.laz: it seems to be cut short, as by a broken download, or the offset of its chunk table is damaged: the table should be at byte 369516, and the file has 258677 bytes; reading its points may fail | error: chunk 0, file: cannot read <tmp>/file.laz: at byte 421, the offset of its c ... (478 characters, d32d1c9166cfa1d0)
 test-parallel_read.R	parallel decoding applies LASlib filters in order	aside		
 test-parallel_read.R	parallel decoding reads only the intervals of a COPC index, in the same order	pass		
 test-parallel_read.R	parallel decoding reads only the intervals of a LAX index, in the same order	pass		
@@ -207,10 +207,10 @@ test-remote.R	remote COPC reads correctly via HTTP	differs	IO-15: the server of 
 test-remote.R	remote COPC with copc_depth works	differs	IO-15: the server of the test (httpuv) ignores `Range`, which is refused; lasR reads the whole object	ERROR Error: error: chunk 0, example: the request for bytes 1942-1973 of http://127.0.0.1/example.copc.laz failed: the server ignores Range: it answered 200 with the whole object (1 attempt)
 test-remote.R	remote EPT reads correctly via HTTP	pass		
 test-remote.R	remote EPT with depth works	pass		
-test-remote.R	remote file with invalid URL fails gracefully	pass		error: the request for bytes 0-65535 of https://localhost:65535/nonexistent.copc.laz failed: the connection was refused (os error 111) (6 attempts)
+test-remote.R	remote file with invalid URL fails gracefully	pass	no value: that any error comes	error: the request for bytes 0-65535 of https://localhost:65535/nonexistent.copc.laz failed: the connection was refused (os error 111) (6 attempts)
 test-remote.R	remote non-COPC file reads correctly	differs	IO-15: the server of the test (httpuv) ignores `Range`, which is refused; lasR reads the whole object	ERROR Error: error: chunk 0, Example: the request for bytes 836-848 of http://127.0.0.1/Example.laz failed: the server ignores Range: it answered 200 with the whole object (1 attempt)
 test-remove_attribute.R	keep_attributes works	refused:write_pcd		ERROR Error: error: stage 4, 'write_pcd' is not supported: it is deferred to a later version (PCD files)
-test-remove_attribute.R	remove_attribute remving bit field	pass		
+test-remove_attribute.R	remove_attribute remving bit field	pass	no value: that no error comes	
 test-remove_attribute.R	remove_attribute works	refused:write_pcd		ERROR Error: error: stage 4, 'write_pcd' is not supported: it is deferred to a later version (PCD files)
 test-remove_attribute.R	remove_attributes works	refused:write_pcd		ERROR Error: error: stage 4, 'write_pcd' is not supported: it is deferred to a later version (PCD files)
 test-sampling.R	pixel sampling respect filter	pass		
@@ -226,7 +226,7 @@ test-sampling.R	voxel sampling does not merge distinct voxels on large grids	ref
 test-sampling.R	voxel sampling respect filter	pass		
 test-sampling.R	voxel sampling works	differs	FX-18, V374: which point stays is random, by another generator	ans$summary$npoints_per_return (`actual`) not equal to c(`1` = 5912, `2` = 1496, `3` = 394, `4` = 57, `5` = 4, `6` = 1) (`expected`). `names(actual)[3:5]`: "3" "4" "5" `names(expected)[3:6]`: "3" "4" "5" "6" `actual`: 5944 1512 353 52 3 `expected`: 5912 1496 394 57 4 1
 test-select.R	select with grid works	pass		
-test-sort_points.R	sort works	pass		
+test-sort_points.R	sort works	pass	no value: that no error comes	
 test-spikefree.R	Spikefree works	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 1027 (`expected`). `actual`: 1035 `expected`: 1027
 test-spikefree.R	Spikefree works with a filter	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 24822 (`expected`). `actual`: 24830 `expected`: 24822
 test-spikefree.R	Spikefree works with a filter #2	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 1027 (`expected`). `actual`: 1035 `expected`: 1027
@@ -250,7 +250,7 @@ test-svd.R	geometry_features overwrites	differs	V473: the signs of `coeff` and `
 test-svd.R	geometry_features overwrites #2	text	the points already have an attribute 'inclination' with another type	another text: error: stage 4, 'svd', on the points of /opt/lasr/rlib/lasR/extdata/Example.las: the points already have an attribute 'inclination' with another type: give the new one another name, or remove 'inclination' first (the test wants 'Cannot add a second attribute 'inclination'')
 test-svd.R	geometry_features works	differs	V473: the signs of `coeff` and `normal`	mean(las$coeff00) (`actual`) not equal to 0.306148 (`expected`). `actual`: 0.1 `expected`: 0.3 | mean(las$coeff01) (`actual`) not equal to -0.165424 (`expected`). `actual`: 0.3 `expected`: -0.2 | mean(las$coeff02) (`actual`) not equal to -0.0482646 (`expected`). `actual`: 0.4 `expected`: -0.0 | mean ... (488 characters, 3888e8a88026256f)
 test-svd.R	geometry_features works with radius	differs	V305, V445: `r`, and the λ of a point without neighbours	sum(is.nan(las$lambda1)) (`actual`) not equal to 24 (`expected`). `actual`: 0 `expected`: 24 | said: warning: stage 3, 'svd' looks for neighbours within its `r`, 0.01, where lasR looks within the square root of the number: what lasR finds with 0.01 is found here with 0.1
-test-svd.R	knn with deleted points does not crash	pass		
+test-svd.R	knn with deleted points does not crash	pass	no value: that no error comes	
 test-transform_with.R	hag() does not discard points outside the hull of the ground points (#270)	pass		
 test-transform_with.R	tw can normalize	pass		
 test-transform_with.R	tw can normalize with a raster	pass		
@@ -363,7 +363,7 @@ test_independent_files.py	TestIndependentFiles.test_reject_python_conflicts	text
 test_independent_files.py	TestIndependentFiles.test_reject_spatial_queries	text	`independent_files` cannot be combined with queries	another text: Execution failed: error: stage 2, 'reader': `independent_files` cannot be combined with queries (the test wants 'independent_files cannot be combined with spatial-query readers')
 test_independent_files.py	TestIndependentFiles.test_summary_and_writers	differs	V13: the points of two files over one place count once	AssertionError: 60 != 120
 test_integration.py	TestErrorHandling.test_invalid_stage_parameters	builds		
-test_integration.py	TestIntegrationWorkflows.test_actual_data_processing	pass		Source : LASF (v1.0) | Size : 900.00 B | Extent : 339002.89 339015.12 5248000.00 5248001.24 (xmin, xmax, ymin, ymax) | Points : 30.00 | Area : 15.2 m² | Density : 2.0 pts/m² | Coord. ref. : NAD83 / UTM zone 17N | Schema : | 16 attributes | 30 bytes per point | Name: X | int | Desc: X coordinate | Na ... (1290 characters, 8755f47561b3816c)
+test_integration.py	TestIntegrationWorkflows.test_actual_data_processing	pass	no value: the shape of the result, and that the file is there	Source : LASF (v1.0) | Size : 900.00 B | Extent : 339002.89 339015.12 5248000.00 5248001.24 (xmin, xmax, ymin, ymax) | Points : 30.00 | Area : 15.2 m² | Density : 2.0 pts/m² | Coord. ref. : NAD83 / UTM zone 17N | Schema : | 16 attributes | 30 bytes per point | Name: X | int | Desc: X coordinate | Na ... (1290 characters, 8755f47561b3816c)
 test_integration.py	TestIntegrationWorkflows.test_attribute_management_workflow	builds		
 test_integration.py	TestIntegrationWorkflows.test_basic_info_pipeline	builds		
 test_integration.py	TestIntegrationWorkflows.test_complex_pipeline_creation	builds		
@@ -385,22 +385,22 @@ test_pipeline.py	TestPipelineClass.test_pipeline_processing_strategies	builds
 test_remote.py	test_public_copc_endpoint	lasr	fail: ValueError: Execution failed: In the parser while reading the file collection: LASlib internal error. Cannot open LASreader with https://s3.amazonaws.com/hobu-l	ValueError: Execution failed: error: the request for bytes 0-65535 of https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz failed: the name of the host could not be resolved (6 attempts)
 test_remote.py	test_remote_copc_depth	lasr	fail: ValueError: Execution failed: In the parser while reading the file collection: LASlib internal error. Cannot open LASreader with http://127.0.0.1/example.	ValueError: Execution failed: error: chunk 0, example: the request for bytes 1942-1973 of http://127.0.0.1/example.copc.laz failed: the server ignores Range: it answered 200 with the whole object (1 attempt)
 test_remote.py	test_remote_copc_read	lasr	fail: ValueError: Execution failed: In the parser while reading the file collection: LASlib internal error. Cannot open LASreader with http://127.0.0.1/example.	ValueError: Execution failed: error: chunk 0, example: the request for bytes 1942-1973 of http://127.0.0.1/example.copc.laz failed: the server ignores Range: it answered 200 with the whole object (1 attempt)
-test_stage_results.py	LasRComprehensiveTestSuite.test_complex_pipeline_json_serialization	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_empty_pipeline_behavior	pass		
+test_stage_results.py	LasRComprehensiveTestSuite.test_complex_pipeline_json_serialization	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_empty_pipeline_behavior	pass	no value: the shape of the result	
 test_stage_results.py	LasRComprehensiveTestSuite.test_error_file_not_found_exception	text	cannot open nonexistent_file.las: No such file or directory	AssertionError: 'File not found' not found in 'Execution failed: error: cannot open nonexistent_file.las: No such file or directory (os error 2)\n' : Error should mention file not found
-test_stage_results.py	LasRComprehensiveTestSuite.test_error_handling_infrastructure_exists	pass		
+test_stage_results.py	LasRComprehensiveTestSuite.test_error_handling_infrastructure_exists	pass	no value: the shape of the result	
 test_stage_results.py	LasRComprehensiveTestSuite.test_error_invalid_las_file_exception	lasr	fail: AssertionError: 'LASlib internal error' not found in 'Execution failed: In the parser while reading the file collection: reading header.project_ID_GUID_data_4' 	AssertionError: 'LASlib internal error' not found in 'Execution failed: error: cannot read <tmp>/fake.las: at byte 0, this is not a LAS file: its first bytes are [84, 104, 105, 115], a LAS file starts with "LASF"\n' : Error should mention LAS reading issue
 test_stage_results.py	LasRComprehensiveTestSuite.test_error_invalid_output_directory_exception	text	cannot create a scratch file in '/nonexistent/path'	AssertionError: 'No such file or directory' not found in "Execution failed: error: cannot create a scratch file in '/nonexistent/path': Permission denied (os error 13)\n" : Error should mention directory issue
-test_stage_results.py	LasRComprehensiveTestSuite.test_geometry_features_stage	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_json_serialization_roundtrip	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_large_pipeline_scalability	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_local_maximum_stage	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_memory_efficiency_no_leaks	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_multi_stage_pipeline_comprehensive	pass		
+test_stage_results.py	LasRComprehensiveTestSuite.test_geometry_features_stage	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_json_serialization_roundtrip	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_large_pipeline_scalability	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_local_maximum_stage	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_memory_efficiency_no_leaks	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_multi_stage_pipeline_comprehensive	pass	no value: the shape of the result	
 test_stage_results.py	LasRComprehensiveTestSuite.test_pipeline_with_invalid_parameters	differs	a cell of -1 is refused; the test itself calls it questionable	ValueError: Execution failed: error: stage 3, 'rasterize': `res` must be a number above 0
-test_stage_results.py	LasRComprehensiveTestSuite.test_processing_stages_no_output	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_rasterize_stage_file_output	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_stage_result_consistency	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_summary_stage_complete_data	pass		
-test_stage_results.py	LasRComprehensiveTestSuite.test_write_las_stage_file_output	pass		
+test_stage_results.py	LasRComprehensiveTestSuite.test_processing_stages_no_output	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_rasterize_stage_file_output	pass	no value: that the file is there	
+test_stage_results.py	LasRComprehensiveTestSuite.test_stage_result_consistency	pass	no value: that two runs give the same	
+test_stage_results.py	LasRComprehensiveTestSuite.test_summary_stage_complete_data	pass	no value: the shape of the result	
+test_stage_results.py	LasRComprehensiveTestSuite.test_write_las_stage_file_output	pass	no value: that the file is there	
 test_stage_results.py	LasRComprehensiveTestSuite.test_write_pcd_stage_file_output	refused:write_pcd		ValueError: Execution failed: error: stage 3, 'write_pcd' is not supported: it is deferred to a later version (PCD files)
