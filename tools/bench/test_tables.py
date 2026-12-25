@@ -809,6 +809,41 @@ exec sleep 300
 """
 
 
+class Settings(unittest.TestCase):
+    """What a script says before it does anything, and that it leaves nothing then."""
+
+    def begun(self, script: str, out: str, directory: str, **settings) -> tuple:
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ("CPUS", "ROUNDS", "PASSES", "TRIAL", "RUNS", "LASR_RS_DATA", "NOTHING")}
+        # What comes after the settings ends at once: these tiles are not there.
+        done = subprocess.run([engine.ROOT / f"tools/bench/{script}.sh", out, f"{directory}/none"], text=True,
+                              capture_output=True, check=False, env=environment | settings)
+        self.assertNotEqual(done.returncode, 0)
+        return done.returncode, done.stderr
+
+    def test_the_settings_of_a_shell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = f"{directory}/out"
+            for script in ("night", "engine", "whole", "terrain_time", "copc"):
+                for path, settings, said in (
+                        ("/exits", {}, "/exits is in the root of the disk: RUNS was empty"),
+                        (out, {"RUNS": ""}, "RUNS, '', is no directory"),
+                        (out, {"RUNS": f"{directory}/no"}, "is no directory: first the block"),
+                        (out, {"LASR_RS_DATA": ""}, "LASR_RS_DATA, '', is no directory"),
+                        (out, {"CPUS": "0-7"}, "no verdict would be judged: CPUS is set, 0-7. Unset it"),
+                        (out, {"ROUNDS": "4", "PASSES": "1"}, "ROUNDS is 4, and 5 is the least; PASSES is 1")):
+                    status, text = self.begun(script, path, directory, **settings)
+                    self.assertEqual(status, 2, text)
+                    self.assertIn(said, text)
+                    self.assertFalse(Path(out).exists())
+                for settings, said in (({}, "processors as each run has threads, 7 rounds: the verdicts are judged"),
+                                       ({"CPUS": "0", "TRIAL": "1"}, "a trial, of which no verdict is judged: CPUS is set, 0"),
+                                       ({"CPUS": "0", "ROUNDS": "0"}, "only the points are compared")):
+                    _, text = self.begun(script, out, directory, **settings)
+                    self.assertIn(said, text)
+                    Path(out).rmdir()
+
+
 class Stops(unittest.TestCase):
     """Ctrl-C, as a terminal sends it, while a made program or container runs that would last
     five minutes: one of each kind."""
@@ -832,7 +867,7 @@ class Stops(unittest.TestCase):
                 (base / name).write_text(text, "utf-8")
                 (base / name).chmod(0o755)
             environment = os.environ | {"PATH": f"{base}:{os.environ['PATH']}", "WORK_IN": str(base / "work"),
-                                        "TMPDIR": str(base / "work"), "CPUS": "0",
+                                        "TMPDIR": str(base / "work"), "CPUS": "0", "TRIAL": "1",
                                         "CARGO_TARGET_DIR": str(base / "target")} | \
                 {key: value.replace("@", directory) for key, value in more.items()}
             (base / "replay").mkdir()
@@ -901,7 +936,7 @@ class Stops(unittest.TestCase):
         self.assertEqual(status, 130, said)
         self.assertNotIn("the next piece", said)
         self.assertNotIn("Traceback", said)
-        self.assertIn('to go on, with another OUT: PIECES="copc rest" tools/bench/night.sh OUT @/tiles', said)
+        self.assertIn('to go on, with another OUT: TRIAL=1 PIECES="copc rest" tools/bench/night.sh OUT @/tiles', said)
         self.assertIn("copc.py tables --cut @/out/copc/copc.log", said)
         self.assertIn('"part": "setup"', kept["copc.log"])
 
@@ -911,7 +946,7 @@ class Stops(unittest.TestCase):
                 night[night.index("# After Ctrl-C the piece"):night.index("status=0\n")] + 'echo "went on"\n')
         status, said, _ = self.stopped(["bash", "-c", text, "night", "@"], "cargo", {"SLOW": "1"})
         self.assertEqual(status, 130, said)
-        self.assertIn('to go on, with another OUT: PIECES="copc" tools/bench/night.sh OUT @/tiles', said)
+        self.assertIn('to go on, with another OUT: TRIAL=1 PIECES="copc" tools/bench/night.sh OUT @/tiles', said)
         self.assertNotIn("went on", said)
 
     def test_a_docker_that_hangs(self):

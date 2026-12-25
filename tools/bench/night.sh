@@ -3,7 +3,7 @@
 # (docs/benchmarks.md, "The night of the measurements").
 # STILL OWED: the piece `exits` was never run from end to end, on no tiles. Before the
 # first run of record, on the same evening and with the owner's word, comes a trial of it
-# on cut tiles, with ROUNDS=1 PASSES=1 OFFLINE=1, whose tables.md are looked at.
+# on cut tiles, with TRIAL=1 ROUNDS=1 PASSES=1 OFFLINE=1, whose tables.md are looked at.
 #
 #   sg docker -c 'tools/bench/night.sh OUT [TILES]'
 #
@@ -46,14 +46,21 @@
 # One that fails, as when others use the machine, does not keep the others from running,
 # and a process that hangs is ended within the hour; the last lines say how each ended.
 # OUT must not exist yet. For a trial, ROUNDS, PASSES and CPUS go to the scripts as they
-# are, HOST_ARGS to hosts.py, and OFFLINE=1 leaves the public datasets out.
+# are, HOST_ARGS to hosts.py, and OFFLINE=1 leaves the public datasets out. It begins with
+# TRIAL=1 alone, since no verdict is judged then.
 set -euo pipefail
-unset NOTHING
+unset NOTHING JUDGED_BY
 
 if [ $# -lt 1 ]; then
     sed -n '2,/^set -/{/^#/p}' "$0" >&2
     exit 2
 fi
+# shellcheck source=tools/bench/ready.sh
+. "$(dirname "$0")/ready.sh"
+ready "$1"
+judged
+# The scripts of the pieces do not ask again: some have fewer rounds by themselves.
+export JUDGED_BY=night
 mkdir "$1"
 OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
@@ -91,7 +98,7 @@ stopped() {
     # What the readers said is in their log alone.
     { grep -h "may be left" "$OUT/readers/readers.log" 2>/dev/null || true; } >&2
     echo "stopped by hand; what was measured is in $OUT; to go on, with another OUT:" \
-        "${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
+        "${TRIAL:+TRIAL=1 }${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
         tee -i -a "$OUT/stopped.txt" >&2
     exit 130
 }

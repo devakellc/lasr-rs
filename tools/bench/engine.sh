@@ -40,6 +40,10 @@ if [ $# -lt 1 ]; then
     sed -n '2,/^set -/{/^#/p}' "$0" >&2
     exit 2
 fi
+# shellcheck source=tools/bench/ready.sh
+. "$(dirname "$0")/ready.sh"
+ready "$1"
+judged
 mkdir "$1"
 OUT=$(cd "$1" && pwd)
 # After Ctrl-C nothing stays: what python3 started it ends itself, and the rest goes here.

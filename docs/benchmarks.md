@@ -3868,7 +3868,8 @@ only:
 The square takes 2.3 to 2.6 s of CPU time, and lasR's pipeline 16.0 to 16.3,
 three runs of each. The machine had a load of 100 to 240 on 36 CPUs, so that
 times on the clock say little: 2.5 to 3.2 s and 16.3 to 16.6. The peak is 158 MB
-with the file and its columns, about 66 MB, and 286 MB for lasR's process.
+with the file and its columns, about 66 MB, and 286 MB for lasR's process. Both
+peaks are what the system says of the whole process.
 
 - Sorting takes about 0.1 s and the cells 0.15; the rest is finding the
   triangles of the points and inserting them, on one thread.
@@ -5229,8 +5230,9 @@ mix: every table names its machine, and what a table of 0.1.0 needs is measured
 anew.
 
 The machine needs 17 logical CPUs, 24 GB of memory available, 6 GB free in
-`/dev/shm`, 6 GB on the disk beside the two images, Docker with control groups
-of version 2, Rust, Python 3.11, `curl` and `git`. Nothing in the scripts is of
+`/dev/shm`, on the disk 10 GB for the builds and for what is written, 3 GB for
+the data and 3 GB for the three images, Docker with control groups of version 2,
+Rust, a C compiler, Python 3.11, `curl` and `git`. Nothing in the scripts is of
 one machine: the CPUs and their order, the memory and the budgets come from what
 the system says. Of cores in two groups with a cache each, up to 8 threads run
 on the group with the larger one, for both programs. The 16 threads and the 4
@@ -5247,47 +5249,76 @@ outside it, since the scripts refuse a tree with changes. They are for a user
 who may use Docker; where that is by a group that the shell is not in yet, each
 stands in `sg docker -c '…'`.
 
+**Each time you open a shell**, on another day too, this comes first. The scripts
+refuse to begin without it, and when a setting is left that takes the verdicts
+away:
+
 ```sh
 export LASR_RS_DATA=DIRECTORY            # on a local disk, a whole path
 export RUNS=$LASR_RS_DATA/runs && mkdir -p "$RUNS"
-python3 tools/data/fetch.py --group benchmark  # 1. the tiles, 1 GB
-python3 tools/data/fetch.py --group replay     #    the remote query, recorded
-tools/reference/build.sh && tools/bench/lasr-ept/build.sh       #    the images
-tools/bench/lasr-copc/build.sh
-python3 tools/bench/machine.py check exits readers copc         # 2. what is missing
+unset CPUS ROUNDS PASSES TRIAL
+```
 
-# 3. The trial on cut tiles.
-export CPUS=$(python3 tools/bench/machine.py cpus 8)
+Steps 1 and 2, once. What is there already is not fetched or built again:
+
+```sh
+python3 tools/data/fetch.py --group benchmark
+python3 tools/data/fetch.py --group replay
+tools/reference/build.sh && tools/bench/lasr-ept/build.sh
+tools/bench/lasr-copc/build.sh
+python3 tools/bench/machine.py check exits readers copc
+```
+
+Step 3, the trial. **Go on only when nothing in it is red**:
+
+```sh
+export CPUS=$(python3 tools/bench/machine.py cpus 8) TRIAL=1
 python3 tools/bench/engine.py cut "$RUNS/cut"
 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" \
     tools/bench/engine.sh "$RUNS/trial-check" "$RUNS/cut"
 CHECKED=$RUNS/trial-check/engine.log ROUNDS=1 PASSES=1 OFFLINE=1 \
     PIECES="exits readers copc copc-orders" \
     tools/bench/night.sh "$RUNS/trial" "$RUNS/cut"
-
-# 4. The points of whole tiles beside lasR's, whatever else runs.
-ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh "$RUNS/check"
-unset CPUS
-
-# 5. and 6. On the machine that stands still.
-CHECKED=$RUNS/check/engine.log tools/bench/night.sh "$RUNS/exits"
-PIECES=readers tools/bench/night.sh "$RUNS/readers"
-cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
-    --test-threads=1 replay 2>&1 | tee "$RUNS/tops-remote.txt"
+unset CPUS TRIAL
 ```
+
+Step 4, whatever else runs:
+
+```sh
+CPUS=$(python3 tools/bench/machine.py cpus 8) ROUNDS=0 NO_REPLAY=1 \
+    PARTS="tile tiles" tools/bench/engine.sh "$RUNS/check"
+```
+
+Step 5, on the machine that stands still:
+
+```sh
+CHECKED=$RUNS/check/engine.log tools/bench/night.sh "$RUNS/exits"
+python3 tools/bench/machine.py show | tee "$RUNS/tops-remote.txt"
+cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
+    --test-threads=1 replay 2>&1 | tee -a "$RUNS/tops-remote.txt"
+```
+
+Step 6, on the machine that stands still:
+
+```sh
+PIECES=readers tools/bench/night.sh "$RUNS/readers"
+```
+
+A step or a piece that was stopped **begins anew**: what it had measured stays to
+be read, but does not count for the next run. The lengths say what that costs.
 
 | Step | What | Length, estimated |
 |---|---|---|
-| 1 | Tiles and images, once. `lasr-copc` is lasR's branch `copc-stack` at 4c33c16a, for step 8, and takes 4 min of them | the download, and 15 min |
+| 1 | The tiles, 1 GB, the recording of the remote query, 391 MB, and three images, once. `lasr-copc` is lasR's branch `copc-stack` at 4c33c16a, for step 8, and takes 4 min of them | the download, and 15 min. After a stop only what was not finished |
 | 2 | `check`: names all that is missing, measures nothing. It also begins and ends each script without its measurements, and looks into the images | 4 min at most, a guess |
-| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". For COPC the column "The points of the tile" says "yes", but for lasR v0.23, where "no" may be right (V29). **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess |
-| 4 | The comparison of the points, for steps 5 and 7. It holds as long as the code is the same: a commit of logs or documents does not void it, any other does | 45 min |
-| 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops; and, by the last command, the time from the remote query to tree tops | 2 h 30 min, and some minutes |
-| 6 | The readers alone, as in P1-11 | 1 h 25 min |
-| 7 | What no exit asks for, each on any other day: `PIECES=` `tiles` 35 min (with `CHECKED`), `raster` 1 h 40 min, `surfaces` 35 min, `terrain` 1 h 10 min, `rest` 35 min, `second` 5 min, `hosts` 1 h 40 min | 6 h 20 min in all |
-| 8 | COPC files beside lasR (D370): `PIECES="copc copc-orders"` | 1 h 40 min and 1 h 30 min |
-| 9 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min |
-| 10 | Optional, and nothing that 0.1.0 needs: the threads of `classify_with_csf` that sleep while they wait. Only on the branch `csf-threads`: see below | 10 min, a guess |
+| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". For COPC the column "The points of the tile" says "yes", but for lasR v0.23, where "no" may be right (V29). **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess; anew after a stop, with another name than `cut`, `trial-check` and `trial` or without these directories |
+| 4 | The comparison of the points, for steps 5 and 7. It holds as long as the code is the same: a commit of logs or documents does not void it, any other does | 45 min, anew after a stop |
+| 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops; and, by the last command, the time from the remote query to tree tops | 2 h 30 min, **all of it anew after a stop**; and some minutes for the last command alone |
+| 6 | The readers alone, as in P1-11 | 1 h 25 min, anew after a stop |
+| 7 | What no exit asks for, each on any other day: `PIECES=` `tiles` 35 min (with `CHECKED`), `raster` 1 h 40 min, `surfaces` 35 min, `terrain` 1 h 10 min, `rest` 35 min, `second` 5 min, `hosts` 1 h 40 min | 6 h 20 min in all; each piece anew after a stop, those that had ended not |
+| 8 | COPC files beside lasR (D370): `PIECES="copc copc-orders"` | 1 h 40 min and 1 h 30 min, each anew after a stop |
+| 9 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min, each anew after a stop |
+| 10 | Optional, and nothing that 0.1.0 needs: the threads of `classify_with_csf` that sleep while they wait. Only on the branch `csf-threads`: see below | 10 min, a guess, anew after a stop |
 
 The lengths are for the server of P1-11 and were computed, not measured, but for
 step 6. A desktop with a higher clock should need less. The remote query takes
@@ -5305,7 +5336,8 @@ PIECES=numbers OCTREE=$RUNS/four.copc.laz tools/bench/night.sh "$RUNS/numbers"
 
 Step 10 decides whether the branch `csf-threads` is merged: whether its threads
 gain or lose on a quiet machine. The script is in no other branch. When `git
-fetch` says that the branch is not there, leave this step out. Nothing else
+fetch` says that the branch is not there, leave this step out. The script needs
+the history: after a shallow clone, `git fetch --unshallow` first. Nothing else
 should run meanwhile:
 
 ```sh
@@ -5314,24 +5346,25 @@ git worktree add --detach ../csf-threads FETCH_HEAD
 (cd ../csf-threads && python3 tools/bench/csf_threads.py)
 ```
 
-It runs on Linux and in WSL 2, and needs no lasR, no Docker and no tiles, but
-the history of the repository: after a shallow clone, `git fetch --unshallow`
-first. It keeps nothing: what is wanted of it is all that the screen shows from
-the line with the processors and the load to the end. After Ctrl-C it still
-gives the table of the pairs that are done.
+It runs on Linux and in WSL 2, and needs no lasR, no Docker and no tiles. It
+keeps nothing: what is wanted of it is all that the screen shows from the line
+with the processors and the load to the end. After Ctrl-C it still gives the
+table of the pairs that are done.
 
 **To stop**: Ctrl-C, at any point. What was measured until then stays, processes
-and containers end, `/dev/shm` is freed within seconds, and the last line says
-how to go on. A closed terminal or a lost connection does not do that and can
-leave a container running up to its limit of 55 minutes, so start a run of hours
-in `tmux` or `screen`, also over ssh and in WSL.
+and containers end, `/dev/shm` is freed within seconds, and the last line of
+`night.sh` and of the scripts says how to go on. After a stop of any other
+command, give it again. A closed terminal or a lost connection does not do that
+and can leave a container running up to its limit of 55 minutes, so start a run
+of hours in `tmux` or `screen`, also over ssh and in WSL.
 
 **Where the results land**: in `tables.md` of each piece below the directory
 that was named, as `$RUNS/exits/exits-program/tables.md`, and the raw log beside
-it; `machine.txt` names the machine. The last lines on the screen say how each
-piece ended. For the record the logs go to `tools/bench/results`, and the tables
-into a section of their own in this file, with the name of the machine in its
-title.
+it; `machine.txt` names the machine. The time to tree tops is in
+`$RUNS/tops-remote.txt`, below a line that names it too. The last lines on the
+screen say how each piece ended. For the record the logs go to
+`tools/bench/results`, and the tables into a section of their own in this file,
+with the name of the machine in its title.
 
 What of phase 1 a table of 0.1.0 needs, and where it is measured anew:
 
@@ -5414,7 +5447,7 @@ tiles gave on the busy one. They may be off by a quarter.
   tables and the last lines say.
 - **In no piece**: the time from the remote benchmark to tree tops (P4-2), which
   is taken again on a quiet machine, by the ignored test of `tops_remote.rs`, with
-  the last command of steps 5 and 6. Its peak, from the report, then has the end
+  the last command of step 5. Its peak, from the report, then has the end
   of the run in it.
 - **What hangs**: a process that takes 55 minutes is ended and its part given
   up, which the tables say; the next part begins. When docker starts no
@@ -5430,8 +5463,8 @@ tiles gave on the busy one. They may be off by a quarter.
   the points that was made on another machine is refused.
 - **Memory and disk**: 6 GB in `/dev/shm`, or in the directory `WORK_IN`, freed
   at the end, and 24 GB of memory available, that among them. On disk the logs,
-  a few MB, and 5 GB for `target` when nothing is built yet; the two images
-  share 2 GB, and that of lasR's branch adds some 100 MB.
+  a few MB, and 5 GB for `target` when nothing is built yet, 4 GB for what the
+  pieces `copc` write, and some 3 GB for the three images, which share most of it.
 - **Network**: `exits` fetches 4.8 GB from the bucket of the USGS, five times
   391 MB with `lasr` and some 570 MB with lasR (P0-6), but for what is asked
   again. `second` fetches five times some 400 MB from that of NOAA, and
