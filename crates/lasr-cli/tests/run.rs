@@ -39,9 +39,8 @@ const REFUSED: [&str; 8] = [
 ];
 
 /// Copies the files of `tests/data` that a case names under `@COPY@`, with the `.lax`
-/// beside each, for a case that changes its inputs. Gives those that hold points.
-fn copies_of(text: &str, to: &Path) -> Vec<PathBuf> {
-    let mut clouds = Vec::new();
+/// beside each, for a case that changes its inputs.
+fn copies_of(text: &str, to: &Path) {
     for name in text.split("\"@COPY@/").skip(1) {
         let name = name.split('"').next().unwrap();
         let from = data(name);
@@ -51,9 +50,146 @@ fn copies_of(text: &str, to: &Path) -> Vec<PathBuf> {
         if let Ok(index) = fs::read(from.with_extension("lax")) {
             fs::write(path.with_extension("lax"), index).unwrap();
         }
-        clouds.push(path);
     }
-    clouds
+}
+
+/// The files of points that a pipeline indexes, none without `write_lax`. An error when
+/// one of them, its `.lax` or an output does not lie in `scratch`, links followed: the
+/// program would change what is not the case's own. Its paths are looked at and nothing
+/// is run, a directory with all below it, and a VPC with the files that it names.
+fn changed_by(text: &str, scratch: &Path) -> Result<Vec<PathBuf>, String> {
+    let scratch = scratch.canonicalize().unwrap();
+    let inside = |path: &Path| {
+        // What is not there yet is made in the directory above it.
+        let there = path.ancestors().find(|p| p.symlink_metadata().is_ok());
+        let there = there.and_then(|p| p.canonicalize().ok());
+        let goes_up = path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir);
+        if there.is_some_and(|p| p.starts_with(&scratch)) && !goes_up {
+            return Ok(());
+        }
+        Err(format!("{} is not the case's own", path.display()))
+    };
+    let pipeline: Value = serde_json::from_str(text).unwrap();
+    let stages = pipeline["pipeline"].as_array().unwrap();
+    let logs = ["log_file", "progress_file", "profile_file"];
+    let logs = logs.map(|key| &pipeline["processing"][key]);
+    let outputs = stages.iter().map(|stage| &stage["output"]).chain(logs);
+    for output in outputs.filter_map(Value::as_str).filter(|o| !o.is_empty()) {
+        inside(Path::new(output))?;
+    }
+    if stages.iter().all(|stage| stage["algoname"] != "write_lax") {
+        return Ok(Vec::new());
+    }
+    let mut waiting: Vec<PathBuf> = Vec::new();
+    for stage in stages {
+        let files = match &stage["files"] {
+            Value::Array(files) => &files[..],
+            file => std::slice::from_ref(file),
+        };
+        waiting.extend(files.iter().filter_map(Value::as_str).map(PathBuf::from));
+    }
+    let mut clouds = Vec::new();
+    while let Some(path) = waiting.pop() {
+        inside(&path)?;
+        if path.is_dir() {
+            let below = fs::read_dir(&path).unwrap();
+            waiting.extend(below.map(|entry| entry.unwrap().path()));
+        } else if path.extension().is_some_and(|e| e == "vpc") {
+            let features = json(&path)["features"].as_array().unwrap().clone();
+            let assets = features.iter().map(|f| f["assets"].as_object().unwrap());
+            let names = assets.flat_map(|a| a.values().map(|a| a["href"].as_str().unwrap()));
+            // As the program finds them; one with `..` is refused though it may lead back.
+            let folder = path.parent().unwrap();
+            waiting.extend(names.map(|name| folder.join(name.trim_start_matches("./"))));
+        } else if path.extension().is_some_and(|e| e == "las" || e == "laz") {
+            inside(&path.with_extension("lax"))?;
+            clouds.push(path);
+        } else if path.extension().is_none_or(|e| e != "lax") {
+            // A pattern too, which no case has.
+            return Err(format!("{} is no file of points", path.display()));
+        }
+    }
+    Ok(clouds)
+}
+
+/// A case that would change a file that is not its own is refused before the program
+/// starts, and the file is as it was: named itself, by its directory, a pattern, a link
+/// or a VPC, alone or beside a copy, and as an output.
+#[test]
+fn a_case_that_changes_a_fixture_is_refused() {
+    // A place of its own for the fixtures, should the case run after all.
+    let (fixtures, own) = (Scratch::new(), Scratch::new());
+    let copy = |to: &Path| fs::copy(data("indexes/plain/sparse.las"), to).unwrap();
+    let cloud = fixtures.0.join("t.las");
+    let mine = own.0.join("t.las");
+    copy(&cloud);
+    copy(&mine);
+    let vpc = |at: &Scratch, name: &str| {
+        let path = at.0.join(name.replace(['/', '\\', ':'], "_") + ".vpc");
+        let asset = serde_json::json!({"features": [{"assets": {"data": {"href": name}}}]});
+        fs::write(&path, asset.to_string()).unwrap();
+        path
+    };
+    let up = format!("../{}/t.las", fixtures.0.file_name().unwrap().display());
+    let mut others = vec![
+        cloud.clone(),
+        fixtures.0.clone(),
+        fixtures.0.join("*.las"),
+        own.0.join(&up),
+        vpc(&fixtures, "./t.las"),
+        vpc(&own, cloud.to_str().unwrap()),
+        vpc(&own, &up),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&cloud, own.0.join("link.las")).unwrap();
+        symlink(&fixtures.0, own.0.join("folder")).unwrap();
+        copy(&own.0.join("beside.las"));
+        symlink(fixtures.0.join("t.lax"), own.0.join("beside.lax")).unwrap();
+        others.extend(["link.las", "folder", "folder/t.las", "beside.las"].map(|n| own.0.join(n)));
+    }
+    let text = |files: &[&Path], stage: &str, output: &Path| {
+        serde_json::json!({"pipeline": [
+            {"algoname": "build_catalog", "files": files},
+            {"algoname": "reader"},
+            {"algoname": stage, "output": output},
+        ]})
+        .to_string()
+    };
+    let none = Path::new("");
+    let _fixtures = Untouched::new(&fixtures.0);
+    let index = serde_json::json!({"expect": {"outcome": "ok"}});
+    for other in &others {
+        for files in [vec![&**other], vec![&*mine, &**other]] {
+            let case = text(&files, "write_lax", none);
+            let found = changed_by(&case, &own.0);
+            assert!(found.is_err(), "{}: {found:?}", other.display());
+            // The other stages may read them.
+            assert_eq!(
+                changed_by(&text(&files, "summarise", none), &own.0),
+                Ok(vec![])
+            );
+            let case = std::panic::catch_unwind(|| {
+                let of = Case {
+                    id: "one that is refused",
+                    of: &index,
+                    deviations: &[],
+                };
+                of.runs(&case)
+            });
+            let told = case.unwrap_err().downcast::<String>().unwrap();
+            assert!(told.starts_with("one that is refused: "), "{told}");
+        }
+    }
+    let output = text(&[&mine], "write_las", &fixtures.0.join("new.las"));
+    assert!(changed_by(&output, &own.0).is_err());
+    let output = text(&[&mine], "write_las", &own.0.join("new/a.las"));
+    assert_eq!(changed_by(&output, &own.0), Ok(vec![]));
+    let own_files = text(&[&mine, &vpc(&own, "./t.las")], "write_lax", none);
+    assert_eq!(changed_by(&own_files, &own.0).unwrap().len(), 2);
 }
 
 /// Whether an index lies beside a file or in it.
@@ -392,11 +528,12 @@ impl Case<'_> {
         // As JSON writes a path of Windows.
         let within = |path: &Path| in_json(path).trim_matches('"').to_owned();
         let copies = scratch.0.join("copy");
-        let copied = copies_of(text, &copies);
+        copies_of(text, &copies);
         let text = text
             .replace("@COPY@", &within(&copies))
             .replace("@TESTDATA@", &within(&data("")))
             .replace("@OUT@", &within(&out));
+        let copied = changed_by(&text, &scratch.0).unwrap_or_else(|e| panic!("{id}: {e}"));
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, &text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
@@ -441,14 +578,8 @@ impl Case<'_> {
             let last = error.lines().last().unwrap_or_default();
             assert!(last.starts_with("error: "), "{id}: {error}");
         }
-        if text.contains(r#""write_lax""#) {
-            assert!(
-                !copied.is_empty(),
-                "{id}: write_lax on files that are no copies"
-            );
-            for file in copied {
-                assert!(has_index(&file), "{id}: {}", file.display());
-            }
+        for file in copied {
+            assert!(has_index(&file), "{id}: {}", file.display());
         }
         let left = fs::read_dir(&out).unwrap();
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
