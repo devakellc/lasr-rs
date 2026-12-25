@@ -378,7 +378,9 @@ codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
 
 `cog` needs files that are not kept: `cargo test -p lasr-io --test geotiff --
---ignored write_the_cog_files` writes them into `target/cog`. It runs the script
+--ignored write_the_cog_files` writes them into `target/cog`, and `cargo test -p
+lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs` those that
+the stage `write_cog` writes in runs. It needs both. It runs the script
 of GDAL that validates Cloud Optimized GeoTIFF files on each, has the COG driver
 of GDAL make one of the same raster with the options of lasR and the same
 resampling method, and counts the cells of the overviews that differ, bit for
