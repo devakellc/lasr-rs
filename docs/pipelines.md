@@ -124,7 +124,7 @@ why it ended.
 |---|---|
 | Know what is in the files | `lasr info`, [`summarise`](#summarise) |
 | Find noise, and leave it out | [`classify_with_sor`](#classify_with_sor), [`classify_with_ivf`](#classify_with_ivf) or [`classify_with_ipf`](#classify_with_ipf), then [`filter`](#filter) |
-| Find the ground | [`classify_with_csf`](#classify_with_csf) or [`classify_with_ptd`](#classify_with_ptd). Most delivered tiles have it classified already: [how to see it](#from-points-to-a-terrain-model), and [the recipe](#when-the-ground-is-not-classified) |
+| Find the ground | [`classify_with_ptd`](#classify_with_ptd) or, quicker, [`classify_with_csf`](#classify_with_csf). Most delivered tiles have it classified already: [how to see it](#from-points-to-a-terrain-model), and [the recipe](#when-the-ground-is-not-classified) |
 | A terrain, a surface or a canopy height model | [From points to a terrain model](#from-points-to-a-terrain-model) |
 | Heights above the ground in place of altitudes | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 | Terrain, canopy and trees together | [The recipe](#terrain-heights-and-trees-in-one-run) |
@@ -223,7 +223,7 @@ from which the other recipes can then read:
     {"algoname": "reader"},
     {"algoname": "classify_with_sor", "k": 8, "m": 6, "class": 18},
     {"algoname": "filter", "filter": "Classification %in% 7 18"},
-    {"algoname": "classify_with_csf"},
+    {"algoname": "classify_with_ptd"},
     {"algoname": "write_las", "output": "ground/*.laz"}
   ]
 }
@@ -231,23 +231,26 @@ from which the other recipes can then read:
 
 - [`classify_with_sor`](#classify_with_sor) gives class 18 to isolated points,
   and [`filter`](#filter) deletes them, and those of class 7, before the ground
-  is looked for: a point far below it would hold the cloth up. `k` 8 and `m` 6
-  are what the functions of lasR write; the defaults took 12 to 15 times as many
-  points on three files.
-- [`classify_with_csf`](#classify_with_csf) finds the ground, and sets the
-  points of class 2 to 0 first: a ground that the files have is lost.
-  [`classify_with_ptd`](#classify_with_ptd) is another way.
+  is looked for: a point far below it would be taken for the ground. `k` 8 and
+  `m` 6 are what the functions of lasR write; the defaults took 12 to 15 times
+  as many points on three files.
+- [`classify_with_ptd`](#classify_with_ptd) finds the ground, and sets the
+  points of class 2 to 1 first: a ground that the files have is lost, and water,
+  class 9, can become ground. [`classify_with_csf`](#classify_with_csf) takes
+  about a fifth of the time.
 
 **The ground that is found depends on what is in a chunk**, and the terrain
-model with it, all over the chunk and not only along its edges, as in lasR: the
-cloth starts at the lowest point that the chunk reads, and so meets the ground
-at another speed. Four real tiles by files, against all four in one chunk: 2,867
-of 201,763 cells of 1 m differ by more than half a metre, by 3 m at most. A
-hilly tile in squares of 143 m, against the whole: 8,239 of 81,289 cells, by 6.4
-m at most. A larger `buffer` is no cure: one of 50 changed little. With the
-ground that the files came with it was 17 and 7 cells. So use the ground that
-the files came with where there is one, look at the model before you use it, on
-slopes most of all, and do not compare models from runs with other chunks.
+model with it, all over the chunk and not only along its edges, as in lasR. On
+three sets of real tiles, by files or squares against one chunk, up to 1 % of
+its cells of 1 m moved by more than half a metre with `classify_with_ptd`, 1 to
+10 % with `classify_with_csf`, whose cloth starts at the lowest point that a
+chunk reads, and hardly any with the ground that the files came with. A larger
+`buffer` is no cure. Against that delivered ground 5 to 9 % of the cells were
+more than half a metre off with the first, and 10 to 23 % with the second.
+
+So use the ground that the files came with where there is one, look at the model
+before you use it, on slopes most of all, and do not compare models from runs
+with other chunks.
 
 ### Terrain, heights and trees in one run
 
