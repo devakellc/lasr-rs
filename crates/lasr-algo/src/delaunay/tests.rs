@@ -50,6 +50,54 @@ fn of(sites: &[Site]) -> Option<Delaunay> {
     of_scaled(sites, scales(0.01, 0.01))
 }
 
+/// Points at random with gaps between them, in a box of about 8 by 8 of `side`.
+fn with_gaps(r: &mut Random, count: usize, side: i32) -> Vec<(&'static str, Vec<Site>)> {
+    let mut all = |is_in: &dyn Fn(i32, i32, usize) -> bool| {
+        let mut sites = Vec::new();
+        while sites.len() < count {
+            let [x, y] = r.sites(1, 8 * side, 8 * side)[0];
+            if is_in(x, y, sites.len()) {
+                sites.push([x, y]);
+            }
+        }
+        sites
+    };
+    let ends = |v: i32| v < side || v >= 7 * side;
+    let middle = |v: i32| (2 * side..6 * side).contains(&v);
+    vec![
+        ("four squares", all(&|x, y, _| ends(x) && ends(y))),
+        ("a lake", all(&|x, y, _| !(middle(x) && middle(y)))),
+        ("two strips", all(&|x, _, _| ends(x))),
+        ("two strips across", all(&|_, y, _| ends(y))),
+        (
+            "slanted strips",
+            all(&|x, y, _| (x + y) % (6 * side) < side),
+        ),
+        (
+            "a few far to the north",
+            all(&|x, y, k| {
+                x < side
+                    && if k % 100 == 0 {
+                        y >= 7 * side
+                    } else {
+                        y < side
+                    }
+            }),
+        ),
+        (
+            "a few far to the east",
+            all(&|x, y, k| {
+                y < side
+                    && if k % 100 == 0 {
+                        x >= 7 * side
+                    } else {
+                        x < side
+                    }
+            }),
+        ),
+    ]
+}
+
 /// Sets that are hard in one way or another.
 fn nasty() -> Vec<(&'static str, Vec<Site>)> {
     let mut r = Random(7);
@@ -336,6 +384,26 @@ fn neither_order_nor_origin_nor_threads_change_the_result() {
     }
 }
 
+/// The sides that a point sees are found beside its direction, however large the cloud:
+/// a walk from an unrelated point goes over a part of the hull, which grows with it.
+#[test]
+fn a_point_takes_no_more_steps_along_the_hull_in_a_larger_cloud() {
+    let mut r = Random(31);
+    for n in [10_000, 100_000] {
+        let side = 20 * (n as f64).sqrt() as i32;
+        let mut sites = r.sites(n, side, side);
+        sites.sort_unstable();
+        sites.dedup();
+        let d = of(&sites).unwrap();
+        let centre = Extent::of(sites.iter().copied()).centre().unwrap();
+        let swept = sweep::swept(&d.plane, &d.sites, centre, &|| false);
+        let sweep = swept.unwrap().unwrap();
+        let [steps, looks] = [sweep.steps, sweep.looks].map(|all| all as f64 / n as f64);
+        println!("{n} points: {steps:.2} steps, {looks:.2} buckets");
+        assert!(steps < 1.03 && looks < 12.0, "{n}: {steps} {looks}");
+    }
+}
+
 #[test]
 fn points_on_one_circle_are_cut_into_a_fan() {
     let cut = |sites: &[Site]| {
@@ -607,7 +675,12 @@ fn holding(d: &Delaunay, place: Place) -> Vec<u32> {
 fn places_are_found_in_every_triangle_that_holds_them() {
     let mut r = Random(17);
     let mut counts = HashMap::new();
-    for (name, sites) in nasty() {
+    let mut all = nasty();
+    // Small, so that places lie on sides and corners.
+    for side in [3, 40, 1000] {
+        all.extend(with_gaps(&mut r, 250, side));
+    }
+    for (name, sites) in all {
         let d = of(&sites).unwrap();
         let locator = Locator::new(&d, &|| false).unwrap();
         let mut near = locator.cursor();
@@ -655,6 +728,46 @@ fn places_are_found_in_every_triangle_that_holds_them() {
         }
     }
     assert!((0..4).all(|k| counts[&k] > 50), "{counts:?}");
+}
+
+/// The work for each place is the same for sixteen times as many points, also where
+/// they leave gaps, and so is that for each cell of the locator.
+#[test]
+fn walks_do_not_get_longer_with_more_points() {
+    const CELLS: i32 = 60;
+    let mut r = Random(37);
+    let sizes = if cfg!(miri) {
+        [200, 400]
+    } else {
+        [2000, 32_000]
+    };
+    for (k, count) in sizes.into_iter().enumerate() {
+        let side = 1000 << (2 * k);
+        for (name, sites) in with_gaps(&mut r, count, side) {
+            let d = of(&sites).unwrap();
+            let locator = Locator::new(&d, &|| false).unwrap();
+            let made = locator.steps() as f64 / locator.cells() as f64;
+            assert!(made < 4.0, "{name}, {count}: {made} steps for each cell");
+            // The centres of the cells of a raster, row by row.
+            let centre = |k: i32| (8 * side / CELLS) * (2 * k + 1) / 2;
+            let place = |k: i32| Place::from([centre(k % CELLS), centre(k / CELLS)]);
+            let steps = |order: &mut dyn Iterator<Item = i32>| {
+                let mut cursor = locator.cursor();
+                order.for_each(|k| {
+                    cursor.find(place(k));
+                });
+                cursor.steps() as f64 / f64::from(CELLS * CELLS)
+            };
+            let by_row = steps(&mut (0..CELLS * CELLS));
+            assert!(by_row < 3.3, "{name}, {count}: {by_row} steps");
+            // In no order, for whoever asks for points. Beyond the grid, where a few points
+            // far away are, only places near the last are found so fast.
+            if !name.starts_with("a few") {
+                let mixed = steps(&mut (0..CELLS * CELLS).map(|k| k * 1847 % (CELLS * CELLS)));
+                assert!(mixed < 4.0, "{name}, {count}: {mixed} steps, mixed");
+            }
+        }
+    }
 }
 
 #[test]

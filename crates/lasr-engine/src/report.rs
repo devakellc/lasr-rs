@@ -27,6 +27,13 @@ pub const MAX_LISTED: usize = 1000;
 /// changes its type or its meaning, not with a new one: see `docs/results.md`.
 pub const FORMAT: u32 = 1;
 
+/// Says how many of the `told` things of a kind, such as `warnings`, were not printed,
+/// when there are more than [`MAX_LISTED`].
+pub fn not_printed(told: u64, what: &str) -> Option<String> {
+    let others = told.saturating_sub(MAX_LISTED as u64);
+    (others > 0).then(|| format!("{others} more {what} are not printed"))
+}
+
 /// How a run ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Outcome {
@@ -148,6 +155,9 @@ pub struct RunReport {
     pub buffer: f64,
     /// What the plan expected.
     pub estimated: Volume,
+    /// The side of the squares that chunks were split into for what their cells take
+    /// (EN-12).
+    pub squares: Option<f64>,
     /// What was measured.
     pub measured: Volume,
     /// The time that the engine waited for the disk to have what the stages wrote, which
@@ -358,6 +368,7 @@ impl RunReport {
                 "streaming": self.is_streaming,
                 "buffer": self.buffer,
                 "estimated": volume(&self.estimated),
+                "squares": self.squares,
                 "measured": volume(&self.measured),
             },
             "stages": self.stages.iter().map(stage).collect::<Vec<_>>(),

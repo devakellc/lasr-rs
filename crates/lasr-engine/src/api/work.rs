@@ -17,6 +17,7 @@
 //!    says when that could not be written: whoever reads it may be slow, or gone, and
 //!    everything else is done.
 
+use std::mem;
 use std::sync::Arc;
 
 use lasr_io::{ByteSources, Location};
@@ -31,6 +32,7 @@ use crate::output::{OutputPath, held_open, write_text};
 use crate::platform::Signal;
 use crate::prepare::{Planned, Prepared, beside_others};
 use crate::progress::Step;
+use crate::report::{MAX_LISTED, not_printed};
 use crate::result::to_json;
 use crate::runner::{Error, Pool};
 
@@ -78,7 +80,8 @@ fn ended(shared: &Shared, ending: &Ending, incomplete: Option<String>) -> Outcom
     Outcome::of(kind, ending.status(), error)
 }
 
-/// Tells the warnings of the time before a run, and keeps them for its report (EN-49).
+/// Tells the warnings of the time before a run, and keeps them for its report (EN-49). Of
+/// many the first are told, as during the run, which goes on with the count.
 struct Told<'s> {
     shared: &'s Shared,
     warnings: Vec<String>,
@@ -87,7 +90,9 @@ struct Told<'s> {
 impl Told<'_> {
     fn warn(&mut self, warnings: impl IntoIterator<Item = String>) {
         for warning in warnings {
-            self.shared.tell(Event::Warning(warning.clone()));
+            if self.warnings.len() < MAX_LISTED {
+                self.shared.tell(Event::Warning(warning.clone()));
+            }
             self.warnings.push(warning);
         }
     }
@@ -125,11 +130,12 @@ fn of_system(error: impl ToString) -> EndedBy {
     EndedBy::Failed(error.to_string())
 }
 
-/// Makes every check of plan time, tells the warnings, and gives the plan to `then`.
+/// Makes every check of plan time, tells the warnings, and gives the plan to `then`, with
+/// the warnings, of which it leaves those that no run takes over.
 fn planned(
     shared: &Shared,
     prepared: Result<Arc<Prepared>, String>,
-    then: impl FnOnce(&Planned<'_>, Told<'_>) -> Result<Outcome, EndedBy>,
+    then: impl FnOnce(&Planned<'_>, &mut Told<'_>) -> Result<Outcome, EndedBy>,
 ) -> Result<Outcome, EndedBy> {
     let refused = refused(shared);
     let prepared = prepared.map_err(&refused)?;
@@ -141,19 +147,21 @@ fn planned(
     unless_stopped(shared)?;
     let catalog = prepared.catalog().map_err(|e| refused(e.to_string()))?;
     unless_stopped(shared)?;
-    match prepared.plan(&catalog) {
-        Ok(planned) => {
-            unless_stopped(shared)?;
-            then(&planned, told)
-        }
+    let done = match prepared.plan(&catalog) {
+        Ok(planned) => unless_stopped(shared).and_then(|()| then(&planned, &mut told)),
         Err(error) => {
             told.warn(catalog.warnings().iter().map(ToString::to_string));
             Err(refused(error.to_string()))
         }
+    };
+    // The engine has said it of a run.
+    if let Some(others) = not_printed(told.warnings.len() as u64, "warnings") {
+        shared.tell(Event::Warning(others));
     }
+    done
 }
 
-fn plan(shared: &Shared, planned: &Planned<'_>, mut told: Told<'_>) -> Result<Outcome, EndedBy> {
+fn plan(shared: &Shared, planned: &Planned<'_>, told: &mut Told<'_>) -> Result<Outcome, EndedBy> {
     let refused = refused(shared);
     let (warnings, of_catalog) = planned.first_warnings();
     told.warn(warnings);
@@ -221,7 +229,7 @@ fn of_chunks(failed: usize, chunks: usize) -> String {
 fn run(
     shared: &Shared,
     planned: &Planned<'_>,
-    mut told: Told<'_>,
+    told: &mut Told<'_>,
     is_program: bool,
 ) -> Result<Outcome, EndedBy> {
     told.warn(planned.first_warnings().0);
@@ -270,7 +278,7 @@ fn run(
     of_run.profile_file = texts.profile.as_ref();
     of_run.result_file = texts.result.as_ref().filter(|text| !text.in_place());
     of_run.report_file = texts.report.as_ref().filter(|text| !text.in_place());
-    of_run.warnings = told.warnings;
+    of_run.warnings = mem::take(&mut told.warnings);
     let mut ran = engine.run(of_run);
     // Whoever reads one of them to its end may read the result after it.
     drop(held);

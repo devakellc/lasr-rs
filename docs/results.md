@@ -304,7 +304,7 @@ can start beside them. The program `lasr` ends without waiting for them.
 | `seconds` | number | The time that the run took |
 | `seconds_syncing` | number | The time that the run waited for the disk to have its outputs, that of chunks side by side added up. It is in the `seconds` of no stage |
 | `threads` | integer | The threads that computed |
-| `memory` | object | `budget`, and `peak`, which is `null` where the system does not tell it, in bytes |
+| `memory` | object | `budget`, and `peak`, the most that the process held in physical memory during the run, `null` where the system does not tell it, in bytes. It is of the whole process: in a program with several runs at once each has what all of them and the program held together, and where the process held more before the run, `peak` is the highest of what was seen every 50 ms |
 | `plan` | object | Below |
 | `stages` | array | Of each stage `number`, its place in the pipeline, from 1 and with `build_catalog`, so that the reader after one is 2, `stage`, its name, `seconds`, `points_in` and `points_out`. Points are those of the chunks that did not fail, but for the `points_in` of the reader, which counts what it read, for failed chunks too; the seconds of all threads are added |
 | `io` | object | Below |
@@ -319,7 +319,9 @@ A *list* is an object with `listed`, an array with the first 1,000 entries, and
 `others`, the number of those that are left out.
 
 `plan` holds the number of `chunks`; `streaming`, whether points went through
-batch by batch; the `buffer` around a chunk, in units of the CRS; and what was
+batch by batch; the `buffer` around a chunk, in units of the CRS; `squares`, the
+side of the squares that a run which reads no points cut its chunks into, since
+their cells took too much memory, in units of the CRS, else `null`; and what was
 `estimated` before the run beside what was `measured`, each with
 
 | Key | Holds |
@@ -366,6 +368,7 @@ the disk:
     "chunks": 2,
     "streaming": false,
     "buffer": 0.0,
+    "squares": null,
     "estimated": {
       "points_decoded": 225, "points_kept": 225,
       "bytes": 6300, "chunk_memory": 9055

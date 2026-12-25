@@ -13,8 +13,9 @@ use crate::pipeline::ProductKind;
 ///
 /// Its cells are counted on [`MergedCells::window_grid`](super::MergedCells::window_grid),
 /// which is that of the merged raster but for the chunks of queries: there it has the
-/// buffer around it, so that a stage that writes the cells of its own finds them by
-/// their [`centre`](RasterView::centre).
+/// buffer around it, and for files that are run alone, which have that of their own file
+/// (D442). So a stage that writes the cells of its own finds them by their
+/// [`centre`](RasterView::centre).
 #[derive(Debug)]
 pub struct RasterWindow {
     cells: ChunkCells,

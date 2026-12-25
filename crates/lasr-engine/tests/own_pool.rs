@@ -47,7 +47,16 @@ fn no_stage_computes_on_the_pool_of_the_process() {
     let dir = std::env::temp_dir().join(format!("lasr-own-pool-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let text = |path: &Path| path.to_str().unwrap().replace('\\', "/");
-    let cloud = format!("{ROOT}/tests/data/synthetic/pdrf6/dataset.las").replace('\\', "/");
+    // `write_lax` writes beside its inputs: each case has a copy of the cloud, which goes
+    // with the directory.
+    let points = std::fs::read(format!("{ROOT}/tests/data/synthetic/pdrf6/dataset.las")).unwrap();
+    let copy = |name: &str| {
+        let folder = dir.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("dataset.las"), &points).unwrap();
+        text(&folder.join("dataset.las"))
+    };
+    let cloud = copy("first");
     let file = dir.join("pipeline.json");
     let raster = text(&dir.join("raster.tif"));
     let first = json!({ "processing": {}, "pipeline": [
@@ -67,6 +76,7 @@ fn no_stage_computes_on_the_pool_of_the_process() {
     let mut done = BTreeMap::<String, u32>::new();
     for (n, case) in cases.iter().enumerate() {
         let out = text(&dir.join(n.to_string()));
+        let cloud = copy(&format!("in{n}"));
         let of_case = std::fs::read_to_string(case).unwrap();
         let mut of_case: Value = serde_json::from_str(&of_case.replace("@OUT@", &out)).unwrap();
         let Some(stages) = of_case["pipeline"].as_array_mut() else {
@@ -79,6 +89,14 @@ fn no_stage_computes_on_the_pool_of_the_process() {
         for stage in &mut *stages {
             if stage["algoname"] == "load_raster" {
                 stage["file"] = json!(raster);
+            }
+            // The queries of a case lie on its own files.
+            if stage["algoname"] == "reader" {
+                for key in [
+                    "xmin", "ymin", "xmax", "ymax", "xcenter", "ycenter", "radius",
+                ] {
+                    stage.as_object_mut().unwrap().remove(key);
+                }
             }
         }
         let names: Vec<_> = stages[1..]
