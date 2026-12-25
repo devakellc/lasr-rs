@@ -5272,14 +5272,13 @@ python3 tools/bench/machine.py check exits readers copc
 Step 3, the trial. **Go on only when nothing in it is red**:
 
 ```sh
-export CPUS=$(python3 tools/bench/machine.py cpus 8) TRIAL=1
 python3 tools/bench/engine.py cut "$RUNS/cut"
-ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" \
-    tools/bench/engine.sh "$RUNS/trial-check" "$RUNS/cut"
-CHECKED=$RUNS/trial-check/engine.log ROUNDS=1 PASSES=1 OFFLINE=1 \
+CPUS=$(python3 tools/bench/machine.py cpus 8) ROUNDS=0 NO_REPLAY=1 \
+    PARTS="tile tiles" tools/bench/engine.sh "$RUNS/trial-check" "$RUNS/cut"
+CPUS=$(python3 tools/bench/machine.py cpus 8) TRIAL=1 ROUNDS=1 PASSES=1 \
+    OFFLINE=1 CHECKED=$RUNS/trial-check/engine.log \
     PIECES="exits readers copc copc-orders" \
     tools/bench/night.sh "$RUNS/trial" "$RUNS/cut"
-unset CPUS TRIAL
 ```
 
 Step 4, whatever else runs:

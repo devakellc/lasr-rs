@@ -385,7 +385,7 @@ def check(arguments) -> int:
     for program in ("git", "cargo", "curl", "taskset", "timeout"):
         if not shutil.which(program):
             lacks.append(f"no program {program}")
-    if not shutil.which(os.environ.get("CC") or "cc"):
+    if not shutil.which((os.environ.get("CC") or "cc").split()[0]):
         lacks.append("no C compiler, cc, which a build of lasr-rs needs")
     if not importlib.util.find_spec("resource"):
         lacks.append("Python's module resource")

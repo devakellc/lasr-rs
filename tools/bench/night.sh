@@ -58,7 +58,7 @@ fi
 # shellcheck source=tools/bench/ready.sh
 . "$(dirname "$0")/ready.sh"
 ready "$1"
-judged
+judged all
 # The scripts of the pieces do not ask again: some have fewer rounds by themselves.
 export JUDGED_BY=night
 mkdir "$1"
@@ -98,7 +98,7 @@ stopped() {
     # What the readers said is in their log alone.
     { grep -h "may be left" "$OUT/readers/readers.log" 2>/dev/null || true; } >&2
     echo "stopped by hand; what was measured is in $OUT; to go on, with another OUT:" \
-        "${TRIAL:+TRIAL=1 }${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
+        "${TRIAL:+TRIAL=1 }${CPUS:+CPUS=$CPUS }${ROUNDS:+ROUNDS=$ROUNDS }${PASSES:+PASSES=$PASSES }${OFFLINE:+OFFLINE=$OFFLINE }${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
         tee -i -a "$OUT/stopped.txt" >&2
     exit 130
 }

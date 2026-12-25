@@ -18,8 +18,9 @@ ready() {
     fi
 }
 
-# judged [PASSES]: says on what it runs and whether the verdicts are judged, and refuses
-# when they are not, unless TRIAL=1 says that this is wanted.
+# judged [all]: says on what it runs and whether the verdicts are judged, and refuses
+# when they are not, unless TRIAL=1 says that this is wanted. With ROUNDS=0 engine.sh and
+# the like compare the points alone; night.sh, which gives "all", is there to measure.
 judged() {
     [ -z "${NOTHING:-}${JUDGED_BY:-}" ] || return 0
     why=
@@ -28,7 +29,7 @@ judged() {
         # Five is the least of tools/bench/readers.py.
         [ -z "${!name:-}" ] || [ "${!name}" -ge 5 ] || why="${why:+$why; }$name is ${!name}, and 5 is the least"
     done
-    if [ "${ROUNDS:-}" = 0 ]; then
+    if [ "${ROUNDS:-}" = 0 ] && [ -z "${1:-}" ]; then
         echo "ROUNDS is 0: only the points are compared, and nothing is timed" >&2
     elif [ -z "$why" ]; then
         echo "on as many of the $(nproc) processors as each run has threads, ${ROUNDS:-7} rounds: the verdicts are judged" >&2
