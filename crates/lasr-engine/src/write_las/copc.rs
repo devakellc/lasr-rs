@@ -635,6 +635,26 @@ impl Queue {
             Some((kind, text)) => Err(Error::Spill(io::Error::new(*kind, text.clone()))),
         }
     }
+
+    /// Takes the next block to write, with its place, which nobody reads or uses again
+    /// until it [is written](Self::wrote).
+    fn next(&mut self) -> Option<(u64, Vec<u8>)> {
+        let (at, bytes) = self.waiting.pop_first()?;
+        self.writing.insert(at, None);
+        Some((at, bytes))
+    }
+
+    /// Notes that a block of [`next`](Self::next) was written, or why not.
+    fn wrote(&mut self, at: u64, length: usize, written: io::Result<()>) {
+        self.bytes -= length as u64;
+        if let Some(place) = self.writing.remove(&at).flatten() {
+            self.free.give_back(&place);
+        }
+        if let Err(error) = written {
+            let failed = (error.kind(), error.to_string());
+            self.failed.get_or_insert(failed);
+        }
+    }
 }
 
 impl Disk {
@@ -645,21 +665,13 @@ impl Disk {
 
     /// Writes the next block, if there is one. The queue is not locked meanwhile.
     fn write<'a>(&'a self, mut queue: MutexGuard<'a, Queue>) -> MutexGuard<'a, Queue> {
-        let Some((at, bytes)) = queue.waiting.pop_first() else {
+        let Some((at, bytes)) = queue.next() else {
             return queue;
         };
-        queue.writing.insert(at, None);
         drop(queue);
         let written = self.file.write_all_at(&bytes, at);
         let mut queue = lock(&self.queue);
-        queue.bytes -= bytes.len() as u64;
-        if let Some(place) = queue.writing.remove(&at).flatten() {
-            queue.free.give_back(&place);
-        }
-        if let Err(error) = written {
-            let failed = (error.kind(), error.to_string());
-            queue.failed.get_or_insert(failed);
-        }
+        queue.wrote(at, bytes.len(), written);
         self.changed.notify_all();
         queue
     }
@@ -893,6 +905,123 @@ mod tests {
         let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
         let files = OutputFiles::new(false, None).unwrap();
         Blocks::new(files.scratch(&output).unwrap(), record, most)
+    }
+
+    /// Blocks of which none is in memory, and which only the test writes.
+    fn by_hand(test: &str) -> Blocks {
+        let blocks = blocks(test, 32, 0);
+        blocks.writer.set(None).unwrap();
+        blocks
+    }
+
+    fn full_block(blocks: &Blocks, value: u8) -> List {
+        let mut list = List::default();
+        blocks.put(&mut list, &vec![value; BLOCK]).unwrap();
+        list
+    }
+
+    fn place(list: &List) -> u64 {
+        match &list.blocks[0] {
+            Block::Written(place) => place.start(),
+            Block::Held(_) => panic!("a block is in memory"),
+        }
+    }
+
+    /// Whoever reads a block that is written at this moment has it after that, not what
+    /// the file held before.
+    #[test]
+    fn a_block_that_is_written_is_waited_for() {
+        let blocks = by_hand("wait");
+        let mut list = full_block(&blocks, 7);
+        let (at, bytes) = lock(&blocks.disk.queue).next().unwrap();
+        blocks.disk.file.write_all_at(&vec![0; BLOCK], at).unwrap();
+        thread::scope(|scope| {
+            let (sender, read) = std::sync::mpsc::channel();
+            let of = &blocks;
+            scope.spawn(move || {
+                let mut records = Vec::new();
+                let end = of.take(&mut list, &mut records);
+                sender.send((end.is_ok(), records)).unwrap();
+            });
+            // However slow the thread is, it does not come before the block is written.
+            let early = read.recv_timeout(std::time::Duration::from_millis(100));
+            blocks.disk.file.write_all_at(&bytes, at).unwrap();
+            lock(&blocks.disk.queue).wrote(at, bytes.len(), Ok(()));
+            blocks.disk.changed.notify_all();
+            assert!(early.is_err(), "it was read before it was written");
+            assert!(read.recv().unwrap() == (true, bytes));
+        });
+    }
+
+    /// The place of a block that is dropped while it is written is used again after that
+    /// and not before, when the block would be written over the next one there.
+    #[test]
+    fn a_place_that_is_written_to_is_not_given_out() {
+        let blocks = by_hand("place");
+        let dropped = full_block(&blocks, 1);
+        let at = place(&dropped);
+        let (written, bytes) = lock(&blocks.disk.queue).next().unwrap();
+        assert_eq!(written, at);
+        blocks.forget(dropped);
+        let next = full_block(&blocks, 2);
+        assert_ne!(place(&next), at);
+        lock(&blocks.disk.queue).wrote(at, bytes.len(), Ok(()));
+        assert_eq!(place(&full_block(&blocks, 3)), at);
+        assert_eq!(lock(&blocks.disk.queue).bytes, 2 * BLOCK as u64);
+    }
+
+    /// Only so much waits for the disk, also when no thread writes beside.
+    #[test]
+    fn settling_leaves_little_for_the_disk() {
+        let blocks = by_hand("settle");
+        let mut list = List::default();
+        let given = vec![1; BESIDE as usize + 2 * BLOCK];
+        blocks.put(&mut list, &given).unwrap();
+        assert_eq!(lock(&blocks.disk.queue).bytes, given.len() as u64);
+        blocks.settle().unwrap();
+        assert_eq!(lock(&blocks.disk.queue).bytes, BESIDE);
+    }
+
+    /// The points of a chunk that failed take no memory and no room on the disk.
+    #[test]
+    fn points_that_waited_apart_are_given_back() {
+        let blocks = blocks("apart", 32, BLOCK as u64);
+        blocks.writer.set(None).unwrap();
+        let of = Arc::new(Points {
+            input: Input::new(blocks, 32, 0, None),
+            by_chunk: true,
+        });
+        let mut list = List::default();
+        let store = of.input.store();
+        store.put(&mut list, &vec![1; 2 * BLOCK]).unwrap();
+        let waits = || {
+            (
+                store.held.load(Ordering::Relaxed),
+                lock(&store.disk.queue).bytes,
+            )
+        };
+        assert_eq!(waits(), (BLOCK as u64, BLOCK as u64));
+        drop(Apart {
+            list,
+            of: Arc::clone(&of),
+        });
+        assert_eq!(waits(), (0, 0));
+        // One block fits in memory again, and the next takes the place of the other.
+        let _held = full_block(store, 2);
+        assert_eq!(place(&full_block(store, 3)), 0);
+    }
+
+    /// The first pass over the one file of a run begins early however large the budget,
+    /// and over that of a chunk when its memory is full.
+    #[test]
+    fn the_first_pass_begins_early() {
+        for budget in [1 << 30, 64 << 30] {
+            let run = CopcMemory::of(budget, true);
+            assert_eq!(run.begins, LEAST_MEMORY);
+            assert!(run.begins < run.waiting);
+            let chunk = CopcMemory::of(budget, false);
+            assert_eq!(chunk.begins, chunk.waiting);
+        }
     }
 
     /// Several threads give, take and forget at once, and each has what it gave.

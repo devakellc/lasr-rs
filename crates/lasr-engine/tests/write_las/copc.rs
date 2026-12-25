@@ -359,6 +359,30 @@ fn a_small_chunk_counts_with_its_points() {
     assert!(copc.at_most > las.at_most);
 }
 
+/// Each thread takes the points of a run through the first pass, and the plan has set that
+/// aside. The memory for encoding is that of the first writer.
+#[test]
+fn the_pass_of_the_jobs_is_planned() {
+    let dir = Dir::new();
+    let mut document = document(&two(&dir), &dir.text("a.copc.laz"));
+    let stages = document["pipeline"].as_array_mut().unwrap();
+    stages.push(json!({"algoname": "write_las", "output": dir.text("b.copc.laz")}));
+    stages.push(json!({"algoname": "write_las", "output": dir.text("c.laz")}));
+    super::run::planned(&document, |_, _, outputs| {
+        let stages: Vec<usize> = outputs.stages().collect();
+        let more = |at: usize| {
+            let run = |threads| outputs.memory(stages[at], threads, 64 << 30).run;
+            run(9) - run(1)
+        };
+        // Only the first counts what encodes.
+        assert_eq!(more(2), 0);
+        assert!(more(1) > 0);
+        assert!(more(0) > more(1));
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// What samples and encodes the nodes of a file of the run comes after the chunks, whose
 /// memory is free by then: they keep a good part of the budget.
 #[test]

@@ -111,6 +111,9 @@ struct Memory {
     held: AtomicU64,
     most: AtomicU64,
     takes: AtomicU64,
+    /// The bytes that were put since it settled, and the most of them.
+    unsettled: AtomicU64,
+    most_unsettled: AtomicU64,
 }
 
 /// So much for what is sampled, whatever the passes take.
@@ -149,6 +152,8 @@ impl Store for &Memory {
         let n = records.len() as u64;
         self.most
             .fetch_max(self.held.fetch_add(n, Relaxed) + n, Relaxed);
+        let unsettled = self.unsettled.fetch_add(n, Relaxed) + n;
+        self.most_unsettled.fetch_max(unsettled, Relaxed);
         Ok(())
     }
 
@@ -158,6 +163,7 @@ impl Store for &Memory {
     }
 
     fn settle(&self) -> Result<(), String> {
+        self.unsettled.store(0, Relaxed);
         Ok(())
     }
 
@@ -719,6 +725,51 @@ fn a_large_node_is_counted() {
     assert_eq!(over(bytes), 0);
 }
 
+/// So it does when it is sampled in memory, where no part of it is sorted alone.
+#[test]
+fn a_large_node_in_memory_is_counted() {
+    let records = scan(3_000, 14);
+    let bytes = (records.len() * LEN) as u64;
+    let mut tree = tree(&records, &small());
+    tree.deepest = 0;
+    let store = Memory::default();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    input.add(&mut records.as_flattened().to_vec()).unwrap();
+    // Enough for the points and their sampling, and no pass however much more it takes.
+    let memory = Sampling {
+        all: bytes + Tree::sampling_memory(records.len() as u64),
+        least: u64::MAX,
+    };
+    let over = input.finish(&tree, memory, None, &File::default(), &|| Ok(()));
+    assert_eq!(over, Ok(bytes - (tree.most * LEN) as u64));
+}
+
+/// The points of a pass go back to the store some at a time, which has the time to write
+/// them between.
+#[test]
+fn a_pass_lets_the_store_settle() {
+    let records = scan(20_000, 15);
+    let tree = tree(&records, &small());
+    let store = Memory::default();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    input.add(&mut records.as_flattened().to_vec()).unwrap();
+    (&store).settle().unwrap();
+    store.most_unsettled.store(0, Relaxed);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build();
+    let pool = pool.unwrap();
+    let end = input.finish(
+        &tree,
+        sampling(0),
+        Some(&pool),
+        &File::default(),
+        &|| Ok(()),
+    );
+    end.unwrap();
+    let window = (write::WINDOW * 2 * BLOCK) as u64;
+    let most = store.most_unsettled.into_inner();
+    assert!(most > 0 && most <= window, "{most} of {window}");
+}
+
 /// What a pass is counted for is what it holds, for a flat cloud and a high one.
 #[test]
 fn a_pass_holds_what_it_says() {
@@ -784,4 +835,53 @@ fn an_error_ends_it() {
         assert_eq!(end, Err("full".into()));
         assert_eq!(file.0.into_inner(), 4);
     }
+}
+
+/// After an error no node is encoded that was only given to the pool. On one thread, which
+/// is that of the caller, the nodes that were given are all made before the first is
+/// written, and one more is given for each that was.
+#[test]
+fn nothing_is_encoded_after_an_error() {
+    struct Full {
+        opened: AtomicU64,
+        written: AtomicU64,
+    }
+    impl Nodes<String> for Full {
+        type Open = ();
+        type Ready = ();
+        fn open(&self, _: Key) -> Result<(), String> {
+            self.opened.fetch_add(1, Relaxed);
+            Ok(())
+        }
+        fn add(&self, _: &mut (), _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn end(&self, _: ()) -> Result<(), String> {
+            Ok(())
+        }
+        fn held(&self, _: &()) -> u64 {
+            0
+        }
+        fn write(&self, _: ()) -> Result<(), String> {
+            match self.written.fetch_add(1, Relaxed) {
+                0 => Ok(()),
+                _ => Err("full".into()),
+            }
+        }
+    }
+    let records = scan(5_000, 7);
+    let tree = tree(&records, &small());
+    let file = Full {
+        opened: AtomicU64::new(0),
+        written: AtomicU64::new(0),
+    };
+    let store = Memory::default();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+    let end = pool
+        .unwrap()
+        .install(|| finish(input, &records, &tree, u64::MAX, &file));
+    assert_eq!(end, Err("full".into()));
+    assert_eq!(file.written.into_inner(), 2);
+    assert_eq!(file.opened.into_inner(), write::WINDOW as u64);
 }
