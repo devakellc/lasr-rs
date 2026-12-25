@@ -309,7 +309,9 @@ A *list* is an object with `listed`, an array with the first 1,000 entries, and
 `others`, the number of those that are left out.
 
 `plan` holds the number of `chunks`; `streaming`, whether points went through
-batch by batch; the `buffer` around a chunk, in units of the CRS; and what was
+batch by batch; the `buffer` around a chunk, in units of the CRS; `squares`, the
+side of the squares that a run which reads no points cut its chunks into, since
+their cells took too much memory, in units of the CRS, else `null`; and what was
 `estimated` before the run beside what was `measured`, each with
 
 | Key | Holds |
@@ -360,6 +362,7 @@ the disk:
       "points_decoded": 225, "points_kept": 225,
       "bytes": 6300, "chunk_memory": 9055
     },
+    "squares": null,
     "measured": {
       "points_decoded": 225, "points_kept": 225,
       "bytes": null, "chunk_memory": null

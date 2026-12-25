@@ -1,0 +1,56 @@
+{
+  "catalog": {
+    "bounds": [
+      1020.5,
+      2000.5,
+      15.0,
+      1039.5,
+      2019.5,
+      15.21875
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 400,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        1020.5,
+        2000.5,
+        15.0,
+        1039.5,
+        2019.5,
+        15.21875
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "indexes/plain/sparse.las",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "point_count": 400,
+      "point_format": 0,
+      "records": [],
+      "scale": [
+        0.03125,
+        0.03125,
+        0.03125
+      ],
+      "version": "1.2"
+    }
+  ],
+  "unreadable": []
+}

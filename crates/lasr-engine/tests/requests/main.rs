@@ -5,12 +5,17 @@
 #![cfg(all(not(miri), feature = "remote"))]
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use lasr_engine::engine::{Engine, Outlook, RunKind, Settings};
+use lasr_engine::listing::Listing;
 use lasr_engine::pipeline::{self, Pipeline};
 use lasr_engine::plan::Split;
+use lasr_engine::prepare::{Prepared, RunOptions};
 use lasr_engine::reads::{ReadError, ReadPlan, ReadSettings, ReadUnit, WindowLimits};
+use lasr_engine::runner::Pool;
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::{Value, json};
 use server::Server;
@@ -90,6 +95,77 @@ const PAGES: [&str; 4] = [
     "ept-hierarchy/1-1-0-0.json",
     "ept-hierarchy/1-1-1-0.json",
 ];
+
+/// D433, D438: the header of a remote raster is read once, however many sizes of chunks are
+/// tried for the plan and for its warning.
+#[test]
+fn the_sizes_that_are_tried_ask_for_nothing() {
+    let server = Server::start();
+    let dir = std::env::temp_dir().join(format!("lasr-sizes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let [made, file] = ["r.tif", "p.json"].map(|name| dir.join(name));
+    let las = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/synthetic/edges/tiles/west.las");
+    let las = las.to_str().unwrap();
+    let plan = |stages: Value, chunk: f64, budget: u64| {
+        let mut all = vec![
+            json!({"algoname": "build_catalog", "files": [las], "chunk": chunk}),
+            json!({"algoname": "reader"}),
+        ];
+        all.extend(stages.as_array().unwrap().clone());
+        std::fs::write(&file, json!({"pipeline": all}).to_string()).unwrap();
+        let options = RunOptions {
+            memory: Some(budget),
+            threads: Some(1),
+            ..RunOptions::default()
+        };
+        Prepared::read(&file, options).unwrap()
+    };
+    let raster = json!([{"algoname": "rasterize", "res": 0.1, "window": 0.1, "method": "max",
+        "output": made.to_str().unwrap()}]);
+    let prepared = plan(raster, 0.0, 1 << 30);
+    let catalog = prepared.catalog().unwrap();
+    let planned = prepared.plan(&catalog).unwrap();
+    let pool = Pool::separate(NonZeroUsize::new(2).unwrap()).unwrap();
+    let ended =
+        Engine::new(&planned.reads)
+            .unwrap()
+            .run(Settings::new(&pool, 1 << 30, &prepared.files));
+    assert_eq!(ended.message, None);
+    server.put("/r.tif", std::fs::read(&made).unwrap());
+
+    let load = json!([{"algoname": "load_raster", "uid": "r", "file": server.url("/r.tif")},
+        {"algoname": "write_cog", "connect": "r",
+            "output": dir.join("never.tif").to_str().unwrap()}]);
+    // The run splits its chunks, is told a size, and finds none, whichever it asks for.
+    let mut each = Vec::new();
+    for (chunk, budget, told) in [
+        (0.0, 1 << 30, None),
+        (0.0, 48 << 20, None),
+        (1000.0, 48 << 20, Some(", such as ")),
+        (0.0, 1 << 20, Some("no size was found")),
+    ] {
+        let prepared = plan(load.clone(), chunk, budget);
+        let catalog = prepared.catalog().unwrap();
+        let planned = prepared.plan(&catalog).unwrap();
+        let run = RunKind {
+            budget,
+            keep_going: false,
+        };
+        let outlook = Outlook::new(&planned.reads, run, 1).unwrap();
+        let warning = Listing::new(&planned, &outlook).unwrap().warning();
+        let text = warning.unwrap_or_default();
+        assert_eq!(told.is_none(), text.is_empty(), "{chunk} {budget}: {text}");
+        assert!(text.contains(told.unwrap_or_default()), "{text}");
+        each.push((server.asked().len(), planned.reads.squares().is_some()));
+    }
+    assert!(
+        each[0].0 > 0 && each.iter().all(|e| e.0 == each[0].0),
+        "{each:?}"
+    );
+    assert_eq!([each[0].1, each[1].1], [false, true], "{each:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 /// The pages among those that were asked for, each once.
 fn pages(asked: &BTreeMap<String, usize>) -> Vec<&str> {

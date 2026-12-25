@@ -115,12 +115,24 @@ fn window(chunk: &StageChunk<'_>) -> Window {
     window
 }
 
-/// The windows of the chunks of a run, by their names.
+/// The windows of the chunks of a run over the two files, by their names.
 fn windows(catalog: &Value, reader: &Value, stages: &[Value]) -> BTreeMap<String, Window> {
+    windows_of(&["coarse.las", "fine.las"], catalog, reader, stages)
+}
+
+fn windows_of(
+    files: &[&str],
+    catalog: &Value,
+    reader: &Value,
+    stages: &[Value],
+) -> BTreeMap<String, Window> {
     let mut all = vec![reader.clone()];
     all.extend(stages.iter().cloned());
     all.push(json!({"algoname": "transform_with", "connect": "r"}));
-    let files = ["coarse.las", "fine.las"].map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let files = files
+        .iter()
+        .map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let files: Vec<_> = files.collect();
     let mut pipeline = vec![json!({"algoname": "build_catalog", "files": files})];
     let catalog = catalog.as_object().unwrap().clone();
     pipeline[0].as_object_mut().unwrap().extend(catalog);
@@ -221,7 +233,23 @@ fn a_complete_cell_is_that_of_one_chunk() {
             (json!({"independent_files": true}), &whole),
         ] {
             let mut compared = 0;
+            let is_alone = catalog["independent_files"] == true;
             for (name, window) in windows(&catalog, reader, &raster) {
+                if is_alone {
+                    // As without the other file, in every cell and with none that lacks a
+                    // point (D442).
+                    let (_, file) = name.split_once(' ').unwrap();
+                    let own = windows_of(&[&format!("{file}.las")], &catalog, reader, &raster);
+                    assert!(own.into_values().next().unwrap() == window, "{name}");
+                    let mut cells = window.values.values();
+                    assert!(cells.all(|(_, is_complete)| *is_complete), "{name}");
+                    compared += window
+                        .values
+                        .values()
+                        .filter(|(v, _)| v[0].is_some())
+                        .count();
+                    continue;
+                }
                 for (place, (values, is_complete)) in &window.values {
                     if !is_complete {
                         partial += 1;
@@ -235,9 +263,8 @@ fn a_complete_cell_is_that_of_one_chunk() {
                 }
             }
             // At the rim of a small circle a filter lacks the points beside the corners of
-            // its window, as `rasterize` does those of its cells (D143), and where another file is in its reach all of them.
-            let lacks = *reader == circle || catalog["independent_files"] == true;
-            let is_small = last > 0 && lacks;
+            // its window, as `rasterize` does those of its cells (D143).
+            let is_small = last > 0 && *reader == circle;
             assert!(compared > 10 || is_small, "{catalog} {reader}");
         }
     }
@@ -299,18 +326,24 @@ fn a_file_does_not_tell_whether_its_raster_is_taken() {
 #[test]
 fn both_makers_give_the_same_cells() {
     let dir = Dir::new();
-    let file = dir.text("whole.tif");
-    let files = ["coarse.las", "fine.las"].map(|f| data(&format!("synthetic/edges/scales/{f}")));
     let made = json!({"algoname": "rasterize", "uid": "r", "res": 1.5, "method": "z_mean"});
-    let mut written = made.clone();
-    written["output"] = json!(file);
-    let input = Input::new(&files, &json!({}), &json!([written]));
-    let plan = input.plan();
-    let to = OutputFiles::new(false, None).unwrap();
-    let ended = run(Engine::new(&plan).unwrap(), &pool(2), &to, |_| {});
-    assert_eq!(ended.message, None);
-
-    let loaded = json!({"algoname": "load_raster", "uid": "r", "file": file});
+    // Loads what a run over these files writes.
+    let loaded = |names: &[&str]| {
+        let file = dir.text(&format!("{}.tif", names.concat()));
+        let files = names
+            .iter()
+            .map(|f| data(&format!("synthetic/edges/scales/{f}")));
+        let files: Vec<_> = files.collect();
+        let mut written = made.clone();
+        written["output"] = json!(file);
+        let input = Input::new(&files, &json!({}), &json!([written]));
+        let plan = input.plan();
+        let to = OutputFiles::new(false, None).unwrap();
+        let ended = run(Engine::new(&plan).unwrap(), &pool(2), &to, |_| {});
+        assert_eq!(ended.message, None);
+        json!({"algoname": "load_raster", "uid": "r", "file": file})
+    };
+    let of_both = loaded(&["coarse.las", "fine.las"]);
     let whole = json!({"algoname": "reader"});
     let [x0, y0, x1, y1] = bounds();
     let (x, y, w) = (f64::midpoint(x0, x1), f64::midpoint(y0, y1), x1 - x0);
@@ -326,7 +359,19 @@ fn both_makers_give_the_same_cells() {
         (json!({"buffer": 3}), &circle),
     ] {
         let of_points = windows(&catalog, reader, from_ref(&made));
-        let of_file = windows(&catalog, reader, from_ref(&loaded));
+        let of_file = match catalog["independent_files"] == true {
+            false => windows(&catalog, reader, from_ref(&of_both)),
+            // Of a file that is run alone the raster is its own (D442).
+            true => {
+                let own = |name: &String| {
+                    let file = format!("{}.las", name.split_once(' ').unwrap().1);
+                    let raster = loaded(&[&file]);
+                    let own = windows_of(&[&file], &catalog, reader, from_ref(&raster));
+                    (name.clone(), own.into_values().next().unwrap())
+                };
+                of_points.keys().map(own).collect()
+            }
+        };
         assert!(of_points.keys().eq(of_file.keys()));
         let mut compared = 0;
         for (name, window) in &of_points {

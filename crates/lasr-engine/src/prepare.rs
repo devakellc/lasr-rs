@@ -27,6 +27,7 @@ use std::thread;
 use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings, Location};
 
+use crate::engine::{RunKind, split_to_fit};
 use crate::listing::size;
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{self, Document, Pipeline, PipelineError};
@@ -372,6 +373,15 @@ impl Prepared {
             catalog,
             &self.sources,
             settings,
+            &self.inputs,
+        )?;
+        let reads = split_to_fit(
+            reads,
+            RunKind {
+                budget: self.settings.memory,
+                keep_going: self.settings.keep_going,
+            },
+            self.settings.threads.get(),
             &self.inputs,
         )?;
         let of_run = self.pipeline.options();

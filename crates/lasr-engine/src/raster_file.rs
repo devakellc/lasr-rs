@@ -183,6 +183,8 @@ pub struct RasterFile {
     location: Location,
     band: u32,
     grid: FileGrid,
+    /// The bytes of the store that it would have, of one that is for a plan alone.
+    planned: Option<u64>,
 }
 
 impl RasterFile {
@@ -204,6 +206,7 @@ impl RasterFile {
             location: location.clone(),
             band,
             grid,
+            planned: None,
         })
     }
 
@@ -256,9 +259,24 @@ impl RasterFile {
         [of(rows, height), of(cols, width)]
     }
 
+    /// The same file for another plan of the run, which reads none of its cells: it is not
+    /// opened again.
+    pub(crate) fn to_plan(&self) -> Self {
+        Self {
+            file: Arc::clone(&self.file),
+            location: self.location.clone(),
+            planned: Some(0),
+            ..*self
+        }
+    }
+
     /// The same file, that keeps the strips and tiles it unpacks up to `most` bytes.
     #[must_use]
     pub(crate) fn with_store(self, most: u64) -> Self {
+        if self.planned.is_some() {
+            let planned = Some(self.file.store_of(most));
+            return Self { planned, ..self };
+        }
         let file = match Arc::try_unwrap(self.file) {
             Ok(file) => Arc::new(file.with_store(most)),
             // A window has it: too late, and not done.
@@ -269,7 +287,7 @@ impl RasterFile {
 
     /// The most bytes of strips and tiles that are kept, once for the run.
     pub fn store_memory(&self) -> u64 {
-        self.file.store_memory()
+        self.planned.unwrap_or_else(|| self.file.store_memory())
     }
 
     /// The most bytes that reading a window holds beside its cells.

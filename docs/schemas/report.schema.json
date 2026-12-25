@@ -112,6 +112,7 @@
         "chunks",
         "estimated",
         "measured",
+        "squares",
         "streaming"
       ],
       "properties": {
@@ -128,6 +129,13 @@
         },
         "estimated": {
           "$ref": "#/$defs/volume"
+        },
+        "squares": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "measured": {
           "$ref": "#/$defs/volume"
