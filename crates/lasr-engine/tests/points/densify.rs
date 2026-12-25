@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use lasr_algo::{Mask, ptd};
+use lasr_algo::{Mask, ptd, spikefree as surface};
 use lasr_core::{PointCloud, Values};
 use lasr_engine::engine::{Ended, Engine, Own, Points, Settings, Setup, StageChunk};
 use lasr_engine::output::OutputFiles;
@@ -525,6 +525,24 @@ fn points_beyond_the_declared_box_count_in_the_memory_of_the_chunk() {
         let more = memory([x0, y0, x1, y1]) - planned;
         assert!(more > 1 << 20, "{more}");
         assert_eq!(run.counted[1], run.counted[0] + more);
+
+        // The surface of a `spikefree`, whose buffer is 20 m, and a cell more for the
+        // `focal`. It is made since that takes its raster.
+        let of = surface::Parameters {
+            freeze_distance: 0.0,
+            height_buffer: 0.5,
+        };
+        let memory = |sides| surface::Surface::memory(30_020, sides, &of);
+        let stages = [
+            json!({"algoname": "spikefree", "uid": "s", "freeze_distance": 0}),
+            json!({"algoname": "focal", "connect": "s", "size": 3, "fun": "mean"}),
+        ];
+        let run = run_of(&[&file.0], 0.0, &stages, 1);
+        let more = memory([x1 - x0, y1 - y0]) - memory([43.0, 43.0]);
+        assert!(more > 1 << 20, "{more}");
+        // But for the last bits of the box of the chunk.
+        let counted = run.counted[1] - run.counted[0];
+        assert!(counted.abs_diff(more) < 100, "{counted}, not {more}");
     }
 }
 
@@ -554,7 +572,8 @@ fn the_estimate_of_a_chunk_has_the_triangulation() {
         let run = run_with(&[&small()], ONE, &[stage], 1, &OnceLock::new(), &|| None);
         run.unwrap().memory
     };
-    let bounds = lasr_core::BoundingBox::new(-1e6, -1e6, 1e6, 1e6).unwrap();
+    // The points and the buffer.
+    let bounds = lasr_core::BoundingBox::new(0.0, 0.0, 92.0, 92.0).unwrap();
     let all = |spacing| {
         let parameters = Densification {
             spacing,
@@ -567,7 +586,10 @@ fn the_estimate_of_a_chunk_has_the_triangulation() {
     // The room for the virtual points is in both.
     let less = of(0.001) - of(5000.0);
     let most = all(0.001) - all(1e9);
-    assert!(less > most / 10 * 9 && less <= most, "{less} of {most}");
+    assert!(
+        less > most / 10 * 9 && less < most / 10 * 11,
+        "{less} of {most}"
+    );
 }
 
 /// A cloth and a triangulation are never there together: the larger of them counts.

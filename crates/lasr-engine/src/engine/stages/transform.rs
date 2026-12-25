@@ -1,8 +1,9 @@
-//! `transform_with` a raster (ST-13).
+//! `transform_with` a raster or a triangulation (ST-13).
 //!
 //! Where the value of a point comes from is a [`Source`], and [`Transform`] does with it
-//! what the stage says, whatever the source is. That of a triangulation will be another
-//! source, and nothing else.
+//! what the stage says, whatever the source is.
+
+mod triangulation;
 
 use std::fmt;
 use std::ops::Range;
@@ -121,6 +122,16 @@ pub(super) struct Transform<'p, 'c> {
 impl<'p, 'c: 'p> Transform<'p, 'c> {
     /// `None` for a stage that is none.
     pub(super) fn with_raster(setup: &Setup<'p, 'c>) -> Option<Self> {
+        Self::with(setup, |bilinear| Box::new(OfRaster { bilinear }))
+    }
+
+    /// `None` for a stage that is none.
+    pub(super) fn with_triangulation(setup: &Setup<'p, 'c>) -> Option<Self> {
+        Self::with(setup, |_| Box::new(triangulation::OfTriangulation))
+    }
+
+    /// With the source that `source` makes, given `bilinear`.
+    fn with(setup: &Setup<'p, 'c>, source: impl Fn(bool) -> Box<dyn Source>) -> Option<Self> {
         let Operation::TransformWith {
             operator,
             bilinear,
@@ -132,9 +143,7 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
         Some(Self {
             plan: setup.plan(),
             stage: setup.index(),
-            source: Box::new(OfRaster {
-                bilinear: *bilinear,
-            }),
+            source: source(*bilinear),
             operator: *operator,
             store_in: store_in.as_deref().unwrap_or(canonical::Z),
         })

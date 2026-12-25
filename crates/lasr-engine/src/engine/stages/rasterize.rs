@@ -16,7 +16,7 @@ use lasr_io::geotiff::{GeoTiffPlan, VrtPlan};
 
 use super::Triangulation;
 use super::filtered::Filtered;
-use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
+use super::interpolate::{Interpolated, Neighbours, Share, Unsure, Writer, Writes};
 use super::raster_files::{
     AUX, Files, Merged, memory_of_store, not_written, of_grid, of_output, while_running, write_aux,
 };
@@ -38,6 +38,7 @@ use crate::runner::{Error, Pool};
 /// The stage.
 pub(super) struct Rasterize<'p, 'c> {
     plan: &'p ReadPlan<'c>,
+    index: usize,
     makes: Makes<'c>,
     crs: Option<Crs>,
     /// The largest edge of the triangles that count, where it says which cells have no
@@ -300,6 +301,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let merged = beside.map(|path| -> Result<_, Refusal> {
             let cells = of_run()?;
             let layout = makes.layout(*cells.grid())?;
+            let layout = layout.of_queries(cells.tells_queries());
             Ok(Box::new(Merged::new(cells, layout, path.clone())))
         });
         let merged = merged.transpose()?;
@@ -385,17 +387,18 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
         };
         let independent = plan.pipeline().catalog().independent_files;
-        // Behind a matrix there is one chunk. With `independent_files` a filter leaves
-        // to the ranks which chunk has a cell, and each is sure.
-        let is_shared = match &makes {
-            Makes::Triangles(moved) => moved.is_none(),
-            Makes::Filtered(filtered) => {
-                filtered.is_of_triangles() && moved.is_none() && !independent
-            }
+        // One chunk has each cell, by the regions. Behind a matrix there is one alone.
+        // With `independent_files` each cell is sure, with a value or without, and the
+        // others may have one where this has none: the ranks decide (DM-32).
+        let shares = match &makes {
+            Makes::Triangles(_) => true,
+            Makes::Filtered(filtered) => filtered.is_of_triangles(),
             _ => false,
         };
-        let is_shared = is_shared && merged.is_some();
-        let neighbours = is_shared.then(|| Neighbours::new(chunks)).flatten();
+        let is_shared = shares && moved.is_none() && !independent && merged.is_some();
+        let neighbours = is_shared
+            .then(|| Neighbours::new(chunks, |place| plan.gets_to(place, index)))
+            .flatten();
         let maker = plan.pipeline().maker(index);
         let is_of_triangles = matches!(
             plan.pipeline().stages()[maker].operation(),
@@ -416,6 +419,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         });
         Ok(Some(Self {
             plan,
+            index,
             makes,
             max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
             says_unsure: says.then(|| setup.name().to_string()),
@@ -435,8 +439,15 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     /// The cells of a chunk in the raster of the run; `None` when there is none.
     fn cells(&self, chunk: &plan::Chunk) -> Result<Option<ChunkCells>, Error> {
         let merged = self.merged.as_ref();
-        let cells = merged.map(|merged| merged.cells.of(chunk));
-        cells.transpose().map_err(of_grid)
+        let cells = merged.map(|merged| merged.cells.of(chunk)).transpose();
+        let cells = cells.map_err(of_grid)?;
+        Ok(cells.map(|cells| match &self.makes {
+            Makes::Metrics(metrics, _) if metrics.streams() => {
+                let takes = |place| self.plan.gets_to(place, self.index);
+                cells.counted_once(self.plan.chunks(), chunk, takes)
+            }
+            _ => cells,
+        }))
     }
 
     /// The cells of a chunk in its file; `None` for one that has none (EN-46).
@@ -452,14 +463,13 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         layout.map_err(|error| Error::Stage(Box::new(error)))
     }
 
-    /// What points give to these cells. `of_core` leaves those of the buffer out where
-    /// the raster streams; `spare` is what a chunk of others may use besides.
+    /// What points give to these cells; `spare` is what a chunk of others may use besides.
     fn patches(
         &self,
         cells: &ChunkCells,
         points: &PointCloud,
         values: &Values<'_>,
-        (of_core, regions): (bool, Option<&Regions>),
+        regions: Option<&Regions>,
         (spare, check): (u64, &(dyn Fn() -> Result<(), Error> + Sync)),
     ) -> Result<Vec<Patch>, Error> {
         let layout = &self.layout(cells)?;
@@ -477,7 +487,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             cells,
         };
         if metrics.streams() {
-            return Ok(cloud.streamed(of_core));
+            return Ok(cloud.streamed());
         }
         Ok(vec![cloud.whole(spare, check)?])
     }
@@ -516,7 +526,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let writes = Writes::new(&writer, others, moved);
             let cells = writer.cells();
             let block = cells.block();
-            let of = Interpolated::new(made, cells.grid(), block, |cell| writes.has(cell), check)?;
+            let of =
+                Interpolated::new(made, cells.grid(), block, |cell| writes.share(cell), check)?;
             let unsure = of.unsure();
             let layout = self.layout(cells)?;
             let patch = Patch::of_values(&layout, block.clone(), of.values);
@@ -538,7 +549,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let is_in = |cell: lasr_core::Cell| {
                 let at = (cell.row - block.rows.start) as usize * across;
                 let at = at + (cell.col - block.cols.start) as usize;
-                is_in.as_ref().is_none_or(|is_in| is_in[at])
+                match is_in.as_ref().is_none_or(|is_in| is_in[at]) {
+                    true => Share::Writes,
+                    false => Share::Nothing,
+                }
             };
             let of = Interpolated::new(made, cells.grid(), block, is_in, check)?;
             let ((values, complete), layout) = (of.into_window(block), self.layout(&cells)?);
@@ -566,13 +580,21 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let patch = image.patch(raster, &layout, cells, &|_| true);
                 return Ok((vec![patch], Unsure::default()));
             };
-            // One chunk has each cell, and says whether it is sure.
+            // One chunk has each cell, and says whether it is sure. The others give what
+            // they are sure of.
             let writer = Writer::new(cells.clone(), chunk.plan(), true);
             let writes = Writes::new(&writer, others, None);
-            let writes = |cell| writes.has(cell);
-            let patch = image.patch(raster, &layout, cells, &writes);
+            let gives = |cell| match writes.share(cell) {
+                Share::Writes => true,
+                Share::IfSure => {
+                    let [x, y] = cells.grid().centre(cell);
+                    raster.cell(x, y).is_some_and(|cell| sure.has(cell))
+                }
+                Share::Nothing => false,
+            };
+            let patch = image.patch(raster, &layout, cells, &gives);
             let unsure = match self.says_unsure {
-                Some(_) => image.unsure(raster, sure, cells, &writes),
+                Some(_) => image.unsure(raster, sure, cells, &|cell| writes.has(cell)),
                 None => Unsure::default(),
             };
             Ok((vec![patch], unsure))
@@ -1098,18 +1120,17 @@ impl Execute for Rasterize<'_, '_> {
             // At the end, also of a chunk without points.
             Makes::Filtered(_) => return Ok(Part::default()),
         };
-        let patches = |cells: &ChunkCells, of_core| {
-            self.patches(cells, points, &values, (of_core, None), (spare, &check))
-        };
-        let of_file = cells_of_file.map(|cells| patches(&cells, false));
-        let patches = cells.map(|cells| patches(&cells, true));
+        let patches =
+            |cells: &ChunkCells| self.patches(cells, points, &values, None, (spare, &check));
+        let of_file = cells_of_file.map(|cells| patches(&cells));
+        let patches = cells.map(|cells| patches(&cells));
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
             let patches = self.patches(
                 &cells,
                 points,
                 &values,
-                (false, self.regions.as_ref()),
+                self.regions.as_ref(),
                 (spare, &check),
             )?;
             self.window(windows, chunk.plan(), patches)
@@ -1339,15 +1360,26 @@ pub(super) mod tests {
     /// Calls `check` with the plan of a pipeline over the two tiles that share an edge,
     /// with these stages behind its reader.
     pub fn planned(stages: &serde_json::Value, check: impl FnOnce(&ReadPlan<'_>)) {
+        planned_by(&serde_json::json!({}), 0.0, stages, check);
+    }
+
+    /// The same with these queries of the reader and this buffer.
+    fn planned_by(
+        queries: &serde_json::Value,
+        buffer: f64,
+        stages: &serde_json::Value,
+        check: impl FnOnce(&ReadPlan<'_>),
+    ) {
         use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
         use serde_json::json;
 
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
         let files = ["west", "east"].map(|name| format!("{root}/edges/tiles/{name}.las"));
         let mut all = vec![
-            json!({"algoname": "build_catalog", "files": files}),
-            json!({"algoname": "reader"}),
+            json!({"algoname": "build_catalog", "files": files, "buffer": buffer}),
+            queries.clone(),
         ];
+        all[1]["algoname"] = json!("reader");
         all.extend(stages.as_array().unwrap().iter().cloned());
         let text = json!({ "pipeline": all }).to_string();
         let read = crate::pipeline::read(text.as_bytes()).unwrap();
@@ -1491,6 +1523,63 @@ pub(super) mod tests {
             assert_eq!(directory.files(), [old("1.tif"), old("a.vrt")]);
             assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 2);
         }
+    }
+
+    /// DM-32: the store of a raster of queries with a buffer has room for who wrote each
+    /// cell, in memory and in a scratch file, and that of other rasters takes none.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn the_store_of_queries_knows_that_it_is_one() {
+        let output = std::env::temp_dir().join("a.tif");
+        let mut catalog = None;
+        planned(&raster("max", &output), |plan| {
+            catalog = Some(*plan.chunks().catalog());
+        });
+        let b = catalog.unwrap();
+        let [x, y] = [(b.xmin() + b.xmax()) / 2.0, (b.ymin() + b.ymax()) / 2.0];
+        let two = serde_json::json!({"xmin": [b.xmin(), x], "xmax": [x, b.xmax()],
+            "ymin": [b.ymin(), y], "ymax": [y, b.ymax()]});
+        let one = serde_json::json!({"xmin": [b.xmin()], "xmax": [x],
+            "ymin": [b.ymin()], "ymax": [y]});
+        for (queries, buffer, columns) in [(&two, 5.0, 2), (&two, 0.0, 1), (&one, 5.0, 1)] {
+            planned_by(queries, buffer, &raster("max", &output), |plan| {
+                let setup = Setup::of(plan, 1);
+                let stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let merged = stage.merged.as_ref().unwrap();
+                let layout =
+                    Layout::new(*merged.layout.grid(), [("max", crate::raster::Merge::Max)]);
+                let plain = layout.unwrap().bytes();
+                assert_eq!(merged.layout.bytes(), columns * plain, "{queries} {buffer}");
+            });
+        }
+    }
+
+    /// EN-17 and EN-23: a plan takes for the store of a raster what the run takes for it.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_plan_counts_the_store_of_a_raster_as_the_run_does() {
+        let output = std::env::temp_dir().join("a.tif");
+        let run = RunKind {
+            budget: 1 << 30,
+            keep_going: false,
+        };
+        let of = |res: f64| {
+            let mut stages = raster("max", &output);
+            stages[0]["res"] = res.into();
+            stages[0]["window"] = res.into();
+            let mut found = [0; 2];
+            planned(&stages, |plan| {
+                let setup = Setup::of(plan, 1);
+                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                stage.told(run);
+                let outlook = crate::engine::Outlook::new(plan, run, 4).unwrap();
+                found = [stage.needs(4).run, outlook.chunk_memory];
+            });
+            found
+        };
+        let ([coarse, before], [fine, after]) = (of(5.0), of(0.02));
+        assert!(fine > 8 << 20, "{fine}");
+        assert_eq!(before - after, fine - coarse);
     }
 
     /// EN-12 and EN-22: the store of a raster of the run, the writer of the rasters of

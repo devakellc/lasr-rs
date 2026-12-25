@@ -656,7 +656,7 @@ impl<'c> StageChunk<'c> {
     }
 
     /// The bytes that the estimate of the chunk has for what one stage lays over its
-    /// points: the largest cloth or triangulation of its stages.
+    /// points: the largest cloth, or triangulation of a stage's own.
     pub(super) fn laid(&self) -> u64 {
         self.running.laid()
     }

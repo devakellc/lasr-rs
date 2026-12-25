@@ -263,16 +263,24 @@ pub fn memory(points: u64, bounds: &BoundingBox, parameters: &Parameters) -> u64
     };
     // Choosing the candidates, or all that comes after. Each candidate, its
     // vertex and its name stay; beside them there are the lists of the seeds, or
-    // later the neighbours, their index and the result, which take less.
+    // later the neighbours and their index, which take more than the result.
     let choosing = points
         .saturating_mul(size_of::<Entry>() as u64)
         .saturating_add(candidates.saturating_mul(size_of::<Candidate>() as u64));
     let stay = size_of::<Candidate>() + size_of::<bool>() + size_of::<Vertex>() + 4;
-    let seeds = size_of::<(Site, Vertex)>() + size_of::<[f64; 3]>() + 5 * 4 + 16;
     // More than a triangulation takes are refused before it is made.
     let candidates = candidates.min(incremental::MAX_POINTS.into());
     let vertices = candidates + MOST_VIRTUAL as u64;
-    choosing.max(vertices * (stay + seeds) as u64 + Incremental::memory(vertices))
+    let sides = [0, 1].map(|k| ends[1][k] - ends[0][k]);
+    let [columns, rows] = sides.map(|side| (side / parameters.res).ceil() + 2.0);
+    // Of two grids, one in a cell at most. Saturates.
+    let seeds = candidates.min((2.0 * columns * rows) as u64) + MOST_VIRTUAL as u64;
+    let of_seed = size_of::<(Site, Vertex)>() + size_of::<[f64; 3]>() + 7 * 4 + 16;
+    // The sites, the neighbours and what is known of outliers.
+    let of_vertex = 2 * 4 + size_of::<[u32; AROUND]>() + 3;
+    let looked_at = vertices * of_vertex as u64 + KdTree::<2>::bytes(vertices as usize);
+    let triangles = Incremental::memory_within(vertices, sides, parameters.spacing.max(1.0));
+    choosing.max(vertices * stay as u64 + triangles + looked_at.max(seeds * of_seed as u64))
 }
 
 /// Whether the caller asked to stop.

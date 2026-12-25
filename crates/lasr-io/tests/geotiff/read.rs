@@ -616,7 +616,14 @@ fn compressed_strips_that_are_damaged() {
             );
         }
     }
+    // Each byte in turn: a checksum finds it, and the strip is named.
     let [(_, mut deflate), ..] = packed();
+    for at in 0..deflate.len() {
+        let mut other = deflate.clone();
+        other[at] ^= 0xFF;
+        let error = Made::new().packed(8, other).cells().unwrap_err();
+        assert!(error.contains("its strip 0, at byte 4096: "), "{error}");
+    }
     deflate[10] ^= 1;
     let message = Made::new().packed(8, deflate).cells().unwrap_err();
     assert!(message.contains("its checksum is wrong"), "{message}");

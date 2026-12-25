@@ -22,12 +22,12 @@ use std::time::Instant;
 use running::Running;
 use serde_json::Value;
 
-/// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+/// No phase before the third has the stage.
+const NOT_YET: &str = "is planned for phase 3";
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (153, 23);
-const LEAST_LARGE: (usize, usize) = (125, 24);
+const LEAST: (usize, usize) = (162, 39);
+const LEAST_LARGE: (usize, usize) = (135, 28);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -274,7 +274,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if NOT_YET.iter().any(|text| error.contains(text)) {
+        if error.contains(NOT_YET) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return None;
         }
@@ -367,6 +367,7 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
+    println!("{done:?}");
     assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
@@ -375,6 +376,7 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
+    println!("{done:?}");
     assert!(
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"

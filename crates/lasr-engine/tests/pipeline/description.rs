@@ -160,6 +160,26 @@ fn which_stages_lead_in_a_loaded_run() {
         assert_eq!(found.can_lead(), leads, "{name} {more}");
         assert!(found.streams() || !leads, "{name} {more}");
     }
+    // One that takes a triangulation or a raster waits for it, and gets the chunk.
+    for maker in ["triangulate", "rasterize", "load_raster", "spikefree"] {
+        for operator in ["-", "+", "="] {
+            let mut first = least(maker);
+            first["uid"] = "m".into();
+            if maker == "spikefree" {
+                first["res"] = 1.into();
+            }
+            let mut taker = json!({"algoname": "transform_with", "connect": "m"});
+            taker["operator"] = operator.into();
+            if operator == "=" {
+                taker["store_in_attribute"] = "Intensity".into();
+            }
+            let document = json!({"pipeline": [{"algoname": "build_catalog", "files": ["a.las"]},
+                {"algoname": "reader"}, first, taker]});
+            let read = read(&document).unwrap_or_else(|e| panic!("{e}: {document}"));
+            let all = describe_with(&read.pipeline, |_| Some([1.0; 2]));
+            assert!(!all.last().unwrap().can_lead(), "{maker} {operator}");
+        }
+    }
     // What is kept for each point goes by the points that come together (EN-24).
     let mut keeps = form("info", json!({}));
     keeps.memory.product_per_point = 1.0;
@@ -393,8 +413,13 @@ fn a_surface_loads_the_points_of_20_metres_around() {
     assert_eq!(found.result_key, Some("spikefree"));
     // With a byte that says whether a cell is in the region of a chunk (D357).
     assert_eq!((found.memory.per_area, found.keeps_chunks), (2.25, None));
-    // What the kernel says, a coordinate of each axis and the filter.
-    assert_eq!(found.memory.per_point, 285.0 + 12.0 + 0.125);
+    // A coordinate of each axis and the filter. The kernel says what the surface takes.
+    assert_eq!(found.memory.per_point, 12.0 + 0.125);
+    let of_surface = found.memory.surface.unwrap();
+    assert_eq!(
+        (of_surface.freeze_distance, of_surface.height_buffer),
+        (0.5, 0.5)
+    );
     let file = of(json!({"res": 2, "output": "a_*.tif"}));
     assert_eq!(file.keeps_chunks, Some(KeepsChunks::FilePerChunk));
     assert_eq!(file.memory.per_area, 3.25);
@@ -649,6 +674,30 @@ fn the_memory_grows_with_what_a_stage_holds() {
         );
     }
     assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
+    // The tree and the values of the vertices, with these as they are sorted, and later the
+    // new values; a point without a value goes, but not with `=`.
+    for (more, compacts) in [
+        (json!({}), true),
+        (json!({"operator": "=", "store_in_attribute": "Z"}), false),
+    ] {
+        let mut taker = json!({"algoname": "transform_with", "connect": "t"});
+        taker
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": ["a.las"]},
+            {"algoname": "reader"},
+            {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
+            taker,
+        ]});
+        let found = describe_with(&read(&text).unwrap().pipeline, |_| None).remove(2);
+        assert_eq!(
+            (found.memory.per_point, found.memory.compacts),
+            (38.0, compacts)
+        );
+        assert_eq!((found.buffer, found.loads), (None, Some(Loads::Connection)));
+    }
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),

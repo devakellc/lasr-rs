@@ -143,10 +143,11 @@ fn a_caller_can_stop_it_at_every_ask() {
 fn the_memory_follows_the_cells_where_points_are_dense() {
     let bounds = |side: f64| BoundingBox::new(10.5, 10.5, 10.5 + side, 10.5 + side).unwrap();
     let of = |points, side| memory(points, &bounds(side), &Parameters::default());
-    // 41 columns, from 10 on, and as many rows; far apart each point is a candidate.
-    let few = of(42 * 42, 1e6);
-    assert_eq!(of(42 * 42, 10.0), few);
+    // 42 columns, from 10 on, and as many rows; far apart each point is a candidate.
+    let few = of(42 * 42, 10.0);
     assert_eq!(of(4000, 10.0), few);
+    assert!(of(42 * 42 - 1, 10.0) < few);
+    assert!(of(42 * 42, 1e6) > few && of(4000, 1e6) > of(42 * 42, 1e6));
     assert_eq!(of(1_000_000, 10.0), 24_000_000 + 8 * 42 * 42);
     assert!(of(u64::MAX, 1e6) == u64::MAX);
 }

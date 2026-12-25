@@ -6,46 +6,21 @@
 //! rest of the corpus by `tests/run.rs` of `lasr-cli`.
 
 use lasr_core::NODATA;
-use lasr_engine::engine::Engine;
-use lasr_engine::pipeline;
 use serde_json::json;
 
 use super::dtm;
 use super::golden::{json, path};
-use super::made::{Dir, Input, data, text};
+use super::made::{data, text};
 use super::runs::{WAYS, document, in_ways};
-
-/// Those with a stage that does not run yet. A package that brings the last one of a
-/// case takes it out here, and gives its rasters a tolerance in `every_raster`.
-const WAIT: [&str; 5] = [
-    "user_csf_normalize",
-    "user_normalize_chm",
-    "user_normalize_write",
-    "user_plots",
-    "user_products",
-];
-
-fn runs(id: &str) -> bool {
-    let text = document(id, &Dir::new());
-    if pipeline::read(text.as_bytes()).is_err() {
-        return false;
-    }
-    let input = Input::of(text.as_bytes());
-    let plan = input.plan();
-    Engine::new(&plan).is_ok()
-}
 
 #[test]
 fn every_raster_of_a_users_pipeline_is_that_of_lasr() {
     let index = json(&path("tests/corpus/index.json"));
     let ids = index["cases"].as_array().unwrap().iter();
     let ids = ids.map(|case| case["id"].as_str().unwrap());
-    let (now, wait): (Vec<_>, Vec<_>) = ids
-        .filter(|id| id.starts_with("user_"))
-        .partition(|id| runs(id));
-    assert_eq!(wait, WAIT);
-    assert!(!now.is_empty());
-    for id in now {
+    let mut cases = 0;
+    for id in ids.filter(|id| id.starts_with("user_")) {
+        cases += 1;
         let made = in_ways(&WAYS, &|dir| document(id, dir));
         println!("{id}: {:?}", made.warnings);
         // One that writes points alone has none here.
@@ -56,17 +31,26 @@ fn every_raster_of_a_users_pipeline_is_that_of_lasr() {
             .all(|stage| stage["algoname"] != "rasterize");
         assert_eq!(made.files.is_empty(), makes_none, "{id}");
         for file in made.files.keys() {
-            let (count, most, cells) = dtm::against_lasr(id, file, &made.image(file));
+            // lasR takes the heights that the points have when the raster is made, here 0
+            // everywhere; ours is its raster of the same ground as it was (V403).
+            let of = match (id, file.as_str()) {
+                ("user_products", "dtm.tif") => "user_dtm_ground_only",
+                _ => id,
+            };
+            let (count, most, cells) = dtm::against_lasr(of, file, &made.image(file));
             println!("{id} {file}: {count} of {cells} by {most}");
             // Of points alone, or between those of a triangulation.
             let (few, by) = match file.as_str() {
-                "dsm.tif" | "smooth.tif" => (0, 0.0),
+                "dsm.tif" | "smooth.tif" | "before.tif" => (0, 0.0),
+                // Of heights above a triangulation, each of which is lasR's here.
+                "after.tif" | "chm.tif" => (0, 0.0),
                 "dtm.tif" => ((cells / 5000).max(1), 0.1),
                 other => panic!("{id}: no tolerance for {other}"),
             };
             assert!(count <= few && most <= by, "{id} {file}: {count} by {most}");
         }
     }
+    assert!(cases >= 10);
 }
 
 /// VF-4: one dataset as LAS, LAZ, COPC and EPT has the same ground and the same surface,

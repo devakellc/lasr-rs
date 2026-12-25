@@ -23,7 +23,7 @@ mod write_las;
 
 use std::fmt;
 
-pub use triangulate::{Found, Lookup, Triangulation};
+pub use triangulate::{Found, Heights, Lookup, Triangulation};
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
@@ -80,19 +80,6 @@ pub(super) struct Making<'c> {
     files: write_las::Planned<'c>,
     /// What the user should know before the run, each thing once.
     pub(super) warnings: Vec<String>,
-    /// Whether the stages are made to look at the run alone: then one that is not
-    /// built is a warning.
-    looks: bool,
-}
-
-impl Making<'_> {
-    /// For a look at the run without one.
-    pub(super) fn to_look() -> Self {
-        Self {
-            looks: true,
-            ..Self::default()
-        }
-    }
 }
 
 /// Makes the stage of a run. It creates nothing.
@@ -142,10 +129,11 @@ pub(super) fn made<'p, 'c: 'p>(
         {
             transform::Transform::with_raster(setup).and_then(some)
         }
+        Operation::TransformWith { .. } => {
+            transform::Transform::with_triangulation(setup).and_then(some)
+        }
         Operation::WriteLas { .. } => {
-            let Making {
-                files, warnings, ..
-            } = making;
+            let Making { files, warnings } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
         }
         Operation::WriteCog { .. } => {
@@ -184,17 +172,6 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
-        }
-        Operation::TransformWith { .. } => {
-            let refused = Refused {
-                stage: setup.name(),
-                error: "this version of lasr-rs does not run this stage yet".into(),
-            };
-            if !making.looks {
-                return Err(refused);
-            }
-            making.warnings.push(refused.to_string());
-            None
         }
     })
 }

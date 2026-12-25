@@ -603,7 +603,11 @@ mod tests {
         let prepared = prepared.unwrap();
         let catalog = prepared.catalog().unwrap();
         let planned = prepared.plan(&catalog).unwrap();
-        let outlook = Outlook::new(&planned.reads, 1 << 30, 1).unwrap();
+        let run = crate::engine::RunKind {
+            budget: 1 << 30,
+            keep_going: false,
+        };
+        let outlook = Outlook::new(&planned.reads, run, 1).unwrap();
         let mut listing = Listing::new(&planned, &outlook).unwrap();
         let failed = FailedChunk {
             index: 0,

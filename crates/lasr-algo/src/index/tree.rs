@@ -8,6 +8,7 @@
 
 use std::mem::size_of;
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
 
@@ -124,9 +125,38 @@ impl<const D: usize> KdTree<D> {
         Self::of_items(points.space, points.items(), InTurn::WIDEST)
     }
 
-    pub(super) fn of_items(space: Space<D>, mut items: Vec<Item<D>>, turn: InTurn) -> Self {
+    /// As [`new`](Self::new), but `None` when `stop` said so. It is asked before each cut
+    /// of many points, of which the first, through all of them, takes longest: some
+    /// hundred milliseconds for tens of millions.
+    pub fn new_unless(points: &Points<'_, D>, stop: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
+        let is_stopped = AtomicBool::new(false);
+        let ask = || {
+            let is_now = is_stopped.load(Ordering::Relaxed) || stop();
+            if is_now {
+                is_stopped.store(true, Ordering::Relaxed);
+            }
+            is_now
+        };
+        if ask() {
+            return None;
+        }
+        let tree = Self::built(points.space, points.items(), InTurn::WIDEST, &ask);
+        // Of one that was stopped the nodes are wrong.
+        (!is_stopped.load(Ordering::Relaxed)).then_some(tree)
+    }
+
+    pub(super) fn of_items(space: Space<D>, items: Vec<Item<D>>, turn: InTurn) -> Self {
+        Self::built(space, items, turn, &|| false)
+    }
+
+    fn built(
+        space: Space<D>,
+        mut items: Vec<Item<D>>,
+        turn: InTurn,
+        stop: &(impl Fn() -> bool + Sync),
+    ) -> Self {
         let mut nodes = vec![Node::default(); (1 << depth(items.len())) - 1];
-        let extent = build(&space.weights, turn, &mut items, &mut nodes);
+        let extent = build(&space.weights, turn, &mut items, &mut nodes, stop);
         Self {
             space,
             items,
@@ -491,7 +521,12 @@ fn build<const D: usize>(
     turn: InTurn,
     items: &mut [Item<D>],
     nodes: &mut [Node],
+    stop: &(impl Fn() -> bool + Sync),
 ) -> Extent<D> {
+    let parallel = items.len() >= PARALLEL;
+    if parallel && stop() {
+        return Extent::NONE;
+    }
     let extent = Extent::of(items);
     let Some((node, below)) = nodes.split_first_mut() else {
         items.sort_unstable_by_key(|item| item.id);
@@ -515,11 +550,10 @@ fn build<const D: usize>(
     items.select_nth_unstable_by_key(half, |item| {
         u64::from(item.at[axis] as u32 ^ (1 << 31)) << 32 | u64::from(item.id)
     });
-    let parallel = items.len() >= PARALLEL;
     let (left_items, right_items) = items.split_at_mut(half);
     let (left_nodes, right_nodes) = below.split_at_mut(below.len() / 2);
-    let mut left = || build(weights, turn, left_items, left_nodes);
-    let mut right = || build(weights, turn, right_items, right_nodes);
+    let mut left = || build(weights, turn, left_items, left_nodes, stop);
+    let mut right = || build(weights, turn, right_items, right_nodes, stop);
     let (left, right) = if parallel {
         rayon::join(left, right)
     } else {
