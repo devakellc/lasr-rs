@@ -120,9 +120,22 @@ pub(super) fn planned(
             let reason = format!("{location} is remote, and an index is written to a disk alone");
             return Err(refused(reason));
         };
-        if source.index() == Some(SpatialIndex::Lax) && !overwrite {
+        // What has the name of an index stays, an index or not (D444).
+        let is_there = lax.symlink_metadata().is_ok();
+        if !overwrite && (is_there || source.index() == Some(SpatialIndex::Lax)) {
             let file = plan.catalog.open(index, plan.sources)?;
-            let unused = file.lax_index().1.map(ReadWarning::Source);
+            let unused = match file.lax_index() {
+                // A reader takes a link to nothing for no file.
+                (None, None) => Some(Warning {
+                    location: location.clone(),
+                    kind: WarningKind::IndexNotUsed {
+                        index: Location::Local(lax.clone()),
+                        reason: "it is a link to nothing".into(),
+                    },
+                }),
+                (_, unused) => unused,
+            };
+            let unused = unused.map(ReadWarning::Source);
             // Reading the file says it too.
             let unused =
                 unused.filter(|new| !super::lock(&plan.late).iter().any(|(_, w)| w == new));
@@ -135,7 +148,7 @@ pub(super) fn planned(
         }
         let is_embedded = embedded && source.kind() == Some(SourceKind::Laz);
         let output = if is_embedded {
-            if lax.symlink_metadata().is_ok() {
+            if is_there {
                 let reason = format!(
                     "{} lies beside {location}, and would be read instead of an index inside the \
                      file: delete it, or leave `embedded` out",

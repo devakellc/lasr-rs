@@ -926,13 +926,14 @@ fn every_warning_is_told_once() {
 #[test]
 fn a_warning_of_an_index_is_told_once() {
     let scratch = Scratch::new();
-    let files = ["a", "b"].map(|folder| {
+    // One that is damaged, and one that is none (D444).
+    let files = [("a", "LASX, cut short"), ("b", "nothing")].map(|(folder, index)| {
         let dir = scratch.0.join(folder);
         fs::create_dir(&dir).unwrap();
         let file = dir.join("t.las");
         let source = data("synthetic/defects/count_smaller_than_file.las");
         fs::write(&file, fs::read(source).unwrap()).unwrap();
-        fs::write(dir.join("t.lax"), "LASX, cut short").unwrap();
+        fs::write(dir.join("t.lax"), index).unwrap();
         file
     });
     for stages in [
@@ -957,6 +958,14 @@ fn a_warning_of_an_index_is_told_once() {
             }
         }
         assert_eq!((lines.len(), listed.len()), (4, 4), "{error}{report}");
+    }
+    let (status, _, error) = run(&["plan", &scratch.at("p.json")]);
+    assert_eq!(status, Some(0), "{error}");
+    for (file, index) in files.iter().zip(["LASX, cut short", "nothing"]) {
+        let lax = file.with_extension("lax");
+        let warning = format!("{} is not used", lax.display());
+        assert_eq!(error.matches(&warning).count(), 1, "{error}");
+        assert_eq!(fs::read_to_string(lax).unwrap(), index);
     }
 }
 
