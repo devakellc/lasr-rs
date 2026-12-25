@@ -2,6 +2,7 @@
 //! [`run::Stages`](crate::run::Stages) of the engine.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -18,7 +19,7 @@ use crate::printable;
 use crate::raster_file::{PART, RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
-use crate::runner::{Error, OrderedSink, caught};
+use crate::runner::{Error, Ordered, OrderedSink, caught, chunks_written};
 use crate::trees::{TreeKey, Trees};
 
 /// A stage that a run has; `None` for one that does nothing while it goes on: the
@@ -253,6 +254,11 @@ pub(super) struct Work<'e, 'c, 's> {
     pub(super) numbers: &'e OfTrees,
     /// Takes what each chunk gives.
     pub(super) joined: &'e OrderedSink<'s, OfChunk>,
+    /// All ordered outputs of the run, that one too.
+    pub(super) sinks: &'e [&'e dyn Ordered],
+    /// The chunks that ended well while an ordered output may still fail for them, by
+    /// their places, each with the number of stages that it came to.
+    pub(super) ended: Mutex<BTreeMap<usize, usize>>,
     pub(super) telling: &'e Telling<'e, 'c>,
 }
 
@@ -286,6 +292,24 @@ pub(super) enum Passed {
 }
 
 impl<'e> Work<'e, '_, '_> {
+    /// Settles the files of the chunks that nothing can fail for any more. This one, which
+    /// came to so many stages, has yet to be written by the ordered outputs, and its entry
+    /// names its files when one of these fails for it: so a later chunk settles it, or
+    /// nobody.
+    fn settle(&self, place: usize, stages: usize) {
+        let mut ended = lock(&self.ended);
+        ended.insert(place, stages);
+        let written = chunks_written(self.sinks);
+        let waiting = ended.split_off(&written);
+        for (place, stages) in std::mem::replace(&mut *ended, waiting) {
+            for stage in 0..stages {
+                if let Some(file) = self.plan.outputs().of_chunk(stage, place) {
+                    self.files.settle(file, place, stage);
+                }
+            }
+        }
+    }
+
     /// How many stages the chunk comes to.
     fn until(&self, chunk: &RunningChunk<'_>) -> usize {
         let all = self.stages.len();
@@ -704,12 +728,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         }
         let made = OfChunk::new(outputs, held, owned, counted, warnings);
         chunk.runner().push(self.joined, made)?;
-        // Last: the entry of a chunk that fails names the files that it committed.
-        for stage in 0..until {
-            if let Some(file) = self.plan.outputs().of_chunk(stage, place) {
-                self.files.settle(file, place, stage);
-            }
-        }
+        self.settle(place, until);
         Ok(())
     }
 }

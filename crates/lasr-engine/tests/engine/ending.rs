@@ -642,6 +642,47 @@ fn files_written_in_turn_are_told() {
     assert!(listed.eq(names), "{report}");
 }
 
+/// D454: a file that is written in its turn and cannot get its name ends the run once its
+/// chunk has written others. The report names every file that is there, once.
+#[test]
+fn the_other_files_of_a_chunk_that_fails_in_its_turn_are_told() {
+    let stages = json!([
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/*.tif"},
+        {"algoname": "local_maximum", "ws": 15, "output": "@/*.geojson"},
+        {"algoname": "write_las", "output": "@/*.las"}
+    ]);
+    for blocked in ["west", "east"] {
+        for keep_going in [false, true] {
+            let dir = Dir::new();
+            let taken = dir.0.join(format!("{blocked}.geojson"));
+            let within = taken.join("in");
+            let disk = move |_: &std::path::Path| std::fs::create_dir_all(&within);
+            let (ended, _, report) = on_a_disk((&json!({}), &stages), &dir, keep_going, disk);
+            let what = format!("{blocked} {keep_going}: {:?}", ended.message);
+            assert!(ended.error.is_some(), "{what}");
+            std::fs::remove_dir_all(&taken).unwrap();
+            let there: Vec<String> = dir.names().iter().map(|name| dir.text(name)).collect();
+            let texts =
+                |files: &Value| -> Vec<String> { serde_json::from_value(files.clone()).unwrap() };
+            let mut told = texts(&report["new_files"]["listed"]);
+            assert!(!told.iter().any(|name| name.contains(blocked)), "{what}");
+            let chunks = report["failed_chunks"]["listed"].as_array().unwrap();
+            assert_eq!(chunks.len(), 1, "{what}");
+            assert_eq!(chunks[0]["name"], blocked, "{what}");
+            let of_failed = texts(&chunks[0]["files"]);
+            assert_eq!(
+                of_failed,
+                [".tif", ".las"].map(|e| dir.text(&format!("{blocked}{e}")))
+            );
+            told.extend(of_failed);
+            told.sort();
+            let mut there = there;
+            there.sort();
+            assert_eq!(told, there, "{what}");
+        }
+    }
+}
+
 /// D454: of a run that failed the report names the files of the chunks that were done,
 /// 1,000 at most, those of the first chunks whatever thread was the first to end one,
 /// and counts the others.
