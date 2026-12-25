@@ -478,8 +478,9 @@ impl OutputFiles {
         self.run.lock().named.contains(output.target())
     }
 
-    /// The chunk at `place`, whose `stage` has this output, ended well: the output is
-    /// counted from here on, and only the first ones are known.
+    /// The chunk at `place`, whose `stage` has this output, ended well, and nothing can
+    /// fail for it any more: the output is counted from here on, and only the first ones
+    /// are known.
     pub(crate) fn settle(&self, output: &OutputPath, place: usize, stage: usize) {
         let mut state = self.run.lock();
         if state.named.remove(output.target()) {

@@ -364,6 +364,8 @@ impl<'p, 'c> Engine<'p, 'c> {
                 of_run: &products,
                 numbers: &numbers,
                 joined: &sink,
+                sinks: &sinks,
+                ended: std::sync::Mutex::default(),
                 telling,
             };
             run(plan, &runner, reading, &sinks, &work)
