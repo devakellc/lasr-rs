@@ -1614,7 +1614,8 @@ lasR's baselines for the target: 47.9 s and 595 MB for the 45-million-point
 tile; about 250 s and 740 MB for the four tiles merged.
 
 **Exit.** Written COPC files meet IO-65 and IO-67. Written COG files pass
-GDAL's validation script.
+GDAL's validation script. The former is shown on the benchmark tile
+(`docs/benchmarks.md`, "P5a-1: a COPC file of a whole tile, checked").
 
 ### 10a. The COPC writer (P5a-1)
 

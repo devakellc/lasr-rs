@@ -4571,6 +4571,34 @@ Seconds of wall time, median (least to most). "Faster" counts the rounds in whic
   aside memory for compressors while points still came, which left nothing for the
   chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
 
+## P5a-1: a COPC file of a whole tile, checked
+
+2026-12-25, 4bbe7cd5, an optimized build, on the machine of 36 processors while
+other work ran on it. This is a check of what is written and no measure of speed;
+the times only say what the check costs. The tile 503379 of 44,847,974 points,
+which take 1,283 MiB as records, as LAS files with the points as they are, sorted
+by GPS time, and shuffled (IO-67), `crates/lasr-engine/tests/write_las/order.rs`:
+
+| Points | Threads | Budget | Peak | Time |
+|---|---|---|---|---|
+| as they are | 8 | 1,024 MiB | 776 MiB | 84 s |
+| by GPS time | 8 | 1,024 MiB | 793 MiB | 80 s |
+| shuffled | 8 | 1,024 MiB | 783 MiB | 95 s |
+| shuffled | 2 | 300 MiB | 281 MiB | 189 s |
+| as they are | 8 | 16,384 MiB | 2,741 MiB | 47 s |
+
+- The five files have the same 274,358,608 bytes, so the points of each depth and
+  their spread are the same too, not only within the 1 % and 0.01 of IO-67.
+- Every point is in it once, and all assertions of IO-65 hold. Points of the depths
+  0 to 5: 65,633, 274,008, 1,083,893, 4,305,617, 14,502,505 and 24,616,318.
+- With 300 MiB the run stayed in its budget, but said that it may have needed
+  28 MiB more: it counts the most that encoding can take.
+- `large_fixtures_benchmark_a_copc_file_is_whole`, which the nightly job leaves
+  out, passes: the COPC file and a LAS file written from the LAZ file in one run
+  have the same points. Its run took at most 634 MiB of 1,024.
+- `copcverify` (c7d8c5ac) finds no fault in the file that `lasr run` makes of the
+  LAZ file (D445).
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
