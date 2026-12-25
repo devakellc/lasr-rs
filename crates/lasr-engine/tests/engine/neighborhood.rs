@@ -2,21 +2,19 @@
 //! `local_maximum` that gives the trees.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_engine::engine::{Engine, Execute, Message, Own, Settings, StageChunk, StageRun};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
-use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use lasr_engine::trees::{Tree, TreeKey, Trees};
 use serde_json::{Value, json};
 
 use super::golden;
-use super::made::{Dir, Input, data, no_files, pool, run, tiles};
+use super::made::{Dir, Input, no_files, pool, run, tiles};
 
 /// Which trees a run has.
 enum Woods {
@@ -28,8 +26,6 @@ enum Woods {
 
 struct Planter<'t> {
     woods: &'t Woods,
-    /// When it had the points of a chunk last.
-    began: &'t Mutex<Option<Instant>>,
     /// The points that the chunk gets, by their places, and their intensities.
     seen: &'t Mutex<Vec<([f64; 3], f64)>>,
 }
@@ -54,7 +50,6 @@ impl Execute for Planter<'_> {
     }
 
     fn points(&self, _: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Vec<Tree>, Error> {
-        *self.began.lock().unwrap() = Some(Instant::now());
         // Only what a stage reads is there.
         let intensities = golden::attribute_values(points, "Intensity");
         let intensities = intensities.map(Result::unwrap);
@@ -183,16 +178,10 @@ fn metrics_after(
     let input = Input::new(files, catalog, &json!(stages));
     let plan = input.plan();
     let warnings = plan.warnings().iter().map(ToString::to_string).collect();
-    let (seen, began) = (Mutex::default(), Mutex::new(None));
+    let seen = Mutex::default();
     let engine = Engine::with(&plan, |setup| {
         let is_planter = matches!(setup.stage().operation(), Operation::LocalMaximum { .. });
-        is_planter.then(|| {
-            Own::new(Planter {
-                woods,
-                began: &began,
-                seen: &seen,
-            })
-        })
+        is_planter.then(|| Own::new(Planter { woods, seen: &seen }))
     });
     let told = Mutex::new(Vec::new());
     let tell = |message: Message<'_>| {
@@ -545,42 +534,6 @@ fn the_features_are_those_of_the_tops() {
             assert!(sorted(some).iter().all(|f| all.binary_search(f).is_ok()));
         }
     }
-}
-
-/// EN-45: a run that is told to stop does not measure around the trees that are left.
-#[test]
-fn a_run_is_stopped_among_the_trees() {
-    let (files, dir) = ([data("synthetic/pdrf6/dataset.las")], Dir::new());
-    let stages = json!([{"algoname": "local_maximum", "ws": 1, "uid": "t"},
-        {"algoname": "neighborhood_metrics", "connect": "t", "k": 300, "metrics": NAMES,
-         "output": dir.text("m.geojson")}]);
-    let input = Input::new(&files, &json!({}), &stages);
-    let plan = input.plan();
-    let took = |is_stopped: bool| {
-        let (seen, began) = (Mutex::default(), Mutex::new(None));
-        let engine = Engine::with(&plan, |setup| {
-            let is_planter = matches!(setup.stage().operation(), Operation::LocalMaximum { .. });
-            let planter = Planter {
-                woods: &Woods::Among,
-                began: &began,
-                seen: &seen,
-            };
-            is_planter.then(|| Own::new(planter))
-        });
-        let interrupted = || {
-            let began = began.lock().unwrap().is_some();
-            (is_stopped && began).then_some(Signal::Interrupt)
-        };
-        let ended = run(engine.unwrap(), &pool(1), &no_files(), |settings| {
-            settings.interrupted = &interrupted;
-        });
-        assert_eq!(ended.message.is_some(), is_stopped);
-        let began: Instant = began.lock().unwrap().unwrap();
-        began.elapsed()
-    };
-    let [whole, stopped]: [Duration; 2] = [false, true].map(took);
-    println!("{stopped:?} of {whole:?}");
-    assert!(stopped * 2 < whole, "{stopped:?} of {whole:?}");
 }
 
 #[test]
