@@ -327,24 +327,27 @@ impl CogPlan {
                 let overview = self.make(index, cells, &made, (pool, working), &waiting)?;
                 made.push(overview);
             }
-            let mut empty = Slot::default();
-            empty.cells().fill(NODATA);
-            empty.compress();
-            let empty = empty.compressed();
+            // Its slot is not kept while the tiles are written: `memory` has none for it.
+            let empty = {
+                let mut slot = Slot::default();
+                slot.cells().fill(NODATA);
+                slot.compress();
+                slot.compressed().to_vec()
+            };
             let mut writer = Writer::framed(&self.raster.directory, out)?;
             for (index, overview) in made.into_iter().enumerate().rev() {
                 writer.begin(1 + index);
                 for tile in overview {
                     match waiting.read(&tile)? {
                         Some(tile) => writer.write(&tile)?,
-                        None => writer.write(empty)?,
+                        None => writer.write(&empty)?,
                     }
                 }
             }
             writer.begin(0);
             self.raster
                 .compress(cells, pool, working.tiles.max(1), &mut |tile| {
-                    writer.write(if tile.is_empty() { empty } else { tile })
+                    writer.write(if tile.is_empty() { &empty } else { tile })
                 })?;
             writer.finish(&self.raster.directory)
         };
