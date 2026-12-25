@@ -41,7 +41,7 @@ env:
 
 jobs:
   miri:
-    name: Miri on lasr-core
+    name: Miri on lasr-core and lasr-capi
     if: ${{ !inputs.fuzz_only && !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -52,6 +52,9 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       # `+nightly` takes precedence over rust-toolchain.toml.
       - run: cargo +nightly miri test -p lasr-core
+      # The unit tests of the C interface go through each of its `unsafe` blocks (QR-15).
+      # The program in C is not for Miri: `cargo test` has it under the address sanitizer.
+      - run: cargo +nightly miri test -p lasr-capi --lib --no-default-features
 
   # The interoperability job of plan 2.4: builds the reference image (lasR at
   # the reference commit, PDAL, GDAL) and runs the corpus through lasR. The
