@@ -404,6 +404,20 @@ pub fn limit_arenas(budget: u64, threads: std::num::NonZeroUsize) {
     let _ = arenas;
 }
 
+/// Has glibc give the system back the whole pages that were freed and that it keeps, in
+/// all its arenas (EN-22, D460). Where glibc is not the allocator it does nothing.
+///
+/// It changes no setting, so that a library may call it: another thread waits for it at
+/// most as long as one arena takes. That is some milliseconds, too long to do it often.
+pub(crate) fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: the call takes a number and no pointer, locks each arena while it works on
+    // it, and leaves what is allocated alone.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// The handler of the signals of Unix.
 #[cfg(unix)]
 mod signal {

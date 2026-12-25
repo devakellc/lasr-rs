@@ -32,7 +32,7 @@ pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::ProductKind;
-use crate::platform::Signal;
+use crate::platform::{self, Signal};
 use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
 use crate::runner::{
@@ -251,7 +251,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         }
         let (mut reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
         reading.gathers = settings.keep_going;
-        let (_, warnings) = outlook::ending(plan, &self.stages, threads, for_chunks);
+        let (at_the_end, warnings) = outlook::ending(plan, &self.stages, threads, for_chunks);
         warnings.into_iter().for_each(|text| telling.of_run(text));
         let waiting = join::memory(settings.budget);
         // Whatever is read is read with them.
@@ -356,6 +356,11 @@ impl<'p, 'c> Engine<'p, 'c> {
                 Some(signal) => Err(Error::Interrupted(signal)),
                 None => Ok(()),
             };
+            // What the chunks freed lies between what is there: a file that takes much
+            // memory now would come on top (EN-22).
+            if at_the_end.memory > 0 {
+                platform::give_back_memory();
+            }
             let finished = caught(|| joined.finish(check)).flatten();
             // The file of a VRT whose chunk failed went with the chunk.
             let failed: HashSet<usize> = (outcome.outcome.failed.iter())
