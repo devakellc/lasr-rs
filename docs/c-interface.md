@@ -128,7 +128,9 @@ lasr_run_free(run);
 
 In R, `user_wants_to_stop` has to call `R_CheckUserInterrupt` by
 `R_ToplevelExec`: called alone it leaves the function by a jump, and the run
-would go on.
+would go on. [shim.c](../tools/bindings/shim.c) does it, and
+[shim.py](../tools/bindings/shim.py) is a caller in Python by `ctypes`; lasR's
+own tests run through both (P6c-2).
 
 ## The tests
 

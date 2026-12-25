@@ -162,17 +162,18 @@ jobs:
       - run: tools/reference/run.sh geojson --check
       - run: tools/reference/run.sh flatgeobuf --check
       # lasR's own tests of R and Python with `lasr run` in the place of its engine
-      # (P6c-1), against the list of what each of them gives.
+      # (P6c-1), against the list of what each of them gives; then with the C interface,
+      # called by R and Python themselves, against the same list, and Ctrl-C in both (P6c-2).
       - name: lasR's own tests through lasr-rs
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           JOBS: 4
-          LASR_RS_RUNS: ${{ github.workspace }}/data/bindings
         run: |
-          cargo build --release -p lasr-cli
+          cargo build --release -p lasr-cli -p lasr-capi
           python3 tools/bindings/test_known.py
           tools/bindings/run.sh build
-          tools/bindings/run.sh check target/release/lasr
+          LASR_RS_RUNS=$PWD/data/bindings/program tools/bindings/run.sh check target/release/lasr
+          LASR_RS_RUNS=$PWD/data/bindings/c tools/bindings/run.sh check target/release/liblasr_capi.so
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
