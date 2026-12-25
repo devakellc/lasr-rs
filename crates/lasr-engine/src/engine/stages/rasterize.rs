@@ -62,6 +62,8 @@ pub(super) struct Rasterize<'p, 'c> {
     /// What a filter of cells or the crowns of trees need for a chunk beside what goes by
     /// its area.
     working: u64,
+    /// What each thread of the run needs for a filter of cells.
+    of_thread: u64,
     /// The raster of the run, when it has a file or a `write_cog` takes it.
     merged: Option<Box<Merged>>,
     /// Of the values of a triangulation, which chunk writes which cell of it.
@@ -300,6 +302,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Ok(file)
         };
         let of_run = || cells_of_run(plan, index, (res, window), moved);
+        let independent = plan.pipeline().catalog().independent_files;
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -309,22 +312,25 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             false => None,
         };
         // What a surface or a triangulation has between files goes by the points that its
-        // chunk has, and is not in the raster of the run either (D354, D357).
+        // chunk has, and is not in the raster of the run either (D354, D357). The window of
+        // a file that is run alone has no cell beyond its region (D442).
         let beyond = match &makes {
             Makes::Surface(_) => Some(Beyond::Points),
             Makes::Triangles(_) => Some(Beyond::Nothing),
             Makes::Metrics(..) | Makes::Filtered(_) | Makes::Crowns(_) => None,
         };
         let regions = match (&windows, beyond) {
-            (Some(windows), Some(beyond)) if !chunks.by_query() && moved.is_none() => {
+            (Some(windows), Some(beyond))
+                if !chunks.by_query() && !independent && moved.is_none() =>
+            {
                 Some(Regions::new(windows, chunks, beyond)?)
             }
             _ => None,
         };
-        let working = match &makes {
+        let [working, of_thread] = match &makes {
             Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
-            Makes::Crowns(crowns) => crowns.memory(chunks, &of_run()?)?,
-            _ => 0,
+            Makes::Crowns(crowns) => [crowns.memory(chunks, &of_run()?)?, 0],
+            _ => [0; 2],
         };
         let own = plan.outputs().of_run(index);
         // Without a file of its own it spills beside that of whoever takes it.
@@ -410,7 +416,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
                 Ok(vrt)
             });
-            let independent = plan.pipeline().catalog().independent_files;
             To::Chunks {
                 cells: Box::new(cells),
                 neighbours: Neighbours::of_trees(chunks, independent, |place| {
@@ -421,10 +426,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
-        let independent = plan.pipeline().catalog().independent_files;
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
-        // With `independent_files` each cell is sure, with a value or without, and the
-        // others may have one where this has none: the ranks decide (DM-32).
+        // With `independent_files` each cell of a file that was not split is sure, with a
+        // value or without, and the others may have one where this has none: the ranks
+        // decide (DM-32).
         let shares = match &makes {
             Makes::Triangles(_) => true,
             Makes::Filtered(filtered) => filtered.is_of_triangles(),
@@ -465,6 +470,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             windows,
             regions,
             working,
+            of_thread,
             neighbours,
             merged,
             to,
@@ -615,7 +621,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         state: &State,
     ) -> Result<Part, Error> {
         let raster = chunk.connected_raster(ConnectKey::Connect)?;
-        let image = filtered.of(raster, &|| chunk.runner().check())?;
+        let image = filtered.of(raster, &|job| chunk.runner().compute(job))?;
         let sure = filtered.is_of_triangles().then(|| filtered.sure(raster));
         let mut part = Part::default();
         let of = |cells: &ChunkCells, others: &[Writer]| -> Result<_, Error> {
@@ -1163,6 +1169,7 @@ impl Execute for Rasterize<'_, '_> {
         Needs {
             // One after the other.
             chunk: needs.chunk.max(self.working),
+            run: needs.run + self.of_thread.saturating_mul(threads as u64),
             ..needs
         }
     }

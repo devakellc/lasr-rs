@@ -1,17 +1,16 @@
 //! `write_las` to a `.copc.laz` file (IO-54, IO-63 to IO-69): each file is checked
 //! from its bytes against the assertions of the plan (`copc_check`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use lasr_engine::engine::{Ended, Engine};
-use lasr_engine::output::OutputFiles;
+use lasr_engine::engine::{Ended, Engine, Needs, StageChunk};
 use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::copc_check::{Report, check};
-use super::made::{Dir, Input, data, no_files, pool, run, tiles};
+use super::made::{Dir, Input, data, hooked, no_files, pool, run, tiles};
 
 /// Few points in an octant, so that small files have deep trees.
 fn deep(output: &str) -> Value {
@@ -220,6 +219,107 @@ fn nothing_to_write() {
     assert_eq!(dir.names(), ["all.copc.laz"]);
 }
 
+impl Case {
+    /// What a run says of nodes with many points.
+    fn crowded(&self) -> Vec<String> {
+        let ended = self.run();
+        assert!(ended.error.is_none(), "{:?}", ended.error);
+        let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+        let listed = report["warnings"]["listed"].as_array().unwrap().clone();
+        let listed = listed.iter().map(|text| text.as_str().unwrap().to_owned());
+        listed
+            .filter(|text| text.contains("`max_points_per_chunk`"))
+            .collect()
+    }
+}
+
+/// One warning for a file with nodes of more points than were asked for, which only
+/// those of the deepest level have (IO-63).
+#[test]
+fn nodes_of_too_many_points_are_told() {
+    let dir = Dir::new();
+    let name = dir.text("a.copc.laz");
+    let told = |files: Vec<String>, most: usize, depth: i32| {
+        let stage = json!({
+            "algoname": "write_las", "output": name,
+            "max_points_per_chunk": most, "max_depth": depth,
+        });
+        let told = Case::new(files, json!([stage])).crowded();
+        let report = check(&std::fs::read(&name).unwrap()).holds();
+        let of = |node: &Vec<u8>| node.len() / report.record_length;
+        let nodes = report.records.iter().map(|(key, node)| (key[0], of(node)));
+        (told, nodes.collect::<Vec<_>>())
+    };
+    for depth in [0, 2] {
+        let (told, nodes) = told(dataset(), 100, depth);
+        let large: Vec<_> = nodes.iter().filter(|(_, points)| *points > 100).collect();
+        assert!(large.iter().all(|(at, _)| *at == depth));
+        let largest = large.iter().map(|(_, points)| points).max().unwrap();
+        let count = match large.len() {
+            1 => "1 node has".to_owned(),
+            more => format!("{more} nodes have"),
+        };
+        assert_eq!(
+            told,
+            [format!(
+                "in {name}, {count} more points than `max_points_per_chunk` (100), up to \
+                 {largest}: the file is valid, but a reader loads such a node whole; a \
+                 `max_depth` above {depth} divides them, unless their points lie in one place"
+            )]
+        );
+    }
+    // As many as were asked for are not too many.
+    let (_, nodes) = told(dataset(), 1 << 20, 0);
+    let all = nodes[0].1;
+    assert_eq!(told(dataset(), all, 0).0, [""; 0]);
+    assert_eq!(told(dataset(), all - 1, 0).0.len(), 1);
+
+    // One point many times, which no depth divides.
+    let mut file = std::fs::read(&dataset()[0]).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+    let (start, length) = (
+        u32_at(96),
+        usize::from(u16::from_le_bytes([file[105], file[106]])),
+    );
+    let first = file[start..][..length].to_vec();
+    file[start..]
+        .chunks_exact_mut(length)
+        .take(300)
+        .for_each(|record| record.copy_from_slice(&first));
+    let same = dir.text("same.las");
+    std::fs::write(&same, file).unwrap();
+    let (told, _) = told(vec![same], 100, 16);
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].ends_with("they are at level 16, below which there is none"),
+        "{told:?}"
+    );
+}
+
+/// Of the files of chunks four are named, and the others counted.
+#[test]
+fn few_files_with_nodes_of_too_many_points_are_named() {
+    let dir = Dir::new();
+    let files = (0..6).map(|i| {
+        let name = dir.text(&format!("{i}.las"));
+        std::fs::copy(&dataset()[0], &name).unwrap();
+        name
+    });
+    let stage = json!({
+        "algoname": "write_las", "output": dir.text("o_*.copc.laz"),
+        "max_points_per_chunk": 100, "max_depth": 0,
+    });
+    let told = Case::new(files.collect(), json!([stage])).crowded();
+    assert_eq!(told.len(), 5, "{told:?}");
+    for (i, text) in told[..4].iter().enumerate() {
+        assert!(
+            text.contains(&format!("o_{i}.copc.laz, 1 node has")),
+            "{text}"
+        );
+    }
+    assert!(told[4].starts_with("2 more COPC files"), "{told:?}");
+}
+
 /// The formats without the fields of 6 to 8 become the one of those that has
 /// theirs.
 #[test]
@@ -285,38 +385,59 @@ fn the_box_of_the_octree() {
 }
 
 /// A run that is interrupted leaves neither the file nor what it had beside it, also
-/// when it is while the nodes are written, after the last chunk.
+/// when it is while the nodes are written, after the last chunk. The signal comes once so
+/// many steps are behind the run, which are as many however long it takes: the calls of a
+/// stage before the writer, and from the last of these on each question for a signal.
 #[test]
 fn an_interrupted_run_leaves_nothing() {
-    let (mut interrupted, mut whole) = (0, 0);
-    for after in 0.. {
+    let of = |at: u64| {
         let dir = Dir::new();
-        let input = Input::new(
-            &dataset(),
-            &json!({}),
-            &json!([deep(&dir.text("a.copc.laz"))]),
-        );
+        let filter = json!({"algoname": "filter", "filter": ["Z < 0"]});
+        let stages = json!([filter, deep(&dir.text("a.copc.laz"))]);
+        let input = Input::new(&dataset(), &json!({}), &stages);
         let plan = input.plan();
-        let calls = AtomicU64::new(0);
-        let ask = || {
-            let asked = calls.fetch_add(1, Ordering::Relaxed);
-            (asked >= after).then_some(Signal::Interrupt)
-        };
-        let files = OutputFiles::new(false, None).unwrap();
-        let ended = run(Engine::new(&plan).unwrap(), &pool(1), &files, |s| {
-            s.interrupted = &ask;
-        });
-        if let Some(error) = ended.error {
-            assert!(matches!(error.error, Error::Interrupted(_)), "{error:?}");
-            assert_eq!(dir.names(), [""; 0], "{after}");
-            interrupted += 1;
-        } else {
-            assert_eq!(dir.names(), ["a.copc.laz"], "{after}");
-            whole += 1;
-            if whole == 3 {
-                break;
+        let (steps, is_ending) = (AtomicU64::new(0), AtomicBool::new(false));
+        let call = |call: &'static str, _: Option<&StageChunk<'_>>| {
+            if ["begin", "end", "commit", "merge", "join", "finish"].contains(&call) {
+                steps.fetch_add(1, Ordering::SeqCst);
             }
+            if call == "finish" {
+                is_ending.store(true, Ordering::SeqCst);
+            }
+            Ok(())
+        };
+        let ask = || {
+            let step = match is_ending.load(Ordering::SeqCst) {
+                true => steps.fetch_add(1, Ordering::SeqCst),
+                // The runner asks by the clock.
+                false => steps.load(Ordering::SeqCst),
+            };
+            (step >= at).then_some(Signal::Interrupt)
+        };
+        let engine = hooked(&plan, Needs::default(), &call);
+        let ended = run(engine, &pool(1), &no_files(), |s| s.interrupted = &ask);
+        let is_ending = is_ending.into_inner();
+        (ended.error, dir.names(), steps.into_inner(), is_ending)
+    };
+    let (error, names, steps, _) = of(u64::MAX);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(names, ["a.copc.laz"]);
+    // Those of the chunks, and some of the hundreds of the writer up to the last.
+    let some = (0..12).chain((12..steps).step_by(23)).chain([steps - 1]);
+    let (mut at_the_end, mut most) = (0, 0);
+    for at in some {
+        let (error, names, asked, is_ending) = of(at);
+        let error = error.unwrap_or_else(|| panic!("{at} of {steps}")).error;
+        assert!(matches!(error, Error::Interrupted(_)), "{error:?}");
+        assert_eq!(names, [""; 0], "{at} of {steps}");
+        if is_ending {
+            most = most.max(asked - at);
+            at_the_end += 1;
         }
     }
-    assert!(interrupted > 3, "{interrupted}");
+    println!("{at_the_end} at the end of {steps}, most {most}");
+    // The writer asks for each node, and not only as it begins, and does no more than it had
+    // in hand.
+    assert!(at_the_end > 10, "{at_the_end} of {steps}");
+    assert!(most <= 16, "{most} of {steps}");
 }

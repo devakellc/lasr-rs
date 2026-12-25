@@ -397,6 +397,39 @@ fn s3_access_that_is_not_set_up() {
     assert!(server.seen().is_empty());
 }
 
+/// D415: a profile of single sign-on or of a role, in the files of a home, is told with
+/// the command that gives its keys, and nothing is asked of anybody.
+#[test]
+fn a_profile_that_is_not_supported_says_how_to_get_keys() {
+    let server = TestServer::start();
+    let home = std::env::temp_dir().join(format!("lasr-cli-home-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".aws")).unwrap();
+    let env = [
+        ("AWS_ACCESS_KEY_ID", ""),
+        ("AWS_SECRET_ACCESS_KEY", ""),
+        ("AWS_SESSION_TOKEN", ""),
+        ("HOME", home.to_str().unwrap()),
+        ("USERPROFILE", home.to_str().unwrap()),
+    ];
+    let mut told = Vec::new();
+    for profile in [
+        "sso_session = QZXJ",
+        "role_arn = QZXJ\nsource_profile = QZXJ",
+    ] {
+        let text = format!("[default]\n{profile}\n");
+        std::fs::write(home.join(".aws/config"), text).unwrap();
+        told.push(info(&server, &["s3://bucket/a.las"], &env));
+    }
+    std::fs::remove_dir_all(&home).unwrap();
+    for (ran, setting) in told.iter().zip(["sso_*", "role_arn"]) {
+        assert_eq!(ran.status, Some(1), "{}", ran.error);
+        for part in [setting, "aws configure export-credentials --profile NAME"] {
+            assert!(ran.error.contains(part), "{}", ran.error);
+        }
+    }
+    assert!(server.seen().is_empty());
+}
+
 /// What S3 access passed over is of no source, and is told once (D51).
 #[test]
 fn a_warning_of_s3_access_is_told_once() {

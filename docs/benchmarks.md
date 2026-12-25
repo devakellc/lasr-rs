@@ -2512,6 +2512,33 @@ The unit tests of the signer and of the hierarchy walk:
 cargo test --manifest-path spikes/Cargo.toml --release
 ```
 
+### What stands behind the defaults of the scheduler
+
+Gone through on 2026-12-24 for OQ-6; nothing was measured for it. "Real" is a
+public server, one host and one dataset (P0-6); "local" the test server;
+"simulated" the model of P1-5c.
+
+| Setting | Default | Behind it | What would settle it |
+|---|---|---|---|
+| `ceiling` | 64 | Real: 1.69 times the rate of 32, no refusal; nothing above 64 | `whole.py --connections 8 16 32 64`, both datasets |
+| `initial_limit` | 8 | Arithmetic only: how long the limit takes to rise | `headers` of `hosts.py`, the default beside a fixed 32 and 64 |
+| `growth_percent`, `interval`, `rate_margin_percent` | 150, 1 s, 200 | Simulated and local, as one rule with others (D81, P1-9) | `headers`, `slow` and `stops` |
+| `failure_percent` | 5 | Simulated and local (D80); no real server has refused | `whole.py --connections`, if one refuses; else it stays open |
+| `hold_after_halving` | 5 s | Simulated, never varied alone | `long`, if the limit falls |
+| `retries`, `backoff`, `max_backoff` | 5, 0.2 s, 20 s | None: no real request was ever retried | Nothing planned; only a server that refuses |
+| `merge_gap` | 64 KiB | Arithmetic: a request costs 0.28 s, the gap far less | Nothing planned: a remote COPC file, by the gap |
+| `merge_max` | 8 MiB | None: the largest answer had 0.71 MB | The same |
+| `max_held_bytes` | 512 MiB | Real: 6 MB waited at most. Local: the bound holds (IO-14) | Only a link faster than the decoder |
+| `max_metadata_bytes` | 256 MiB | None for the number; a bound chosen by the owner (D135) | A dataset with a large hierarchy |
+| `max_shared_bytes` | 256 MiB | Real tiles, replayed: none fetched twice in up to 64 chunks, 16.1 % more bytes with 16 MiB and one chunk at a time. A wider query: a model, 85.5 MB | A query two to three times as wide |
+
+So the ceiling, the bytes that are held and the bytes that are shared rest on
+real data, from one host. The piece `hosts` and the runs at a fixed number of
+connections, which no piece of the night calls, give the first four rows their
+second host. The retries, the merging and the metadata have no measurement
+planned; no reader was seen to suffer from them, and they can change without
+changing a result.
+
 ## P1-5c: rules for the limit of requests in flight
 
 For OQ-38 of the specification: rule E, which the scheduler had, falls to one
@@ -3153,6 +3180,31 @@ exit
 
 Then delete the access key in the console of IAM.
 
+With single sign-on or a role, and without a key made for the test, there is
+another way. It is read in the documentation of the AWS command line, version 2,
+and nobody has run it with that program. On a computer that has it and is signed
+in, this takes the place of `env -i ... bash` and of the two questions; `NAME`
+is the profile:
+
+```sh
+(
+  eval "$(aws configure export-credentials --profile NAME --format env)"
+  for name in ${!AWS_@}; do
+    case $name in
+      AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY | AWS_SESSION_TOKEN) ;;
+      *) unset "$name" ;;
+    esac
+  done
+  HOME="$(mktemp -d)" exec bash --noprofile --norc
+)
+```
+
+In the shell that this opens, `unset HISTFILE` comes first, and before read 4
+`unset AWS_SESSION_TOKEN` too. These keys reach whatever the profile does, not
+one file, and cannot be deleted: they end by themselves, after some hours at
+most. What is said above of an agent's terminal and of other programs holds for
+them all the more.
+
 Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
 location, the number of bytes, their SHA-256, the region that the bucket
 reported and the counters, and no key. What to expect: 1 and 3 say
@@ -3774,10 +3826,30 @@ compared. The memory is what the resident set grew by, without the input.
   the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
   not count for the grid, beside 1.4 without that point. The cells of a raster
   row by row took 0.6 to 1.0 µs in all of these.
-- Not remedied: points on two lines far apart, where nearly all cells of the grid
-  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+- Not remedied then, and since in part ("Rasters across gaps between the
+  points"): points on two lines far apart, where nearly all cells of the grid are
+  empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
   that jumps from one line to the other. A tree over the triangles in place of the
   grid took more there, 1.6 ms, and 1.7 times as long for usual points.
+- Since 2026-12-25 the hash of the hull is searched as far as the hull is long,
+  not for 8 buckets alone. Without a point in those 8 the walk to the side that
+  a new point sees began anywhere on the hull, and grew with it: 2.4, 5.5 and
+  14.2 steps a point among 0.14, 0.57 and 2.5 million ground points of a
+  benchmark tile, 4.6, 11.4 and 27.5 among 0.49, 2.0 and 8.1 million of all its
+  points, up to 451 for one. Now it is 1.0 on average at each size; among 9.0
+  million of another tile 1.01, and 60 at most. A growing spiral of 1,000,000
+  points can cost more than before, 36.7 buckets and steps a point against 8.4,
+  and was not slower in two pairs of runs. The triangles are the same bytes, for
+  the clouds of the next table and for each kind of the example (300,000 or
+  1,000,000 points). Processor seconds of the example without its search of
+  places, on one thread, before and now in turn, three times, on a busy machine
+  (a load of 130 to 150):
+
+| Points | Before | Now |
+|---|---|---|
+| 2,025,911, every fourth of the tile | 2.5 to 2.6 | 2.1 to 2.2 |
+| 2,520,783, its ground | 3.2 to 3.4 | 2.6 to 2.9 |
+| 8,103,641, all | 13.5 to 14.2 | 10.1 to 10.7 |
 
 ```sh
 cargo build --release -p lasr-algo --example delaunay
@@ -4467,6 +4539,58 @@ the code of 39e136c5. One run each, at a load of 230 to 480:
   with one arena of the allocator (`MALLOC_ARENA_MAX=1`): about half of that peak
   was memory that threads had given back and the process kept.
 
+Once beside lasR, on 2026-12-24: the tile 503379 as it is (44,847,974 points),
+in one chunk, one run each, lasR first and `lasr run` right after it. lasR is
+its experimental COPC writer at `4c33c16a`, built in the reference container,
+with `ncores` 1 and `density` 128; its time is that of the call that runs the
+pipeline. Ours is the release build of `d549c768` with
+`--memory=600M --threads 1`; its time is that of the whole process.
+
+| | Time | CPU time (user and system) | Peak memory | File | Load of the machine |
+|---|---|---|---|---|---|
+| lasR | 172.1 s | not recorded | 536 MiB | 274,301,069 bytes | 79 to 134 |
+| `lasr run` | 125.5 s | 95.2 s | 336 MiB | 274,358,608 bytes | 135 to 178 |
+
+Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
+each, and builds and test programs of other work ran beside both on the 36
+processors, more of them beside ours. More threads and the tiles with their
+points in another order were not compared with lasR; the series that D370 asks
+for is still to be run.
+
+## P5a-1c: the input of the octree
+
+2026-12-24, the machine of 36 processors, while much other work ran on it: the
+load was 87 to 330. The same third of the tile 503379 as above, 14,953,607 points,
+as one COPC file and as one LAZ file, by 34045ddf ("before") and by da2b0d38
+("after"), one run after the other. 3 rounds with 1 and 4 threads, 8 with 8 and
+16, of which 5 were added because 3 did not settle it; every run is in the table.
+Seconds of wall time, median (least to most). "Faster" counts the rounds in which
+"after" took less time than "before".
+
+| `--memory` | Threads | Before | After | Faster | LAZ | After, times LAZ |
+|---|---|---|---|---|---|---|
+| 600M | 1 | 43.3 (34.4 to 61.9) | 44.5 (35.8 to 60.6) | 1 of 3 | 24.5 (21.5 to 32.7) | 1.93 |
+| 600M | 4 | 21.6 (16.8 to 37.1) | 15.8 (14.3 to 29.5) | 3 of 3 | 11.0 (7.3 to 20.3) | 1.51 |
+| 600M | 8 | 14.2 (10.7 to 23.6) | 11.1 (6.8 to 18.9) | 7 of 8 | 5.9 (4.4 to 13.5) | 1.92 |
+| 600M | 16 | 22.5 (19.9 to 35.7) | 10.7 (6.8 to 17.5) | 8 of 8 | 3.9 (2.6 to 8.2) | 2.73 |
+| 4G | 1 | 41.9 (38.0 to 94.2) | 40.0 (35.6 to 126.0) | 1 of 3 | 24.5 (23.1 to 48.9) | 1.71 |
+| 4G | 4 | 17.0 (14.9 to 34.3) | 13.9 (13.4 to 31.2) | 3 of 3 | 10.2 (8.1 to 17.9) | 1.66 |
+| 4G | 8 | 11.9 (7.9 to 24.2) | 8.9 (6.3 to 17.0) | 7 of 8 | 5.9 (4.0 to 12.6) | 1.56 |
+| 4G | 16 | 9.8 (5.7 to 16.5) | 7.3 (4.3 to 15.1) | 7 of 8 | 4.2 (2.0 to 7.3) | 2.03 |
+
+- All 88 COPC files have the same bytes.
+- "Times LAZ" is the median over the rounds of a run beside the LAZ run of the
+  same round. LAZ is the median of both programs.
+- The CPU time has not changed: 33 to 34 s before and after, and 20 to 21 s for
+  LAZ, about 1.6 times. What was gained is that threads no longer wait for one
+  another. On one thread nothing was gained.
+- The aim of the package, 1.3 times the time of LAZ, is not reached, and is
+  out of reach while the CPU time stays: compressing alone takes 11 s of it, and
+  beside that the points are read, packed, sampled and sorted.
+- With 16 threads and 600 MiB "before" was slower than with 8. The plan had set
+  aside memory for compressors while points still came, which left nothing for the
+  chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
@@ -4861,6 +4985,190 @@ above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
 characters. A chunk that was planned at 304 MB so took 686 MB at its peak.
 
+## P4-2: a remote query up to the tops of trees
+
+The remote benchmark query (section 2.3 of the plan), from its recording on the
+local test server over HTTP: `triangulate` of the ground, `transform_with`,
+`rasterize` with `max` at 1 m, and `local_maximum` with `ws` 5 and `min_height`
+2, to GeoJSON. The needs of the stages add up to a buffer of 24.5 m, for which the
+query asks for no more tiles than without one.
+
+One run each of `lasr run` with `--threads 8` and `--memory 8G`, release build,
+on 2026-12-25. **The machine was busy**: 36 logical CPUs with a load average of
+250 to 290. The seconds are recorded and say nothing about the speed: a second
+run of the rectangle, at a load average of about 170, took 94 s, with a peak of
+2,162 MiB. Its requests, bytes and tops were the same.
+
+| Query | Chunks | Requests | Bytes | Tiles asked for again | Peak memory, MiB | Seconds | Tops |
+|---|---|---|---|---|---|---|---|
+| The rectangle, 58.6 million points | 22 | 1,602 | 390,949,569 | 0 | 2,111 | 217 | 108,531 |
+| A circle of 300 m in it | 1 | 249 | 62,605,699 | 0 | 285 | 4.7 | 3,825 |
+
+- Of the requests for the rectangle 1,592 are for tiles, each once: 390,893,192
+  bytes, 1.00 times what the query needs, where QR-4 allows 1.05. The other 10,
+  56,377 bytes, are for `ept.json` and the hierarchy.
+- The tops of the circle are those of the same run on the files of the recording
+  without a server. For the rectangle this was not compared.
+- lasR was not run beside it.
+
+```sh
+cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
+    --test-threads=1 replay
+```
+
+A test that always runs does the same with a circle in a small COPC file, and
+holds its requests and bytes to a bound.
+
+## P5b-1: FlatGeobuf
+
+2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
+the times are provisional, and a second run at a lower priority took ten times as
+long. The memory is not. `spikes/flatgeobuf/run.sh` writes points with one
+attribute to a file, with the writer of `lasr-io` and with the `flatgeobuf` crate
+7.2.0, both with the index, each in a process of its own.
+
+```sh
+spikes/flatgeobuf/run.sh DIRECTORY             # 10 million points
+spikes/flatgeobuf/run.sh DIRECTORY 1000000
+```
+
+| Points | Writer | Seconds | Peak, MiB | File |
+|---|---|---|---|---|
+| 1 million | `lasr-io` | 2.6 | 61 | 162.7 MB |
+| 1 million | the crate | 9.5 | 65 | 146.7 MB |
+| 10 million | `lasr-io` | 69 | 62 | 1,626.7 MB |
+| 10 million | the crate | 69 | 636 | 1,466.7 MB |
+
+- The peak of `lasr-io` does not grow with the features: it sorts within 64 MiB,
+  and within 8 MiB for the file of a chunk (IO-70). That of the crate does, since
+  it keeps the box of each.
+- The file of `lasr-io` is larger by the 16 bytes that align each of these
+  features (IO-70). Its scratch file had 2,040 MB before the end.
+- A signal stopped the end of the file of 10 million points after 0.01 s. The
+  longest time between two questions whether to go on was 0.8 s in that run.
+
+## P5b-2: `write_lax`
+
+- *The indexes in lasR and LASlib* (2026-12-24, reference image). `write_lax`
+  made the indexes of seven files, four LAS and three LAZ, beside them and, for
+  the LAZ files, inside too. For each file one rectangle around all points and 24
+  rectangles and circles at random were asked of lasR with and without the index,
+  and of LASlib's reader with it: 175 regions, and no difference between lasR with
+  either index and without one. LASlib finds as many points as lasR, or as a count
+  over all points of a LAS file gives. The two are not one in
+  `header_bounds_stale.las`, whose header has a wrong box: 77 points lie in the
+  first region and LASlib finds them, and lasR finds 64, with an index or not.
+- *Memory.* A LAZ file of 59,552,763 points, 322 MB, on 4 threads (release
+  build): 27 MiB resident at the peak with the index beside it, and 35 MiB with
+  the index inside a new copy. The index has 198 KB. Times were not taken: the
+  machine was under load.
+
+## P6c-1: lasR's own tests
+
+`tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
+lasR's engine, in a second image with `testthat` 3.2.1, `terra` 1.7-65, `sf`
+1.0-15, `httpuv` and `pytest`, 539 MB compressed where the reference image has
+510, built in 57 s on top of it. All 406 tests, two files at once with 2
+processors, on a machine that did much else (a load of 150 on 36 processors):
+308 s through lasR, 214 and 228 s through `lasr run`. On a runner of GitHub the
+step that builds the program and the image and runs them takes 3.8 minutes.
+Three runs of the program gave every test the same class and, but for the names
+of temporary files and ports, the same text.
+
+The list is that of lasr-rs at 5a1d9bab, which has trees, outlines, `svd` and
+`write_cog`. At 0b81a458, without them, 105 tests passed with a run and 56
+waited for a stage; none waits now.
+
+| Class | Tests |
+|---|---|
+| Pass, with a run of lasr-rs | 127 |
+| Pass without one: the test only makes pipelines | 96 |
+| Pass, but lasR alone ran, for `callback` | 20 |
+| Pass behind GeoPackage | 17 |
+| Another result behind GeoPackage | 12 |
+| Not supported by decision: data of R and its code, PCD, `write_vpc` | 54 |
+| Another text of an error (D402) | 23 |
+| Another result, or another refusal | 35 |
+| Skipped, for a gap of the front end | 1 |
+| Do not pass through lasR in this image | 21 |
+
+lasr-rs refuses GeoPackage by decision (IO-61), and 28 of the tests that waited
+ask for it. So that their values are seen, such a run is made again with
+GeoJSON, of which `sf` makes the file that the test reads. Of the 12 that
+differ then, 10 are by the rule for equal tops (V380), among them the crowns of
+two trees; one is by `-keep_every_nth` (V42), and one is `hulls` before the
+reader (V474).
+
+An error with other words than the test wants does not end a test any more, so
+that the errors after it are seen as well. That showed V474, and V63 in
+`sampling_pixel` with cells of 0.001.
+
+Of the three tests that make an index with `write_lax` two pass, one of which
+has lasR read with it. The third stops at `write_vpc`. Its first part, run alone
+on four files of `bcts`: lasR finds the index in each, the same points as before
+in each file, and 6,368 in a circle with its buffer, as with its own indexes.
+
+Of those that pass, 25 look at no value of a stage, but that no error comes or
+that a file is there; the list names them.
+
+The reasons of all that differ are in `known.tsv`. In three of them a raster of
+`spikefree` on `Megaplot.las` has 8 cells without data that lasR fills. The
+outline of the
+points runs through the centres of 401 cells, of which lasR leaves 393 empty and
+fills these 8, by the triangle that its index names first; here none has a value
+(V341, D421). Beside these, 297, 178 and 202 cells of the three tests have
+another value, by up to 16 m, since the surface of lasR depends on the order of
+the points (V323): 219 change in lasR itself when the points are sorted.
+
+`pit_fill` on a triangulation of the first returns of two tiles gives 88,554
+cells without data where the test wants 88,555, and 2,740 of 1.7 million cells
+have another value than in lasR. Two runs of lasR differ in 2,446 (V296).
+
+## Rasters across gaps between the points
+
+`lasr run` before and after the mend, on 2026-12-24, on 8 threads, one run each.
+The machine was very busy (a load of 90 to 290 on 36 CPUs): the CPU times are
+rough. The file is a COPC of four tiles cut to 1,000,000 points each, about 800
+m apart, in one chunk; most of the 1,908 by 1,028 cells of 1 m lie in the gaps.
+Each pair of rasters has the same bytes.
+
+| Pipeline | CPU before, s | CPU after, s |
+|---|---|---|
+| `triangulate` of the ground and `rasterize`, 1 m | 117 | 5.1 |
+| `spikefree`, 1 m | 26.2 | 8.4 |
+| `spikefree`, 0.5 m | 77.9 | 11.2 |
+
+The time went into the walks to the triangle of each cell. In a gap no triangle
+has a corner, and a walk began at the last cell before it that had one, or for
+`spikefree` at a vertex beyond the gap, and crossed the long triangles between.
+Triangles that a walk goes through for each of 1,000,000 cells, row by row, of
+points in four squares, 2.7 of their sides apart:
+
+| Points | Before | After |
+|---|---|---|
+| 40,000 | 12.6 | 1.4 |
+| 640,000 | 123 | 1.9 |
+| 2,560,000 | 355 | 2.0 |
+
+- A cell of the grid without a corner of a triangle now has the triangle at its
+  middle. Finding them made the grid of 5,119,668 triangles in 0.15 s in place of
+  0.09.
+- Not remedied: when nearly all points lie on the borders of gaps, as on two
+  slanted lines far apart, 179 triangles for each cell among 100,000 points, 263
+  before.
+- `transform_with` over a triangulation, on 2026-12-25: 1,000,000 points in no
+  order all over a square of 3.2 km, whose ground, 1,000,000 points more, lies in
+  its four corners. The run took 6.2 and 6.3 s of CPU, and 20.5 and 20.7 before.
+- 210 clouds at random, most with gaps, points on sides of triangles, a
+  `max_edge` or chunks, for each of the two pipelines and for `transform_with`,
+  and the corpus cases with these stages: every file had the same bytes before
+  and after.
+
+```sh
+cargo build --release -p lasr-algo --example delaunay
+target/release/examples/delaunay squares 2560000
+```
+
 ## How the stages grow (the survey of 2026-12-25)
 
 Whether the time or the memory of a stage grows faster than its points, and
@@ -4870,71 +5178,81 @@ has them). Our own program only, release builds of 8366da33, and of 3ea945e4 for
 the stages of trees. The machine was very busy (a load of 83 to 542 on 36 CPUs),
 so what is given is processor time, not the time of the clock. Most was run once,
 and so most exponents are of one run each; what stood out was run two to four
-times, median given ("runs"), and those runs are within 15 % of each other, but
+times, median given ("runs"), and those runs are within 16 % of each other, but
 for `classify_with_csf` on 8 threads (up to 2.5 times).
 
 Squares of a benchmark tile with 0.5, 2 and 8.1 million points, each one chunk.
 Seconds without what the same pipeline takes without the stage; the exponents of
 the points on one thread, where the times are long enough (n log n is 1.07);
-then on 8 threads, and by how much more than its busiest thread all threads
-together worked: the most that threads can bring. The memory is the most that was
-resident, beside that of `lasr plan`. The load is the median over the
-runs of a row. Stages below half a second at 8 million points are left out.
+then on 8 threads, and by how much more than its busiest thread all threads of
+the whole run worked together: the most that threads can bring. The memory is
+the most that was resident, beside that of `lasr plan`. The load is the median
+over the runs of a row. Stages below half a second at 8 million points are left
+out.
 
-| Stage | 0.5 | 2 | 8 | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads | GB at 8 | plan | GB at 8, 8 threads | runs | load |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `nothing` | 0.07 | 0.28 | 1.10 | 0.99 | 0.97 | 1.20 | 5.7 | 0.32 | 0.24 | 0.32 | 4 | 367 |
-| `nothing`, streaming | 0.07 | 0.25 | 0.90 | 0.90 | 0.91 | 1.05 | 5.5 | 0.12 | 0.07 | 0.22 | 3 | 259 |
-| `summarise` | 0.03 | 0.15 | 0.52 |  | 0.88 | 0.49 | 5.1 | 0.38 | 0.32 | 0.38 | 1 | 417 |
-| `summarise`, hard | 0.13 | 0.51 | 1.92 | 0.95 | 0.96 | 1.93 | 3.6 | 0.45 | 0.32 | 0.48 | 1 | 417 |
-| `sort` | 0.06 | 0.21 | 0.89 | 0.93 | 1.05 | 0.85 | 7.1 | 0.45 | 0.57 | 0.45 | 1 | 415 |
-| `write_las` | 0.06 | 0.23 | 0.87 | 0.99 | 0.95 | 0.87 | 5.6 | 0.11 | 0.11 | 0.29 | 1 | 415 |
-| `write_las`, laz | 0.32 | 1.24 | 4.91 | 0.95 | 0.99 | 4.88 | 6.9 | 0.11 | 0.11 | 0.40 | 1 | 426 |
-| `rasterize` | 0.06 | 0.22 | 0.80 | 0.91 | 0.93 | 0.79 | 5.0 | 0.12 | 0.09 | 0.28 | 1 | 412 |
-| `rasterize`, mean | 0.18 | 0.67 | 2.89 | 0.93 | 1.05 | 2.72 | 5.3 | 0.45 | 0.49 | 0.45 | 1 | 426 |
-| `rasterize`, hard | 6.68 | 27.51 | 111.21 | 1.01 | 1.00 | 109.99 | 7.7 | 0.45 | 0.50 | 0.46 | 1 | 402 |
-| `rasterize`, fine | 0.09 | 0.40 | 1.52 | 1.05 | 0.95 | 1.48 | 5.0 | 0.13 | 0.09 | 0.28 | 1 | 417 |
-| `triangulate` | 0.15 | 0.67 | 3.90 | 1.08 | 1.27 | 3.84 | 1.5 | 0.46 | 0.81 | 0.50 | 1 | 415 |
-| `triangulate`, all | 0.60 | 2.94 | 15.43 | 1.13 | 1.19 | 15.80 | 1.2 | 0.89 | 0.81 | 0.89 | 3 | 253 |
-| `rasterize a mesh` | 0.02 | 0.17 | 1.54 |  | 1.57 | -0.58 | 1.3 | 0.89 | 0.81 | 0.90 | 1 | 413 |
-| `rasterize a mesh`, hard | 0.83 | 3.70 | 20.35 | 1.06 | 1.22 | 18.71 | 2.4 | 0.92 | 0.88 | 0.93 | 3 | 270 |
-| `focal` | 0.05 | 0.22 | 1.02 | 1.02 | 1.08 | 1.01 | 6.3 | 0.33 | 0.39 | 0.33 | 1 | 409 |
-| `focal`, hard | 0.35 | 1.46 | 6.42 | 1.01 | 1.06 | 6.33 | 5.9 | 0.32 | 0.46 | 0.35 | 1 | 413 |
-| `pit_fill` | 0.05 | 0.23 | 1.04 | 1.04 | 1.07 | 1.01 | 5.5 | 0.33 | 0.39 | 0.31 | 1 | 407 |
-| `pit_fill`, hard | 1.27 | 4.62 | 18.03 | 0.92 | 0.98 | 18.65 | 6.7 | 0.33 | 0.46 | 0.37 | 1 | 407 |
-| `spikefree` | 0.87 | 3.99 | 19.71 | 1.09 | 1.15 | 19.84 | 1.1 | 0.85 | 2.60 | 0.86 | 3 | 252 |
-| `spikefree`, hard | 0.95 | 4.08 | 20.68 | 1.03 | 1.16 | 19.38 | 1.9 | 0.57 | 2.73 | 0.56 | 3 | 235 |
-| `classify_with_csf` | 0.23 | 0.73 | 3.43 | 0.81 | 1.11 | 15.63 | 5.0 | 0.51 | 0.42 | 0.50 | 3 | 235 |
-| `classify_with_csf`, hard | 0.63 | 2.85 | 15.62 | 1.08 | 1.22 | 74.64 | 6.8 | 0.60 | 0.51 | 0.60 | 3 | 235 |
-| `classify_with_ptd` | 1.01 | 4.06 | 18.19 | 0.99 | 1.08 | 18.44 | 2.3 | 0.63 | 1.20 | 0.66 | 3 | 230 |
-| `classify_with_ptd`, hard | 2.74 | 11.69 | 54.44 | 1.03 | 1.10 | 51.52 | 1.6 | 1.03 | 2.70 | 1.11 | 1 | 410 |
-| `classify_with_ivf` | 0.06 | 0.24 | 0.95 | 0.99 | 0.98 | 0.92 | 6.1 | 0.45 | 1.00 | 0.44 | 1 | 414 |
-| `classify_with_ivf`, hard | 0.19 | 0.78 | 3.22 | 1.01 | 1.02 | 3.22 | 5.1 | 0.78 | 1.00 | 0.78 | 1 | 411 |
-| `classify_with_ipf` | 0.25 | 1.11 | 4.99 | 1.07 | 1.08 | 5.10 | 5.9 | 0.45 | 0.36 | 0.45 | 3 | 231 |
-| `classify_with_ipf`, hard | 3.12 | 13.16 | 55.60 | 1.02 | 1.03 | 54.90 | 7.1 | 0.45 | 0.36 | 0.46 | 1 | 403 |
-| `classify_with_sor` | 1.08 | 4.57 | 19.13 | 1.03 | 1.03 | 18.92 | 6.6 | 0.51 | 0.47 | 0.53 | 1 | 384 |
-| `classify_with_sor`, hard | 7.02 | 29.00 | 118.64 | 1.01 | 1.01 | 118.69 | 7.3 | 0.51 | 0.47 | 0.50 | 1 | 432 |
-| `filter_grid`, hard | 0.09 | 0.36 | 1.55 | 0.99 | 1.04 | 1.57 | 4.8 | 0.45 | 0.57 | 0.44 | 1 | 399 |
-| `sampling_pixel` | 0.08 | 0.32 | 1.39 | 1.00 | 1.04 | 1.37 | 7.4 | 0.45 | 0.57 | 0.45 | 1 | 399 |
-| `sampling_pixel`, hard | 0.09 | 0.35 | 1.53 | 1.01 | 1.05 | 1.54 | 6.5 | 0.51 | 0.63 | 0.51 | 1 | 399 |
-| `sampling_voxel` | 0.11 | 0.48 | 1.96 | 1.03 | 1.01 | 1.89 | 7.7 | 0.45 | 0.57 | 0.44 | 1 | 399 |
-| `sampling_voxel`, hard | 0.16 | 0.74 | 3.23 | 1.09 | 1.06 | 3.06 | 6.5 | 0.45 | 0.57 | 0.44 | 1 | 384 |
-| `sampling_poisson` | 0.37 | 1.69 | 7.05 | 1.08 | 1.02 | 6.95 | 6.5 | 0.61 | 1.05 | 0.61 | 1 | 368 |
-| `sampling_poisson`, hard | 0.38 | 1.57 | 6.75 | 1.02 | 1.04 | 6.70 | 5.5 | 1.06 | 1.05 | 1.07 | 1 | 368 |
-| `svd` | 2.23 | 9.83 | 39.90 | 1.06 | 1.00 | 41.96 | 6.6 | 0.53 | 0.70 | 0.58 | 1 | 329 |
-| `svd`, hard | 9.26 | 38.69 | 156.70 | 1.02 | 1.00 | 158.52 | 6.7 | 2.05 | 3.16 | 2.17 | 1 | 224 |
-| `local_maximum` | 0.13 | 0.52 | 1.94 | 0.97 | 0.94 | 1.97 | 6.8 | 0.53 | 0.54 | 0.56 | 1 | 216 |
-| `local_maximum`, hard | 0.11 | 0.49 | 1.84 | 1.09 | 0.94 | 1.86 | 5.9 | 0.53 | 0.54 | 0.55 | 1 | 211 |
-| `local_maximum`, raster | 0.06 | 0.23 | 1.00 | 0.97 | 1.05 | 1.01 | 6.0 | 0.27 | 0.40 | 0.32 | 1 | 206 |
-| `local_maximum`, raster, hard | 0.13 | 0.56 | 2.34 | 1.03 | 1.03 | 2.28 | 5.0 | 0.34 | 0.54 | 0.43 | 3 | 159 |
-| `region_growing`, hard | 0.10 | 0.32 | 1.72 | 0.79 | 1.21 | 1.75 | 6.1 | 0.34 | 0.66 | 0.47 | 3 | 156 |
-| `neighborhood_metrics` | 0.13 | 0.57 | 2.47 | 1.06 | 1.05 | 2.61 | 6.7 | 0.40 | 0.41 | 0.45 | 1 | 210 |
-| `neighborhood_metrics`, hard | 1.09 | 4.56 | 18.61 | 1.02 | 1.01 | 18.34 | 5.3 | 0.40 | 0.41 | 0.45 | 1 | 245 |
-| `hulls`, mesh | 0.13 | 0.37 | 2.46 | 0.76 | 1.36 | 0.64 | 1.3 | 0.85 | 0.82 | 0.87 | 3 | 160 |
-| `hulls`, hard | 0.33 | 1.35 | 6.99 | 1.00 | 1.18 | 5.95 | 1.6 | 1.03 | 0.82 | 1.10 | 3 | 164 |
+| Stage | 0.5 | 2 | 8 | share of the run | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads, run | GB at 8 | plan | GB at 8, 8 threads | runs | load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `nothing` | 0.07 | 0.28 | 1.10 | 100 % | 0.99 | 0.97 | 1.20 | 5.7 | 0.32 | 0.24 | 0.32 | 4 | 367 |
+| `nothing`, streaming | 0.07 | 0.25 | 0.90 | 100 % | 0.90 | 0.91 | 1.05 | 5.5 | 0.12 | 0.07 | 0.22 | 3 | 259 |
+| `summarise` | 0.03 | 0.15 | 0.52 | 32 % |  | 0.88 | 0.49 | 5.1 | 0.38 | 0.32 | 0.38 | 1 | 417 |
+| `summarise`, hard | 0.13 | 0.51 | 1.92 | 64 % | 0.95 | 0.96 | 1.93 | 3.6 | 0.45 | 0.32 | 0.48 | 1 | 417 |
+| `sort` | 0.06 | 0.21 | 0.89 | 45 % | 0.93 | 1.05 | 0.85 | 7.1 | 0.45 | 0.57 | 0.45 | 1 | 415 |
+| `write_las` | 0.06 | 0.23 | 0.87 | 49 % | 0.99 | 0.95 | 0.87 | 5.6 | 0.11 | 0.11 | 0.29 | 1 | 415 |
+| `write_las`, laz | 0.32 | 1.24 | 4.91 | 85 % | 0.95 | 0.99 | 4.88 | 6.9 | 0.11 | 0.11 | 0.40 | 1 | 426 |
+| `rasterize` | 0.06 | 0.22 | 0.80 | 47 % | 0.91 | 0.93 | 0.79 | 5.0 | 0.12 | 0.09 | 0.28 | 1 | 412 |
+| `rasterize`, mean | 0.18 | 0.67 | 2.89 | 72 % | 0.93 | 1.05 | 2.72 | 5.3 | 0.45 | 0.49 | 0.45 | 1 | 426 |
+| `rasterize`, hard | 6.68 | 27.51 | 111.21 | 99 % | 1.01 | 1.00 | 109.99 | 7.7 | 0.45 | 0.50 | 0.46 | 1 | 402 |
+| `rasterize`, fine | 0.09 | 0.40 | 1.52 | 63 % | 1.05 | 0.95 | 1.48 | 5.0 | 0.13 | 0.09 | 0.28 | 1 | 417 |
+| `triangulate` | 0.15 | 0.67 | 3.90 | 78 % | 1.08 | 1.27 | 3.84 | 1.5 | 0.46 | 0.81 | 0.50 | 1 | 415 |
+| `triangulate`, all | 0.60 | 2.94 | 15.43 | 93 % | 1.13 | 1.19 | 15.80 | 1.2 | 0.89 | 0.81 | 0.89 | 3 | 253 |
+| `rasterize a mesh` | 0.02 | 0.17 | 1.54 | 9 % |  | 1.57 | -0.58 | 1.3 | 0.89 | 0.81 | 0.90 | 1 | 413 |
+| `rasterize a mesh`, hard | 0.83 | 3.70 | 20.35 | 55 % | 1.06 | 1.22 | 18.71 | 2.4 | 0.92 | 0.88 | 0.93 | 3 | 270 |
+| `focal` | 0.05 | 0.22 | 1.02 | 37 % | 1.02 | 1.08 | 1.01 | 6.3 | 0.33 | 0.39 | 0.33 | 1 | 409 |
+| `focal`, hard | 0.35 | 1.46 | 6.42 | 73 % | 1.01 | 1.06 | 6.33 | 5.9 | 0.32 | 0.46 | 0.35 | 1 | 413 |
+| `pit_fill` | 0.05 | 0.23 | 1.04 | 38 % | 1.04 | 1.07 | 1.01 | 5.5 | 0.33 | 0.39 | 0.31 | 1 | 407 |
+| `pit_fill`, hard | 1.27 | 4.62 | 18.03 | 88 % | 0.92 | 0.98 | 18.65 | 6.7 | 0.33 | 0.46 | 0.37 | 1 | 407 |
+| `spikefree` | 0.87 | 3.99 | 19.71 | 95 % | 1.09 | 1.15 | 19.84 | 1.1 | 0.85 | 2.60 | 0.86 | 3 | 252 |
+| `spikefree`, hard | 0.95 | 4.08 | 20.68 | 95 % | 1.03 | 1.16 | 19.38 | 1.9 | 0.57 | 2.73 | 0.56 | 3 | 235 |
+| `classify_with_csf` | 0.23 | 0.73 | 3.43 | 76 % | 0.81 | 1.11 | 15.63 | 5.0 | 0.51 | 0.42 | 0.50 | 3 | 235 |
+| `classify_with_csf`, hard | 0.63 | 2.85 | 15.62 | 93 % | 1.08 | 1.22 | 74.64 | 6.8 | 0.60 | 0.51 | 0.60 | 3 | 235 |
+| `classify_with_ptd` | 1.01 | 4.06 | 18.19 | 94 % | 0.99 | 1.08 | 18.44 | 2.3 | 0.63 | 1.20 | 0.66 | 3 | 230 |
+| `classify_with_ptd`, hard | 2.74 | 11.69 | 54.44 | 98 % | 1.03 | 1.10 | 51.52 | 1.6 | 1.03 | 2.70 | 1.11 | 1 | 410 |
+| `classify_with_ivf` | 0.06 | 0.24 | 0.95 | 46 % | 0.99 | 0.98 | 0.92 | 6.1 | 0.45 | 1.00 | 0.44 | 1 | 414 |
+| `classify_with_ivf`, hard | 0.19 | 0.78 | 3.22 | 74 % | 1.01 | 1.02 | 3.22 | 5.1 | 0.78 | 1.00 | 0.78 | 1 | 411 |
+| `classify_with_ipf` | 0.25 | 1.11 | 4.99 | 82 % | 1.07 | 1.08 | 5.10 | 5.9 | 0.45 | 0.36 | 0.45 | 3 | 231 |
+| `classify_with_ipf`, hard | 3.12 | 13.16 | 55.60 | 98 % | 1.02 | 1.03 | 54.90 | 7.1 | 0.45 | 0.36 | 0.46 | 1 | 403 |
+| `classify_with_sor` | 1.08 | 4.57 | 19.13 | 95 % | 1.03 | 1.03 | 18.92 | 6.6 | 0.51 | 0.47 | 0.53 | 1 | 384 |
+| `classify_with_sor`, hard | 7.02 | 29.00 | 118.64 | 99 % | 1.01 | 1.01 | 118.69 | 7.3 | 0.51 | 0.47 | 0.50 | 1 | 432 |
+| `filter_grid`, hard | 0.09 | 0.36 | 1.55 | 58 % | 0.99 | 1.04 | 1.57 | 4.8 | 0.45 | 0.57 | 0.44 | 1 | 399 |
+| `sampling_pixel` | 0.08 | 0.32 | 1.39 | 56 % | 1.00 | 1.04 | 1.37 | 7.4 | 0.45 | 0.57 | 0.45 | 1 | 399 |
+| `sampling_pixel`, hard | 0.09 | 0.35 | 1.53 | 58 % | 1.01 | 1.05 | 1.54 | 6.5 | 0.51 | 0.63 | 0.51 | 1 | 399 |
+| `sampling_voxel` | 0.11 | 0.48 | 1.96 | 64 % | 1.03 | 1.01 | 1.89 | 7.7 | 0.45 | 0.57 | 0.44 | 1 | 399 |
+| `sampling_voxel`, hard | 0.16 | 0.74 | 3.23 | 75 % | 1.09 | 1.06 | 3.06 | 6.5 | 0.45 | 0.57 | 0.44 | 1 | 384 |
+| `sampling_poisson` | 0.37 | 1.69 | 7.05 | 86 % | 1.08 | 1.02 | 6.95 | 6.5 | 0.61 | 1.05 | 0.61 | 1 | 368 |
+| `sampling_poisson`, hard | 0.38 | 1.57 | 6.75 | 86 % | 1.02 | 1.04 | 6.70 | 5.5 | 1.06 | 1.05 | 1.07 | 1 | 368 |
+| `svd` | 2.23 | 9.83 | 39.90 | 97 % | 1.06 | 1.00 | 41.96 | 6.6 | 0.53 | 0.70 | 0.58 | 1 | 329 |
+| `svd`, hard | 9.26 | 38.69 | 156.70 | 99 % | 1.02 | 1.00 | 158.52 | 6.7 | 2.05 | 3.16 | 2.17 | 1 | 224 |
+| `local_maximum` | 0.13 | 0.52 | 1.94 | 64 % | 0.97 | 0.94 | 1.97 | 6.8 | 0.53 | 0.54 | 0.56 | 1 | 216 |
+| `local_maximum`, hard | 0.11 | 0.49 | 1.84 | 63 % | 1.09 | 0.94 | 1.86 | 5.9 | 0.53 | 0.54 | 0.55 | 1 | 211 |
+| `local_maximum`, raster | 0.06 | 0.23 | 1.00 | 35 % | 0.97 | 1.05 | 1.01 | 6.0 | 0.27 | 0.40 | 0.32 | 1 | 206 |
+| `local_maximum`, raster, hard | 0.13 | 0.56 | 2.34 | 48 % | 1.03 | 1.03 | 2.28 | 5.0 | 0.34 | 0.54 | 0.43 | 3 | 159 |
+| `region_growing`, hard | 0.10 | 0.32 | 1.72 | 26 % | 0.79 | 1.21 | 1.75 | 6.1 | 0.34 | 0.66 | 0.47 | 3 | 156 |
+| `neighborhood_metrics` | 0.13 | 0.57 | 2.47 | 47 % | 1.06 | 1.05 | 2.61 | 6.7 | 0.40 | 0.41 | 0.45 | 1 | 210 |
+| `neighborhood_metrics`, hard | 1.09 | 4.56 | 18.61 | 87 % | 1.02 | 1.01 | 18.34 | 5.3 | 0.40 | 0.41 | 0.45 | 1 | 245 |
+| `hulls`, mesh | 0.13 | 0.37 | 2.46 | 13 % | 0.76 | 1.36 | 0.64 | 1.3 | 0.85 | 0.82 | 0.87 | 3 | 160 |
+| `hulls`, hard | 0.33 | 1.35 | 6.99 | 29 % | 1.00 | 1.18 | 5.95 | 1.6 | 1.03 | 0.82 | 1.10 | 3 | 164 |
 
 - `triangulate` stands out: its walk along the hull grew with the cloud. It is
-  mended since ("The triangulation (P3b-1)").
+  mended since ("The triangulation (P3b-1)"): these runs are from before.
+- `classify_with_csf`, hard, grows with 1.22 (1.17 to 1.26 with the least and the
+  most of its three runs) because a larger square of this tile has more relief:
+  the cloth falls farther and needs 71 iterations at 2 million points and 102 at
+  8, and the work in each is the same per particle. That is the method, which
+  lasR has too.
+- `spikefree` (1.15, hard 1.16) is above n log n by no more than its runs differ.
+- Where the share of the run is below half, the time is the difference of two that
+  are not much apart, and the exponent says little; below a fifth it says nothing,
+  and one time on 8 threads is even below 0.
 - `classify_with_csf` takes 4 to 5 times the processor time on 8 threads, 82 to
   85 % of it in threads that wait for each other. On a quiet machine it is
   faster with them; on this one it was not. In eight chunks it does not happen.
@@ -4952,11 +5270,14 @@ runs of a row. Stages below half a second at 8 million points are left out.
   `classify_with_ipf` and `classify_with_sor` were not run so.
 - The hard `hulls`, with a limit on edges of 0.3 m that leaves a great many
   holes, holds 26 % more than its plan, 33 % on 8 threads, and 11 % with that
-  setting on one thread: the outline
-  is known only when it is there, and no plan has it (P4c-3).
-- What is added to a mesh (`rasterize a mesh`, `hulls`, mesh) is a small part of
-  a run of 15 s and more. Its exponents and its times on 8 threads say little;
-  one is even below 0. The time is that of the triangulation.
+  setting on one thread: the outline is known only when it is there, and no plan
+  has it (P4c-3).
+- In eight chunks the peak is not to be held against `largest_memory`, which is
+  that of one chunk: up to two chunks for each thread are in work at once (D214),
+  as far as the budget allows. `triangulate`, all, whose chunks each read the
+  whole tile here and are planned at 0.81 GB, took 1.8 GB on one thread with a
+  budget of 12 GB, 1.1 with 1.5 and with 1.2 GB; on 8 threads 4.1 with 12 GB and
+  1.5 with 3. No run went beyond its budget.
 
 Hard clouds of 1 million points, 0.25 million in brackets as an exponent, on one
 thread: `even`, at random; `cell`, all in one square metre; `lattice`; `same`,
@@ -4999,8 +5320,20 @@ middle:
 | `neighborhood_metrics`, hard | 6.22 (1.14) | 0.38 (1.04) | 0.25 (1.05) | 4.94 (1.16) | 1.17 (1.05) | 0.60 (0.96) |
 
 - No stage grew as the square of its points on any cloud of which both sizes
-  ended. The exponents of `spikefree` in one cell and of `classify_with_ptd` are
-  between these two small sizes; on the tile they are 1.15 and 1.10.
+  ended. Three exponents were above 1.2, and were looked into with 4 million
+  points too, on 76f44a83, three runs each. No search or walk gets longer:
+  - `classify_with_ptd` on `even`: 1.25 and then 1.19, hard 1.33 and then 1.17.
+    Passes (4, hard 5), looks and steps for each point and turned sides for each
+    vertex are the same from 62,500 to 4 million points.
+  - `spikefree` in one cell: 1.39 and then 1.18. Steps, turned sides and marked
+    cells for each point get fewer.
+  - In both the time for a step grows, and less so in larger clouds. Points come
+    in the order of their heights, each at another place in memory, so that this
+    is taken to be the caches; it was not measured.
+  - `classify_with_ipf`, hard, on the strip: 1.49 and 1.47. The strip stays as
+    long and gets denser, so that more points lie within the radius: 92 were
+    looked at for each point, 240, and 632. In a strip that is longer with more
+    points it is 240 in all sizes, and at 16 million `n` ends the search.
 - `spots` costs the raster of all that lies between them, 50 million cells of
   1 m; `strip` its cells too. A raster holds about two rows of output tiles that
   the plan did not count: 98 MB with 40,000 columns, for 4 rows as for 280, and
@@ -5011,4 +5344,5 @@ cargo build --release -p lasr-cli
 python3 tools/bench/stages.py make /dev/shm/survey tile.laz
 python3 tools/bench/stages.py run /dev/shm/survey survey.log
 python3 tools/bench/stages.py tables survey.log
+rm -r /dev/shm/survey  # it is memory
 ```

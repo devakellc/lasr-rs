@@ -765,21 +765,23 @@ fn stages_that_find_noise() {
 #[cfg(unix)]
 #[test]
 fn a_signal_while_nobody_reads_the_result() {
-    let Some(mut command) = running::heeding("TERM", env!("CARGO_BIN_EXE_lasr")) else {
-        return;
-    };
-    let scratch = Scratch::new();
-    let source = data("synthetic/edges/tiles/west.las");
-    // More than a pipe holds.
-    let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
-    set(&mut command, &["run", &file, "--threads=1"]);
-    let mut child = command.spawn().unwrap();
-    let unread = child.stdout.take();
-    let mut child = Running::of(child);
-    child.says("100 %");
-    child.kill("TERM");
-    assert_eq!(child.status().code(), Some(143), "{}", child.error());
-    drop(unread);
+    for (signal, expected) in [("TERM", 143), ("XCPU", 152)] {
+        let Some(mut command) = running::heeding(signal, env!("CARGO_BIN_EXE_lasr")) else {
+            continue;
+        };
+        let scratch = Scratch::new();
+        let source = data("synthetic/edges/tiles/west.las");
+        // More than a pipe holds.
+        let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
+        set(&mut command, &["run", &file, "--threads=1"]);
+        let mut child = command.spawn().unwrap();
+        let unread = child.stdout.take();
+        let mut child = Running::of(child);
+        child.says("100 %");
+        child.kill(signal);
+        assert_eq!(child.status().code(), Some(expected), "{}", child.error());
+        drop(unread);
+    }
 }
 
 #[cfg(unix)]
@@ -1100,6 +1102,254 @@ fn a_signal_ends_a_run_that_triangulates() {
         let names = ["many.las", "p.json"].map(String::from);
         assert_eq!(scratch.names(), BTreeSet::from(names), "{signal}");
     }
+}
+
+/// A run that needs more processor time than it may have (`ulimit -t`) ends as one that is
+/// told to, with a message that says why, and leaves nothing (D439).
+#[cfg(unix)]
+#[test]
+fn a_limit_on_processor_time_ends_a_run() {
+    let Some(mut shell) = running::heeding("XCPU", "sh") else {
+        return;
+    };
+    let scratch = Scratch::new();
+    let (source, output) = (scratch.0.join("many.las"), scratch.0.join("a.las"));
+    fs::write(&source, many_points(500_000)).unwrap();
+    fs::write(&output, "of before").unwrap();
+    // Many times what the limit lets it do, also when it is optimized.
+    let mut stages: String = (0..20)
+        .map(|k| {
+            format!(
+                r#", {{"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+                "uid": "t{k}"}}, {{"algoname": "rasterize", "connect": "t{k}", "res": 100,
+                "output": ""}}"#
+            )
+        })
+        .collect();
+    let written = in_json(&output);
+    stages += &format!(r#", {{"algoname": "write_las", "output": {written}}}"#);
+    let file = scratch.pipeline(&[&source], &stages);
+    // The soft limit alone: at the hard one the system ends the program.
+    let script = r#"ulimit -S -t 1; exec "$0" "$@""#;
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(
+        &mut shell,
+        &["-c", script, program, "run", &file, "--threads=1"],
+    );
+    let (status, out, error) = ran(&mut shell);
+    assert_eq!((status, out.as_str()), (Some(152), ""), "{error}");
+    let told = error.lines().filter(|line| line.starts_with("error: "));
+    let told: Vec<&str> = told.collect();
+    assert!(
+        told.len() == 1 && told[0].contains("processor time") && told[0].contains("ulimit -S -t"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");
+    let names = ["many.las", "a.las", "p.json"].map(String::from);
+    assert_eq!(scratch.names(), BTreeSet::from(names), "{error}");
+}
+
+/// A disk that is full in the middle of the file of a chunk, which a limit on the size of
+/// a file plays: the run ends, also with `--keep-going` (D419). It ends with its error, not
+/// by the signal of the limit (D434), says which file it was and leaves nothing of it, but
+/// what had that name before. The files of other chunks are whole or not there: how far
+/// these are when the run ends is up to the machine.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_during_a_run() {
+    for (name, stage) in [
+        (
+            "*_x.las",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.copc.laz",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.tif",
+            r#", {"algoname": "rasterize", "res": 1, "method": "max", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.geojson",
+            r#", {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "output": OUTPUT}"#,
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let sources = ["a.las", "b.las", "c.las"].map(|name| scratch.0.join(name));
+        for (source, count) in sources.iter().zip([40, 20_000, 40]) {
+            fs::write(source, many_points(count)).unwrap();
+        }
+        let files: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let output = in_json(&scratch.0.join(name));
+        let file = scratch.pipeline(&files, &stage.replace("OUTPUT", &output));
+        let arguments = ["run", &file, "--threads=1", "--keep-going"];
+        let [first, refused, last] = ["a", "b", "c"].map(|chunk| name.replace('*', chunk));
+        let (status, _, error) = ran(&mut lasr(&arguments));
+        assert_eq!(status, Some(0), "{error}");
+        let whole = [&first, &last].map(|name| (name, fs::read(scratch.0.join(name)).unwrap()));
+        for (name, _) in &whole {
+            fs::remove_file(scratch.0.join(name)).unwrap();
+        }
+        fs::write(scratch.0.join(&refused), "of before").unwrap();
+        // 64 blocks of 512 or 1,024 bytes: more than the files of the first and the last
+        // chunk need, and less than that of the one between them.
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let mut shell = Command::new("sh");
+        set(
+            &mut shell,
+            &[&["-c", script, program], &arguments[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        for part in ["chunk 1, b: ", &refused, "os error", "; the run ends, and "] {
+            assert!(told.contains(part), "{part}: {told}");
+        }
+        let left = fs::read(scratch.0.join(&refused)).unwrap();
+        assert_eq!(left, b"of before", "{told}");
+        let mut names = scratch.names();
+        for (name, whole) in &whole {
+            if names.remove(*name) {
+                assert!(
+                    fs::read(scratch.0.join(name)).unwrap() == *whole,
+                    "{name}: {told}"
+                );
+            }
+        }
+        let others = ["a.las", "b.las", "c.las", "p.json", &refused].map(String::from);
+        assert_eq!(names, BTreeSet::from(others), "{told}");
+    }
+}
+
+/// The same limit in the files of a run, a COPC file and a COG, and in the scratch files
+/// that they need: nothing is left, but what had the name before (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_at_the_end_of_a_run() {
+    let copc = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let cog = r#", {"algoname": "rasterize", "res": 1, "method": "max", "uid": "r"},
+        {"algoname": "write_cog", "connect": "r", "output": OUTPUT}"#;
+    // With the smaller budget the points wait on the disk.
+    for (name, stages, points, memory, refused) in [
+        ("x.copc.laz", copc, 20_000, "4G", "x.copc.laz: "),
+        ("x.copc.laz", copc, 600_000, "1M", "a scratch file in "),
+        ("x.tif", cog, 20_000, "4G", "x.tif: "),
+    ] {
+        let scratch = Scratch::new();
+        let (source, output) = (scratch.0.join("a.las"), scratch.0.join(name));
+        let waiting = scratch.0.join("waiting");
+        fs::create_dir(&waiting).unwrap();
+        fs::write(&source, many_points(points)).unwrap();
+        fs::write(&output, "of before").unwrap();
+        let file = scratch.pipeline(&[&source], &stages.replace("OUTPUT", &in_json(&output)));
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let (memory, directory) = (format!("--memory={memory}"), waiting.to_str().unwrap());
+        let mut shell = Command::new("sh");
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let options = [
+            "run",
+            &file,
+            "--threads=1",
+            &memory,
+            "--temp-dir",
+            directory,
+        ];
+        set(
+            &mut shell,
+            &[&["-c", script, program], &options[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        assert!(
+            told.contains(refused) && told.contains("os error"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");
+        assert_eq!(fs::read_dir(&waiting).unwrap().count(), 0, "{error}");
+        let names = ["a.las", "p.json", "waiting", name].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{error}");
+    }
+}
+
+/// The same limit where a file of the user is to be replaced by a copy with its index
+/// (ST-37): it stays as it was, and one that is small enough has its index (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_leaves_the_files_that_are_indexed() {
+    let scratch = Scratch::new();
+    let [a, b, points] = ["a.laz", "b.laz", "p.las"].map(|name| scratch.0.join(name));
+    fs::copy(data("lasr/Example.laz"), &a).unwrap();
+    fs::write(&points, many_points(100_000)).unwrap();
+    let stage = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let file = scratch.pipeline(&[&points], &stage.replace("OUTPUT", &in_json(&b)));
+    let (status, _, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let before = [&a, &b].map(|path| fs::read(path).unwrap());
+    // More than the 64 blocks of 512 or 1,024 bytes.
+    assert!(before[1].len() > 1 << 16, "{}", before[1].len());
+    let names = scratch.names();
+    let file = scratch.pipeline(
+        &[&a, &b],
+        r#", {"algoname": "write_lax", "embedded": true}"#,
+    );
+    let script = r#"ulimit -f 64; exec "$0" "$@""#;
+    let mut shell = Command::new("sh");
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(
+        &mut shell,
+        &[
+            "-c",
+            script,
+            program,
+            "run",
+            &file,
+            "--threads=1",
+            "--keep-going",
+        ],
+    );
+    let (status, out, error) = ran(&mut shell);
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+    let told = error.lines().find(|line| line.starts_with("error: "));
+    let told = told.unwrap_or_else(|| panic!("{error}"));
+    assert!(
+        told.contains("b.laz") && told.contains("os error"),
+        "{told}"
+    );
+    assert!(fs::read(&b).unwrap() == before[1], "{told}");
+    // Whole without the index, or with it.
+    let first = fs::read(&a).unwrap();
+    assert!(first == before[0] || first.len() > before[0].len());
+    assert_eq!(scratch.names(), names, "{told}");
+    // Without the limit both have it.
+    let (status, _, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let lengths = [&a, &b].map(|path| fs::read(path).unwrap().len());
+    assert!(lengths[0] > before[0].len() && lengths[1] > before[1].len());
+    assert_eq!(scratch.names(), names);
+}
+
+/// The same limit where standard output is the file: an error, and no end by a signal
+/// (D434).
+#[cfg(unix)]
+#[test]
+fn a_standard_output_that_is_too_large() {
+    let scratch = Scratch::new();
+    let script = r#"ulimit -f 1; exec "$0" version --licenses > "$1""#;
+    let mut shell = Command::new("sh");
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(&mut shell, &["-c", script, program, &scratch.at("out")]);
+    let (status, _, error) = ran(&mut shell);
+    assert_eq!(status, Some(1), "{error}");
+    assert!(
+        error.starts_with("error: ") && error.contains("os error"),
+        "{error}"
+    );
 }
 
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when

@@ -5,7 +5,7 @@
 //! (CL-3). What a command was asked for goes to standard output, warnings and
 //! errors to standard error (CL-2), and the exit status says what happened (CL-1):
 //! 0, done; 1, the command failed; 2, the command line or the pipeline is refused;
-//! 130, 143 or 129, a signal stopped it.
+//! 130, 143, 129 or 152, a signal stopped it.
 //!
 //! A location may be a signed URL (IO-4). An argument that is refused is
 //! repeated only when it can be the name of a command or an option; the
@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 
+use lasr_engine::platform::outlive_file_size_limit;
 use lasr_engine::prepare::RunOptions;
 use lasr_engine::{ByteSources, Environment, HttpSettings, Info, Location, printable};
 use lexopt::{Arg, Parser, ValueExt};
@@ -111,6 +112,8 @@ enum Failure {
 }
 
 fn main() -> ExitCode {
+    // Before anything is written: standard output may be a file too.
+    outlive_file_size_limit();
     panic::set_hook(Box::new(tell_panic));
     let failure = match parse(std::env::args_os().skip(1)).and_then(execute) {
         Ok(()) => return ExitCode::SUCCESS,

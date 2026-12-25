@@ -27,6 +27,7 @@ mod hostile;
 mod index;
 mod reads;
 mod selection;
+mod writer;
 
 /// A deterministic sequence of numbers.
 struct Random(u64);

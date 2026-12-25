@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 
 use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
-use crate::engine::Outlook;
+use crate::engine::{Outlook, RunKind, outlook};
 use crate::pipeline::{Operation, Query};
 use crate::plan::{Chunk, Core, is_raised};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
-use crate::reads::{ChunkEstimate, Mode, ReadError, UnitId, Whole, WindowLimits};
+use crate::reads::{ChunkEstimate, Mode, ReadError, Smaller, UnitId, Whole, WindowLimits};
 use crate::run::least_memory;
 
 /// The most chunks that the text lists. The JSON has all.
@@ -49,7 +49,8 @@ pub struct Listing<'p, 'c> {
     planned: &'p Planned<'c>,
     /// What the stages say of the run.
     outlook: &'p Outlook,
-    /// By the places of the chunks; `None` for one that is not read, or failed.
+    /// By the places of the chunks; `None` for one that reads no point and has no cells, or
+    /// that failed.
     estimates: Vec<Option<ChunkEstimate>>,
     failed: BTreeMap<usize, FailedChunk>,
     totals: Totals,
@@ -82,13 +83,16 @@ impl<'p, 'c> Listing<'p, 'c> {
                 totals.bytes_once = totals.bytes_once.saturating_add(new);
             }
             for (place, listed) in window.places.clone().zip(window.chunks) {
-                let chunk = reads.chunks().get(place);
-                let chunk = chunk.filter(|chunk| reads.reads(chunk));
-                let Some(chunk) = chunk else {
+                let Some(chunk) = reads.chunks().get(place) else {
                     estimates.push(None);
                     continue;
                 };
-                reads.done(&chunk);
+                if reads.reads(&chunk) {
+                    reads.done(&chunk);
+                } else if !matches!(&listed, Ok((_, estimate)) if estimate.memory > 0) {
+                    estimates.push(None);
+                    continue;
+                }
                 match listed {
                     Ok((units, mut estimate)) => {
                         if settings.keep_going {
@@ -149,19 +153,34 @@ impl<'p, 'c> Listing<'p, 'c> {
         let pipeline = &self.planned.prepared.pipeline;
         // Of queries, and of files that are to stay alone, it makes none.
         let cut = !pipeline.catalog().independent_files && !self.has_queries();
+        let settings = &self.planned.prepared.settings;
+        let (reads, threads) = (&self.planned.reads, settings.threads.get());
+        let run = RunKind {
+            budget: settings.memory,
+            keep_going: settings.keep_going,
+        };
+        let such = match cut {
+            true => outlook::smaller(reads, run, threads),
+            false => Smaller::Unknown,
+        };
+        // What the stages take at most goes by the threads, for some of them.
+        let beside = self.outlook.beside.most();
+        let is_for_threads = threads > 1
+            && !matches!(such, Smaller::Such(_))
+            && beside >= self.outlook.chunk_memory
+            && Outlook::new(reads, run, 1).is_ok_and(|one| one.beside.most() < beside);
         Some(format!(
             "{count} of {} chunks need more memory than the {} that there are for chunks, up to \
              {}: each would run alone and may exceed the budget{}",
             self.estimates.len(),
             size(self.outlook.chunk_memory),
             size(largest),
-            if self.outlook.beside.most() >= self.outlook.chunk_memory {
-                // What the stages take at most goes by the threads.
-                "; fewer threads need less"
+            if is_for_threads {
+                "; fewer threads need less".to_owned()
             } else if cut {
-                "; the `chunk` option makes smaller chunks"
+                format!("; the `chunk` option makes smaller chunks{such}")
             } else {
-                ""
+                String::new()
             }
         ))
     }
@@ -265,6 +284,7 @@ impl<'p, 'c> Listing<'p, 'c> {
             })
         });
         list(out, "sources", sources)?;
+        member(out, "squares", &json!(reads.squares()))?;
         writeln!(out, "  \"threads\": {}\n}}", settings.threads)
     }
 
@@ -349,11 +369,26 @@ impl<'p, 'c> Listing<'p, 'c> {
             }
         }
         if pieces > 0 {
-            writeln!(out, "  pieces     {pieces}, of chunks that were split")?;
+            let squares = reads.squares().map_or(String::new(), |side| {
+                format!(" into squares of {side}: whole, their cells take too much memory")
+            });
+            writeln!(
+                out,
+                "  pieces     {pieces}, of chunks that were split{squares}"
+            )?;
         }
         let kept_by = self.kept_by();
         for (why, count) in &whole {
-            let why = kept_by.as_deref().unwrap_or(why);
+            let why = kept_by.as_deref().unwrap_or(match reads.mode() {
+                Mode::NoPoints if self.totals.too_large.0 > 0 => {
+                    "the run does not split them, whatever their cells take"
+                }
+                Mode::NoPoints if reads.has_cells() => "their cells fit the memory for chunks",
+                Mode::Streaming if reads.has_cells() => {
+                    "chunks that stream are not split, whatever their cells take"
+                }
+                _ => why,
+            });
             writeln!(out, "  whole      {count}: {}", printable(why))?;
         }
         if !self.failed.is_empty() {
@@ -439,8 +474,14 @@ impl<'p, 'c> Listing<'p, 'c> {
         if let Some(failed) = self.failed.get(&chunk.place()) {
             writeln!(out, "  error      {}", printable(&failed.error))
         } else if let Some(estimate) = &self.estimates[chunk.place()] {
-            let kept = points(estimate.reads.kept);
             let memory = size(estimate.memory);
+            if !self.planned.reads.reads(chunk) {
+                return writeln!(
+                    out,
+                    "  points     none is read; {memory} of memory for cells"
+                );
+            }
+            let kept = points(estimate.reads.kept);
             writeln!(out, "  points     about {kept}, in {memory} of memory")
         } else {
             writeln!(out, "  points     none is read")

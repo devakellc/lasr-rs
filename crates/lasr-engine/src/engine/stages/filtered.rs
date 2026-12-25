@@ -123,13 +123,15 @@ impl Filtered {
         }
     }
 
-    /// The bytes that a chunk needs, beside those that go by its area, for the cells of
-    /// its window around its region, and for those that `pit_fill` is given around that.
+    /// The bytes that a chunk needs, beside those that go by its area: for the cells of its
+    /// window around its region, for those that `pit_fill` is given around that, and for the
+    /// rows that `focal` works in. And those that each thread of the run needs, whichever
+    /// chunk it works for.
     pub(super) fn memory(
         &self,
         chunks: &Chunks,
         windows: &MergedCells,
-    ) -> Result<u64, lasr_core::Error> {
+    ) -> Result<[u64; 2], lasr_core::Error> {
         const CELL: u64 = size_of::<f32>() as u64;
         // The results, the patch of the chunk and what later stages take.
         let mut of_window = 3 * CELL * self.names.len() as u64;
@@ -144,7 +146,7 @@ impl Filtered {
                 (of_window + PIT_FILL_CELL, PIT_FILL_CELL + CELL, more)
             }
         };
-        let mut most = 0;
+        let mut most = [0; 2];
         for chunk in chunks.iter() {
             let window = windows.around(&chunk)?;
             let sides = [&window.block().rows, &window.block().cols].map(|r| r.len() as u64);
@@ -155,16 +157,22 @@ impl Filtered {
             let own = (chunk.core().area() / (self.res * self.res)) as u64;
             let around = window.saturating_sub(own).saturating_mul(of_window);
             let margin = (all - window).saturating_mul(of_margin);
-            most = most.max(around.saturating_add(margin));
+            let [rows, thread] = match &self.filter {
+                Filter::Focal(window, function) => of_rows(window, *function, sides),
+                Filter::PitFill(_) => [0; 2],
+            };
+            let all = around.saturating_add(margin).saturating_add(rows);
+            most = [most[0].max(all), most[1].max(thread)];
         }
         Ok(most)
     }
 
-    /// The results for the cells of a window.
+    /// The results for the cells of a window. Whatever has loops of rayon runs by
+    /// `compute`.
     pub(super) fn of(
         &self,
         raster: &dyn RasterView,
-        check: &dyn Fn() -> Result<(), Error>,
+        compute: &Compute<'_>,
     ) -> Result<Image, Error> {
         let block = Block {
             rows: raster.rows(),
@@ -172,18 +180,45 @@ impl Filtered {
         };
         let mut bands = Vec::with_capacity(raster.bands());
         for band in 0..raster.bands() {
-            check()?;
             bands.push(match &self.filter {
                 _ if block.is_empty() => Vec::new(),
                 Filter::Focal(window, function) => {
-                    of_focal(raster, band, &block, (window, *function), check)?
+                    of_focal(raster, band, &block, (window, *function), compute)?
                 }
-                Filter::PitFill(parameters) => of_pit_fill(raster, band, &block, parameters)?,
+                Filter::PitFill(parameters) => {
+                    of_pit_fill(raster, band, &block, parameters, compute)?
+                }
             });
         }
         Ok(Image { block, bands })
     }
 }
+
+/// How many rows of a window a `focal` of this reach filters at once. Few are filtered
+/// twice.
+fn step(reach: u32) -> u32 {
+    ROWS.max(reach.saturating_mul(4))
+}
+
+/// The bytes of the rows that a `focal` works in at once over a window of these sides, those
+/// that it takes and those that it makes, and of what each thread sorts for medians.
+fn of_rows(window: &Window, function: Function, [rows, cols]: [u64; 2]) -> [u64; 2] {
+    let reach = u64::from(window.reach());
+    let part = (u64::from(step(window.reach())) + 2 * reach).min(rows);
+    let around = (2 * reach + 1).min(rows);
+    let thread = match function {
+        // A value with its place, its rank and a bit for each cell of the block and around.
+        Function::Median => around * (256.max(8 * reach) + 2 * reach).min(cols) * 13,
+        // A value and a count for each cell of a block.
+        _ => 2048.min(cols) * 8,
+    };
+    [part * cols * 2 * size_of::<f32>() as u64, thread]
+}
+
+/// Does a job on the pool of the run, unless the run is to stop
+/// ([`runner::Chunk::compute`](crate::runner::Chunk::compute)).
+pub(super) type Compute<'a> =
+    dyn Fn(&(dyn Fn() -> Vec<f32> + Sync)) -> Result<Vec<f32>, Error> + 'a;
 
 /// The parts of a window, each with the rows around it that it takes: more memory than a
 /// few rows of the raster is needed for the results alone.
@@ -192,24 +227,22 @@ fn of_focal(
     band: usize,
     block: &Block,
     (window, function): (&Window, Function),
-    check: &dyn Fn() -> Result<(), Error>,
+    compute: &Compute<'_>,
 ) -> Result<Vec<f32>, Error> {
     let (reach, ncols) = (window.reach(), block.cols.len());
     let mut all = Vec::with_capacity(block.rows.len() * ncols);
     let mut cells = Vec::new();
-    // Few of the rows are filtered twice.
-    let step = ROWS.max(reach.saturating_mul(4));
+    let step = step(reach);
     let mut first = block.rows.start;
     while first < block.rows.end {
-        check()?;
         let end = first.saturating_add(step).min(block.rows.end);
         let around = first.saturating_sub(reach).max(block.rows.start)
             ..end.saturating_add(reach).min(block.rows.end);
         cells.clear();
         cells.resize(around.len() * ncols, NODATA);
         raster.copy_block(band, around.clone(), block.cols.clone(), &mut cells);
-        let part = Cells::new(&cells, ncols, around.len(), NODATA);
-        let made = focal(&part.map_err(of_stage)?, window, function);
+        let part = Cells::new(&cells, ncols, around.len(), NODATA).map_err(of_stage)?;
+        let made = compute(&|| focal(&part, window, function))?;
         let own = (first - around.start) as usize * ncols..(end - around.start) as usize * ncols;
         all.extend_from_slice(&made[own]);
         first = end;
@@ -224,6 +257,7 @@ fn of_pit_fill(
     band: usize,
     block: &Block,
     parameters: &pit_fill::Parameters,
+    compute: &Compute<'_>,
 ) -> Result<Vec<f32>, Error> {
     let too_large = || {
         Error::Stage(
@@ -257,7 +291,7 @@ fn of_pit_fill(
         to[reach..][..row.len()].copy_from_slice(&row);
     }
     let given = Cells::new(&cells, cols, rows, NODATA).map_err(of_stage)?;
-    let made = pit_fill(&given, parameters);
+    let made = compute(&|| pit_fill(&given, parameters))?;
     drop(cells);
     let made = made.chunks(cols).skip(reach).take(block.rows.len());
     Ok(made
@@ -526,11 +560,33 @@ mod tests {
         assert!(most[0] >= 70 && most[1] >= 70, "{most:?}");
         let (window, own) = (most[0] * most[1], 50 * 50);
         let of_focal = focal_of(5.0).memory(&chunks, &windows).unwrap();
-        assert_eq!(of_focal, (window - own) * 12);
+        // Fewer rows than it would work in at once.
+        let rows = window * 8;
+        assert_eq!(of_focal, [(window - own) * 12 + rows, most[1] * 8]);
         let pits = of(Filter::PitFill(pit_fill::Parameters::default()));
         let all = (most[0] + 46) * (most[1] + 46);
         let more = (window - own) * (12 + PIT_FILL_CELL) + (all - window) * (PIT_FILL_CELL + 4);
-        assert_eq!(pits.memory(&chunks, &windows).unwrap(), more);
+        assert_eq!(pits.memory(&chunks, &windows).unwrap(), [more, 0]);
+    }
+
+    /// The rows are those of a part and of the window around it, and only a median sorts.
+    #[test]
+    fn a_focal_works_in_a_few_rows() {
+        let median = Function::from_name("median").unwrap();
+        let sum = Function::from_name("sum").unwrap();
+        let of =
+            |size: f64, function, sides| of_rows(&Window::new(size, 1.0).unwrap(), function, sides);
+        assert_eq!(of(5.0, sum, [9000, 5000]), [260 * 5000 * 8, 2048 * 8]);
+        assert_eq!(
+            of(5.0, median, [9000, 5000]),
+            [260 * 5000 * 8, 5 * 260 * 13]
+        );
+        // As many rows as four times the reach, and no more than there are.
+        assert_eq!(
+            of(201.0, median, [9000, 5000]),
+            [600 * 5000 * 8, 201 * 1000 * 13]
+        );
+        assert_eq!(of(201.0, median, [50, 60]), [50 * 60 * 8, 50 * 60 * 13]);
     }
 
     /// Wherever the raster that is taken begins and ends, a chunk writes the cells that
@@ -560,7 +616,7 @@ mod tests {
             (File::new([20.0, 20.0, 24.0, 23.0]), 0..=0),
             (none, 0..=0),
         ] {
-            let image = focal_of(1.0).of(&file, &|| Ok(())).unwrap();
+            let image = focal_of(1.0).of(&file, &|job| Ok(job())).unwrap();
             let patch = image.patch(&file, &layout, &cells, &|_| true);
             let mut found = 0;
             let mut expected = Vec::new();
@@ -593,14 +649,14 @@ mod tests {
             let all = Cells::new(&all, file.cols.len(), file.rows.len(), NODATA).unwrap();
             let expected = focal(&all, window, *function);
             let asked = std::cell::Cell::new(0);
-            let check = || {
+            let compute = |job: &(dyn Fn() -> Vec<f32> + Sync)| {
                 asked.set(asked.get() + 1);
-                Ok(())
+                Ok(job())
             };
-            let image = filtered.of(&file, &check).unwrap();
+            let image = filtered.of(&file, &compute).unwrap();
             assert!(image.bands == [expected], "{size}");
-            // Once for the band, and for each part.
-            assert_eq!(asked.get(), 4, "{size}");
+            // Once for each part.
+            assert_eq!(asked.get(), 3, "{size}");
         }
     }
 }

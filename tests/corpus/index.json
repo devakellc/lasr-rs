@@ -3187,6 +3187,20 @@
       ]
     },
     {
+      "id": "independent_files_filters",
+      "file": "tests/corpus/independent_files_filters.json",
+      "handwritten": false,
+      "description": "rasterize and focal on the three tiles around an empty corner, each file alone, with a raster for each.",
+      "covers": "the raster that a later stage takes with independent_files (DM-30), with a point on the edge of the box of a file, on a cell line",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "info_example",
       "file": "tests/corpus/info_example.json",
       "handwritten": false,

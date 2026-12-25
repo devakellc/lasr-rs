@@ -28,6 +28,8 @@ Of the processor time `tables` takes off what the same pipeline takes without th
 (`nothing`, or the stage that it takes from). The exponent is that of the points between two
 clouds: 1 is in proportion, and n log n is 1.07 here. "Threads" is the processor time of
 the process by that of its busiest thread: no number of threads makes it faster by more.
+It is of the whole run, with its reader. "Share of the run" is the time of the stage by that
+of its pipeline, for the largest cloud: where it is small, the exponent says little.
 "Runs" is how often the largest cloud was run on one thread, of which the median counts,
 and "load" the median of what the machine had to do at the end of the runs of the row.
 It builds nothing: `cargo build --release -p lasr-cli` comes before, and
@@ -41,9 +43,11 @@ import math
 import os
 import random
 import resource
+import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -251,6 +255,8 @@ def points_of(path):
     """The number of points that the header of a LAS 1.4 file says."""
     with path.open("rb") as file:
         head = file.read(255)
+    if head[24:26] != b"\1\4":
+        sys.exit(f"{path} is not LAS 1.4: `make` needs a tile of that version")
     return struct.unpack_from("<Q", head, 247)[0] or struct.unpack_from("<I", head, 107)[0]
 
 
@@ -315,23 +321,32 @@ class Runs:
     def __init__(self, arguments):
         self.arguments, self.directory = arguments, Path(arguments.directory).resolve()
         self.log = Path(arguments.log).open("a", encoding="utf-8")
-        self.lock, self.next = threading.Lock(), 0
+        self.lock, self.running, self.stopped = threading.Lock(), set(), False
 
     def one(self, name, cloud, threads):
         with self.lock:
-            while free_memory() < FREE + (4 << 30):
+            while free_memory() < FREE + (4 << 30) and not self.stopped:
                 time.sleep(2)
-            self.next += 1
-            number = self.next
-        line = self.measured(name, cloud, threads, self.directory / f"run-{number}")
+        if self.stopped:
+            return
+        # A name of its own: another run in this directory may have been killed.
+        with tempfile.TemporaryDirectory(prefix="run-", dir=self.directory) as work:
+            line = self.measured(name, cloud, threads, Path(work))
         with self.lock:
+            if self.stopped:
+                return
             self.log.write(json.dumps(line) + "\n")
             self.log.flush()
             print(name, cloud, threads, line["cpu"], line["peak"] >> 20, line["ended"],
                   flush=True)
 
+    def stop(self):
+        """Ends what runs. Its lines are not written: they would tell of a program killed."""
+        self.stopped = True
+        for process in list(self.running):
+            process.kill()
+
     def measured(self, name, cloud, threads, work):
-        work.mkdir()
         source = self.directory / f"{cloud}.las"
         cut = eighths(source) if self.arguments.cut else None
         text = json.dumps(pipeline(str(source), stages_of(name) + [stage("summarise")], cut))
@@ -353,17 +368,20 @@ class Runs:
             process = subprocess.Popen(
                 [LASR, "run", *options, "--no-progress", "--report", work / "r.json"],
                 stdout=subprocess.DEVNULL, stderr=err, preexec_fn=limits)
+            self.running.add(process)
+            if self.stopped:
+                process.kill()
             while True:
                 threads_of(process.pid, seen)
                 pid, status, usage = os.wait4(process.pid, os.WNOHANG)
                 if pid:
                     break
                 time.sleep(0.02)
+        self.running.discard(process)
         process.returncode = os.waitstatus_to_exitcode(status)
         seconds = time.monotonic() - start
         report = json.loads((work / "r.json").read_text()) if (work / "r.json").exists() else {}
         error = (work / "err").read_text(errors="replace").strip()
-        subprocess.run(["rm", "-r", work], check=True)
         return {
             "name": name, "cloud": cloud + (" cut" if cut else ""), "threads": threads,
             "cpu": round(usage.ru_utime + usage.ru_stime, 3), "wall": round(seconds, 3),
@@ -388,9 +406,15 @@ def run(arguments):
     # The largest at last, each beside others of its kind.
     jobs = [(name, cloud, threads) for _ in range(arguments.rounds) for threads in arguments.threads
             for cloud in clouds for name in names]
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended by a signal"))
     with ThreadPoolExecutor(arguments.together) as pool:
-        for done in [pool.submit(runs.one, *job) for job in jobs]:
-            done.result()
+        try:
+            for done in [pool.submit(runs.one, *job) for job in jobs]:
+                done.result()
+        except BaseException:
+            runs.stop()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
 
 
 def exponent(small, large, points):
@@ -433,8 +457,9 @@ def tables(arguments):
         return "" if value is None else f"{value / 1e9:.2f}"
 
     small, middle, large = TILE_CLOUDS
-    print("| Stage | 0.5 | 2 | 8 | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads "
-          "| GB at 8 | plan | GB at 8, 8 threads | runs | load |\n" + "|---" * 13 + "|")
+    print("| Stage | 0.5 | 2 | 8 | share of the run | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu "
+          "| threads, run | GB at 8 | plan | GB at 8, 8 threads | runs | load |\n"
+          + "|---" * 14 + "|")
     for name in STAGES:
         if not any((name, cloud, 1) in runs for cloud in TILE_CLOUDS):
             continue
@@ -442,12 +467,13 @@ def tables(arguments):
         points = [of(name, cloud, 1, "points") for cloud in TILE_CLOUDS]
         grows = [exponent(t[i], t[i + 1], points[i:i + 2]) if None not in t[i:i + 2] else None
                  for i in range(2)]
-        many = own(name, large, 8)
+        many, alone = own(name, large, 8), of(name, large, 1, "cpu")
         whole, busiest = of(name, large, 8, "cpu"), of(name, large, 8, "busiest")
         cells = [failed(name, cloud, 1) or text(value, 2) for cloud, value in zip(TILE_CLOUDS, t)]
         print("|", " | ".join([
             f"`{name.split(',')[0]}`" + "".join("," + rest for rest in name.split(",")[1:]),
-            *cells, text(grows[0], 2), text(grows[1], 2), text(many, 2),
+            *cells, f"{100 * t[2] / alone:.0f} %" if t[2] is not None and alone else "",
+            text(grows[0], 2), text(grows[1], 2), text(many, 2),
             text(whole / busiest if whole and busiest else None),
             gigabytes(of(name, large, 1, "peak")), gigabytes(of(name, large, 1, "planned")),
             gigabytes(of(name, large, 8, "peak")), str(len(runs.get((name, large, 1), []))),

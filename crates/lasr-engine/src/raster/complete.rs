@@ -93,7 +93,7 @@ impl Complete {
     /// Of some cells those that are beside files which were not read.
     ///
     /// Each cell is held against each of these files: 100 million cells and 100 files take
-    /// about a minute. Only `independent_files` leaves files unread that overlap a chunk.
+    /// about a minute. Only files that are read alone leave files unread that overlap a chunk.
     pub(super) fn beside(
         within: Block,
         grid: &Grid,
