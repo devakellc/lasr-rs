@@ -272,6 +272,18 @@ standard error says why. The files that an earlier run wrote to the names of
 exit status first**, and reads the files after that. When the file of `--result`
 cannot be written, a warning in the report names it.
 
+A program that has lasr-rs inside goes on after a run that it stopped, and a run
+that reads from a server can leave something there for a while:
+
+- a thread that looks up a name or opens a connection, for up to 20 s;
+- on Windows also a thread, its connection and what came of the body for each
+  request in flight whose server is silent, 64 at most, for up to 30 s. A read
+  there cannot be interrupted from another thread; on Linux and macOS it can.
+
+These are the times with the default timeouts. The run waits for such threads at
+its end, a second at most. They write no file, and the next run
+can start beside them. The program `lasr` ends without waiting for them.
+
 | Key | Type | Holds |
 |---|---|---|
 | `format` | integer | The number of this form: 1 |
