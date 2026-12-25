@@ -395,6 +395,79 @@ fn a_source_that_is_not_asked_for_is_in_the_surfaces_of_others() {
     }
 }
 
+/// D440 and DM-29: with the region of such a file come the cells beside it that the points
+/// on its closed edges bring, also where a gap follows and the edges lie on lines of cells.
+#[test]
+fn the_edges_of_a_source_that_is_not_asked_for_are_in_the_surfaces_too() {
+    const SIDE: i32 = 15;
+    for (seed, gap) in [(51, 1), (52, 2), (53, 3), (54, 4)] {
+        let dir = Dir::new();
+        let mut r = Rng(seed);
+        let trees: Vec<[f64; 3]> = (0..60)
+            .map(|_| [r.below(4000), r.below(4000), 500 + r.below(1500)].map(|v| v as f64))
+            .collect();
+        let west_south = |n: i32| [n % 2, n / 2].map(|at| at * (SIDE + gap));
+        let mut wood = |n: i32| {
+            let [x, y] = west_south(n).map(f64::from);
+            let [east, north] = [x, y].map(|v| v + f64::from(SIDE));
+            // Beside those in the corners twelve lie on each edge.
+            let mut points = tile(&mut r, [x, y, east, north], 300);
+            for _ in 0..12 {
+                let mut on = |of: [f64; 4]| points.extend(tile(&mut r, of, 1));
+                on([x, y, x, north]);
+                on([east, y, east, north]);
+                on([x, y, east, y]);
+                on([x, north, east, north]);
+            }
+            let heights = points.into_iter().map(|[x, y, z]| {
+                let from =
+                    |t: &[f64; 3]| t[2] - 3.0 * (f64::from(x) - t[0]).hypot(f64::from(y) - t[1]);
+                let height = trees.iter().map(from).fold(0.0, f64::max);
+                [x, y, height.round() as i32 + z % 30]
+            });
+            heights.collect::<Vec<_>>()
+        };
+        let files = written(&dir, &[0, 1, 2, 3].map(&mut wood));
+        let stages = |dir: &Dir| {
+            json!([{"algoname": "spikefree", "uid": "s", "res": 1, "freeze_distance": 1,
+                    "output": dir.text("*_s.tif")},
+                {"algoname": "focal", "connect": "s", "size": 5, "fun": "mean",
+                    "output": dir.text("*_f.tif")},
+                {"algoname": "pit_fill", "connect": "s", "output": dir.text("*_p.tif")}])
+        };
+        let all = run(&files, &json!({"buffer": 30}), &stages, 4);
+        for left_out in 0..4 {
+            let asked = [0, 1, 2, 3].map(|n| n == left_out);
+            let found = run(
+                &files,
+                &json!({"buffer": 30, "noprocess": asked}),
+                &stages,
+                4,
+            );
+            let names = found.files.keys().filter(|name| name.ends_with(".tif"));
+            let mut compared = 0;
+            for name in names {
+                let (ours, of_all) = (found.image(name), all.image(name));
+                assert_eq!((ours.size, ours.origin), (of_all.size, of_all.origin));
+                let ncols = ours.size[0] as usize;
+                let pairs = ours.bands[0].1.iter().zip(&of_all.bands[0].1);
+                let differ: Vec<_> = pairs
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(at, pair)| ([at % ncols, at / ncols], pair))
+                    .take(4)
+                    .collect();
+                assert!(
+                    differ.is_empty(),
+                    "seed {seed}, without {left_out}: {name} {differ:?}"
+                );
+                compared += 1;
+            }
+            assert_eq!(compared, 9);
+        }
+    }
+}
+
 /// Where the regions of the chunks leave no cell out, nothing more is read; else as much
 /// as the farthest cell needs, and never more than the filter reaches.
 #[test]
