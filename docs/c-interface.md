@@ -1,95 +1,34 @@
-# The C interface, on paper
+# The C interface
 
-A design for P6b-1, and no promise: nothing of it is built. It waits for the
-answer to OQ-401 of the [specification](spec.md), since a C interface needs
-`unsafe`. A trial of it, outside of the repository, passed the tests below on
-Linux, but for those that the table marks.
+`crates/lasr-capi` is lasr-rs as a library for C, and for whatever can call C: R,
+Python by `ctypes`, others (BN-7 of the [specification](spec.md)). It is a thin
+layer over `lasr_engine::api` (BN-3). Options go in as JSON, and events, result,
+report and plan come out as JSON, by the [schemas](results.md) that the program
+uses, so that no struct can change.
 
-The library is a thin layer over `lasr_engine::api` (BN-3). Options go in as
-JSON, and events, result, report and plan come out as JSON, by the
-[schemas](results.md) that the program uses, so that no struct can change.
+The functions are in the header, [lasr.h](../crates/lasr-capi/include/lasr.h),
+with what each does. Here are the rules that hold for all of them.
 
-## The header
+## The library
 
-```c
-#ifndef LASR_H
-#define LASR_H
-
-#include <stddef.h>
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef struct lasr_pipeline lasr_pipeline;
-typedef struct lasr_run lasr_run;
-
-/* How a run ended: lasr_run_kind. A later version may have more. */
-#define LASR_RUNNING (-1)
-#define LASR_COMPLETED 0
-#define LASR_INCOMPLETE 1
-#define LASR_REFUSED 2
-#define LASR_FAILED 3
-#define LASR_STOPPED 4
-
-/* What came: lasr_run_next. */
-#define LASR_QUIET 0
-#define LASR_EVENT 1
-#define LASR_ENDED 2
-
-/* The version of this library, and that of lasR which it follows. */
-const char *lasr_version(void);
-const char *lasr_reference_version(void);
-/* 1 when http, https and s3 can be read, 0 otherwise. */
-int32_t lasr_has_remote(void);
-
-/* A pipeline from its JSON text, or from a file. Never null. */
-lasr_pipeline *lasr_pipeline_from_text(const char *text);
-lasr_pipeline *lasr_pipeline_from_file(const char *path);
-/* Why it is none, and the line, the column and the stage of that, from 1, or 0.
-   Null for a pipeline that can be run. */
-const char *lasr_pipeline_error(const lasr_pipeline *pipeline);
-uint64_t lasr_pipeline_error_line(const lasr_pipeline *pipeline);
-uint64_t lasr_pipeline_error_column(const lasr_pipeline *pipeline);
-uint64_t lasr_pipeline_error_stage(const lasr_pipeline *pipeline);
-/* Its stages, its needs and its warnings as JSON. Null when it has an error. */
-const char *lasr_pipeline_describe(const lasr_pipeline *pipeline);
-void lasr_pipeline_free(lasr_pipeline *pipeline);
-
-/* A run, the plan of one, and the headers of sources. Each starts at once, on a
-   thread of its own. `options` is JSON, or null for the defaults. Never null. */
-lasr_run *lasr_run_start(const lasr_pipeline *pipeline, const char *options);
-lasr_run *lasr_run_plan(const lasr_pipeline *pipeline, const char *options);
-lasr_run *lasr_run_info(const char *const *sources, size_t count);
-
-/* Waits for the next event, so many milliseconds at most. With LASR_EVENT, `event`
-   is its JSON, until the next call with this run. */
-int32_t lasr_run_next(lasr_run *run, uint32_t milliseconds, const char **event);
-/* Asks it to stop, and does not wait. From any thread. */
-void lasr_run_stop(const lasr_run *run);
-/* Waits for its end, passes over its events, and says how it ended. */
-int32_t lasr_run_wait(const lasr_run *run);
-/* LASR_RUNNING before the end. Does not wait. */
-int32_t lasr_run_kind(const lasr_run *run);
-
-/* Texts of a run that has ended: null before the end, and when there is none. */
-const char *lasr_run_error(const lasr_run *run);
-const char *lasr_run_result(const lasr_run *run);
-const char *lasr_run_report(const lasr_run *run);
-const char *lasr_run_plan_json(const lasr_run *run);
-const char *lasr_run_plan_text(const lasr_run *run);
-const char *lasr_run_info_json(const lasr_run *run);
-const char *lasr_run_info_text(const lasr_run *run);
-/* Stops a run that goes on, waits for its end, and frees it. */
-void lasr_run_free(lasr_run *run);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
+```sh
+cargo build --release -p lasr-capi
+cc program.c -I crates/lasr-capi/include -L target/release -llasr_capi
 ```
+
+The first makes `liblasr_capi.so` in `target/release`, on macOS
+`liblasr_capi.dylib`, on Windows `lasr_capi.dll` with `lasr_capi.dll.lib` for the
+linker. It gives out the functions of the header and nothing else. A static
+library is made by
+
+```sh
+cargo rustc --release -p lasr-capi --crate-type staticlib -- --print native-static-libs
+```
+
+which also prints the libraries of the system that a program then has to name.
+`--no-default-features` leaves out the network (AR-4). The name has `capi` in it
+because `lasr` is the program, and lasR's own library has that name but for a
+capital.
 
 ## The rules
 
@@ -110,19 +49,32 @@ void lasr_run_free(lasr_run *run);
   that it is null, `lasr_run_next` says `LASR_ENDED`, and to stop or free it
   does nothing. A handle that was freed is not to be used, as in all of C.
 - **Order.** The texts of a run are null before its end, which `lasr_run_kind`
-  tells without waiting. `lasr_run_next` after the end says `LASR_ENDED`.
+  tells without waiting. Events that nobody took by then stay: neither
+  `lasr_run_kind` nor a text of the run, nor `lasr_run_wait` after the end, takes
+  them away, and `lasr_run_next` gives them in their order before it says
+  `LASR_ENDED`.
+- **A run waits for its caller** when 1,000 texts of its stages wait for him. Who
+  only looks at `lasr_run_kind` now and then, and takes no event, may never see
+  its end: take the events, or call `lasr_run_wait`.
 - **Threads.** `lasr_run_next` and `lasr_run_free` are for one thread at a time.
   Everything else that takes a run may be called from any thread at any time
   before `lasr_run_free`. Nothing of the caller is called from another thread.
-  `lasr_run_wait` takes the events that are left, also from a thread that waits
-  in `lasr_run_next`: who wants them all calls `lasr_run_next` until
-  `LASR_ENDED`, and `lasr_run_wait` after that.
+  While the run goes on `lasr_run_wait` takes its events, also from a thread that
+  waits in `lasr_run_next`: who wants them all calls `lasr_run_next` until
+  `LASR_ENDED`, and `lasr_run_wait` after that. A pipeline does not change, and
+  any threads may use it at once until it is freed.
 - **Waiting.** `lasr_run_next`, `lasr_run_wait` and `lasr_run_free` wait, the
   last until a run that goes on has stopped, also where a garbage collector
   calls it as a finaliser: the program stands still meanwhile, so a front end
   stops and frees its runs itself, and leaves to the finaliser what was
   forgotten. A module of Python lets go of the interpreter lock around these
   three (`ctypes.CDLL` does it, `ctypes.PyDLL` does not).
+- **To stop** is to ask. The run removes the files that it had begun, and ends
+  soon, but for three things. It goes on to wait for whoever reads a named pipe
+  that is its log, result or report, and for the header of a local file that a
+  disk does not give. A server that is silent is waited for up to a second. And
+  [some of its threads](results.md) can be there for a while after its end, on
+  Windows with their connections (D177).
 - **Unloading.** The library stays loaded until the program ends: no `dlclose`,
   and no `dyn.unload` in R. After a stop a thread that looks up a name or opens
   a connection can be left for a while (BN-5), and its code must be there.
@@ -136,7 +88,10 @@ void lasr_run_free(lasr_run *run);
   The library starts no program, and calls nothing of the caller on a thread of
   a run, so nothing of the caller gets this mask; code that would run there one
   day, and start a program, would have to take it off first.
-- **Panics** stay inside: they are the end of the run, `LASR_FAILED`. Memory
+- **Panics** stay inside: they are the end of the run, `LASR_FAILED`. One outside
+  of a run, in a function of the library itself, is an error of what that
+  function gives: a pipeline with an error, a run that has failed, never null.
+  Memory
   that the system refuses, as with `ulimit -v`, does not: it aborts the program.
 - **`fork`.** A child process may start runs of its own, when no run went on in
   the parent at the moment of the `fork`. The runs of the parent have no threads
@@ -175,18 +130,24 @@ In R, `user_wants_to_stop` has to call `R_CheckUserInterrupt` by
 `R_ToplevelExec`: called alone it leaves the function by a jump, and the run
 would go on.
 
-## The tests of a program in C
+## The tests
+
+`tests/c_program.rs` compiles a [program in C](../crates/lasr-capi/tests/c/program.c)
+with the compiler of the platform, runs it on Linux, macOS and Windows with every
+`cargo test`, and once more on Linux with the sanitizers of the compiler for
+addresses, leaks and undefined behaviour.
 
 | What | How it is seen |
 |---|---|
 | The header is C99 and C++11 by itself | It compiles with all warnings as errors |
-| The header and the library have the same functions with the same types | A test reads both. *Not in the trial* |
+| The header and the library have the same functions with the same types, and the same constants | A test reads both |
 | Null for every pointer that can be given, a null among the sources, bytes that are not UTF-8 | An error that says which; no crash |
 | A text that is no pipeline, a file that is not there | The error, and the line and column of the first |
 | Wrong options | `LASR_REFUSED`, and the error names the option |
 | The options are overwritten and freed right after the start, the pipeline is freed while its run goes on | The run completes |
-| A run to its end by `lasr_run_next` | Every event has a `kind`; result and report are there; a text asked for twice is the same pointer. That all of it is valid by the schemas: *not in the trial* |
-| Each kind of outcome | Completed; incomplete, by a source that `lasr_run_info` cannot read; refused; stopped. Failed, by a file with damage: *not in the trial* |
+| A run to its end by `lasr_run_next` | Result and report are there; a text asked for twice is the same pointer. Events, results, reports and pipelines are valid by their schemas |
+| A run whose events nobody takes until it has ended, and that is asked for its kind and its result first | Every event is still there |
+| Each kind of outcome | Completed; incomplete, by a source that `lasr_run_info` cannot read; refused; failed, by a LAZ file with damage; stopped |
 | The plan and the headers | JSON and text of each are there, and null for a run of another sort |
 | The texts before the end | Null, and the kind is `LASR_RUNNING` |
 | Stopped from another thread, twenty times, while one thread takes events; then two threads wait | `LASR_STOPPED` for both |
@@ -195,13 +156,11 @@ would go on.
 | `SIGPIPE` and `SIGXFSZ` as a program has them that never heard of them: a log to a pipe whose reader goes, an output larger than `ulimit -f` | The run ends, with a warning or an error; the program lives, and the mask of its thread is what it was. On macOS the log alone |
 | `fork` after a run, both with `rasterize`, `focal` and `pit_fill`, which have loops in parallel | The child completes a run of its own |
 | `fork` while a run goes on | In the child the handle says so and is freed at once; in the parent the run goes on, is stopped and freed |
-| A panic within a function | `LASR_FAILED`; a build for tests has a function that panics. *Not in the trial* |
-| All of this with the address sanitizer and that of undefined behaviour | No finding. In the trial the C side alone was compiled with them |
-| The functions that read no file, under Miri | No finding. *Not in the trial* |
-| Windows and macOS | The same, without `fork` on Windows. *Not in the trial* |
+| Nothing is printed | The standard error of the program is empty |
 
-## What the library has for it
-
-- `lasr_pipeline_describe` gives `Pipeline::to_json`, whose schema is
-  [pipeline.schema.json](schemas/pipeline.schema.json).
-- `lasr_run_kind` asks `Run::has_ended`, which does not wait.
+What needs no run is a unit test of the crate, which the nightly workflow runs
+under Miri too: null and wrong texts, the life of an event, threads that ask, stop
+and take events at once, and a panic within each sort of function. They go through
+every `unsafe` block. A run itself is not for Miri, which has no signal masks and
+few calls into the system: that a run is started, stopped and freed without a
+fault of memory is what the program shows under the sanitizers.

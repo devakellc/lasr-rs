@@ -477,6 +477,7 @@ with evidence; the step is named.
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D441 | The signals that a write can bring to a program that has a run | The threads that the library starts for a run block `SIGPIPE` and `SIGXFSZ`. On Linux both go to the thread that writes, so that the write fails with `EPIPE` or `EFBIG`; on macOS, which sends them to the process, a pipe that a run opens is told to send none; and the handlers and the threads of the program stay untouched (BN-5). Nothing is written on the thread of the caller | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D443 | Which signal ended a run, in the report | A member of its own, `signal`: `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGXCPU` when one ended the run, with the same names on Windows, else null. So it is null too when the program that has lasr-rs inside stopped the run. `error` stays null unless the run failed, as the documentation has promised. It only adds to the format | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D453 | `unsafe` for the C interface | It is allowed in one new, separate crate, `lasr-capi`, and there for the C interface only (OQ-401 (a)). How that is held is not the owner's but the main session's, on the delegation of 2026-12-23: the crate has one module, `ffi`, that may hold it, with a `SAFETY` comment at each block; everywhere else the lints go on to forbid it, and a test of the workspace reads the sources for it; the unit tests of the crate run under Miri, and a program in C in continuous integration, on Linux under the address sanitizer too. AR-1 and QR-15 are changed for it | User, 2026-12-25; the main session for how it is held |
 
 ## 2. Terms
 
@@ -506,10 +507,11 @@ with evidence; the step is named.
 
 ## 3. Architecture
 
-Five crates in one Cargo workspace:
+Six crates in one Cargo workspace:
 
 ```text
 lasr-cli      command line, exit codes
+lasr-capi     the C interface, beside lasr-cli
 lasr-engine   pipeline model, JSON, planner, scheduler, stages
 lasr-algo     algorithms, filters, metrics and spatial indexes working on columns
 lasr-io       byte sources, I/O scheduler, point formats, GeoTIFF, vectors
@@ -518,7 +520,8 @@ lasr-core     schema, columns, point cloud, regions, raster grid, CRS, errors
 
 - **AR-1.** Dependencies point downwards only: `lasr-core` depends on no other
   workspace crate; `lasr-io` and `lasr-algo` depend on `lasr-core`;
-  `lasr-engine` depends on the three; `lasr-cli` depends on `lasr-engine`.
+  `lasr-engine` depends on the three; `lasr-cli` and `lasr-capi` depend on
+  `lasr-engine`, by its library interface (BN-3), and not on each other.
 - **AR-2.** `lasr-algo` MUST NOT perform I/O and MUST NOT depend on `lasr-io`.
   An algorithm is a function of columns, indexes and parameters. This keeps
   algorithms testable and benchmarkable without files.
@@ -7176,11 +7179,12 @@ v0.23 did not change how lasR reads EPT tiles.
   security advisories, and reports duplicated versions. Another check fails when
   the licenses that the program prints (CL-3) are not those of its dependencies,
   or when one of these comes without a license text.
-- **QR-15.** `unsafe` is forbidden in every crate except in two modules: one
-  in `lasr-core` for reinterpreting byte buffers as typed columns, and the
-  `platform` module (AR-5). Every `unsafe` block there has a comment that
-  states why it is sound; the first module is covered by tests run under
-  Miri.
+- **QR-15.** `unsafe` is forbidden in every crate except in three modules: one
+  in `lasr-core` for reinterpreting byte buffers as typed columns, the
+  `platform` module (AR-5), and `ffi` of `lasr-capi`, which is used for the C
+  interface alone (D453). Every `unsafe` block there has a comment that states
+  why it is sound; the first and the third are covered by tests run under Miri,
+  and the third by a program in C under the address sanitizer.
 
 ## 11. Verification
 
@@ -7647,21 +7651,23 @@ cheap. What lasR's own front ends need was read in its sources and tried
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines
   hold addresses in the memory of a process and are refused by name.
-- **BN-7.** *The C interface* waits for the owner's answer to OQ-401, since it
-  needs `unsafe` where QR-15 forbids it. [c-interface.md](c-interface.md) has
-  its header, its rules and its tests on paper. As proposed it is a crate of its
-  own, `lasr-capi`, a shared and a static library with a header. It has an
-  opaque handle for a run and functions to start one, to wait for an event, to
-  ask it to stop, to read the outcome, the result and the report as UTF-8 text,
-  and to free it, and functions for the version and for what BN-3 says of a
-  pipeline that is not run. An event comes as JSON text with its `kind`, and the
-  options go in as JSON text, so that neither needs a struct that a later
-  version would change. A string that it gives lives as long as the handle, but
-  the text of an event only until the next is asked for. No panic leaves a
-  function, and a null or a text that is not UTF-8 is an error with a message.
-  Events are taken by one thread at a time; to stop a run and to wait for it is
-  allowed from any. A handle that comes into another process by `fork` says so,
-  and can be freed there without a wait.
+- **BN-7.** *The C interface* is a crate of its own, `lasr-capi` (D453), a shared
+  library with a header, and a static one for who asks Cargo for it.
+  [c-interface.md](c-interface.md) has its rules and its tests. It has an
+  opaque handle for a pipeline and one for a run, and functions to start a run,
+  to wait for an event, to ask it to stop, to read the outcome, the result and
+  the report as UTF-8 text, and to free it, and functions for the version and
+  for what BN-3 says of a pipeline that is not run. An event comes as JSON text
+  with its `kind`, and the options go in as JSON text, so that neither needs a
+  struct that a later version would change. A string that it gives lives as long
+  as the handle, but the text of an event only until the next is asked for. No
+  panic leaves a function: it is an error of the handle, and a function that
+  makes a handle gives one also then. A null or a text that is not UTF-8 is an
+  error with a message. Events are taken by one thread at a time; to stop a run
+  and to wait for it is allowed from any. Events that nobody took are there
+  after the end of the run too, whatever else was asked first. A handle that
+  comes into another process by `fork` says so, and can be freed there without a
+  wait. What a stop leaves behind (BN-5) is said in the header.
 - **BN-8.** *The JSON is an interface.* The result has the shape of lasR's
   (EN-9), and never an envelope around it (D399). It does not say all that lasR
   gives in R, where a histogram has the edges of its bins and a matrix its name:
@@ -7972,7 +7978,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-398 | A COPC file whose hierarchy has more entries than lasr-rs reads, 8,388,608 (D87): only a deep octree of few points in a node comes to that. Options: (a) the writer refuses it, after the points were sampled and written; (b) it writes the file, which other readers may take and lasr-rs does not; (c) the bound of the reader is raised for all files, 268 MB of entries being its cost now. Built: (a). Recommendation: (a), as no run should write what the next one refuses; undone by taking out one check. Answered on 2026-12-24 (D425): (a) | Answered; built |
 | OQ-399 | The order of the entries in a page of the hierarchy, and the density of the cube, which COPC 1.0 leaves free. The files of lasR, and some of PDAL, have the entries in no order. Options: (a) by depth, X, Y and Z in each page, and `spacing` the side of the cube over `density`, both asserted of our files (section 10a of the plan, 14 and 15) and asked of no file that is read; (b) free, and not asserted. Built: (a). Recommendation: (a): the same points give the same bytes (IO-67). Answered on 2026-12-24 (D426): (a) | Answered; built |
 | OQ-400 | What the stable library interface is. Some 570 items of `lasr-engine` are public today, most of them for `lasr-cli` and the tests, and those of the other crates that they name. Options: (a) all of it; (b) one module, `lasr_engine::api`, the rest hidden from the documentation and outside the promise; (c) a sixth crate, `lasr`, that has only this. Recommendation: (b): the command line becomes its first user, and AR-1 stays **Answered with (b): D395.** | Answered; to be built by P6a-1 |
-| OQ-401 | Where the C interface lives. It needs `unsafe`, which QR-15 forbids but in two modules. Options: (a) a crate `lasr-capi`, above `lasr-engine` like `lasr-cli`, whose one module may hold `unsafe`; AR-1 and QR-15 are changed for it; (b) a third module in `lasr-engine`, so that every user of the crate has it; (c) no C interface: a front end in R or Python uses the Rust library by a crate for that language. Recommendation: (a), which (c) does not need but does not hinder | Open; the owner, before P6b-1 |
+| OQ-401 | Where the C interface lives. It needs `unsafe`, which QR-15 forbids but in two modules. Options: (a) a crate `lasr-capi`, above `lasr-engine` like `lasr-cli`, whose one module may hold `unsafe`; AR-1 and QR-15 are changed for it; (b) a third module in `lasr-engine`, so that every user of the crate has it; (c) no C interface: a front end in R or Python uses the Rust library by a crate for that language. Recommendation: (a), which (c) does not need but does not hinder **Answered with (a): D453.** | Answered, 2026-12-25 |
 | OQ-402 | How a run speaks with its caller. Options: (a) one function that returns at the end, and calls functions of the caller meanwhile, from any thread, as `Settings::tell` does; (b) a handle whose events the caller fetches. Recommendation: (b): R and Python need their main thread, and (a) can be written over (b) and not the other way **Answered with (b): D396.** | Answered; to be built by P6a-1 |
 | OQ-403 | The threads of a run in another program. Options: (a) the global pool, as in the program `lasr`; (b) a pool for each run (`Pool::separate`, which the tests use); (c) one that the caller makes and gives to its runs. Recommendation: (b); undone in one line. `lasr` keeps the global one **Answered with (b): D397.** | Answered; to be built by P6a-2 |
 | OQ-404 | R and Python code in a pipeline, and their points as input. Of the tests of lasR that need more than files, `callback` serves mostly to look at the points of a file. Options: (a) none of it in version 1; (b) a way to give the caller the points of each chunk, read only, on the thread of the caller; (c) all that lasR does, with changes that go back into the points. Recommendation: (a), and (b) first when a front end is begun: it needs no change of the points, and an own stage of the caller is possible in the engine already (`Engine::with`) **Answered with (a): D398.** | Answered |
@@ -10638,3 +10644,12 @@ P6c-1, lasR's own tests (2026-12-25):
 - New: V474, `hulls` without `connect` before the reader, which lasR refuses.
 - V63 names the test of lasR that reaches it, and V380 has the tops of lasR's
   tests.
+
+P6b-1, the C interface (2026-12-25):
+
+- New: D453, by which `lasr-capi` may hold `unsafe` in one module. It answers
+  OQ-401 and changes AR-1 and QR-15, and section 3 has six crates.
+- BN-7 as it is built. Three things are not as the design on paper had them:
+  handles are shared between threads, never one thread's alone; events that
+  nobody took stay after the end; and a panic in a function that makes a handle
+  gives a handle with an error, not null.
