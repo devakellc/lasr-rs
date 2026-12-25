@@ -102,7 +102,12 @@ fn changed_by(text: &str, scratch: &Path) -> Result<Vec<PathBuf>, String> {
             let names = assets.flat_map(|a| a.values().map(|a| a["href"].as_str().unwrap()));
             // As the program finds them; one with `..` is refused though it may lead back.
             let folder = path.parent().unwrap();
-            waiting.extend(names.map(|name| folder.join(name.trim_start_matches("./"))));
+            for name in names.map(str::trim) {
+                if name.contains("://") {
+                    return Err(format!("{name} is not the case's own"));
+                }
+                waiting.push(folder.join(name.trim_start_matches("./")));
+            }
         } else if path.extension().is_some_and(|e| e == "las" || e == "laz") {
             inside(&path.with_extension("lax"))?;
             clouds.push(path);
@@ -133,7 +138,7 @@ fn a_case_that_changes_a_fixture_is_refused() {
         path
     };
     let up = format!("../{}/t.las", fixtures.0.file_name().unwrap().display());
-    let mut others = vec![
+    let others = vec![
         cloud.clone(),
         fixtures.0.clone(),
         fixtures.0.join("*.las"),
@@ -141,16 +146,19 @@ fn a_case_that_changes_a_fixture_is_refused() {
         vpc(&fixtures, "./t.las"),
         vpc(&own, cloud.to_str().unwrap()),
         vpc(&own, &up),
+        vpc(&own, &format!(" {}", cloud.display())),
+        vpc(&own, &format!("file://{}", cloud.display())),
     ];
     #[cfg(unix)]
-    {
+    let others = {
         use std::os::unix::fs::symlink;
         symlink(&cloud, own.0.join("link.las")).unwrap();
         symlink(&fixtures.0, own.0.join("folder")).unwrap();
         copy(&own.0.join("beside.las"));
         symlink(fixtures.0.join("t.lax"), own.0.join("beside.lax")).unwrap();
-        others.extend(["link.las", "folder", "folder/t.las", "beside.las"].map(|n| own.0.join(n)));
-    }
+        let links = ["link.las", "folder", "folder/t.las", "beside.las"];
+        [others, links.map(|n| own.0.join(n)).to_vec()].concat()
+    };
     let text = |files: &[&Path], stage: &str, output: &Path| {
         serde_json::json!({"pipeline": [
             {"algoname": "build_catalog", "files": files},
