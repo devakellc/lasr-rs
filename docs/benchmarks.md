@@ -4537,6 +4537,40 @@ processors, more of them beside ours. More threads and the tiles with their
 points in another order were not compared with lasR; the series that D370 asks
 for is still to be run.
 
+## P5a-1c: the input of the octree
+
+2026-12-24, the machine of 36 processors, while much other work ran on it: the
+load was 87 to 330. The same third of the tile 503379 as above, 14,953,607 points,
+as one COPC file and as one LAZ file, by 34045ddf ("before") and by da2b0d38
+("after"), one run after the other. 3 rounds with 1 and 4 threads, 8 with 8 and
+16, of which 5 were added because 3 did not settle it; every run is in the table.
+Seconds of wall time, median (least to most). "Faster" counts the rounds in which
+"after" took less time than "before".
+
+| `--memory` | Threads | Before | After | Faster | LAZ | After, times LAZ |
+|---|---|---|---|---|---|---|
+| 600M | 1 | 43.3 (34.4 to 61.9) | 44.5 (35.8 to 60.6) | 1 of 3 | 24.5 (21.5 to 32.7) | 1.93 |
+| 600M | 4 | 21.6 (16.8 to 37.1) | 15.8 (14.3 to 29.5) | 3 of 3 | 11.0 (7.3 to 20.3) | 1.51 |
+| 600M | 8 | 14.2 (10.7 to 23.6) | 11.1 (6.8 to 18.9) | 7 of 8 | 5.9 (4.4 to 13.5) | 1.92 |
+| 600M | 16 | 22.5 (19.9 to 35.7) | 10.7 (6.8 to 17.5) | 8 of 8 | 3.9 (2.6 to 8.2) | 2.73 |
+| 4G | 1 | 41.9 (38.0 to 94.2) | 40.0 (35.6 to 126.0) | 1 of 3 | 24.5 (23.1 to 48.9) | 1.71 |
+| 4G | 4 | 17.0 (14.9 to 34.3) | 13.9 (13.4 to 31.2) | 3 of 3 | 10.2 (8.1 to 17.9) | 1.66 |
+| 4G | 8 | 11.9 (7.9 to 24.2) | 8.9 (6.3 to 17.0) | 7 of 8 | 5.9 (4.0 to 12.6) | 1.56 |
+| 4G | 16 | 9.8 (5.7 to 16.5) | 7.3 (4.3 to 15.1) | 7 of 8 | 4.2 (2.0 to 7.3) | 2.03 |
+
+- All 88 COPC files have the same bytes.
+- "Times LAZ" is the median over the rounds of a run beside the LAZ run of the
+  same round. LAZ is the median of both programs.
+- The CPU time has not changed: 33 to 34 s before and after, and 20 to 21 s for
+  LAZ, about 1.6 times. What was gained is that threads no longer wait for one
+  another. On one thread nothing was gained.
+- The aim of the package, 1.3 times the time of LAZ, is not reached, and is
+  out of reach while the CPU time stays: compressing alone takes 11 s of it, and
+  beside that the points are read, packed, sampled and sorted.
+- With 16 threads and 600 MiB "before" was slower than with 8. The plan had set
+  aside memory for compressors while points still came, which left nothing for the
+  chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on

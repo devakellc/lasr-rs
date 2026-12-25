@@ -1646,7 +1646,7 @@ where the time of a COPC file goes"). Now:
   do the threads share the work. Nodes are encoded in one stream, without a pause
   between groups of them.
 - The plan no longer counts compressors for the time in which points come, nor
-  room in the ordered output. With 16 threads and 600 MiB that had left 9.9 MiB
+  room in the ordered output. With 16 threads and 600 MiB that had left nothing
   for the chunks, whose batches became so small that 16 threads were slower than
   8.
 
