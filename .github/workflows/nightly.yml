@@ -239,7 +239,8 @@ jobs:
     name: Tests of the large fixtures
     if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # They have taken from 24 to 54 minutes, by the machine that GitHub gives.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
