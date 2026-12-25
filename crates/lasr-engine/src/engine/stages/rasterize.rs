@@ -302,6 +302,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Ok(file)
         };
         let of_run = || cells_of_run(plan, index, (res, window), moved);
+        let independent = plan.pipeline().catalog().independent_files;
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -311,14 +312,17 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             false => None,
         };
         // What a surface or a triangulation has between files goes by the points that its
-        // chunk has, and is not in the raster of the run either (D354, D357).
+        // chunk has, and is not in the raster of the run either (D354, D357). The window of
+        // a file that is run alone has no cell beyond its region (D442).
         let beyond = match &makes {
             Makes::Surface(_) => Some(Beyond::Points),
             Makes::Triangles(_) => Some(Beyond::Nothing),
             Makes::Metrics(..) | Makes::Filtered(_) | Makes::Crowns(_) => None,
         };
         let regions = match (&windows, beyond) {
-            (Some(windows), Some(beyond)) if !chunks.by_query() && moved.is_none() => {
+            (Some(windows), Some(beyond))
+                if !chunks.by_query() && !independent && moved.is_none() =>
+            {
                 Some(Regions::new(windows, chunks, beyond)?)
             }
             _ => None,
@@ -412,7 +416,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
                 Ok(vrt)
             });
-            let independent = plan.pipeline().catalog().independent_files;
             To::Chunks {
                 cells: Box::new(cells),
                 neighbours: Neighbours::of_trees(chunks, independent, |place| {
@@ -423,10 +426,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
-        let independent = plan.pipeline().catalog().independent_files;
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
-        // With `independent_files` each cell is sure, with a value or without, and the
-        // others may have one where this has none: the ranks decide (DM-32).
+        // With `independent_files` each cell of a file that was not split is sure, with a
+        // value or without, and the others may have one where this has none: the ranks
+        // decide (DM-32).
         let shares = match &makes {
             Makes::Triangles(_) => true,
             Makes::Filtered(filtered) => filtered.is_of_triangles(),
@@ -1554,6 +1557,7 @@ impl Execute for Rasterize<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use lasr_core::BoundingBox;
@@ -1948,6 +1952,64 @@ pub(super) mod tests {
                 let ended = engine.unwrap().run(settings);
                 assert_eq!(ended.message, None);
                 assert_eq!(gathered.into_inner(), gathers, "{method}, {keep_going}");
+            });
+        }
+    }
+
+    /// EN-23: the end of a run works in the memory that the chunks leave. Without any it
+    /// holds one tile at a time, and each is in the file before the next is read; a run is
+    /// asked whether it goes on before each. The questions and the writes are counted, and no
+    /// length of a file is looked at: a system may tell it late, and scratch files have names
+    /// on Windows, beside the raster.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_raster_is_written_in_the_memory_that_is_left() {
+        use serde_json::json;
+
+        use crate::engine::{Engine, Settings};
+        use crate::output::WRITES;
+
+        // Of 3 by 2 tiles, fewer than four threads take at once, all with values.
+        const TILES: usize = 6;
+        for (budget, is_cog) in [(1, false), (1, true), (1 << 32, false), (1 << 32, true)] {
+            let directory = Directory::new("memory-left");
+            let output = directory.0.join("a.tif");
+            let raster = |output: &Path| {
+                json!({"algoname": "rasterize", "res": 0.15, "window": 2, "method": "max",
+                    "uid": "r", "output": output})
+            };
+            let stages = match is_cog {
+                true => json!([raster(Path::new("")),
+                    {"algoname": "write_cog", "connect": "r", "output": output}]),
+                false => json!([raster(&output)]),
+            };
+            planned(&stages, |plan| {
+                let grid = *raster_of_run(&Setup::of(plan, 1)).unwrap().unwrap().grid();
+                assert_eq!([grid.tile_cols(), grid.tile_rows()], [3, 2]);
+                let pool = Pool::separate(std::num::NonZeroUsize::new(4).unwrap()).unwrap();
+                let files = OutputFiles::new(false, None).unwrap();
+                // The writes before each question, once the file has its beginning. This
+                // thread ends the run, and asks and writes by itself then.
+                let (thread, before) = (std::thread::current().id(), WRITES.get());
+                let questions = Mutex::new(Vec::new());
+                let look = || {
+                    if std::thread::current().id() == thread && WRITES.get() > before {
+                        questions.lock().unwrap().push(WRITES.get());
+                    }
+                    None
+                };
+                let mut settings = Settings::new(&pool, budget, &files);
+                settings.interrupted = &look;
+                let ended = Engine::new(plan).unwrap().run(settings);
+                assert_eq!(ended.message, None);
+                let questions = questions.into_inner().unwrap();
+                let of_tiles = &questions[..TILES];
+                let has_one_at_once = of_tiles.windows(2).all(|pair| pair[0] < pair[1]);
+                assert_eq!(has_one_at_once, budget == 1, "cog {is_cog}: {questions:?}");
+                // The last one is in the file before the run is asked again.
+                if budget == 1 {
+                    assert!(of_tiles[TILES - 1] < questions[TILES], "{questions:?}");
+                }
             });
         }
     }

@@ -21,6 +21,7 @@
 //! - `filtered`: `focal` and `pit_fill` against their kernels, in chunks, under queries
 //!   and behind a matrix;
 //! - `gaps`: the same over files that do not touch;
+//! - `alone`: files that are run alone beside others (`independent_files`);
 //! - `cog`: `write_cog`, which writes the raster of the run (IO-60);
 //! - `squares`: runs without points that are split by their cells;
 //! - `windows`: the raster of a chunk that later stages take;
@@ -35,6 +36,7 @@
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
 
+mod alone;
 mod cog;
 mod corpus;
 mod crowns;

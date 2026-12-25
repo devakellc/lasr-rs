@@ -3826,10 +3826,30 @@ compared. The memory is what the resident set grew by, without the input.
   the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
   not count for the grid, beside 1.4 without that point. The cells of a raster
   row by row took 0.6 to 1.0 µs in all of these.
-- Not remedied: points on two lines far apart, where nearly all cells of the grid
-  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+- Not remedied then, and since in part ("Rasters across gaps between the
+  points"): points on two lines far apart, where nearly all cells of the grid are
+  empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
   that jumps from one line to the other. A tree over the triangles in place of the
   grid took more there, 1.6 ms, and 1.7 times as long for usual points.
+- Since 2026-12-25 the hash of the hull is searched as far as the hull is long,
+  not for 8 buckets alone. Without a point in those 8 the walk to the side that
+  a new point sees began anywhere on the hull, and grew with it: 2.4, 5.5 and
+  14.2 steps a point among 0.14, 0.57 and 2.5 million ground points of a
+  benchmark tile, 4.6, 11.4 and 27.5 among 0.49, 2.0 and 8.1 million of all its
+  points, up to 451 for one. Now it is 1.0 on average at each size; among 9.0
+  million of another tile 1.01, and 60 at most. A growing spiral of 1,000,000
+  points can cost more than before, 36.7 buckets and steps a point against 8.4,
+  and was not slower in two pairs of runs. The triangles are the same bytes, for
+  the clouds of the next table and for each kind of the example (300,000 or
+  1,000,000 points). Processor seconds of the example without its search of
+  places, on one thread, before and now in turn, three times, on a busy machine
+  (a load of 130 to 150):
+
+| Points | Before | Now |
+|---|---|---|
+| 2,025,911, every fourth of the tile | 2.5 to 2.6 | 2.1 to 2.2 |
+| 2,520,783, its ground | 3.2 to 3.4 | 2.6 to 2.9 |
+| 8,103,641, all | 13.5 to 14.2 | 10.1 to 10.7 |
 
 ```sh
 cargo build --release -p lasr-algo --example delaunay
@@ -4519,6 +4539,83 @@ the code of 39e136c5. One run each, at a load of 230 to 480:
   with one arena of the allocator (`MALLOC_ARENA_MAX=1`): about half of that peak
   was memory that threads had given back and the process kept.
 
+Once beside lasR, on 2026-12-24: the tile 503379 as it is (44,847,974 points),
+in one chunk, one run each, lasR first and `lasr run` right after it. lasR is
+its experimental COPC writer at `4c33c16a`, built in the reference container,
+with `ncores` 1 and `density` 128; its time is that of the call that runs the
+pipeline. Ours is the release build of `d549c768` with
+`--memory=600M --threads 1`; its time is that of the whole process.
+
+| | Time | CPU time (user and system) | Peak memory | File | Load of the machine |
+|---|---|---|---|---|---|
+| lasR | 172.1 s | not recorded | 536 MiB | 274,301,069 bytes | 79 to 134 |
+| `lasr run` | 125.5 s | 95.2 s | 336 MiB | 274,358,608 bytes | 135 to 178 |
+
+Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
+each, and builds and test programs of other work ran beside both on the 36
+processors, more of them beside ours. More threads and the tiles with their
+points in another order were not compared with lasR; the series that D370 asks
+for is still to be run.
+
+## P5a-1c: the input of the octree
+
+2026-12-24, the machine of 36 processors, while much other work ran on it: the
+load was 87 to 330. The same third of the tile 503379 as above, 14,953,607 points,
+as one COPC file and as one LAZ file, by 34045ddf ("before") and by da2b0d38
+("after"), one run after the other. 3 rounds with 1 and 4 threads, 8 with 8 and
+16, of which 5 were added because 3 did not settle it; every run is in the table.
+Seconds of wall time, median (least to most). "Faster" counts the rounds in which
+"after" took less time than "before".
+
+| `--memory` | Threads | Before | After | Faster | LAZ | After, times LAZ |
+|---|---|---|---|---|---|---|
+| 600M | 1 | 43.3 (34.4 to 61.9) | 44.5 (35.8 to 60.6) | 1 of 3 | 24.5 (21.5 to 32.7) | 1.93 |
+| 600M | 4 | 21.6 (16.8 to 37.1) | 15.8 (14.3 to 29.5) | 3 of 3 | 11.0 (7.3 to 20.3) | 1.51 |
+| 600M | 8 | 14.2 (10.7 to 23.6) | 11.1 (6.8 to 18.9) | 7 of 8 | 5.9 (4.4 to 13.5) | 1.92 |
+| 600M | 16 | 22.5 (19.9 to 35.7) | 10.7 (6.8 to 17.5) | 8 of 8 | 3.9 (2.6 to 8.2) | 2.73 |
+| 4G | 1 | 41.9 (38.0 to 94.2) | 40.0 (35.6 to 126.0) | 1 of 3 | 24.5 (23.1 to 48.9) | 1.71 |
+| 4G | 4 | 17.0 (14.9 to 34.3) | 13.9 (13.4 to 31.2) | 3 of 3 | 10.2 (8.1 to 17.9) | 1.66 |
+| 4G | 8 | 11.9 (7.9 to 24.2) | 8.9 (6.3 to 17.0) | 7 of 8 | 5.9 (4.0 to 12.6) | 1.56 |
+| 4G | 16 | 9.8 (5.7 to 16.5) | 7.3 (4.3 to 15.1) | 7 of 8 | 4.2 (2.0 to 7.3) | 2.03 |
+
+- All 88 COPC files have the same bytes.
+- "Times LAZ" is the median over the rounds of a run beside the LAZ run of the
+  same round. LAZ is the median of both programs.
+- The CPU time has not changed: 33 to 34 s before and after, and 20 to 21 s for
+  LAZ, about 1.6 times. What was gained is that threads no longer wait for one
+  another. On one thread nothing was gained.
+- The aim of the package, 1.3 times the time of LAZ, is not reached, and is
+  out of reach while the CPU time stays: compressing alone takes 11 s of it, and
+  beside that the points are read, packed, sampled and sorted.
+- With 16 threads and 600 MiB "before" was slower than with 8. The plan had set
+  aside memory for compressors while points still came, which left nothing for the
+  chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
+
+In chunks, on the same machine, as busy (load 147 to 254), "after" with the rest
+of the phase merged: the same points with 32 threads and 2 GiB, 3 rounds in turns.
+Seconds, median (least to most); the CPU time is that of the user, the peak the
+most of the 3.
+
+| Chunks | Output | Before | After | CPU, before / after | Peak, before / after |
+|---|---|---|---|---|---|
+| one | one COPC file | 10.9 (9.4 to 12.4) | 6.3 (5.5 to 7.6) | 33.0 / 33.3 | 976 / 1,025 MiB |
+| 100 m | one COPC file | 12.2 (11.3 to 20.4) | 6.3 (6.0 to 8.1) | 40.4 / 40.2 | 1,061 / 1,028 MiB |
+| 100 m | a COPC file for each | 12.9 (11.7 to 23.0) | 10.4 (9.3 to 18.8) | 38.5 / 37.6 | 497 / 518 MiB |
+| 100 m | a LAZ file for each | 3.3 (3.0 to 4.7) | 3.9 (3.8 to 8.8) | 28.0 / 27.9 | 454 / 457 MiB |
+
+The LAZ files are not touched by the change; their last run fell into the highest
+load.
+
+A cube of 12 million random points in chunks of 250 m, one COPC file, one run each,
+the same bytes in all. The runs above their budget say so.
+
+| `--memory` | Threads | Peak before | Peak after |
+|---|---|---|---|
+| 512M | 8 | 877 MiB | 716 MiB |
+| 1G | 8 | 961 MiB | 851 MiB |
+| 1G | 32 | 1,518 MiB | 1,320 MiB |
+| 2G | 8 | 1,235 MiB | 1,007 MiB |
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
@@ -4913,6 +5010,40 @@ above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
 characters. A chunk that was planned at 304 MB so took 686 MB at its peak.
 
+## P4-2: a remote query up to the tops of trees
+
+The remote benchmark query (section 2.3 of the plan), from its recording on the
+local test server over HTTP: `triangulate` of the ground, `transform_with`,
+`rasterize` with `max` at 1 m, and `local_maximum` with `ws` 5 and `min_height`
+2, to GeoJSON. The needs of the stages add up to a buffer of 24.5 m, for which the
+query asks for no more tiles than without one.
+
+One run each of `lasr run` with `--threads 8` and `--memory 8G`, release build,
+on 2026-12-25. **The machine was busy**: 36 logical CPUs with a load average of
+250 to 290. The seconds are recorded and say nothing about the speed: a second
+run of the rectangle, at a load average of about 170, took 94 s, with a peak of
+2,162 MiB. Its requests, bytes and tops were the same.
+
+| Query | Chunks | Requests | Bytes | Tiles asked for again | Peak memory, MiB | Seconds | Tops |
+|---|---|---|---|---|---|---|---|
+| The rectangle, 58.6 million points | 22 | 1,602 | 390,949,569 | 0 | 2,111 | 217 | 108,531 |
+| A circle of 300 m in it | 1 | 249 | 62,605,699 | 0 | 285 | 4.7 | 3,825 |
+
+- Of the requests for the rectangle 1,592 are for tiles, each once: 390,893,192
+  bytes, 1.00 times what the query needs, where QR-4 allows 1.05. The other 10,
+  56,377 bytes, are for `ept.json` and the hierarchy.
+- The tops of the circle are those of the same run on the files of the recording
+  without a server. For the rectangle this was not compared.
+- lasR was not run beside it.
+
+```sh
+cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
+    --test-threads=1 replay
+```
+
+A test that always runs does the same with a circle in a small COPC file, and
+holds its requests and bytes to a bound.
+
 ## P5b-1: FlatGeobuf
 
 2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
@@ -4940,3 +5071,125 @@ spikes/flatgeobuf/run.sh DIRECTORY 1000000
   features (IO-70). Its scratch file had 2,040 MB before the end.
 - A signal stopped the end of the file of 10 million points after 0.01 s. The
   longest time between two questions whether to go on was 0.8 s in that run.
+
+## P5b-2: `write_lax`
+
+- *The indexes in lasR and LASlib* (2026-12-24, reference image). `write_lax`
+  made the indexes of seven files, four LAS and three LAZ, beside them and, for
+  the LAZ files, inside too. For each file one rectangle around all points and 24
+  rectangles and circles at random were asked of lasR with and without the index,
+  and of LASlib's reader with it: 175 regions, and no difference between lasR with
+  either index and without one. LASlib finds as many points as lasR, or as a count
+  over all points of a LAS file gives. The two are not one in
+  `header_bounds_stale.las`, whose header has a wrong box: 77 points lie in the
+  first region and LASlib finds them, and lasR finds 64, with an index or not.
+- *Memory.* A LAZ file of 59,552,763 points, 322 MB, on 4 threads (release
+  build): 27 MiB resident at the peak with the index beside it, and 35 MiB with
+  the index inside a new copy. The index has 198 KB. Times were not taken: the
+  machine was under load.
+
+## P6c-1: lasR's own tests
+
+`tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
+lasR's engine, in a second image with `testthat` 3.2.1, `terra` 1.7-65, `sf`
+1.0-15, `httpuv` and `pytest`, 539 MB compressed where the reference image has
+510, built in 57 s on top of it. All 406 tests, two files at once with 2
+processors, on a machine that did much else (a load of 150 on 36 processors):
+308 s through lasR, 214 and 228 s through `lasr run`. On a runner of GitHub the
+step that builds the program and the image and runs them takes 3.8 minutes.
+Three runs of the program gave every test the same class and, but for the names
+of temporary files and ports, the same text.
+
+The list is that of lasr-rs at 5a1d9bab, which has trees, outlines, `svd` and
+`write_cog`. At 0b81a458, without them, 105 tests passed with a run and 56
+waited for a stage; none waits now.
+
+| Class | Tests |
+|---|---|
+| Pass, with a run of lasr-rs | 127 |
+| Pass without one: the test only makes pipelines | 96 |
+| Pass, but lasR alone ran, for `callback` | 20 |
+| Pass behind GeoPackage | 17 |
+| Another result behind GeoPackage | 12 |
+| Not supported by decision: data of R and its code, PCD, `write_vpc` | 54 |
+| Another text of an error (D402) | 23 |
+| Another result, or another refusal | 35 |
+| Skipped, for a gap of the front end | 1 |
+| Do not pass through lasR in this image | 21 |
+
+lasr-rs refuses GeoPackage by decision (IO-61), and 28 of the tests that waited
+ask for it. So that their values are seen, such a run is made again with
+GeoJSON, of which `sf` makes the file that the test reads. Of the 12 that
+differ then, 10 are by the rule for equal tops (V380), among them the crowns of
+two trees; one is by `-keep_every_nth` (V42), and one is `hulls` before the
+reader (V474).
+
+An error with other words than the test wants does not end a test any more, so
+that the errors after it are seen as well. That showed V474, and V63 in
+`sampling_pixel` with cells of 0.001.
+
+Of the three tests that make an index with `write_lax` two pass, one of which
+has lasR read with it. The third stops at `write_vpc`. Its first part, run alone
+on four files of `bcts`: lasR finds the index in each, the same points as before
+in each file, and 6,368 in a circle with its buffer, as with its own indexes.
+
+Of those that pass, 25 look at no value of a stage, but that no error comes or
+that a file is there; the list names them.
+
+The reasons of all that differ are in `known.tsv`. In three of them a raster of
+`spikefree` on `Megaplot.las` has 8 cells without data that lasR fills. The
+outline of the
+points runs through the centres of 401 cells, of which lasR leaves 393 empty and
+fills these 8, by the triangle that its index names first; here none has a value
+(V341, D421). Beside these, 297, 178 and 202 cells of the three tests have
+another value, by up to 16 m, since the surface of lasR depends on the order of
+the points (V323): 219 change in lasR itself when the points are sorted.
+
+`pit_fill` on a triangulation of the first returns of two tiles gives 88,554
+cells without data where the test wants 88,555, and 2,740 of 1.7 million cells
+have another value than in lasR. Two runs of lasR differ in 2,446 (V296).
+
+## Rasters across gaps between the points
+
+`lasr run` before and after the mend, on 2026-12-24, on 8 threads, one run each.
+The machine was very busy (a load of 90 to 290 on 36 CPUs): the CPU times are
+rough. The file is a COPC of four tiles cut to 1,000,000 points each, about 800
+m apart, in one chunk; most of the 1,908 by 1,028 cells of 1 m lie in the gaps.
+Each pair of rasters has the same bytes.
+
+| Pipeline | CPU before, s | CPU after, s |
+|---|---|---|
+| `triangulate` of the ground and `rasterize`, 1 m | 117 | 5.1 |
+| `spikefree`, 1 m | 26.2 | 8.4 |
+| `spikefree`, 0.5 m | 77.9 | 11.2 |
+
+The time went into the walks to the triangle of each cell. In a gap no triangle
+has a corner, and a walk began at the last cell before it that had one, or for
+`spikefree` at a vertex beyond the gap, and crossed the long triangles between.
+Triangles that a walk goes through for each of 1,000,000 cells, row by row, of
+points in four squares, 2.7 of their sides apart:
+
+| Points | Before | After |
+|---|---|---|
+| 40,000 | 12.6 | 1.4 |
+| 640,000 | 123 | 1.9 |
+| 2,560,000 | 355 | 2.0 |
+
+- A cell of the grid without a corner of a triangle now has the triangle at its
+  middle. Finding them made the grid of 5,119,668 triangles in 0.15 s in place of
+  0.09.
+- Not remedied: when nearly all points lie on the borders of gaps, as on two
+  slanted lines far apart, 179 triangles for each cell among 100,000 points, 263
+  before.
+- `transform_with` over a triangulation, on 2026-12-25: 1,000,000 points in no
+  order all over a square of 3.2 km, whose ground, 1,000,000 points more, lies in
+  its four corners. The run took 6.2 and 6.3 s of CPU, and 20.5 and 20.7 before.
+- 210 clouds at random, most with gaps, points on sides of triangles, a
+  `max_edge` or chunks, for each of the two pipelines and for `transform_with`,
+  and the corpus cases with these stages: every file had the same bytes before
+  and after.
+
+```sh
+cargo build --release -p lasr-algo --example delaunay
+target/release/examples/delaunay squares 2560000
+```

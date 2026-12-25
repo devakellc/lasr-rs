@@ -222,12 +222,19 @@ pub struct FileId {
 /// when its disk gives none, as some shares do.
 #[cfg(unix)]
 pub fn file_id(path: &Path) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
-    let found = std::fs::metadata(path).ok()?;
-    (found.ino() != 0).then(|| FileId {
-        disk: found.dev(),
-        file: found.ino().into(),
-    })
+    FileId::of(&std::fs::metadata(path).ok()?)
+}
+
+#[cfg(unix)]
+impl FileId {
+    /// As [`file_id`], of what the system said of a file.
+    pub(crate) fn of(found: &std::fs::Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        (found.ino() != 0).then(|| Self {
+            disk: found.dev(),
+            file: found.ino().into(),
+        })
+    }
 }
 
 /// The identity of what is there, links followed. `None` when nothing is, or

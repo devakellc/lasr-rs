@@ -27,6 +27,8 @@ use crate::printable;
 
 pub use claims::{Claims, OutputPath};
 pub(crate) use files::LineFile;
+#[cfg(test)]
+pub(crate) use files::WRITES;
 pub use files::{Leftovers, OutputFile, OutputFiles, ScratchFile, held_open, write_text};
 pub(crate) use name::has_tag;
 pub use name::{ChunkTags, OutputName};
@@ -121,7 +123,7 @@ fn usual(path: &str) -> String {
 
 /// The name of a file that may not be there, for a message: it may be a URL
 /// that lost its scheme, whose signature is not shown (IO-4).
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let whole = usual(&path.to_string_lossy());
     let shown = Location::Local(PathBuf::from(&whole)).shown_if_absent();
     let shown = if shown == whole {

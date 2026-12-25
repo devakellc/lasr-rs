@@ -14,7 +14,8 @@
 //!    takes out what a chunk gave that failed (D212).
 //!
 //! A COPC file keeps the points that come, packed into records, until it is
-//! finished ([`CopcMemory`]).
+//! finished ([`CopcMemory`]). It takes them from the jobs on the pool, in any order,
+//! so that they do not pass through the ordered output.
 //!
 //! The bytes of a file follow from the points of its chunks alone: neither the
 //! threads nor the batches change them (EN-40).
@@ -31,6 +32,7 @@ mod write;
 
 use std::fmt;
 
+use lasr_algo::octree::DEEPEST;
 use lasr_core::cloud::GpsTimeType;
 use lasr_io::{Error, Warning};
 
@@ -161,7 +163,26 @@ pub enum WriteWarning {
         /// How many bytes more.
         more: u64,
     },
-    /// More of them than are told one by one.
+    /// A COPC file with nodes of more points than `max_points_per_chunk`, at the
+    /// deepest level of its octree (IO-63).
+    Crowded {
+        /// The file, as a message may show it.
+        file: String,
+        /// How many nodes.
+        nodes: u64,
+        /// The points of the largest.
+        largest: u64,
+        /// The points that were asked for at most.
+        most: u64,
+        /// The deepest level.
+        deepest: u32,
+    },
+    /// More such files than are told one by one.
+    CrowdedFiles {
+        /// How many more.
+        count: usize,
+    },
+    /// More of the indexes than are told one by one.
     IndexesLeft {
         /// How many more.
         count: usize,
@@ -200,9 +221,39 @@ impl fmt::Display for WriteWarning {
             ),
             Self::Memory { file, more } => write!(
                 f,
-                "the nodes of {file} needed {} of memory more than there was: the run may have \
-                 exceeded the budget",
+                "with what the process held by then, the nodes of {file} needed up to {} of memory \
+                 more than there was: the run may have exceeded the budget",
                 Bytes(*more)
+            ),
+            Self::Crowded {
+                file,
+                nodes,
+                largest,
+                most,
+                deepest,
+            } => {
+                let nodes = match nodes {
+                    1 => "1 node has".into(),
+                    _ => format!("{nodes} nodes have"),
+                };
+                write!(
+                    f,
+                    "in {file}, {nodes} more points than `max_points_per_chunk` ({most}), up to \
+                     {largest}: the file is valid, but a reader loads such a node whole; "
+                )?;
+                if *deepest < DEEPEST {
+                    write!(
+                        f,
+                        "a `max_depth` above {deepest} divides them, unless their points lie in \
+                         one place"
+                    )
+                } else {
+                    write!(f, "they are at level {DEEPEST}, below which there is none")
+                }
+            }
+            Self::CrowdedFiles { count } => write!(
+                f,
+                "{count} more COPC files have nodes of more points than `max_points_per_chunk`"
             ),
             Self::IndexesLeft { count } => write!(
                 f,

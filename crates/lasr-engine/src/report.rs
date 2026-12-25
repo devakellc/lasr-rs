@@ -23,6 +23,13 @@ use crate::printable::printable_json;
 /// and the most tiles (D147, D160).
 pub const MAX_LISTED: usize = 1000;
 
+/// Says how many of the `told` things of a kind, such as `warnings`, were not printed,
+/// when there are more than [`MAX_LISTED`].
+pub fn not_printed(told: u64, what: &str) -> Option<String> {
+    let others = told.saturating_sub(MAX_LISTED as u64);
+    (others > 0).then(|| format!("{others} more {what} are not printed"))
+}
+
 /// How a run ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Outcome {

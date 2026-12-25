@@ -2,6 +2,7 @@
 //! a region touches. A port of `LASquadtree` (see the module above).
 
 use super::super::region::Region;
+use super::{LaxFault, fault};
 
 /// The most levels a tree has: a cell index is then below 2^31.
 pub(super) const MAX_LEVELS: u32 = 15;
@@ -70,6 +71,11 @@ impl Quadtree {
         Self { levels, root }
     }
 
+    /// Its number of levels.
+    pub(super) fn levels(&self) -> u32 {
+        self.levels
+    }
+
     /// The square it cuts.
     pub(super) fn root(&self) -> [f32; 4] {
         self.root
@@ -91,6 +97,63 @@ impl Quadtree {
             first: (index - level_offset(level)) * Place::width(level),
             level,
         }
+    }
+
+    /// The cell above the cell `index` of `level`, which is not 0 (`coarsen`).
+    pub(super) fn above(index: u32, level: u32) -> u32 {
+        level_offset(level - 1) + ((index - level_offset(level)) >> 2)
+    }
+
+    /// The cell of the last level that a point is put in (`get_cell_index`): one
+    /// beyond the square in a cell on its edge.
+    pub(super) fn cell(&self, x: f64, y: f64) -> u32 {
+        let [mut xmin, mut ymin, mut xmax, mut ymax] = self.root;
+        let mut index = 0;
+        for _ in 0..self.levels {
+            let (middle_x, middle_y) = ((xmin + xmax) / 2.0, (ymin + ymax) / 2.0);
+            index <<= 2;
+            if x < f64::from(middle_x) {
+                xmax = middle_x;
+            } else {
+                xmin = middle_x;
+                index |= 1;
+            }
+            if y < f64::from(middle_y) {
+                ymax = middle_y;
+            } else {
+                ymin = middle_y;
+                index |= 2;
+            }
+        }
+        level_offset(self.levels) + index
+    }
+
+    /// Whether it is a square that covers the box `[xmin, ymin, xmax, ymax]`, within
+    /// the rounding of its edges.
+    pub(super) fn fits(&self, bounds: [f64; 4]) -> Result<(), LaxFault> {
+        let root = self.root.map(f64::from);
+        // LASlib rounds an edge to `f32` at most three times.
+        let largest = root.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let slack = 4.0 * f64::from(f32::EPSILON) * largest;
+        for axis in 0..2 {
+            let (low, high) = (root[axis], root[axis + 2]);
+            if bounds[axis] < low - slack || bounds[axis + 2] > high + slack {
+                return fault(format!(
+                    "its quadtree covers {low} to {high} in {}, the header of the file declares \
+                     {} to {}",
+                    ["X", "Y"][axis],
+                    bounds[axis],
+                    bounds[axis + 2]
+                ));
+            }
+        }
+        let (width, height) = (root[2] - root[0], root[3] - root[1]);
+        if (width - height).abs() > 2.0 * slack {
+            return fault(format!(
+                "its quadtree is {width} by {height}, and that of LASlib is a square"
+            ));
+        }
+        Ok(())
     }
 
     /// The bounds of the child `quadrant` of a cell of bounds `b`. The middle

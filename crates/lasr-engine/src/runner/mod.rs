@@ -82,8 +82,7 @@ pub(crate) use self::spill::{Extent, Space as Free};
 
 use crate::platform::Signal;
 
-pub(crate) use self::memory::Bytes;
-use self::memory::Peak;
+pub(crate) use self::memory::{Bytes, Peak};
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
 use self::stop::{Place, Stop};
@@ -841,6 +840,8 @@ impl Chunk<'_> {
     ///
     /// [`Error::Stopped`], which the work gives back.
     pub fn check(&self) -> Result<(), Error> {
+        #[cfg(test)]
+        tests::count(self);
         if self.is_stopped() {
             return Err(Error::Stopped);
         }

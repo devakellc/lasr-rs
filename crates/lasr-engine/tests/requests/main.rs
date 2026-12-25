@@ -402,3 +402,23 @@ fn a_damaged_file_is_asked_for_once() {
     }
     assert!(asked(&server).is_empty());
 }
+
+/// An index is not written for a file on a server: refused with the plan, and nothing is
+/// asked of the server for it but what the catalog needs.
+#[test]
+fn a_remote_file_gets_no_index() {
+    let server = Server::start();
+    server.put("/ept/a.laz", bytes("tests/data/lasr/Example.laz"));
+    let url = server.url("/ept/a.laz");
+    for embedded in [false, true] {
+        let stage = json!({"algoname": "write_lax", "embedded": embedded, "overwrite": true});
+        let pipeline = pipeline(&url, &json!({}), &json!({}), &stage);
+        let sources = sources();
+        let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+        asked(&server);
+        let settings = ReadSettings::default();
+        let error = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap_err();
+        assert!(error.to_string().contains("is remote"), "{error}");
+        assert!(asked(&server).is_empty());
+    }
+}

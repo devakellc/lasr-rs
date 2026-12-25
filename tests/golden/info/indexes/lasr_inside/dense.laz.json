@@ -1,0 +1,63 @@
+{
+  "catalog": {
+    "bounds": [
+      1000.03125,
+      2000.03125,
+      11.0,
+      1019.96875,
+      2019.96875,
+      14.21875
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 102400,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        1000.03125,
+        2000.03125,
+        11.0,
+        1019.96875,
+        2019.96875,
+        14.21875
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "lax",
+      "kind": "laz",
+      "location": "indexes/lasr_inside/dense.laz",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "point_count": 102400,
+      "point_format": 0,
+      "records": [
+        {
+          "description": "by laszip of LAStools (260326)",
+          "length": 40,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.03125,
+        0.03125,
+        0.03125
+      ],
+      "version": "1.2"
+    }
+  ],
+  "unreadable": []
+}

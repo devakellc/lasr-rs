@@ -62,6 +62,15 @@ fn planned_cases(large: bool) -> Vec<(String, String)> {
             let data = std::env::var("LASR_RS_DATA").unwrap_or_default();
             text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
             text = text.replace("@DATA@", &quoted(data.into()));
+            // A plan writes nothing; if one did, it would be beside these.
+            let copies = directory();
+            for name in text.split("\"@COPY@/").skip(1) {
+                let name = name.split('"').next().unwrap();
+                let to = copies.0.join(name);
+                fs::create_dir_all(to.parent().unwrap()).unwrap();
+                fs::write(to, bytes(&format!("tests/data/{name}"))).unwrap();
+            }
+            text = text.replace("@COPY@", &quoted(copies.0.clone()));
             let read = match pipeline::read(text.as_bytes()) {
                 Ok(read) => read,
                 // `WAITING` of `fuzz/src/pipeline.rs` names them, by package.
