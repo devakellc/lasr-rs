@@ -615,7 +615,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         state: &State,
     ) -> Result<Part, Error> {
         let raster = chunk.connected_raster(ConnectKey::Connect)?;
-        let image = filtered.of(raster, &|| chunk.runner().check())?;
+        let image = filtered.of(raster, &|job| chunk.runner().compute(job))?;
         let sure = filtered.is_of_triangles().then(|| filtered.sure(raster));
         let mut part = Part::default();
         let of = |cells: &ChunkCells, others: &[Writer]| -> Result<_, Error> {

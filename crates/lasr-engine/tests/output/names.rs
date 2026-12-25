@@ -137,17 +137,15 @@ fn tags_of_coordinates_are_those_of_lasr() {
 /// The extension of a vector output says its format (IO-61), in any letters and behind tags.
 #[test]
 fn names_of_vector_files_end_with_a_format() {
-    for name in ["tops.geojson", "*_tops.GeoJSON", "a/{XMIN}.x.geojson"] {
+    for name in [
+        "tops.geojson",
+        "*_tops.GeoJSON",
+        "a/{XMIN}.x.geojson",
+        "tops.fgb",
+    ] {
         assert!(OutputName::of_vectors("stage", name).is_ok(), "{name}");
     }
-    for name in [
-        "tops.gpkg",
-        "tops.shp",
-        "tops.fgb",
-        "tops",
-        ".geojson",
-        "a.geojson/b",
-    ] {
+    for name in ["tops.gpkg", "tops.shp", "tops", ".geojson", "a.geojson/b"] {
         let error = OutputName::of_vectors("stage", name)
             .unwrap_err()
             .to_string();

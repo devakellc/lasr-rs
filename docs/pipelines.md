@@ -1575,9 +1575,16 @@ of 2:
 }
 ```
 
+A triangle at the edge of a stopped file or square belongs to one chunk, and when
+that is the stopped one no other writes it. So two runs, of which each stops
+the files that the other does not, have each triangle once together. To have the
+triangles along the edge in one run, leave the file out by `noprocess` instead:
+its neighbour writes them.
+
 Between two stages that write triangles, `triangulate` with an `output` or
-[`hulls`](#hulls), it cannot stop a query that overlaps another one when they write
-one file for the run. Put it before the first of them, or use two runs.
+[`hulls`](#hulls) with `connect`, it cannot stop a query of which another one
+reads points, for its buffer too, when the later stage writes one file for the
+run. Put it before the first of them, or use two runs.
 
 Unlike lasR: it works in every pipeline, also in one that streams.
 
@@ -2173,11 +2180,18 @@ Progress, warnings, errors and the text of `info` go to standard error.
 | 1 | the run failed, or a chunk of it with `--keep-going`, or the result could not be written |
 | 2 | the command line, the pipeline or a source was refused, and nothing was read |
 | 130, 143, 129 | Ctrl-C, `SIGTERM` or `SIGHUP` stopped it |
+| 152 | it reached the soft limit of the system on its processor time (`ulimit -S -t`) |
 
 Ctrl-C ends a run and leaves no incomplete file, unless `--keep-partial` asks
 for them; a second one, half a second later or more, ends the program at once. A
 file that grows beyond a limit of the system (`ulimit -f`, which batch systems
 set) is an error like a full disk: status 1, and no incomplete file.
+
+A limit on processor time ends a run as cleanly, with status 152, when the soft
+limit is lower than the hard one: `ulimit -S -t 3600` sets the soft one alone,
+in seconds, and so may a batch system. A plain `ulimit -t` sets both alike, and
+Linux then kills the program: there is no message, and incomplete files whose
+names end in `.part` stay behind.
 
 ## Stages of lasR that are not here
 

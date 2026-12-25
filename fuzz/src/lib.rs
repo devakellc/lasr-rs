@@ -9,7 +9,8 @@
 //! `crates/lasr-io/tests/catalog/hostile.rs`; for the CRS,
 //! `crates/lasr-core/tests/crs_hostile.rs`; for GeoTIFF files,
 //! `crates/lasr-io/tests/geotiff/hostile.rs`; for the writer of GeoJSON files,
-//! `crates/lasr-io/tests/geojson/hostile.rs`; for filters and metrics,
+//! `crates/lasr-io/tests/geojson/hostile.rs`, and for that of FlatGeobuf files,
+//! `crates/lasr-io/tests/flatgeobuf/hostile.rs`; for filters and metrics,
 //! `crates/lasr-algo/tests/hostile.rs`; for the JSON of
 //! pipelines, `crates/lasr-engine/tests/pipeline/hostile.rs`).
 //!
@@ -24,6 +25,7 @@
 //!
 //! `headers` is no module of bodies: it makes the headers of LAS files that
 //! cost the most memory, for `tests/headers.rs` and the tests of `lasr-io`.
+//! Nor is `vectors`, which makes the features for the two writers of vectors.
 //!
 //! To add a target: a module here (or a function in one), a file
 //! `fuzz_targets/<name>.rs` that calls it, whose first lines name its seeds
@@ -37,6 +39,7 @@ pub mod copc;
 pub mod crs;
 pub mod ept;
 pub mod filter;
+pub mod flatgeobuf;
 pub mod geojson;
 pub mod geotiff;
 pub mod headers;
@@ -46,4 +49,5 @@ pub mod laz;
 pub mod meter;
 pub mod pipeline;
 pub mod s3;
+mod vectors;
 pub mod vpc;

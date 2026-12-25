@@ -127,7 +127,7 @@ fn the_cells_of_the_buffer_are_in_no_file() {
         let boxes = [[0.0, 10.0, 10.0, 20.0]];
         let chunks = Chunks::new(declared(&boxes), &cutting).unwrap();
         let chunk = chunks.get(0).unwrap();
-        of_file(&chunk, chunks.buffer(), &sources, &raster).unwrap()
+        of_file(&chunk, &chunks, &sources, &raster).unwrap()
     };
     let place = |buffer: f64, boxes: &[[f64; 4]]| {
         let cutting = Cutting {
@@ -259,7 +259,7 @@ fn a_point_on_an_outer_edge_is_in_the_raster() {
     assert_eq!(cells_of(&store, 0)[grid.index(last) as usize], 3.0);
     // The same in the file of the chunk.
     let chunk = chunks.get(0).unwrap();
-    let file = of_file(&chunk, Buffer::NONE, &sources, &raster).unwrap();
+    let file = of_file(&chunk, &chunks, &sources, &raster).unwrap();
     super::engine::assert_same(&file, &store, "one chunk");
 }
 
@@ -286,7 +286,7 @@ fn the_files_of_chunks_and_what_they_share() {
     let mut with_the_point = 0;
     let mut empty = 0;
     for (chunk, grid) in chunks.iter().zip(&grids) {
-        let store = of_file(&chunk, chunks.buffer(), &sources, &raster).unwrap();
+        let store = of_file(&chunk, &chunks, &sources, &raster).unwrap();
         assert_eq!(store.grid(), grid);
         if grid.cell(10.0, 5.0).is_some() {
             with_the_point += usize::from(at(&store, 0, 10.0, 5.0) == 1.0);
