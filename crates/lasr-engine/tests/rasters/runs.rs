@@ -1448,7 +1448,10 @@ fn a_raster_is_written_in_the_memory_that_is_left() {
         let lengths = Mutex::new(std::collections::BTreeSet::new());
         let look = || {
             let entries = std::fs::read_dir(&dir.0).unwrap().map(Result::unwrap);
-            let sizes = entries.filter_map(|entry| Some(entry.metadata().ok()?.len()));
+            // Of the file itself: on Windows the directory has the length that it had when it
+            // was closed.
+            let length = |path| Some(std::fs::metadata(path).ok()?.len());
+            let sizes = entries.filter_map(|entry| length(entry.path()));
             lengths.lock().unwrap().extend(sizes.max());
             false
         };
