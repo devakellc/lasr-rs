@@ -138,6 +138,8 @@ enum To {
     Run(Box<OfRun>),
     Chunks {
         cells: Box<FileCells>,
+        /// The chunks around a chunk that read its points.
+        neighbours: Option<Neighbours>,
         /// The files beside the rasters, by the places of the chunks.
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
@@ -408,8 +410,12 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
                 Ok(vrt)
             });
+            let independent = plan.pipeline().catalog().independent_files;
             To::Chunks {
                 cells: Box::new(cells),
+                neighbours: Neighbours::of_trees(chunks, independent, |place| {
+                    plan.gets_to(place, index)
+                }),
                 aux,
                 largest: largest.map(Box::new),
                 vrt: vrt.transpose()?,
@@ -482,7 +488,16 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     /// The cells of a chunk in its file; `None` for one that has none (EN-46).
     fn cells_of_file(&self, chunk: &plan::Chunk) -> Result<Option<ChunkCells>, Error> {
         match &self.to {
-            To::Chunks { cells, .. } => cells.of(chunk).map_err(of_grid),
+            To::Chunks {
+                cells, neighbours, ..
+            } => {
+                let chunks = self.plan.chunks();
+                // An aligned region is no more than a cell larger on each side.
+                let by = chunks.buffer().width() + 4.0 * cells.resolution();
+                let others = neighbours.as_ref().map(|all| all.around(chunk, chunks, by));
+                let others = others.transpose()?.unwrap_or_default();
+                cells.of(chunk, &others).map_err(of_grid)
+            }
             _ => Ok(None),
         }
     }
@@ -636,12 +651,23 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             // The cells of the run count once, with files of the chunks or without.
             (part.patches, part.unsure) = of(cells, &others)?;
         }
-        let window = self.windows.as_ref().map(|windows| {
+        let window = self.windows.as_ref().map(|windows| -> Result<_, Error> {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
             let layout = self.layout(&cells)?;
             let patch = image.patch(raster, &layout, &cells, &|_| true);
+            // A cell of the raster that it takes is whose it was there.
+            let mut beyond = None;
+            let of_query = chunk.plan().query().map(|_| cells.block().cells());
+            for cell in of_query.into_iter().flatten() {
+                let [x, y] = cells.grid().centre(cell);
+                if let Some(is_own) = raster.cell(x, y).and_then(|cell| raster.beyond(cell)) {
+                    let own: &mut Vec<_> = beyond.get_or_insert_default();
+                    own.extend(is_own.then_some(cell));
+                }
+            }
             let Some(sure) = &sure else {
-                return self.window(windows, chunk.plan(), vec![patch]);
+                let window = self.window(windows, chunk.plan(), vec![patch])?;
+                return Ok(window.with_beyond(beyond));
             };
             // The cells of a triangulation go by points that no distance tells: they say
             // themselves which are sure, and so do those made of them (ST-11).
@@ -650,7 +676,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 raster.cell(x, y).is_some_and(|cell| sure.has(cell))
             });
             let complete = Complete::each(cells.block().clone(), each.collect());
-            Ok(RasterWindow::new(&cells, complete, &layout, vec![patch]))
+            let window = RasterWindow::new(&cells, complete, &layout, vec![patch]);
+            Ok(window.with_beyond(beyond))
         });
         part.window = window.transpose()?;
         Ok(part)
@@ -1227,7 +1254,7 @@ impl Execute for Rasterize<'_, '_> {
             |cells: &ChunkCells| self.patches(cells, points, &values, None, (spare, &check));
         let of_file = cells_of_file.map(|cells| patches(&cells));
         let patches = cells.map(|cells| patches(&cells));
-        let window = self.windows.as_ref().map(|windows| {
+        let window = self.windows.as_ref().map(|windows| -> Result<_, Error> {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
             let patches = self.patches(
                 &cells,
@@ -1236,7 +1263,21 @@ impl Execute for Rasterize<'_, '_> {
                 self.regions.as_ref(),
                 (spare, &check),
             )?;
-            self.window(windows, chunk.plan(), patches)
+            let beyond = match &values {
+                Values::Metrics(metrics, filter) => {
+                    let cloud = Cloud {
+                        points,
+                        filter: *filter,
+                        metrics,
+                        layout: &self.layout(&cells)?,
+                        cells: &cells,
+                    };
+                    Some(cloud.beyond(&patches))
+                }
+                Values::Surface(_) => None,
+            };
+            let window = self.window(windows, chunk.plan(), patches)?;
+            Ok(window.with_beyond(beyond))
         });
         Ok(Part {
             patches: patches.transpose()?.unwrap_or_default(),

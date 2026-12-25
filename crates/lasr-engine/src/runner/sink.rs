@@ -60,6 +60,23 @@ pub trait Commit<P>: Send {
     ///
     /// The output cannot be written.
     fn end_chunk(&mut self, chunk: usize, complete: bool) -> Result<(), Error>;
+
+    /// What the sink calls: [`end_chunk`](Self::end_chunk), unless an output says more. One
+    /// that takes long to end a chunk asks `check` now and then, which gives
+    /// [`Error::Interrupted`] once a signal ended the run (EN-45), to be given back.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`end_chunk`](Self::end_chunk), and of `check`.
+    fn end_chunk_asking(
+        &mut self,
+        chunk: usize,
+        complete: bool,
+        check: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let _ = check;
+        self.end_chunk(chunk, complete)
+    }
 }
 
 impl<P, C: Commit<P> + ?Sized> Commit<P> for &mut C {
@@ -69,6 +86,15 @@ impl<P, C: Commit<P> + ?Sized> Commit<P> for &mut C {
 
     fn end_chunk(&mut self, chunk: usize, complete: bool) -> Result<(), Error> {
         (**self).end_chunk(chunk, complete)
+    }
+
+    fn end_chunk_asking(
+        &mut self,
+        chunk: usize,
+        complete: bool,
+        check: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        (**self).end_chunk_asking(chunk, complete, check)
     }
 }
 
@@ -343,7 +369,13 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
                     (done, spilled, counted, None)
                 }
                 Next::End(end) => {
-                    let done = caught(|| commit.end_chunk(place.chunk, end.complete)).flatten();
+                    let check = || match stop.signal() {
+                        Some(signal) => Err(Error::Interrupted(signal)),
+                        None => Ok(()),
+                    };
+                    let ended =
+                        caught(|| commit.end_chunk_asking(place.chunk, end.complete, &check));
+                    let done = ended.flatten();
                     (done, None, 0, Some((place.chunk + 1, 0)))
                 }
             };
