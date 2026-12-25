@@ -39,6 +39,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(lasr_all_docs)"] }
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
 
+# One unit for each crate: with 16 the speed of a loop hangs on where the crate is cut,
+# and it moves when code is added elsewhere (D459).
+[profile.release]
+codegen-units = 1
+
 # The LAZ codec decodes some hundred times slower unoptimised, and the tests
 # of lasr-io decode many thousands of chunks. Optimised, it keeps the checks
 # of overflow and the debug assertions of the dev profile.
