@@ -907,6 +907,167 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
     }
 }
 
+/// D433: with the `chunk` that a plan names no chunk is too large, wherever the rasters lie,
+/// whatever chunks the run has and however many threads; and one thread is not told that
+/// fewer need less.
+#[test]
+fn the_chunk_that_a_plan_names_is_small_enough() {
+    let scratch = Scratch::new();
+    let at = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let both = r#""synthetic/edges/tiles/west.las", "synthetic/edges/tiles/east.las""#;
+    // Over all, over one file, and a fine one over a corner alone.
+    let rasters = [
+        (
+            0.25,
+            r#""xmin": [-1e6], "ymin": [-1e6], "xmax": [1e7], "ymax": [1e7]"#,
+            both,
+        ),
+        (
+            0.1,
+            r#""xmin": [-1e6], "ymin": [-1e6], "xmax": [1e7], "ymax": [1e7]"#,
+            WEST,
+        ),
+        (0.02, "CORNER", WEST),
+    ];
+    let (status, found, error) = run(&[
+        "plan",
+        &scratch.write("w.json", pipeline(WEST, SUMMARISE)),
+        "--json",
+    ]);
+    assert_eq!(status, Some(0), "{error}");
+    let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+    let [x, y] = [0, 1].map(|at| found["chunks"][0]["bounds"][at].as_f64().unwrap());
+    let corner = format!(
+        r#""xmin": [{x}], "ymin": [{y}], "xmax": [{}], "ymax": [{}]"#,
+        x + 20.0,
+        y + 20.0
+    );
+    for (number, (res, area, files)) in rasters.into_iter().enumerate() {
+        let area = if area == "CORNER" { &corner } else { area };
+        let text = format!(
+            r#"{{"pipeline": [{{"algoname": "build_catalog", "files": [{files}]}},
+                {{"algoname": "reader", {area}}}, {{"algoname": "rasterize", "res": {res},
+                "window": {res}, "method": ["max"], "output": "{}"}}]}}"#,
+            at(&format!("{number}.tif"))
+        );
+        let (status, _, error) = run(&["run", &scratch.write("made.json", text), "--no-progress"]);
+        assert_eq!(status, Some(0), "{error}");
+    }
+
+    let mut state = 433_u64;
+    let mut one_of = |count: u64| {
+        // SplitMix64.
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % count) as usize
+    };
+    let [mut named, mut none, mut threads_help] = [0; 3];
+    for case in 0..50 {
+        let mut stages = Vec::new();
+        for number in 0..3 {
+            if number == case % 3 || one_of(2) == 0 {
+                let uid = format!("r{number}");
+                stages.push(serde_json::json!({"algoname": "load_raster", "uid": uid,
+                    "file": at(&format!("{number}.tif"))}));
+                let mut taker = match one_of(3) {
+                    0 => serde_json::json!({"algoname": "write_cog"}),
+                    1 => serde_json::json!({"algoname": "pit_fill"}),
+                    _ => serde_json::json!({"algoname": "focal", "size": 1, "fun": "mean"}),
+                };
+                taker["connect"] = uid.into();
+                taker["output"] = at(&format!("never{number}.tif")).into();
+                stages.push(taker);
+            }
+        }
+        let files = [both, WEST][one_of(2)];
+        let mut document: serde_json::Value = serde_json::from_str(&pipeline(files, "")).unwrap();
+        let options = document["pipeline"].as_array_mut().unwrap();
+        options.extend(stages);
+        options[0]["buffer"] = [0.0, 2.5, 25.0][one_of(3)].into();
+        options[0]["chunk"] = [0, 0, 150, 60, 25][one_of(5)].into();
+        let memory = ["6M", "10M", "20M", "40M", "80M"][one_of(5)];
+        let threads = ["1", "2", "7"][one_of(3)];
+        let plan = |document: &serde_json::Value| {
+            let file = scratch.write("p.json", document.to_string());
+            let (status, _, told) = run(&["plan", &file, "--memory", memory, "--threads", threads]);
+            assert_eq!(status, Some(0), "{told}");
+            told
+        };
+        let told = plan(&document);
+        if !told.contains("for chunks, up to") {
+            continue;
+        }
+        let what = format!("{document} {memory} {threads}: {told}");
+        if let Some((_, after)) = told.split_once("smaller chunks, such as ") {
+            let chunk: f64 = after.lines().next().unwrap().parse().unwrap();
+            document["pipeline"][0]["chunk"] = chunk.into();
+            let again = plan(&document);
+            assert!(
+                !again.contains("for chunks, up to"),
+                "{chunk} of {what}{again}"
+            );
+            named += 1;
+        } else if told.contains("smaller chunks, but no size was found that is small enough\n") {
+            none += 1;
+        } else {
+            assert!(
+                told.contains("; fewer threads need less\n") && threads != "1",
+                "{what}"
+            );
+            threads_help += 1;
+        }
+    }
+    println!("{named} named, {none} without, {threads_help} for the threads");
+    assert!(named >= 10 && none > 0, "{named} {none}");
+}
+
+/// The tops of trees over a raster file and their crowns have the points of the chunks read
+/// (8.1). Their cells count beside these: many more bytes than the few points take.
+#[test]
+fn the_cells_of_tops_and_crowns_over_a_raster_file_count() {
+    let scratch = Scratch::new();
+    let at = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "\\\\");
+    let made = format!(
+        r#", {{"algoname": "rasterize", "res": 0.1, "window": 0.1, "method": ["max"],
+            "output": "{}"}}"#,
+        at("made.tif")
+    );
+    let file = scratch.write("made.json", pipeline(WEST, &made));
+    let (status, _, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    let load = format!(
+        r#", {{"algoname": "load_raster", "uid": "r", "file": "{}"}}"#,
+        at("made.tif")
+    );
+    let tops = r#", {"algoname": "local_maximum", "uid": "t", "connect": "r", "ws": 3}"#;
+    let crowns = r#", {"algoname": "region_growing", "connect1": "r", "connect2": "t",
+        "output": "never-made/c.tif"}"#;
+    let [loaded, with_tops, with_crowns] = ["", tops, &format!("{tops}{crowns}")].map(|more| {
+        let points = r#", {"algoname": "nothing", "loop": true}"#;
+        let file = scratch.write("p.json", pipeline(WEST, &format!("{load}{more}{points}")));
+        let budget = ["--memory", "20M", "--threads", "1"];
+        let (status, plan, told) = run(&[&["plan", &file, "--json"], &budget[..]].concat());
+        assert_eq!(status, Some(0), "{told}");
+        let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+        assert_eq!(plan["mode"], "loaded");
+        assert_eq!(
+            told.contains("; the `chunk` option makes smaller chunks\n"),
+            !more.is_empty(),
+            "{told}"
+        );
+        plan["estimate"]["largest_memory"].as_u64().unwrap()
+    });
+    // The window of 1,000 by 1,000 cells, which nobody takes at first, and what looks for
+    // the tops and grows the crowns.
+    let window = 4_000_000;
+    assert!(with_tops > loaded + 3 * window, "{loaded} {with_tops}");
+    assert!(
+        with_crowns > with_tops + 3 * window,
+        "{with_tops} {with_crowns}"
+    );
+}
+
 /// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
 /// with the same words, and names the stage once.
 #[test]

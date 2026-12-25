@@ -33,6 +33,7 @@ mod window;
 
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -242,6 +243,26 @@ pub struct ReadPlan<'c> {
     warnings: Vec<ReadWarning>,
     /// Those of the sources opened since, by their place in the catalog.
     late: Mutex<Vec<(usize, ReadWarning)>>,
+}
+
+/// Which value of the option `chunk` makes chunks that are small enough.
+pub(crate) enum Smaller {
+    Such(f64),
+    /// None that was tried does.
+    None,
+    /// Points count, or the option makes no chunks.
+    Unknown,
+}
+
+/// The end of a warning that suggests the option.
+impl fmt::Display for Smaller {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Such(chunk) => write!(f, ", such as {chunk}"),
+            Self::None => f.write_str(", but no size was found that is small enough"),
+            Self::Unknown => Ok(()),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1702,33 +1723,64 @@ impl<'c> ReadPlan<'c> {
         }
     }
 
-    /// A value for the option `chunk` with which a chunk of a run that reads no point takes
-    /// no more than `memory`: 1, 2 or 5 with zeros. `None` where points count, where the
-    /// option makes no chunks or where none is small enough.
-    pub(crate) fn chunk_within(&self, memory: u64) -> Option<f64> {
+    /// Whether a chunk that reads no point takes memory: that of its cells.
+    pub(crate) fn has_cells(&self) -> bool {
+        let mut chunks = self.chunks.iter();
+        chunks.any(|chunk| self.without_points(&chunk).memory > 0)
+    }
+
+    /// The largest value of the option `chunk`, 1, 2 or 5 with zeros, with which a plan of
+    /// this run `fits`. Each is planned as a run plans it, so that it holds wherever the
+    /// rasters lie and the chunks begin (D433).
+    pub(crate) fn chunk_that_fits(&self, fits: impl Fn(&ReadPlan<'_>) -> bool) -> Smaller {
+        /// With more chunks than so many a value is not tried: planning takes long.
+        const MOST: f64 = 200_000.0;
         let options = self.pipeline.catalog();
-        let stages = self.descriptions.len();
-        let is_moved = self.pipeline.moved_before(stages).is_some();
+        let is_moved = self
+            .pipeline
+            .moved_before(self.descriptions.len())
+            .is_some();
         let is_whole = is_moved || options.independent_files || !queries(self.pipeline).is_empty();
         if self.mode != Mode::NoPoints || is_whole {
-            return None;
+            return Smaller::Unknown;
         }
-        let bytes = |chunk: &Chunk| self.without_points(chunk).memory;
-        let largest = self.chunks.iter().max_by_key(|chunk| bytes(chunk))?;
-        let core = largest.core().bounds()?;
-        let [x, y] = [core.xmin() + core.xmax(), core.ymin() + core.ymax()].map(|v| v / 2.0);
-        let longest = (core.xmax() - core.xmin()).max(core.ymax() - core.ymin());
+        let sides = |of: &BoundingBox| [of.xmax() - of.xmin(), of.ymax() - of.ymin()];
+        let chunks = self.chunks.iter().filter_map(|c| c.core().bounds());
+        let longest = chunks.flat_map(|b| sides(&b)).fold(0.0, f64::max);
         let power = longest.log10().ceil();
         let sizes = (0..=9).flat_map(|less| {
-            let unit = 10f64.powf(power - f64::from(less));
+            let unit = 10f64.powi(power as i32 - less);
             [5.0, 2.0, 1.0].map(|size| size * unit)
         });
-        let fits = |size: &f64| {
-            let half = size / 2.0;
-            let square = BoundingBox::new(x - half, y - half, x + half, y + half);
-            square.is_ok_and(|square| bytes(&largest.with_core(square)) <= memory)
-        };
-        sizes.filter(|size| *size < longest).find(fits)
+        // Much less than what is read around a chunk, or less than a cell, helps little.
+        let cells = self.rasters.iter().flatten().flat_map(RasterFile::cell);
+        let least = cells.fold(f64::INFINITY, f64::min);
+        let least = least.max(self.chunks.buffer().reach() / 10.0);
+        let mut rasters = None;
+        for size in sizes.filter(|size| (least..longest).contains(size)) {
+            let sources = self.catalog.sources().iter().map(|source| source.bounds());
+            let count = sources.map(|b| sides(&b).map(|side| side / size + 1.0));
+            if count.map(|[x, y]| x * y).sum::<f64>() > MOST {
+                break;
+            }
+            let of_run = rasters.take();
+            let opened = of_run.map_or_else(|| open_rasters(self.pipeline, self.sources), Ok);
+            let Ok(opened) = opened else {
+                return Smaller::Unknown;
+            };
+            let pipeline = self.pipeline.with_chunk(size);
+            let cell_of = |stage: usize| Some(opened[stage].as_ref()?.cell());
+            let described = (describe_with(&pipeline, cell_of), opened);
+            let (catalog, sources) = (self.catalog, self.sources);
+            let plan = ReadPlan::of(&pipeline, catalog, sources, self.settings, &[], described);
+            // A run may be refused with such chunks, as one with more files than it may have.
+            let Ok(plan) = plan else { continue };
+            if fits(&plan) {
+                return Smaller::Such(size);
+            }
+            rasters = Some(plan.rasters);
+        }
+        Smaller::None
     }
 
     /// The memory of a chunk that reads this.

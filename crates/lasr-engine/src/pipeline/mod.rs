@@ -1175,6 +1175,13 @@ impl PartialEq for Pipeline {
 }
 
 impl Pipeline {
+    /// The same with this value of the option `chunk`.
+    pub(crate) fn with_chunk(&self, chunk: f64) -> Self {
+        let mut pipeline = self.clone();
+        pipeline.catalog.chunk = chunk;
+        pipeline
+    }
+
     /// Puts a pipeline together. A stage without identifier gets
     /// `stage-<n>`, `n` its place (EN-2), so that the same stages always have
     /// the same identifiers.

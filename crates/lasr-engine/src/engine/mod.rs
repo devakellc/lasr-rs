@@ -12,7 +12,7 @@ mod contract;
 mod dynamic;
 mod ended;
 mod join;
-mod outlook;
+pub(crate) mod outlook;
 mod stages;
 mod telling;
 
@@ -29,11 +29,10 @@ pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
 pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
-use crate::listing::such_as;
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::ProductKind;
 use crate::platform::Signal;
-use crate::reads::ReadPlan;
+use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
 use crate::runner::{
     Error, Failure, Ordered, OrderedSink, Pool, Runner, Warning, caught, note_places,
@@ -256,16 +255,19 @@ impl<'p, 'c> Engine<'p, 'c> {
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;
         runner.interrupted = settings.interrupted;
-        let beside = needs.beside().of(0);
+        let run_kind = RunKind {
+            budget: settings.budget,
+            keep_going: settings.keep_going,
+        };
         let warn = |warning: Warning| {
             // Where no point is read the plan knows which chunks are small enough (D433).
             let such = match &warning {
-                Warning::ChunkTooLarge {
-                    memory, cut: true, ..
-                } => plan.chunk_within(memory.saturating_sub(beside)),
-                _ => None,
+                Warning::ChunkTooLarge { cut: true, .. } => {
+                    outlook::smaller(plan, run_kind, threads)
+                }
+                _ => Smaller::Unknown,
             };
-            telling.of_run(format!("{warning}{}", such.map_or(String::new(), such_as)));
+            telling.of_run(format!("{warning}{such}"));
         };
         runner.warn = &warn;
         let ended = |place, result: Result<(), &Error>| telling.ended(place, result);

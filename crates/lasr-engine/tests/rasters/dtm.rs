@@ -1498,16 +1498,23 @@ fn a_stopped_query_leaves_its_cells_to_a_sure_one() {
 #[test]
 fn the_cells_that_are_not_sure_count_once_beside_files_of_the_chunks() {
     let tiles = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
-    let of = |output: &str, with_cog: bool| {
+    let of = |filter: Option<Value>, output: &str, with_cog: bool| {
         let made = in_ways(&FAR, &|dir| {
             let mut stages = vec![
                 json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
                     "uid": "t"}),
                 json!({"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
-                    "output": dir.text(output)}),
+                    "output": ""}),
             ];
+            stages.extend(filter.clone());
+            let last = stages.last_mut().unwrap();
+            (last["uid"], last["output"]) = ("last".into(), dir.text(output).into());
+            if let Some(filter) = stages.get_mut(2) {
+                filter["connect"] = "r".into();
+                stages[1]["uid"] = "r".into();
+            }
             if with_cog {
-                stages.push(json!({"algoname": "write_cog", "connect": "r",
+                stages.push(json!({"algoname": "write_cog", "connect": "last",
                     "output": dir.text("cog.tif")}));
             }
             // Cells of 1 m lie across the borders of chunks of 20.5 m.
@@ -1516,11 +1523,14 @@ fn the_cells_that_are_not_sure_count_once_beside_files_of_the_chunks() {
         });
         counted(&made)
     };
-    let of_run = of("a.tif", false);
-    assert!(of_run > 0);
-    assert_eq!(of("*_a.tif", true), of_run);
-    // Else the case shows nothing.
-    assert_ne!(of("*_a.tif", false), of_run);
+    let focal = json!({"algoname": "focal", "size": 3, "fun": "mean"});
+    for filter in [None, Some(focal)] {
+        let of_run = of(filter.clone(), "a.tif", false);
+        assert!(of_run > 0);
+        assert_eq!(of(filter.clone(), "*_a.tif", true), of_run);
+        // Else the case shows nothing.
+        assert_ne!(of(filter, "*_a.tif", false), of_run);
+    }
 }
 
 /// With `independent_files` a filter of a triangulation leaves its cells to the ranks: where

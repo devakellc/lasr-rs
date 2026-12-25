@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 
 use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
-use crate::engine::Outlook;
+use crate::engine::{Outlook, RunKind, outlook};
 use crate::pipeline::{Operation, Query};
 use crate::plan::{Chunk, Core, is_raised};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
-use crate::reads::{ChunkEstimate, Mode, ReadError, UnitId, Whole, WindowLimits};
+use crate::reads::{ChunkEstimate, Mode, ReadError, Smaller, UnitId, Whole, WindowLimits};
 use crate::run::least_memory;
 
 /// The most chunks that the text lists. The JSON has all.
@@ -153,20 +153,31 @@ impl<'p, 'c> Listing<'p, 'c> {
         let pipeline = &self.planned.prepared.pipeline;
         // Of queries, and of files that are to stay alone, it makes none.
         let cut = !pipeline.catalog().independent_files && !self.has_queries();
-        let beside = self.outlook.beside.of(0);
-        let within = self.outlook.chunk_memory.saturating_sub(beside);
-        let within = self.planned.reads.chunk_within(within);
+        let settings = &self.planned.prepared.settings;
+        let (reads, threads) = (&self.planned.reads, settings.threads.get());
+        let run = RunKind {
+            budget: settings.memory,
+            keep_going: settings.keep_going,
+        };
+        let such = match cut {
+            true => outlook::smaller(reads, run, threads),
+            false => Smaller::Unknown,
+        };
+        // What the stages take at most goes by the threads, for some of them.
+        let beside = self.outlook.beside.most();
+        let is_for_threads = threads > 1
+            && !matches!(such, Smaller::Such(_))
+            && beside >= self.outlook.chunk_memory
+            && Outlook::new(reads, run, 1).is_ok_and(|one| one.beside.most() < beside);
         Some(format!(
             "{count} of {} chunks need more memory than the {} that there are for chunks, up to \
              {}: each would run alone and may exceed the budget{}",
             self.estimates.len(),
             size(self.outlook.chunk_memory),
             size(largest),
-            if self.outlook.beside.most() >= self.outlook.chunk_memory {
-                // What the stages take at most goes by the threads.
+            if is_for_threads {
                 "; fewer threads need less".to_owned()
             } else if cut {
-                let such = within.map_or(String::new(), such_as);
                 format!("; the `chunk` option makes smaller chunks{such}")
             } else {
                 String::new()
@@ -362,8 +373,11 @@ impl<'p, 'c> Listing<'p, 'c> {
         let kept_by = self.kept_by();
         for (why, count) in &whole {
             let why = kept_by.as_deref().unwrap_or(match reads.mode() {
-                Mode::NoPoints if self.totals.largest.is_some() => {
+                Mode::NoPoints if reads.has_cells() => {
                     "chunks without points are not split, whatever their cells take"
+                }
+                Mode::Streaming if reads.has_cells() => {
+                    "chunks that stream are not split, whatever their cells take"
                 }
                 _ => why,
             });
@@ -550,11 +564,6 @@ fn bounds(chunk: &Chunk) -> Option<[f64; 4]> {
 fn points(estimate: f64) -> u64 {
     // Saturates, and none is negative.
     estimate.round() as u64
-}
-
-/// The end of a warning that names the option `chunk`, with a value that helps.
-pub(crate) fn such_as(chunk: f64) -> String {
-    format!(", such as {chunk}")
 }
 
 /// The name of a mode in the JSON, and what it means.
