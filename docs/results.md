@@ -45,38 +45,165 @@ went through its chunks: also when some failed under `--keep-going`. Of a run
 that fails or is interrupted there is none.
 
 It is an array with one element for each stage that returns something, in the
-order of the pipeline. An element is an object with one key, lasR's internal
-name of the stage; `load_matrix` alone gives its matrix without a name. Two
-stages of one kind give two elements with the same key. A stage that wrote no
-file has no element, so a program should count on the names and not on the
-places.
+order of the pipeline. There are three kinds of element: a list of files, the
+summary of `summarise` and a matrix. The first two are an object with one key,
+lasR's internal name of the stage; `load_matrix` alone gives its matrix without
+a name. Two stages of one kind give two elements with the same key. A stage that
+wrote no file has no element, so a program should count on the names and not on
+the places.
+
+| Stage | Key | Value |
+|---|---|---|
+| `write_las`, for LAS, LAZ and COPC | `write_las` | [Files](#files) |
+| `rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing` | the name of the stage | Files, those of rasters |
+| `write_cog` | `write_cog` | Files: the one that it wrote |
+| `local_maximum`, `neighborhood_metrics`, `hulls`, `triangulate` | the name of the stage | Files, GeoJSON or FlatGeobuf |
+| `summarise` | `summary` | [A summary](#a-summary) |
+| `load_matrix` | none | [A matrix](#a-matrix) |
+| all others | | No element |
+
+A stage of the second and the fourth row without an `output` writes no file and
+has no element.
+
+The examples here run on two small tiles, `tiles/west.las` and
+`tiles/east.las`. The result is laid out with a value on each line; here it is
+closer.
+
+### Files
+
+An array of the names of the files that the stage wrote, as the pipeline gives
+them, with `*` and the like filled in. One file for the run is an array of one.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 20, "method": "max", "output": "chm/*.tif"},
+    {"algoname": "write_las", "filter": "Classification == 2", "output": "ground.laz"}
+  ]
+}
+```
+
+gives
+
+```json
+[
+  {"rasterize": ["chm/east.tif", "chm/west.tif"]},
+  {"write_las": ["ground.laz"]}
+]
+```
+
+- Files for each chunk stand in the order of the chunks, whatever the order in
+  which they were done.
+- For an output that ends in `.vrt` there is the VRT alone, not the rasters that
+  it is made of.
+- A chunk without points has a raster without data and a vector file without
+  features, and both are listed. It has no LAS file.
+- The files of a chunk that failed under `--keep-going` are not listed, also
+  those that were whole: the report has them.
+
+Trees are files too, the tops in a vector file and the crowns in a raster, and so
+is the outline of what was covered:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "chm", "res": 5, "method": "max"},
+    {"algoname": "local_maximum", "connect": "chm", "uid": "tops", "ws": 15,
+     "min_height": 2, "output": "tops.geojson"},
+    {"algoname": "region_growing", "connect1": "chm", "connect2": "tops",
+     "output": "crowns.tif"},
+    {"algoname": "hulls", "output": "covered.fgb"}
+  ]
+}
+```
+
+gives
+
+```json
+[
+  {"local_maximum": ["tops.geojson"]},
+  {"region_growing": ["crowns.tif"]},
+  {"hulls": ["covered.fgb"]}
+]
+```
+
+The `rasterize` has no `output` here, and no element.
+
+### A matrix
+
+Four rows of four numbers, as `load_matrix` was given them:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "load_matrix", "uid": "up",
+     "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 100, 0, 0, 0, 1]},
+    {"algoname": "transform_with", "connect": "up"}
+  ]
+}
+```
+
+gives
+
+```json
+[
+  [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 100.0],
+    [0.0, 0.0, 0.0, 1.0]
+  ]
+]
+```
+
+### A summary
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "summarise", "zwbin": 10, "iwbin": 1000,
+     "metrics": ["count", "z_max"], "filter": "ReturnNumber == 1"}
+  ]
+}
+```
+
+gives
 
 ```json
 [
   {
-    "rasterize": [
-      "out/west.tif",
-      "out/east.tif"
-    ]
-  },
-  {
     "summary": {
-      "area": 9801.0,
-      "...": "..."
+      "area": 20002.0,
+      "crs": {"epsg": 0, "wkt": ""},
+      "density": 0.011248875112488751,
+      "i_histogram": [
+        {"bin": 0, "count": 57}, {"bin": 1, "count": 59},
+        {"bin": 2, "count": 53}, {"bin": 3, "count": 56}
+      ],
+      "metrics": {"count": [112.0, 113.0], "z_max": [120.0, 119.83999633789062]},
+      "npoints": 225,
+      "npoints_per_class": [[1, 25], [2, 200]],
+      "npoints_per_return": [[1, 225]],
+      "nsingle": 225,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.011248875112488751,
+      "z_histogram": [
+        {"bin": 10, "count": 112}, {"bin": 11, "count": 112},
+        {"bin": 12, "count": 1}
+      ]
     }
   }
 ]
 ```
-
-| Stage | Key | Value |
-|---|---|---|
-| `write_las`, `rasterize`, `spikefree`, `focal`, `pit_fill` | the name of the stage | The files written, in the order of the chunks. For an output that ends in `.vrt` the VRT alone |
-| `summarise` | `summary` | An object, below |
-| `triangulate`, `hulls`, `local_maximum`, `region_growing`, `neighborhood_metrics` | the name of the stage | The files written, likewise. The schema has them already, and this version runs none of them with an `output` |
-| `load_matrix` | none | The matrix: four rows of four numbers |
-| all others | | No element |
-
-Names of files are as the pipeline gives them, with `*` and the like filled in.
 
 The object of `summarise`:
 
@@ -94,21 +221,59 @@ The object of `summarise`:
 
 An `area` or a density that is not finite is written as `null`.
 
+### Where it differs from lasR's
+
+The form is that of lasR 0.23: what reads lasR's JSON reads this. These values
+differ, each for a reason that [section
+12](spec.md#12-intentional-deviations-from-lasr) of the specification gives under
+its number:
+
+- **Files of chunks without points** have their names here. lasR lists as many
+  names as there are chunks with points, not always the right ones, and empty
+  texts for the others (V34).
+- **An `output` of a stage that writes nothing**, such as `filter`, gives a
+  warning and no element. lasR lists a file that it never wrote (V144).
+- **Vector files** are `.geojson`, `.json` or `.fgb`, never the `.gpkg` or `.shp`
+  of lasR, which are refused before the run (IO-61).
+- **`metrics` when no chunk counts** has an empty array for each metric, and is
+  `null` in lasR (V148). A metric that is asked for twice has its values once, and
+  is `null` in lasR (V145).
+- **`wkt` of a CRS that is known by its code alone** is the text that lasr-rs has
+  for the code, or empty, where lasR has GDAL's (V30).
+- **The numbers of points** of `summary` count a point on the edge of two chunks
+  once, and lasR twice (V1, V13).
+
+lasR writes no report. Its R package makes more of the result than the JSON
+holds: it names a matrix, and gives a histogram its edges. A program takes the
+widths of the bins and the `uid` from the pipeline.
+
 ## The report
 
-`--report FILE` writes it, however the run ends once its plan was begun. A run
-that is refused has none, for a pipeline that cannot be read as for a source
-that is missing: then the exit status is 2 and standard error says why. The
-files that an earlier run wrote to the names of `--report` and `--result` stay
-there as they were. **So a program looks at the exit status first**, and reads
-the files after that.
+`--report FILE` writes it, however the run ends once its plan is made:
+
+| The run | Exit status | Result | `outcome` | `error` | `signal` |
+|---|---|---|---|---|---|
+| did all | 0 | yes | `completed` | `null` | `null` |
+| did all, but its result could not be written | 1 | no, or a part of it | `completed` | `null` | `null` |
+| lost chunks, under `--keep-going` | 1 | yes, without them | `incomplete` | `null` | `null` |
+| failed | 1 | no | `failed` | a text | `null` |
+| was ended by a signal | 130, 143, 129, 152 | no | `interrupted` | `null` | its name |
+| was stopped by the program that has lasr-rs inside | | no | `interrupted` | `null` | `null` |
+| was refused, or ended before its plan was made | 2, or that of the signal | no | no report | | |
+
+A pipeline that cannot be read is refused, and so is a source that is missing;
+standard error says why. The files that an earlier run wrote to the names of
+`--report` and `--result` stay there as they were. **So a program looks at the
+exit status first**, and reads the files after that. When the file of `--result`
+cannot be written, a warning in the report names it.
 
 | Key | Type | Holds |
 |---|---|---|
 | `format` | integer | The number of this form: 1 |
 | `lasr_rs` | string | The version of the program |
-| `outcome` | string | `completed`; `incomplete`, when chunks failed under `--keep-going`; `failed`; or `interrupted`, by a signal |
-| `error` | string or null | Why it failed |
+| `outcome` | string | `completed`, `incomplete`, `failed` or `interrupted`, as in the table above |
+| `error` | string or null | Why it failed: a text when the `outcome` is `failed`, and only then |
+| `signal` | string or null | The signal that ended the run: `SIGINT`, which is Ctrl-C, on Windows too; `SIGTERM`; `SIGHUP`; or `SIGXCPU`, the soft limit on processor time |
 | `seconds` | number | The time that the run took |
 | `seconds_syncing` | number | The time that the run waited for the disk to have its outputs, that of chunks side by side added up. It is in the `seconds` of no stage |
 | `threads` | integer | The threads that computed |
@@ -156,6 +321,66 @@ object for `metadata`, such as headers and pages, and one for `points`:
 
 A report holds no user name, password or signature of a URL.
 
+The report of the run above that made a [summary](#a-summary), of two files on
+the disk:
+
+```json
+{
+  "format": 1,
+  "lasr_rs": "0.0.0",
+  "outcome": "completed",
+  "error": null,
+  "signal": null,
+  "seconds": 0.034,
+  "seconds_syncing": 0.0,
+  "threads": 1,
+  "memory": {"budget": 4294967296, "peak": 25571328},
+  "plan": {
+    "chunks": 2,
+    "streaming": false,
+    "buffer": 0.0,
+    "estimated": {
+      "points_decoded": 225, "points_kept": 225,
+      "bytes": 6300, "chunk_memory": 9055
+    },
+    "measured": {
+      "points_decoded": 225, "points_kept": 225,
+      "bytes": null, "chunk_memory": null
+    }
+  },
+  "stages": [
+    {"number": 2, "stage": "reader", "seconds": 0.0,
+     "points_in": 225, "points_out": 225},
+    {"number": 3, "stage": "summarise", "seconds": 0.001,
+     "points_in": 225, "points_out": 225}
+  ],
+  "io": {
+    "total": {
+      "connections": 0,
+      "metadata": {
+        "requests": 0, "bytes": 0, "retries": 0, "throttled": 0, "refetched": 0,
+        "stopped": 0, "seconds_waiting": 0.0
+      },
+      "points": {
+        "requests": 0, "bytes": 0, "retries": 0, "throttled": 0, "refetched": 0,
+        "stopped": 0, "seconds_waiting": 0.0
+      }
+    },
+    "hosts": {},
+    "other_hosts": 0
+  },
+  "failed_chunks": {"listed": [], "others": 0},
+  "skipped_units": {
+    "pages": {"listed": [], "others": 0},
+    "tiles": {"listed": [], "others": 0, "other_points": 0}
+  },
+  "outside_bounds": {"listed": [], "others": 0, "points": 0, "without_owner": 0},
+  "warnings": {"listed": [], "others": 0},
+  "partial_files": {"listed": [], "others": 0},
+  "new_files": {"listed": [], "others": 0}
+}
+```
+
 ## What a pipeline says before a run
 
 A program that has lasr-rs inside can ask it of a pipeline without a run, and
@@ -176,5 +401,5 @@ that of the plan is the true one.
 
 The rule of [what stays the same](#what-stays-the-same) holds here too. **Every
 object in it may get more keys, and `makes` more words**, as stages come that
-make something else: a program passes over a key that it does not know, and
+make other things: a program passes over a key that it does not know, and
 takes a word that it does not know as something that it has no use for.

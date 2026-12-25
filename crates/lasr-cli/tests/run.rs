@@ -78,6 +78,13 @@ fn data(name: &str) -> PathBuf {
     name.split('/').fold(root, |path, part| path.join(part))
 }
 
+/// The report of a run, which is as its schema says.
+fn report_at(path: &str) -> Value {
+    let report = json(Path::new(path));
+    schema::assert_valid("report", &report);
+    report
+}
+
 fn json(path: &Path) -> Value {
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap()
@@ -324,7 +331,7 @@ impl Case<'_> {
         let (status, printed, error) = run(&[&["run", &pipeline][..], &options].concat());
         // Of one that is refused before it is planned there is none.
         if Path::new(&report).exists() {
-            schema::assert_valid("report", &json(Path::new(&report)));
+            report_at(&report);
         } else {
             assert_ne!(status, Some(0), "{id}");
         }
@@ -557,7 +564,7 @@ fn a_run_that_is_done() {
     let (status, out, _) = run(&["run", &file, "--result", &result, "--report", &report]);
     assert_eq!((status, out.as_str()), (Some(0), ""));
     assert_eq!(fs::read_to_string(&result).unwrap(), printed);
-    assert_eq!(json(Path::new(&report))["outcome"], "completed");
+    assert_eq!(report_at(&report)["outcome"], "completed");
     let names = ["p.json", "report.json", "result.json"].map(String::from);
     assert_eq!(scratch.names(), BTreeSet::from(names));
 }
@@ -577,7 +584,7 @@ fn a_run_that_fails() {
     let of_chunk = "chunk 0, damaged: cannot read ";
     assert!(error.contains(&format!("error: {of_chunk}")), "{error}");
     assert_eq!(fs::read_to_string(&result).unwrap(), "of an earlier run");
-    let told = json(Path::new(&report));
+    let told = report_at(&report);
     assert_eq!(told["outcome"], "failed");
     assert!(told["error"].as_str().unwrap().starts_with(of_chunk));
 
@@ -586,7 +593,8 @@ fn a_run_that_fails() {
     assert_eq!(error.matches(of_chunk).count(), 1, "{error}");
     let result = json(Path::new(&result));
     assert_eq!(result[0]["summary"]["npoints"], 3002);
-    let told = json(Path::new(&report));
+    let told = report_at(&report);
+    assert_eq!(told["outcome"], "incomplete");
     assert_eq!(told["failed_chunks"]["listed"][0]["index"], 0);
 }
 
@@ -642,6 +650,7 @@ fn streams_that_take_nothing() {
         assert_eq!(error.matches("error: ").count(), 1, "{error}");
         let text = json(Path::new(&text));
         if other == "--report" {
+            schema::assert_valid("report", &text);
             assert_eq!(text["outcome"], "completed");
             let told = text["warnings"]["listed"].to_string();
             assert!(told.contains("cannot write '/dev/full'"), "{text}");
@@ -724,7 +733,7 @@ fn every_warning_is_told_once() {
     let options = [&options[..], &["--report", &report]].concat();
     let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
     assert_eq!(status, Some(0), "{error}");
-    let report = json(Path::new(&report));
+    let report = report_at(&report);
     let listed = report["warnings"]["listed"].as_array().unwrap();
     let count = |text: &str| {
         let holds = |line: &&str| line.starts_with("warning: ") && line.contains(text);

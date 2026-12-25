@@ -17,14 +17,33 @@
     "plan",
     "seconds",
     "seconds_syncing",
+    "signal",
     "skipped_units",
     "stages",
     "threads",
     "warnings"
   ],
   "anyOf": [
-    { "properties": { "outcome": { "enum": ["completed", "incomplete", "interrupted"] } } },
-    { "properties": { "error": { "type": "string" } } }
+    {
+      "properties": {
+        "outcome": { "enum": ["completed", "incomplete"] },
+        "error": { "type": "null" },
+        "signal": { "type": "null" }
+      }
+    },
+    {
+      "properties": {
+        "outcome": { "const": "failed" },
+        "error": { "type": "string" },
+        "signal": { "type": "null" }
+      }
+    },
+    {
+      "properties": {
+        "outcome": { "const": "interrupted" },
+        "error": { "type": "null" }
+      }
+    }
   ],
   "properties": {
     "format": {
@@ -48,6 +67,10 @@
         "string",
         "null"
       ]
+    },
+    "signal": {
+      "description": "The signal that ended the run, only with the outcome interrupted; null there when the program that has lasr-rs inside stopped it.",
+      "enum": ["SIGINT", "SIGTERM", "SIGHUP", "SIGXCPU", null]
     },
     "seconds": {
       "type": "number",

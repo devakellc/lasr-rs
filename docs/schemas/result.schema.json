@@ -43,6 +43,9 @@
           },
           "region_growing": {
             "$ref": "#/$defs/files"
+          },
+          "write_cog": {
+            "$ref": "#/$defs/files"
           }
         }
       },

@@ -178,7 +178,12 @@ fn an_interrupt_while_events_pour_in() {
         events.last().unwrap().to_string(),
         "error: the run was interrupted"
     );
-    assert!(outcome.result().is_none() && outcome.report().is_some());
+    assert!(outcome.result().is_none());
+    // No signal came: the program stopped it.
+    let report: Value = serde_json::from_str(outcome.report().unwrap()).unwrap();
+    schema::assert_valid("report", &report);
+    assert_eq!(report["outcome"], "interrupted");
+    assert_eq!(report["signal"], Value::Null);
     assert!(count(&events, IS_TEXT) < all, "{all}");
     assert_eq!(scratch.files(), ["pipeline.json"]);
 }

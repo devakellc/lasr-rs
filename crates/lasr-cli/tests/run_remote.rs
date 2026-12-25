@@ -8,6 +8,8 @@
 mod test_server;
 
 mod running;
+#[path = "../../lasr-engine/tests/schema/mod.rs"]
+mod schema;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -148,7 +150,10 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
         assert!(error.contains(&format!("error: the run {what}")), "{error}");
         assert_eq!(scratch.names(), ["p.json", "report.json"]);
         let report = std::fs::read_to_string(&report).unwrap();
-        assert!(report.contains(r#""outcome": "interrupted""#), "{report}");
+        let report = serde_json::from_str(&report).unwrap();
+        schema::assert_valid("report", &report);
+        assert_eq!(report["outcome"], "interrupted");
+        assert_eq!(report["signal"], format!("SIG{signal}"));
     }
 }
 
