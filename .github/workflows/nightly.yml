@@ -41,20 +41,30 @@ env:
 
 jobs:
   miri:
-    name: Miri on lasr-core and lasr-capi
+    name: Miri on lasr-core and lasr-capi, and the address sanitizer
     if: ${{ !inputs.fuzz_only && !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       # `+nightly` takes precedence over rust-toolchain.toml.
-      - run: cargo +nightly miri test -p lasr-core
       # The unit tests of the C interface go through each of its `unsafe` blocks (QR-15).
-      # The program in C is not for Miri: `cargo test` has it under the address sanitizer.
       - run: cargo +nightly miri test -p lasr-capi --lib --no-default-features
+      # The program in C once more, now with the library itself built for the address
+      # sanitizer: with the C compiler's alone it sees what the program and the system's
+      # functions touch, and no read that Rust code makes of memory that it freed. A target
+      # that is named keeps the flag from build scripts.
+      - run: >-
+          cargo +nightly test -p lasr-capi --no-default-features
+          --target x86_64-unknown-linux-gnu --test c_program the_address_sanitizer
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+          LASR_CAPI_IS_SANITIZED: 1
+      # The longest by far, up to 35 minutes: so it comes last.
+      - run: cargo +nightly miri test -p lasr-core
 
   # The interoperability job of plan 2.4: builds the reference image (lasR at
   # the reference commit, PDAL, GDAL) and runs the corpus through lasR. The
