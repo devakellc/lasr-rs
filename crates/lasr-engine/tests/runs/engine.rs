@@ -1,6 +1,7 @@
 //! A pipeline with what a run of it needs, and stages that keep what they get.
 
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use lasr_core::{PointCloud, Values};
@@ -139,15 +140,67 @@ pub fn keep_in(
     pool: &Pool,
     settings: RunSettings,
 ) -> RunOutcome<Vec<(u64, PointCloud)>> {
-    let start = Instant::now();
-    let is_late = || (start.elapsed() > LIMIT).then_some(Signal::Interrupt);
+    let watch = Watch::new();
+    let (is_late, ended) = (
+        || watch.is_late(),
+        |_: usize, _: Result<(), &Error>| watch.ended(),
+    );
     let mut runner = Runner::new(pool, memory);
     runner.interrupted = &is_late;
-    run(plan, &runner, settings, &[], &Keep)
+    runner.ended = &ended;
+    let run = run(plan, &runner, settings, &[], &Keep);
+    let chunks = run.outcome.results.len();
+    watch.tell(chunks, &format!("{pool:?}, memory {memory}, {settings:?}"));
+    run
 }
 
 /// Far more than any of these runs takes, on any machine.
 pub const LIMIT: Duration = Duration::from_secs(60);
+
+/// Interrupts a run that does not end, and says how far it came: whether it stood still,
+/// was only slow, or the machine stood still, which a run is not asked in.
+struct Watch {
+    start: Instant,
+    /// How often the run asked whether to stop: every 50 ms at least.
+    looks: AtomicUsize,
+    chunks: AtomicUsize,
+    /// When the last chunk ended, in milliseconds after the start.
+    last: AtomicU64,
+}
+
+impl Watch {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            looks: AtomicUsize::new(0),
+            chunks: AtomicUsize::new(0),
+            last: AtomicU64::new(0),
+        }
+    }
+
+    fn is_late(&self) -> Option<Signal> {
+        self.looks.fetch_add(1, Relaxed);
+        (self.start.elapsed() > LIMIT).then_some(Signal::Interrupt)
+    }
+
+    fn ended(&self) {
+        self.chunks.fetch_add(1, Relaxed);
+        let now = self.start.elapsed().as_millis();
+        self.last.store(now.try_into().unwrap(), Relaxed);
+    }
+
+    fn tell(&self, chunks: usize, what: &str) {
+        if self.start.elapsed() > LIMIT {
+            eprintln!(
+                "a run did not end in {LIMIT:?}: {} of {chunks} chunks did, the last after {} ms; \
+                 it looked {} times whether to stop; {what}",
+                self.chunks.load(Relaxed),
+                self.last.load(Relaxed),
+                self.looks.load(Relaxed),
+            );
+        }
+    }
+}
 
 /// Runs a plan, and interrupts it when it does not end.
 pub fn within<S: Stages>(
@@ -157,12 +210,20 @@ pub fn within<S: Stages>(
     sinks: &[&dyn Ordered],
     stages: &S,
 ) -> RunOutcome<S::Output> {
-    let start = Instant::now();
-    let is_late = || (start.elapsed() > LIMIT).then_some(Signal::Interrupt);
+    let watch = Watch::new();
+    let (is_late, ended) = (
+        || watch.is_late(),
+        |_: usize, _: Result<(), &Error>| watch.ended(),
+    );
     let mut runner = Runner::new(pool, 1 << 30);
     runner.keep_going = true;
     runner.interrupted = &is_late;
+    runner.ended = &ended;
     let run = run(plan, &runner, settings, sinks, stages);
+    watch.tell(
+        run.outcome.results.len(),
+        &format!("{pool:?}, {settings:?}"),
+    );
     assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
     run
 }
