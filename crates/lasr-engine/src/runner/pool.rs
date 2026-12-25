@@ -66,6 +66,11 @@ fn join(threads: &mut Vec<JoinHandle<()>>) {
 }
 
 impl Pool {
+    /// Whether it is that of one run, and not the global one.
+    pub(crate) fn is_own(&self) -> bool {
+        self.own.is_some()
+    }
+
     /// The global pool of the process, which is made here (EN-18). It can be
     /// made once: a process that made it before keeps it as it is, and a
     /// warning says so when the number of its threads is another.

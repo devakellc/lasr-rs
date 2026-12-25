@@ -83,6 +83,7 @@ pub(crate) use self::spill::{Extent, Space as Free};
 
 use crate::platform::Signal;
 
+use self::memory::LOOK;
 pub(crate) use self::memory::{Bytes, Peak};
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
@@ -194,7 +195,7 @@ impl<'a> Runner<'a> {
             at_most: &|_| 0,
             beside: &|| 0,
             ended: &|_, _| {},
-            look: Duration::from_millis(50),
+            look: LOOK,
         }
     }
 

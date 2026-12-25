@@ -351,7 +351,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             products.push(stage.as_ref().and_then(|stage| stage.product()));
         }
         let mut joined = Joined::new(plan, &self.stages, run_of);
-        let peak = Peak::start();
+        let mut peak = Peak::start();
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
             let mut sinks: Vec<&dyn Ordered> = vec![&sink];
@@ -374,7 +374,13 @@ impl<'p, 'c> Engine<'p, 'c> {
                 Some(signal) => Err(Error::Interrupted(signal)),
                 None => Ok(()),
             };
-            let finished = caught(|| joined.finish(check)).flatten();
+            let mut finish = || caught(|| joined.finish(check)).flatten();
+            // The program `lasr`, whose pool is that of the process, has one run and no
+            // thread for this.
+            let finished = match settings.pool.is_own() {
+                true => peak.during(finish),
+                false => finish(),
+            };
             // The file of a VRT whose chunk failed went with the chunk.
             let failed: HashSet<usize> = (outcome.outcome.failed.iter())
                 .map(|(place, _)| *place)

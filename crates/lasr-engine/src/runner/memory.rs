@@ -3,7 +3,10 @@
 
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use crate::platform::{self, ProcessMemory};
 
@@ -198,6 +201,9 @@ impl fmt::Display for Bytes {
     }
 }
 
+/// How often the memory of the process is looked at.
+pub(super) const LOOK: Duration = Duration::from_millis(50);
+
 /// The highest resident memory of the process during a run (EN-28).
 pub(crate) struct Peak {
     before: Option<ProcessMemory>,
@@ -228,6 +234,31 @@ impl Peak {
         let rose = self.before.is_none_or(|before| now.peak > before.peak);
         let peak = if rose { now.peak } else { now.resident };
         self.seen = self.seen.max(Some(peak));
+    }
+
+    /// Does the work on this thread, and looks meanwhile from another when the system does
+    /// not tell the peak: the process held more before the run. What the process holds is
+    /// asked every 50 ms, as while chunks run.
+    pub(crate) fn during<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        let now = platform::process_memory();
+        self.see(now);
+        let is_told = |now: ProcessMemory| self.before.is_none_or(|before| now.peak > before.peak);
+        if now.is_none_or(is_told) {
+            return work();
+        }
+        let (ended, end) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            let looks = move || {
+                while let Err(RecvTimeoutError::Timeout) = end.recv_timeout(LOOK) {
+                    self.look();
+                }
+            };
+            // Without a thread it is looked at once more, at the end.
+            let _ = thread::Builder::new().spawn_scoped(scope, looks);
+            // Dropped after the work, also when that panics.
+            let _ended = ended;
+            work()
+        })
     }
 
     pub(crate) fn end(mut self) -> Option<u64> {

@@ -4702,7 +4702,9 @@ Before reading any point the planner decides what to read and how.
   the run, from the first chunk to the end of its stages, and reports the peak:
   the one that the system keeps, when it rose during the run, and otherwise,
   when the process held more before the run, the highest of what was seen every
-  50 ms while chunks ran and at the end.
+  50 ms. The program `lasr`, which makes one run, looks so while chunks run and
+  once at the end. The figure is that of the whole process: of runs at once in
+  one program each has what all of them and the program held together.
 
 ### 6.5 Stage contract
 

@@ -294,7 +294,7 @@ can start beside them. The program `lasr` ends without waiting for them.
 | `seconds` | number | The time that the run took |
 | `seconds_syncing` | number | The time that the run waited for the disk to have its outputs, that of chunks side by side added up. It is in the `seconds` of no stage |
 | `threads` | integer | The threads that computed |
-| `memory` | object | `budget`, and `peak`, which is `null` where the system does not tell it, in bytes |
+| `memory` | object | `budget`, and `peak`, the most that the process held in physical memory during the run, `null` where the system does not tell it, in bytes. It is of the whole process: in a program with several runs at once each has what all of them and the program held together, and where the process held more before the run, `peak` is the highest of what was seen every 50 ms |
 | `plan` | object | Below |
 | `stages` | array | Of each stage `number`, its place in the pipeline, from 1 and with `build_catalog`, so that the reader after one is 2, `stage`, its name, `seconds`, `points_in` and `points_out`. Points are those of the chunks that did not fail; the seconds of all threads are added |
 | `io` | object | Below |
