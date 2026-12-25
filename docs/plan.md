@@ -1100,14 +1100,13 @@ another crate is named.
 | Line | Held by |
 |---|---|
 | Partition | `chunks/partition.rs` and `chunks/random.rs`, on LAS, LAZ, LAZ with LAX, COPC and EPT |
-| Determinism | Points: `runs_at_random_give_the_points_of_the_whole_files` in `runs/random.rs`, on the same five kinds, with 1, 2 and 8 threads, in both modes and with an automatic split. Bytes of files: `every_kind_of_source_and_region` in `write_las/stage.rs`, on LAS, LAZ, COPC and EPT, with 1 thread streaming and 8 loaded; `every_point_once_and_the_same_bytes` in `write_las/random.rs` and `results_and_reports_do_not_depend_on_the_threads` in `engine/ending.rs`, on LAS files |
+| Determinism | Points: `runs_at_random_give_the_points_of_the_whole_files` in `runs/random.rs`, on the same five kinds, with 1, 2 and 8 threads, in both modes and with an automatic split. Bytes of files: `the_files_of_a_run_have_the_same_bytes_from_every_kind_of_source` in `write_las/exit.rs`, on the same five kinds, of made points, with 1, 2 and 8 threads, each with another memory budget: clouds, rasters and the result in both modes, vectors (tops and hulls) in loaded runs alone; `every_kind_of_source_and_region` in `write_las/stage.rs`, on LAS, LAZ, COPC and EPT, with 1 thread streaming and 8 loaded; `every_point_once_and_the_same_bytes` in `write_las/random.rs` and `results_and_reports_do_not_depend_on_the_threads` in `engine/ending.rs`, on LAS files |
 | Conformance of `summarise` | `points/cases.rs`, and `run.rs` of `lasr-cli`, which runs the corpus through the program: `summarise_copc`, `summarise_ept`, `summarise_bcts_vpc` and the others |
-| Conformance of `write_las` | `write_las/corpus.rs`, with `write_las_copc_query`, `write_las_ept_query` and `write_las_ept_whole`; `every_kind_of_source_and_region`, against the points of the source. No test has `write_las` read a LAZ file through its index |
+| Conformance of `write_las` | `write_las/corpus.rs`, with `write_las_copc_query`, `write_las_ept_query` and `write_las_ept_whole`; `every_kind_of_source_and_region`, against the points of the source. LAZ with LAX, against the file without its index and against its points: `a_laz_file_with_an_index_gives_what_it_gives_without` in `write_las/exit.rs`, on a made file, which also shows that the index is used; and nightly `large_fixtures_a_laz_file_with_an_index_of_laslib_gives_what_it_gives_without`, on `MixedConifer` with an index of LASlib, which does not show that |
 
-Open in the exit: no test has `write_las` read LAZ with LAX, one of the kinds of
-source. Of the packages the measurement of record of P2a-4h is left: QR-1, QR-2
-and QR-7 through the engine wait for the comparison with lasR. What
-`docs/benchmarks.md` calls "to be measured" was not measured.
+Each line of the exit has its tests. Of the packages the measurement of record of
+P2a-4h is left: QR-1, QR-2 and QR-7 through the engine wait for the comparison
+with lasR. What `docs/benchmarks.md` calls "to be measured" was not measured.
 
 What P2a-2 leaves to the packages that build on it. Its code is in `lasr-algo`,
 since filters and metrics are functions of text, a schema and columns (AR-2)
@@ -1271,8 +1270,8 @@ State on 2026-12-25: not met.
 | Line | State |
 |---|---|
 | Conformance | Held by the corpus: `run.rs` and `rasters.rs` of `lasr-cli`, and `rasters/corpus.rs`, `rasters/runs.rs`, `points/cases.rs` and `write_las/corpus.rs` of `lasr-engine`, with their large fixtures |
-| QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`; `docs/benchmarks.md`, "QR-4 through the engine" |
-| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR, which runs on the owner's PC once the work has moved there (User, 2026-12-25), and not before the owner says so |
+| QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`, which needs the recording and is run by hand, in no nightly job; `docs/benchmarks.md`, "QR-4 through the engine" |
+| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR, which runs on the owner's PC once the work has moved there (User, 2026-12-25), and not before the owner says so (User, 2026-12-24) |
 | Version 0.1.0 | Waits for these numbers, and for the owner: the second host of OQ-6 and the publishing. The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
 
 ## 8. Phase 3: terrain
@@ -1610,17 +1609,17 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
 - That pipeline and `local_maximum` alone take no more wall time than lasR on a
   benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
-State on 2026-12-25: the last two lines are not met, and no test compares the
-tops of the two clouds in chunks with those of one chunk. The files are those of
-the tests of `lasr-engine`, unless another crate is named.
+State on 2026-12-25: the last line, the time beside lasR, is not met. The files
+are those of the tests of `lasr-engine`, unless another crate is named; the tests
+whose names begin with `large_fixtures` run nightly.
 
 | Line | State |
 |---|---|
 | Tops | Held by `large_fixtures_have_the_tops_of_lasr` in `tops.rs` of `lasr-algo`: the counts, that each is one of lasR's, and that each missing one has an equal height in its window |
 | Crowns | Held by `golden_files_of_lasr` in `crowns.rs` of `lasr-algo`, from lasR's tops, and by `large_fixtures_crowns_of_found_tops_are_those_of_lasr` in `rasters/crowns.rs`, with the 205 cells |
-| Chunks | Crowns: `large_fixtures_crowns_of_chunks_are_those_of_one` in `rasters/crowns.rs`, on both clouds, from lasR's tops, in chunks of 50 and 100 m. Tops: `engine/tops.rs`, on made woods, in chunks of 37, 50 and 100 m with 1, 8 and 2 threads; both together `rasters/woods.rs`, on made woods. Of the two clouds no test compares the tops in chunks with those of one chunk: the case `tops_chunks`, `Megaplot.las` in chunks of 50 m, compares them with lasR's, of which 90 in 100 of ours must be one |
+| Chunks | On both clouds, in chunks of 50 and 100 m against one chunk. Tops, with their coordinates and recorded attributes: `large_fixtures_tops_of_chunks_are_those_of_one` in `engine/tops.rs`, of points with `ws` 3 and 5 and of the raster, with 1, 3 and 8 threads. Tops and crowns both found in chunks, by place: `large_fixtures_trees_and_crowns_of_chunks_are_those_of_one` in `rasters/crowns.rs`, with 1, 2, 3 and 8 threads. Crowns from lasR's tops: `large_fixtures_crowns_of_chunks_are_those_of_one`, there too. On made woods: `engine/tops.rs`, also in chunks of 37 m, and `rasters/woods.rs` |
 | `svd` | `large_fixtures_have_the_shapes_of_lasr` in `shape_golden.rs` of `lasr-algo`, on a part of the points; `large_fixtures_the_shapes_are_those_of_lasr` in `points/shape.rs`, on the rectangles of the corpus. The 16 points of 37,657 are a count of P4-0, which no test repeats |
-| From the remote benchmark to tree tops | Not recorded: no test and no script runs it |
+| From the remote benchmark to tree tops | Recorded in `docs/benchmarks.md`, one run on a busy machine, from the recording on the local test server: `replay_of_the_remote_benchmark_query_up_to_the_tops_of_trees` in `tops_remote.rs` of `lasr-cli`, which is run by hand and in no nightly job. What always runs is `the_tops_of_a_circle_in_a_remote_file` there, on a small COPC file |
 | Time | To be measured: it waits for the comparison with lasR. The seconds in `docs/benchmarks.md`, P4a-2, are of a busy machine |
 
 ## 10. Phase 5: cloud outputs
@@ -1667,13 +1666,13 @@ tile; about 250 s and 740 MB for the four tiles merged.
 GDAL's validation script.
 
 State on 2026-12-25: IO-67 is not shown on a benchmark tile, and `copcverify`
-(IO-65) was not run. No file of the stage `write_cog` went through GDAL's script.
+(IO-65) was not run. The line on COG files is met.
 
 | Line | State |
 |---|---|
 | IO-65 | The assertions of 10a, by `crates/lasr-io/tests/copc_check`, on files of its own (`copc/written.rs` of `lasr-io`, where `copc-reader` reads them too) and of the stage (`engine/copc.rs` and `write_las/copc.rs` of `lasr-engine`); PDAL reads those of `tests/golden/written`. The test on a whole tile, `large_fixtures_benchmark_a_copc_file_is_whole`, is not run by the nightly job, which has no tile. `copcverify` (VF-5) was not run |
 | IO-67 | On small made clouds alone, where the bytes are the same: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo`, shuffled and sorted, with little memory and with enough, on 1 and 3 threads; `the_order_of_the_points_does_not_count` in `engine/copc.rs` of `lasr-engine`, 3,002 points as they are, by GPS time and shuffled, with the least memory and with enough. The series on the benchmark tile is still to be run |
-| COG | Shown for files of the writer alone: `the_files_are_those_that_gdal_validated` and its large fixtures in `geotiff/cog.rs` of `lasr-io`, against `tests/golden/cog/gdal.json`, where GDAL's script has no message. No file of the stage `write_cog` went through that script; `rasters/cog.rs` of `lasr-engine` tests the stage without it |
+| COG | GDAL's script has no message on any file of `tests/golden/cog/gdal.json`, and the tests hold what is written to the digests there. Files of the writer: `the_files_are_those_that_gdal_validated` and its large fixtures in `geotiff/cog.rs` of `lasr-io`. Files of the stage `write_cog`, six runs over one chunk and several: `gdal_validated_the_cog_files_of_runs` in `rasters/cog.rs` of `lasr-engine`. The nightly job writes both again and has the script look at them (`run.sh cog --check`) |
 
 The time and the memory of a COPC file beside lasR are no line of the exit; one
 run of each on a busy machine is in `docs/benchmarks.md`, P5a-1.
