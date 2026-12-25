@@ -10,7 +10,7 @@
       "filter": [],
       "independent_files": true,
       "output": "",
-      "uid": "1fd9e63ccf7d"
+      "uid": "ac324a902c37"
     },
     {
       "algoname": "reader",
@@ -18,24 +18,24 @@
         ""
       ],
       "output": "",
-      "uid": "e5770f0f0921"
+      "uid": "a744c45321df"
     },
     {
       "algoname": "load_raster",
       "band": 1,
-      "file": "@TESTDATA@/raster/topo_10m.tif",
+      "file": "@TESTDATA@/raster/topo_10m_wide.tif",
       "filter": [],
       "output": "",
-      "uid": "6cee39044f49"
+      "uid": "b82eb81d41d1"
     },
     {
       "algoname": "focal",
-      "connect": "6cee39044f49",
+      "connect": "b82eb81d41d1",
       "filter": [],
       "fun": "mean",
       "output": "@OUT@/mean.tif",
-      "size": 50.0,
-      "uid": "7d485baad816"
+      "size": 250.0,
+      "uid": "8aede6e7f10c"
     }
   ],
   "processing": {

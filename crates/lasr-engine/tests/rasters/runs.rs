@@ -401,7 +401,7 @@ fn large_fixtures_a_loaded_raster_is_that_of_lasr_in_a_plain_run() {
     else {
         panic!("no cells are named");
     };
-    assert_eq!(named.len(), 224);
+    assert_eq!(named.len(), 852);
     assert!(named.into_iter().eq(cells));
     assert!(alone.files["mean.tif"] == plain.files["mean.tif"]);
 }
