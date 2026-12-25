@@ -397,7 +397,7 @@ with evidence; the step is named.
 | D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it. For later stages the region of a `noprocess` source is no such gap (D440) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D358 | What a chunk counts with when stages that lead delete points (EN-26) | As if they deleted nothing, before the chunk and while it runs, as for a filter of the reader. The run stays within its budget, and where most points go fewer chunks run at once than would fit. If a run that matters is seen to wait for it, a chunk counts with less once its points are together, option (c). Answers OQ-314 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` wider than `max_edge`, with which every cell without a value is sure to have none. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` with which every cell without a value is sure to have none: the `max_edge` and the diagonal of a cell, since the centre of a cell can lie beyond the core of its chunk. `max_edge` alone is not enough. It names none for a `focal` or a `pit_fill`, which reach further, behind a matrix, and behind stages that judge points. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D360 | Which of equal heights in one window is the tree top | One that has no equal before it in its window, in the order of the catalog, whether that one is a top or not (FX-30). The points in the window alone decide, so that threads and chunks change nothing. Of 3,743 tops of `Megaplot.las` with `ws` 3 it has 35 fewer than lasR and no other. Answers OQ-350 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D361 | The number of a tree | Its place among the features of the run, from 0, given at the end; the files of crowns get their names then (ST-30). Answers OQ-351 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D362 | The type of the cells of `region_growing` | `f32`, as every raster, and an error beyond 16,777,216 trees (ST-32); `i32` when a run needs it. Answers OQ-352 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -6031,14 +6031,13 @@ needs are in their own requirements, and where the table names another.
   and then 234, since others get one. Of cells it counts first those with a
   value, which another could take the place of, and then those without, which
   could have one: where points are far apart most are of the second kind, and
-  stay without. With a `max_edge` that the buffer does not have it names a
-  `buffer` wider than that, which settles those without a value (D359). Each
-  raster (ST-12) and each that filters make of one (ST-21, ST-22) that is
-  written, and of which no other that is written is made, has a warning of its
-  own, which names its stage and counts its cells, one that a filter made of any
-  cell that is not sure among them: also when the raster before it has no file.
-  One that a `write_cog` takes counts as written, and its maker gives the
-  warning (IO-60).
+  stay without. With a `max_edge` it names the `buffer` that settles those
+  without a value, where there is one (D359). Each raster (ST-12) and each that
+  filters make of one (ST-21, ST-22) that is written, and of which no other that
+  is written is made, has a warning of its own, which names its stage and counts
+  its cells, one that a filter made of any cell that is not sure among them:
+  also when the raster before it has no file. One that a `write_cog` takes
+  counts as written, and its maker gives the warning (IO-60).
 
   A stage that writes triangles says in one warning how many of them are not
   sure, and at how many points triangles can be missing: points that the chunk

@@ -33,7 +33,7 @@ use crate::raster::{
     Beyond, ChunkCells, Cloud, Complete, FileCells, Layout, Merge, MergedCells, Metrics, Moved,
     Patch, RasterWindow, Regions, Store,
 };
-use crate::reads::ReadPlan;
+use crate::reads::{self, ReadPlan};
 use crate::result::StageResult;
 use crate::runner::{Error, Pool};
 use crate::trees::Finals;
@@ -44,9 +44,9 @@ pub(super) struct Rasterize<'p, 'c> {
     index: usize,
     makes: Makes<'c>,
     crs: Option<Crs>,
-    /// The largest edge of the triangles that count, where it says which cells have no
-    /// value: above 0, and not behind stages that judge points.
-    max_edge: Option<f64>,
+    /// The buffer with which every cell without a value is sure to have none, when the
+    /// `max_edge` of its triangles gives one (D359).
+    enough: Option<f64>,
     /// The stage, where it says how many cells are not sure: it writes a raster of a
     /// triangulation, or one made of that, and no later stage one made of its own.
     says_unsure: Option<String>,
@@ -451,22 +451,30 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let is_written = stage.output().is_some() || at_end.is_some();
         let is_last = is_written && !plan.pipeline().is_written_later(index);
         let says = is_of_triangles && is_last;
-        let made = plan
-            .pipeline()
-            .connection(maker, ConnectKey::Connect)
-            .filter(|_| is_of_triangles);
-        let max_edge = made.and_then(|made| match plan.pipeline().stages()[made].operation() {
-            // Behind stages that judge points a larger buffer does not say it.
-            Operation::Triangulate { max_edge, .. } if plan.judged(made) == 0.0 => Some(*max_edge),
+        // The corners of a triangle over the centre of a cell lie within `max_edge` of it, and
+        // the centre less than a cell from the core. A filter reaches over more cells; behind
+        // stages that judge points no buffer says it, and behind a matrix no such number.
+        let enough = match (&makes, plan.cell(index)) {
+            (Makes::Triangles(_), Some(res)) if moved.is_none() => plan
+                .pipeline()
+                .connection(maker, ConnectKey::Connect)
+                .and_then(|made| match plan.pipeline().stages()[made].operation() {
+                    Operation::Triangulate { max_edge, .. }
+                        if *max_edge > 0.0 && plan.judged(made) == 0.0 =>
+                    {
+                        Some(reads::rounded_up(max_edge + res.hypot(res)))
+                    }
+                    _ => None,
+                }),
             _ => None,
-        });
+        };
         let is_of_points = matches!(makes, Makes::Metrics(..) | Makes::Surface(_));
         Ok(Some(Self {
             plan,
             index,
             nothing: is_of_points.then(|| Nothing::new(setup)),
             makes,
-            max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
+            enough,
             says_unsure: says.then(|| setup.name().to_string()),
             crs,
             keep_going: false,
@@ -1480,7 +1488,7 @@ impl Execute for Rasterize<'_, '_> {
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         let width = self.plan.chunks().buffer().width();
         let says = self.says_unsure.as_ref();
-        let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.max_edge));
+        let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.enough));
         if let Some(warning) = warning {
             run.warn(warning);
         }

@@ -16,8 +16,10 @@ use serde_json::{Value, json};
 
 use super::corpus::Image;
 use super::filtered::{filled_of, focal_of};
+use super::gaps::{tile, written};
 use super::golden::Manifest;
 use super::made::{Dir, Input, data, pool, run, text};
+use super::random::Rng;
 use super::runs::{FAR, Made, WAYS, Way, document, files_of, in_ways, made};
 
 /// The cells of lasR's raster of a case.
@@ -222,6 +224,85 @@ fn counted(made: &Made) -> u64 {
     // Those with a value, those without, or both.
     let numbers = what.split(' ').filter_map(|word| word.parse::<u64>().ok());
     numbers.sum()
+}
+
+/// D359: the buffer that is named for a `max_edge` leaves no cell without a value in
+/// doubt, whatever the cells, the chunks and the queries, and where none is sure to, none
+/// is named.
+#[test]
+fn the_buffer_named_for_a_max_edge_settles_the_empty_cells() {
+    let is_open = |w: &&String| w.contains("did not read could") && w.contains("without ");
+    let mut named = 0;
+    for seed in 0..24 {
+        let mut r = Rng(seed);
+        let dir = Dir::new();
+        let tiles = [[0.0, 0.0, 60.0, 60.0], [60.0, 0.0, 120.0, 60.0]].map(|at| {
+            let count = r.pick(&[15, 60, 300]);
+            tile(&mut r, at, count)
+        });
+        let files = written(&dir, &tiles);
+        let edge = r.pick(&[22.0, 25.0, 30.0, 40.0]);
+        let res = r.pick(&[1.0, 2.0, 5.0]);
+        let queries = match r.below(3) {
+            0 => {
+                json!({"xcenter": [55 + r.below(10)], "ycenter": [30], "radius": [3 + r.below(9)]})
+            }
+            1 => json!({"xcenter": [30, 90], "ycenter": [10, 50], "radius": [8, 8]}),
+            _ => json!({}),
+        };
+        let chunk = if queries == json!({}) {
+            r.pick(&[0, 30])
+        } else {
+            0
+        };
+        let is_filtered = r.below(4) == 0;
+        let of = |buffer: f64| {
+            let stages = |dir: &Dir| {
+                let mut reader = json!({"algoname": "reader"});
+                let queries = queries.as_object().unwrap().clone();
+                reader.as_object_mut().unwrap().extend(queries);
+                let catalog = json!({"algoname": "build_catalog", "files": files,
+                    "chunk": chunk, "buffer": buffer});
+                let mut all = vec![
+                    catalog,
+                    reader,
+                    json!({"algoname": "triangulate", "uid": "g", "max_edge": edge,
+                        "use_attribute": "Z"}),
+                    json!({"algoname": "rasterize", "uid": "h", "connect": "g", "res": res,
+                        "output": dir.text("a.tif")}),
+                ];
+                if is_filtered {
+                    all.push(
+                        json!({"algoname": "focal", "connect": "h", "size": 3.0 * res,
+                        "fun": "mean", "output": dir.text("f.tif")}),
+                    );
+                }
+                json!({ "pipeline": all }).to_string()
+            };
+            let dir = Dir::new();
+            made(&stages(&dir), &dir, WAYS[1], &|| false)
+                .well()
+                .warnings
+        };
+        let few = of(0.0);
+        let Some(warning) = few.iter().find(is_open) else {
+            continue;
+        };
+        let Some((_, size)) = warning.split_once("; a `buffer` of ") else {
+            assert!(is_filtered, "{warning}");
+            continue;
+        };
+        assert!(!is_filtered, "{warning}");
+        let size: f64 = size.split(',').next().unwrap().parse().unwrap();
+        assert!(size > edge + res && size < edge + 2.0 * res + 1.0, "{size}");
+        let many = of(size);
+        assert!(
+            !many.iter().any(|w| is_open(&w)),
+            "{seed} {edge} {res}: {many:?}"
+        );
+        named += 1;
+    }
+    assert!(named > 6, "{named}");
 }
 
 /// What each of some cases gives, all at once.

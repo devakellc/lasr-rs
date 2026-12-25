@@ -116,9 +116,9 @@ impl Unsure {
     }
 
     /// What the run says of them, once, by the stage that wrote them, with the buffer
-    /// that it had and the `max_edge` of the triangles when a buffer wider than that says
-    /// which cells have no value (D359).
-    pub(super) fn warning(self, stage: &str, width: f64, max_edge: Option<f64>) -> Option<String> {
+    /// that it had and the one, when there is such a one, with which every cell without a
+    /// value is sure to have none (D359).
+    pub(super) fn warning(self, stage: &str, width: f64, enough: Option<f64>) -> Option<String> {
         let Self { valued, empty } = self;
         let what = match (valued, empty) {
             (0, 0) => return None,
@@ -126,11 +126,9 @@ impl Unsure {
             (_, 0) => format!("{valued} with a value"),
             _ => format!("{valued} with a value, {empty} without one"),
         };
-        let max_edge = max_edge.filter(|&max_edge| max_edge >= width && empty > 0);
-        let settles = max_edge.map(|max_edge| {
-            format!(
-                "a `buffer` wider than the `max_edge` of {max_edge} settles those without a value"
-            )
+        let enough = enough.filter(|&enough| enough > width && empty > 0);
+        let settles = enough.map(|enough| {
+            format!("a `buffer` of {enough}, for the `max_edge`, settles those without a value")
         });
         let helps = match settles {
             Some(settles) if valued == 0 => settles,
@@ -489,8 +487,8 @@ mod tests {
 
     #[test]
     fn the_warning_says_what_can_change_first() {
-        let of = |valued, empty, max_edge| {
-            Unsure { valued, empty }.warning("stage 4, 'focal'", 20.0, max_edge)
+        let of = |valued, empty, enough| {
+            Unsure { valued, empty }.warning("stage 4, 'focal'", 20.0, enough)
         };
         assert_eq!(of(0, 0, None), None);
         let change = "stage 4, 'focal': points that their chunks did not read could change cells \
@@ -498,8 +496,8 @@ mod tests {
         let wider = "; each chunk read the points up to 20 around it, and a `buffer` wider than \
                      the gaps in the points helps, but not everywhere at the outer edge of all \
                      points";
-        let edge = "; a `buffer` wider than the `max_edge` of 20 settles those without a value";
-        for (valued, empty, max_edge, cells, helps) in [
+        let edge = "; a `buffer` of 20.5, for the `max_edge`, settles those without a value";
+        for (valued, empty, enough, cells, helps) in [
             (
                 5,
                 7,
@@ -508,17 +506,17 @@ mod tests {
                 wider.to_owned(),
             ),
             (0, 7, Some(10.0), "7 without a value", wider.to_owned()),
-            (5, 0, Some(20.0), "5 with a value", wider.to_owned()),
-            (0, 7, Some(20.0), "7 without a value", edge.to_owned()),
+            (5, 0, Some(20.5), "5 with a value", wider.to_owned()),
+            (0, 7, Some(20.5), "7 without a value", edge.to_owned()),
             (
                 5,
                 7,
-                Some(20.0),
+                Some(20.5),
                 "5 with a value, 7 without one",
                 format!("{edge}{wider}"),
             ),
         ] {
-            let warning = of(valued, empty, max_edge).unwrap();
+            let warning = of(valued, empty, enough).unwrap();
             assert_eq!(warning, format!("{change}{cells}{helps}"));
         }
     }
