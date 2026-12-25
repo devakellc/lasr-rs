@@ -239,7 +239,7 @@ jobs:
     name: Tests of the large fixtures
     if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
     runs-on: ubuntu-latest
-    # They have taken from 24 to 54 minutes, by the machine that GitHub gives.
+    # Unoptimised they took from 24 to 54 minutes, by the machine that GitHub gives.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,6 +251,9 @@ jobs:
       # A program that fails hides none of the later ones.
       - run: cargo test --workspace --no-fail-fast -- --ignored large_fixtures --skip large_fixtures_benchmark
         env:
+          # The build takes 8 minutes more and the tests 18 less. Debug assertions
+          # and overflow checks stay on.
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
           LASR_RS_DATA: ${{ github.workspace }}/data
 
   # Reads through lasr-io from an S3 server that is not ours, with signed
