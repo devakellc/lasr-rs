@@ -199,6 +199,10 @@ fn run_the_program(name: &str, more: &[&str]) {
             .iter()
             .for_each(|value| schema::assert_valid(name, value));
     }
+    // These have no schema; that they are JSON is what `lines` finds.
+    for name in ["plan", "info"] {
+        assert!(lines(&made, name)[0].is_object(), "{name}");
+    }
 }
 
 /// A copy of a LAZ file with a good header and points that cannot be decoded.

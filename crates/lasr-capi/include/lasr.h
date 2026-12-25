@@ -7,7 +7,9 @@
    lasr_run_next and lasr_run_free are for one thread at a time; whatever else takes a
    run can be called by any thread until lasr_run_free.
 
-   The library listens to no signal and prints nothing. Do not unload it. */
+   The library listens to no signal, and prints nothing but the message of a panic, a
+   defect of its own: Rust's hook for panics writes it to standard error. Do not unload
+   the library. */
 
 #ifndef LASR_H
 #define LASR_H

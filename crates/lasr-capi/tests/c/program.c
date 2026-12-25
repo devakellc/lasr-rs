@@ -223,8 +223,9 @@ static void every_outcome(void) {
     /* The plan. */
     run = lasr_run_plan(pipeline, NULL);
     CHECK(lasr_run_wait(run) == LASR_COMPLETED);
-    HAS(lasr_run_plan_json(run), "{");
-    CHECK(lasr_run_plan_text(run) && !lasr_run_result(run) && !lasr_run_info_json(run));
+    keep("plan", lasr_run_plan_json(run));
+    CHECK(lasr_run_plan_text(run) && strcmp(lasr_run_plan_text(run), lasr_run_plan_json(run)));
+    CHECK(!lasr_run_result(run) && !lasr_run_info_json(run));
     lasr_run_free(run);
 
     /* Refused, by its options. */
@@ -260,7 +261,9 @@ static void every_outcome(void) {
     names[1] = "no_such.las";
     run = lasr_run_info(names, 1);
     CHECK(lasr_run_wait(run) == LASR_COMPLETED && !lasr_run_error(run));
-    CHECK(lasr_run_info_json(run) && lasr_run_info_text(run) && !lasr_run_result(run));
+    keep("info", lasr_run_info_json(run));
+    CHECK(lasr_run_info_text(run) && strcmp(lasr_run_info_text(run), lasr_run_info_json(run)));
+    CHECK(!lasr_run_result(run));
     lasr_run_free(run);
     run = lasr_run_info(names, 2);
     CHECK(lasr_run_wait(run) == LASR_INCOMPLETE);
@@ -351,9 +354,48 @@ static void the_process_stays(void) {
     CHECK(entries("/dev/fd") == files && entries(dir) == names);
 }
 
+/* A pipeline whose log goes to a named pipe: nothing happens until somebody reads it. */
+static lasr_pipeline *with_log(char *path, size_t size) {
+    char name[2048], processing[4096];
+    snprintf(path, size, "%s/pipe", dir);
+    CHECK(mkfifo(path, 0600) == 0);
+    quote(name, path);
+    snprintf(processing, sizeof processing, "\"log_file\": %s", name);
+    return pipeline_of(las, "1.5", processing, SUMMARY);
+}
+
+BODY(take_all) {
+    const char *event;
+    while (lasr_run_next(given, UINT32_MAX, &event) != LASR_ENDED) {}
+    BODY_END;
+}
+
+/* A question does not wait for a thread that waits for an event: none comes before the
+   pipe is read, which is after the answers. If one waits, the alarm ends the program. */
+static void asked_while_another_waits(void) {
+    char path[1024];
+    lasr_pipeline *pipeline = with_log(path, sizeof path);
+    lasr_run *run = lasr_run_start(pipeline, NULL);
+    thread taker = begin(take_all, run);
+    FILE *pipe;
+    pause_for(300);
+    alarm(60);
+    CHECK(lasr_run_kind(run) == LASR_RUNNING && !lasr_run_error(run) && !lasr_run_result(run));
+    alarm(0);
+    pipe = fopen(path, "r");
+    CHECK(pipe);
+    while (fgetc(pipe) != EOF) {}
+    fclose(pipe);
+    join(taker);
+    CHECK(lasr_run_kind(run) == LASR_COMPLETED);
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+    unlink(path);
+}
+
 /* Both signals have their default action here, and end a program (D441). */
 static void writes_that_fail(void) {
-    char path[1024], name[2048], processing[4096];
+    char path[1024];
     sigset_t before, after;
     lasr_pipeline *pipeline;
     lasr_run *run;
@@ -364,11 +406,7 @@ static void writes_that_fail(void) {
     CHECK(!sigismember(&before, SIGPIPE) && !sigismember(&before, SIGXFSZ));
 
     /* A log to a pipe whose reader goes. */
-    snprintf(path, sizeof path, "%s/pipe", dir);
-    CHECK(mkfifo(path, 0600) == 0);
-    quote(name, path);
-    snprintf(processing, sizeof processing, "\"log_file\": %s", name);
-    pipeline = pipeline_of(las, "1.5", processing, SUMMARY);
+    pipeline = with_log(path, sizeof path);
     run = lasr_run_start(pipeline, NULL);
     pipe = fopen(path, "r");
     CHECK(pipe && fgetc(pipe) != EOF);
@@ -476,6 +514,7 @@ int main(int count, char **given) {
     stopped_and_freed();
 #if !defined(_WIN32)
     the_process_stays();
+    asked_while_another_waits();
     writes_that_fail();
     forked();
 #endif

@@ -88,11 +88,12 @@ capital.
   The library starts no program, and calls nothing of the caller on a thread of
   a run, so nothing of the caller gets this mask; code that would run there one
   day, and start a program, would have to take it off first.
-- **Panics** stay inside: they are the end of the run, `LASR_FAILED`. One outside
-  of a run, in a function of the library itself, is an error of what that
-  function gives: a pipeline with an error, a run that has failed, never null.
-  Memory that the system refuses, as with `ulimit -v`, does not stay inside: it
-  aborts the program.
+- **Panics** stay inside: they are the end of the run, `LASR_FAILED`. Their
+  message goes to standard error by Rust's hook for panics, which the library
+  leaves as it is; it prints nothing else. One outside of a run, in a function
+  of the library itself, is an error of what that function gives: a pipeline
+  with an error, a run that has failed, never null. Memory that the system
+  refuses, as with `ulimit -v`, does not stay inside: it aborts the program.
 - **`fork`.** A child process may start runs of its own, when no run went on in
   the parent at the moment of the `fork`. The runs of the parent have no threads
   in the child, and what they were given counts there as given, so that a run in
@@ -150,7 +151,7 @@ sanitizer too, and runs the program once more.
 | A run to its end by `lasr_run_next` | Result and report are there; a text asked for twice is the same pointer. Events, results, reports and pipelines are valid by their schemas |
 | A run whose events nobody takes until it has ended, and that is asked for its kind and its result first | Every event is still there |
 | Each kind of outcome | Completed; incomplete, by a source that `lasr_run_info` cannot read; refused; failed, by a LAZ file with damage; stopped |
-| The plan and the headers | JSON and text of each are there, and null for a run of another sort |
+| The plan and the headers | Each is there as JSON and as text, which are not the same, and null for a run of another sort |
 | The texts before the end | Null, and the kind is `LASR_RUNNING` |
 | Stopped from another thread, twenty times, while one thread takes events; then two threads wait | `LASR_STOPPED` for both |
 | Freed while it goes on, twenty times | No file of the run is left, and no more files are open than before |
@@ -158,7 +159,8 @@ sanitizer too, and runs the program once more.
 | `SIGPIPE` and `SIGXFSZ` as a program has them that never heard of them: a log to a pipe whose reader goes, an output larger than `ulimit -f` | The run ends, with a warning or an error; the program lives, and the mask of its thread is what it was. On macOS the log alone |
 | `fork` after a run, both with `rasterize`, `focal` and `pit_fill`, which have loops in parallel | The child completes a run of its own |
 | `fork` while a run goes on | In the child the handle says so and is freed at once; in the parent the run goes on, is stopped and freed |
-| Nothing is printed | The standard error of the program is empty |
+| Nothing is printed, as long as nothing panics | The standard error of the program is empty |
+| A question while another thread waits for an event, which comes only after the answer | It is answered |
 
 What needs no run is a unit test of the crate, which the nightly workflow runs
 under Miri too: null and wrong texts, the life of an event, threads that ask,
