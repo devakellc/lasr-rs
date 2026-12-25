@@ -472,6 +472,7 @@ with evidence; the step is named.
 | D444 | A file named `.lax` that is no index, for `write_lax` without `overwrite` | It stays, whatever it is: another file, an empty one, a directory, or a link, also to nothing. The warning of IO-48 names it and `overwrite`, once, in `lasr plan` too; the file of points gets no index, and the run goes on and reads without one. With `embedded` the same holds for a LAZ file: what lies beside it would be read before an index inside, so that none is put there. Before, a file that does not begin as an index does was replaced without a word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the rest: main session, 2026-12-25 |
+| D461 | The strips and tiles of raster files in a run that reads no point (EN-23) | None are kept unpacked for a local file, although squares side by side (D438) unpack some again: to keep them gained little or no time. Measured with a `focal` over a local file of 8,000 × 8,000 cells, with 4 threads on a busy machine, without and with strips that are kept: in 25 squares at 150 MiB, 3.5 to 3.9 s and 3.7 s for a file in tiles, 6.7 to 7.6 s and 6.3 to 6.6 s for one in strips of a row; in 4 squares at 1 GiB, 3.1 to 3.2 s and 3.3 to 3.8 s, and 4.9 to 5.3 s and 4.1 to 4.8 s. The peak was some 20 to 95 MiB higher with them. For remote files they are to be kept, since each square fetches the strips that it meets again: a piece of work of its own, with a measurement of the bytes fetched. Until then none are kept there either | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4581,6 +4582,9 @@ Before reading any point the planner decides what to read and how.
   tiles, they are not looked at one by one, and a row stands for what they need,
   as high as the highest chunk and as broad as all. Where an eighth of the
   budget has no room for that, the plan warns, with the budget that has (D350).
+  A run whose chunks read no point (EN-12) keeps none, whatever its chunks: each
+  reads and unpacks what it meets. Keeping them for remote files alone is to
+  follow (D461).
   A run with a remote raster takes the settings of the I/O layer off like one
   with a remote point cloud.
   The table of the numbers of trees (ST-30) grows with the trees that are found.
