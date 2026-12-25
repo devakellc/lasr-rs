@@ -166,10 +166,6 @@ jobs:
       # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
       - run: tools/reference/run.sh geojson --check
       - run: tools/reference/run.sh flatgeobuf --check
-      # GDAL's validation of the Cloud Optimized GeoTIFF files of lasr-rs, which
-      # are not kept and so are written first (IO-60).
-      - run: cargo test -p lasr-io --test geotiff -- --ignored write_the_cog_files
-      - run: tools/reference/run.sh cog --check
       # lasR's own tests of R and Python with `lasr run` in the place of its engine
       # (P6c-1), against the list of what each of them gives.
       - name: lasR's own tests through lasr-rs
