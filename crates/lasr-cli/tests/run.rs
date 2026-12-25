@@ -1176,6 +1176,10 @@ fn a_small_budget_has_few_arenas() {
     };
     let few = addresses("--memory=600M", None);
     assert!((1..1000).contains(&few), "{few} MiB");
+    // Another setting of glibc says nothing of the arenas.
+    let other = ("GLIBC_TUNABLES", "glibc.malloc.tcache_count=0");
+    let with_other = addresses("--memory=600M", Some(other));
+    assert!((1..1000).contains(&with_other), "{with_other} MiB");
     let of_the_user = ("MALLOC_ARENA_MAX", "64");
     let tuned = ("GLIBC_TUNABLES", "glibc.malloc.arena_max=64");
     for (memory, set) in [
