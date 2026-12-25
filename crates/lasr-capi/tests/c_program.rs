@@ -217,10 +217,18 @@ fn a_program_in_c_uses_all_of_it() {
 }
 
 /// Every use of memory that was freed or is not there, in the program and through what the
-/// library calls of the system's, and every leak.
+/// library calls of the system's, and every leak. What the library's own code reads and
+/// writes is seen when it was built for the sanitizer too, which takes a nightly compiler:
+/// the nightly workflow does it, and says so by a variable.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_address_sanitizer_finds_nothing() {
+    if env::var_os("LASR_CAPI_IS_SANITIZED").is_some() {
+        let library = fs::read(&libraries()[0]).unwrap();
+        let name = b"__asan_report_load";
+        let is_there = library.windows(name.len()).any(|bytes| bytes == name);
+        assert!(is_there, "the library was not built for the sanitizer");
+    }
     run_the_program(
         "sanitized",
         &["-fsanitize=address,undefined", "-fno-sanitize-recover=all"],

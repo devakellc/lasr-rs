@@ -135,7 +135,9 @@ would go on.
 `tests/c_program.rs` compiles a [program in C](../crates/lasr-capi/tests/c/program.c)
 with the compiler of the platform, runs it on Linux, macOS and Windows with every
 `cargo test`, and once more on Linux with the sanitizers of the compiler for
-addresses, leaks and undefined behaviour.
+addresses, leaks and undefined behaviour. Those see no read or write of the
+library's own code; the nightly workflow builds the library for the address
+sanitizer too, and runs the program once more.
 
 | What | How it is seen |
 |---|---|
@@ -159,15 +161,17 @@ addresses, leaks and undefined behaviour.
 | Nothing is printed | The standard error of the program is empty |
 
 What needs no run is a unit test of the crate, which the nightly workflow runs
-under Miri too: null and wrong texts, the life of an event, threads that ask, stop
-and take events at once, and a panic within each sort of function. They go through
-every `unsafe` block, and leave no memory behind. One test is not for Miri, since it
-leaves some by design: what a panic carries panics itself when it is dropped. A run itself is not for Miri, which has no signal masks and
-few calls into the system: that a run is started, stopped and freed without a
-fault of memory is what the program shows under the sanitizers. They do not judge
+under Miri too: null and wrong texts, the life of an event, threads that ask,
+stop and take events at once, and a panic within each sort of function. They go
+through every `unsafe` block, and leave no memory behind. One test is not for
+Miri, since it leaves some by design: what a panic carries panics itself when it
+is dropped. A run itself is not for Miri, which has no signal masks and few
+calls into the system: that a run is started, stopped and freed without a fault
+of memory is what the program shows under the sanitizers. They do not judge
 threads. That a stop, a question and the next event can come at once without a
-race rests on the test under Miri, `threads_ask_at_once`, whose run is made up and
-has ended; between a stop and the end of a run that goes on no tool looks for one.
+race rests on the test under Miri, `threads_ask_at_once`, whose run is made up
+and has ended; between a stop and the end of a run that goes on no tool looks
+for one.
 
 A machine without a C compiler fails these tests: none is passed over. Only the
 sanitizers and `fork` are left out where they are not to be had, by the system and
