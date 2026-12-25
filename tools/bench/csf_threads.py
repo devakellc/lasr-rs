@@ -2,9 +2,11 @@
 
     python3 tools/bench/csf_threads.py
 
-It builds the example `csf` of lasr-algo twice, with `simulation.rs` as it was before
-that change and as it is in HEAD, makes a cloud of a square kilometre from numbers, and
-runs the two in turns with 8, 16 and 1 threads. Nothing else should run meanwhile. The
+It builds the example `csf` of lasr-algo twice, all of it as in HEAD but for one file:
+`simulation.rs` of the commit d111a971, whose threads give their turn away again and
+again, and that of HEAD, whose threads sleep. Both have the same loop over the
+particles, so that only the waiting differs. It makes a cloud of a square kilometre from
+numbers, and runs the two in turns with 8, 16 and 1 threads. Nothing else should run meanwhile. The
 arguments ask for other series. After Ctrl-C it gives the table of the pairs so far.
 
 It runs on Linux and in WSL2 only, and needs git with the history of the repository, tar
@@ -25,8 +27,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, "target", "csf-threads")
 FILE = "crates/lasr-algo/src/csf/simulation.rs"
-# The parent of the commit that lets the threads sleep.
-BEFORE = "f17a31d1"
+# It has the old way of waiting, and the loop over the particles that HEAD has.
+BEFORE = "d111a971"
 # Width and height in metres, points, cloth_resolution, iterations.
 CLOUDS = {
     "square": (1000, 1000, 3_000_000, 0.25, 20),
@@ -169,6 +171,8 @@ def table(rows):
 def series(given, names, threads, rows):
     programs = build()
     paths = {name: cloud(name) for name in names}
+    now = output("git", "rev-parse", "--short=8", "HEAD", cwd=ROOT, text=True).strip()
+    print(f"before: {FILE} of {BEFORE}; now: that of {now}")
     print(f"{processors()} processors, load {os.getloadavg()[0]:.1f}", flush=True)
     results = {}
     for pair in range(given.pairs):

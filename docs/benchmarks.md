@@ -3470,8 +3470,10 @@ compared.
   still differs by 1 to 2 %: so much is not from the sleeping. With 8 threads on
   the 4 CPUs the processor time falls by 13 to 17 %, and the square cloth took
   2 % longer on one of the machines. 8 and 16 threads on as many idle CPUs are
-  still to be measured, and OQ-455 waits for that. With nothing else running, on
-  Linux or in WSL2:
+  still to be measured, and OQ-455 waits for that. The command compares the
+  waiting of d111a971 with that of the checkout, both with the loop over the
+  particles that d111a971 brought. The figures above are of the loop before it,
+  in both columns. With nothing else running, on Linux or in WSL2:
 
   ```sh
   python3 tools/bench/csf_threads.py
