@@ -4582,8 +4582,9 @@ Seconds of wall time, median (least to most). "Faster" counts the rounds in whic
 - "Times LAZ" is the median over the rounds of a run beside the LAZ run of the
   same round. LAZ is the median of both programs.
 - The CPU time has not changed: 33 to 34 s before and after, and 20 to 21 s for
-  LAZ, about 1.6 times. What was gained is that threads no longer wait for one
-  another. On one thread nothing was gained.
+  LAZ. About 1.6 times the processor time of LAZ is what sorting into the octree
+  costs today. What was gained is that threads no longer wait for one another. On
+  one thread nothing was gained.
 - The aim of the package, 1.3 times the time of LAZ, is not reached, and is
   out of reach while the CPU time stays: compressing alone takes 11 s of it, and
   beside that the points are read, packed, sampled and sorted.
