@@ -594,7 +594,7 @@ mod tests {
                     .map(|_| fill.unwrap_or_else(&mut random))
                     .collect();
                 let length = bytes.len() as u64;
-                let source = MemorySource::new(Location::Local("x".into()), bytes);
+                let source = MemorySource::new(Location::local("x"), bytes);
                 let window = Window::new(Arc::new(source), 0..length);
                 let mut d = laz
                     .decompressor(window, DecompressionSelection::all())

@@ -73,7 +73,7 @@ fn all() -> Vec<(Made, u64, [&'static str; 2])> {
 
 /// The file of a layer, whose features have the numbers from `start`.
 fn write(made: &Made, start: u64) -> Vec<u8> {
-    let location = Location::Local("a.geojson".into());
+    let location = Location::local("a.geojson");
     let plan = GeoJsonPlan::new(&location, made.layer.clone());
     let mut writer = GeoJsonWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     // In two pieces.

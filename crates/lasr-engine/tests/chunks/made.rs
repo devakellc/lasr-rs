@@ -83,7 +83,7 @@ pub fn byte_sources() -> ByteSources {
 }
 
 pub fn las(bytes: Vec<u8>) -> LasFile {
-    let location = Location::Local("made.las".into());
+    let location = Location::local("made.las");
     LasFile::open(Arc::new(MemorySource::new(location, bytes))).unwrap()
 }
 
@@ -126,7 +126,7 @@ fn written(data: Vec<u8>, pdrf: Option<u8>, compressed: bool) -> Vec<u8> {
         compressed,
     };
     let content = LasContent {
-        location: &Location::Local("out.laz".into()),
+        location: &Location::local("out.laz"),
         schema: file.schema(),
         crs: None,
         header: &header,
@@ -340,7 +340,7 @@ fn ept(data: &[u8], cube: Cube) -> (EptDataset, Directory) {
     let directory = directory();
     let path = &directory.0;
     write_ept(path, data, cube);
-    let location = Location::Local(path.join("ept.json"));
+    let location = Location::local(path.join("ept.json"));
     let dataset = EptDataset::open(&byte_sources(), &location, MissingUnits::Fail);
     (dataset.unwrap_or_else(|e| panic!("{e}")), directory)
 }
@@ -357,7 +357,7 @@ impl Made {
             // Nothing of the repository goes with it.
             return Readers::Ept(Box::new(dataset), Directory(PathBuf::new())).into();
         }
-        let file = LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap();
+        let file = LasFile::open(Arc::new(LocalFile::open(path.on_disk()).unwrap())).unwrap();
         if source.kind() == Some(SourceKind::Copc) {
             Readers::Copc(Box::new(CopcFile::new(file).unwrap())).into()
         } else {
@@ -381,7 +381,7 @@ impl Made {
                 Readers::Lax(file, index)
             }
             Kind::Copc => {
-                let location = Location::Local("made.copc.laz".into());
+                let location = Location::local("made.copc.laz");
                 let source = MemorySource::new(location, copc(&data, cube));
                 let file = CopcFile::open(Arc::new(source));
                 Readers::Copc(Box::new(file.unwrap_or_else(|e| panic!("{e}"))))

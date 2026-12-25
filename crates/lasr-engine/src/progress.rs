@@ -33,6 +33,19 @@ pub struct Done {
     pub bytes: u64,
 }
 
+/// How far a run has come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// What it has done.
+    pub done: Done,
+    /// Its chunks.
+    pub chunks: usize,
+    /// Whether this is the last that is said of it.
+    pub is_last: bool,
+    /// Whether it went through them all and its files have their names (D207).
+    pub is_whole: bool,
+}
+
 /// Shows the progress of a run. It prints and rewrites at most ten times a
 /// second, however often it is told, and reads no clock: the caller gives the
 /// time since the run began.

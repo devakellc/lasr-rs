@@ -5,6 +5,8 @@ mod claims;
 mod files;
 mod names;
 mod said;
+#[path = "../schema/mod.rs"]
+mod schema;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -46,7 +48,7 @@ impl Dir {
 
     fn write(&self, name: &str, text: &str) -> Location {
         std::fs::write(self.path(name), text).unwrap();
-        Location::Local(self.path(name))
+        Location::local(self.path(name))
     }
 
     fn read(&self, name: &str) -> String {

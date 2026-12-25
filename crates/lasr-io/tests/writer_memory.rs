@@ -70,7 +70,7 @@ fn a_writer_holds_a_run_and_not_the_file() {
                 ..LasOptions::default()
             },
             &LasContent {
-                location: &Location::Local("nowhere".into()),
+                location: &Location::local("nowhere"),
                 schema: &schema,
                 crs: None,
                 header: &Header::default(),
@@ -104,7 +104,7 @@ fn a_writer_holds_a_run_and_not_the_file() {
 /// given in pieces, of records of 30 bytes that do not compress well.
 fn large_node(cloud: &PointCloud) {
     let content = LasContent {
-        location: &Location::Local("nowhere".into()),
+        location: &Location::local("nowhere"),
         schema: cloud.schema(),
         crs: None,
         header: &Header::default(),
@@ -152,7 +152,7 @@ fn widest_run() {
         version: None,
     };
     let content = LasContent {
-        location: &Location::Local("nowhere".into()),
+        location: &Location::local("nowhere"),
         schema: &schema,
         crs: None,
         header: &Header::default(),

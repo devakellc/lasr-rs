@@ -1580,7 +1580,7 @@ mod tests {
                 reason: text(),
             },
             Error::HeaderPanicked {
-                location: Box::new(Location::Local("x".into())),
+                location: Box::new(Location::local("x")),
                 message: text(),
             },
             Error::RedirectedVpc {

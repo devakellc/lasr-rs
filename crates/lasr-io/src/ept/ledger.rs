@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn units_left_out_are_named_up_to_a_number() {
         let unit = |unit, x| SkippedUnit {
-            location: Location::Local("unit".into()),
+            location: Location::local("unit"),
             unit,
             key: EptKey::new(11, x, 0, 0).unwrap(),
             points: (unit == EptUnit::Tile).then_some(u64::from(x)),
@@ -321,7 +321,7 @@ mod tests {
                 assert_eq!(ledger.found_outside(b, misplaced), misplaced);
             }
             assert_eq!(ledger.ask_part(), Some(b));
-            let warnings = ledger.totals(&Location::Local("ept.json".into()));
+            let warnings = ledger.totals(&Location::local("ept.json"));
             let kinds: Vec<_> = warnings.into_iter().map(|w| w.kind).collect();
             assert_eq!(
                 kinds,
@@ -346,12 +346,12 @@ mod tests {
                 rounded.clone(),
             ] {
                 ledger.warn(Warning {
-                    location: Location::Local("tile.laz".into()),
+                    location: Location::local("tile.laz"),
                     kind,
                 });
             }
         }
-        let totals = ledger.totals(&Location::Local("ept.json".into()));
+        let totals = ledger.totals(&Location::local("ept.json"));
         let names: Vec<_> = ledger
             .kept()
             .iter()

@@ -11,7 +11,8 @@ mod golden;
 mod made;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use lasr_core::PointCloud;
 use lasr_core::vector::{Feature, Geometry, GeometryType, Layer, Position};
@@ -31,9 +32,17 @@ static AT_THE_END: AtomicU64 = AtomicU64::new(u64::MAX);
 /// What the process held more at the end of the file, in MiB.
 static GROWN: AtomicU64 = AtomicU64::new(u64::MAX);
 
+/// Whether the process held more before the run than it will during it.
+static IS_LATER: AtomicBool = AtomicBool::new(false);
+
 fn peak() -> u64 {
+    now("VmHWM:")
+}
+
+/// A line of what the system says of the process, in MiB.
+fn now(line: &str) -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
-    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+    let line = status.lines().find(|l| l.starts_with(line)).unwrap();
     let kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
     kib >> 10
 }
@@ -98,10 +107,16 @@ impl Execute for Points {
         self.0.join(run, sum, output)
     }
 
-    /// Takes more than all before.
+    /// Takes more than all before in the first run, and for a moment in a later one.
     fn finish(&self, _: &StageRun<'_>, _: &mut VectorSum) -> Result<(), Error> {
         let before = peak();
         let taken = std::hint::black_box(vec![1_u8; 128 << 20]);
+        if IS_LATER.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(500));
+            AT_THE_END.store(now("VmRSS:"), Ordering::SeqCst);
+            assert_eq!(peak(), before, "{}", taken.len());
+            return Ok(());
+        }
         AT_THE_END.store(peak(), Ordering::SeqCst);
         assert!(peak() > before + 64, "{} MiB more", taken.len() >> 20);
         Ok(())
@@ -122,16 +137,19 @@ fn the_file_of_a_chunk_ends_within_its_share() {
     let stages = json!([{"algoname": "rasterize", "res": 1, "method": ["max"], "output": dir.text("*.fgb")}]);
     let input = Input::new(&[data("lasr/las14_pdrf6.laz")], &json!({}), &stages);
     let plan = input.plan();
-    let engine = Engine::with(&plan, |setup| {
-        let is_writer = matches!(setup.stage().operation(), Operation::Rasterize { .. });
-        is_writer.then(|| {
-            let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
-            let made = VectorOutput::new(setup.plan(), setup.index(), layer, Numbers::None);
-            Own::new(Points(made.unwrap().unwrap()))
-        })
-    });
-    let files = no_files();
-    let ended = run(engine.unwrap(), &pool(1), &files, |_| ());
+    let engine = || {
+        let engine = Engine::with(&plan, |setup| {
+            let is_writer = matches!(setup.stage().operation(), Operation::Rasterize { .. });
+            is_writer.then(|| {
+                let layer =
+                    Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
+                let made = VectorOutput::new(setup.plan(), setup.index(), layer, Numbers::None);
+                Own::new(Points(made.unwrap().unwrap()))
+            })
+        });
+        engine.unwrap()
+    };
+    let ended = run(engine(), &pool(1), &no_files(), |_| ());
     assert!(ended.error.is_none(), "{:?}", ended.message);
     let names = dir.names();
     let bytes = std::fs::metadata(dir.text(&names[0])).unwrap().len();
@@ -142,5 +160,16 @@ fn the_file_of_a_chunk_ends_within_its_share() {
     let reported = ended.report.peak_memory.unwrap() >> 20;
     let at_the_end = AT_THE_END.load(Ordering::SeqCst);
     // The system counts pages by threads, and tells the sum a little late.
+    assert!(reported + 16 > at_the_end, "{reported} of {at_the_end} MiB");
+
+    // The process holds more between two runs, which the system remembers, and tells
+    // nothing of the second any more: it is watched to its end (EN-28).
+    drop(std::hint::black_box(vec![1_u8; 1 << 30]));
+    IS_LATER.store(true, Ordering::SeqCst);
+    let ended = run(engine(), &pool(1), &no_files(), |_| ());
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let reported = ended.report.peak_memory.unwrap() >> 20;
+    let at_the_end = AT_THE_END.load(Ordering::SeqCst);
+    assert!(at_the_end > 128 && at_the_end < 1024, "{at_the_end}");
     assert!(reported + 16 > at_the_end, "{reported} of {at_the_end} MiB");
 }

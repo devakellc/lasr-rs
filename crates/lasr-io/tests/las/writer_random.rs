@@ -244,7 +244,7 @@ fn random_files_are_read_as_they_were_written() {
             let plan = LasPlan::new(
                 &options,
                 &LasContent {
-                    location: &Location::Local("random.las".into()),
+                    location: &Location::local("random.las"),
                     schema: cloud.schema(),
                     crs: None,
                     header: &header,

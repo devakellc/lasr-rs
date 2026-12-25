@@ -515,7 +515,7 @@ fn of_readers_of_headers_that_are_passed_over() {
     );
     rig.server.put("/a.vpc", vpc.clone());
     std::fs::write(dir.join("a.vpc"), vpc).unwrap();
-    let local = |name: &str| Location::Local(dir.join(name));
+    let local = |name: &str| Location::local(dir.join(name));
     let remote_vpc = [Location::parse(&rig.server.url("/a.vpc")).unwrap()];
     let locals: Vec<Location> = names.iter().map(|name| local(name)).collect();
     for inputs in [&inputs[..], &remote_vpc, &locals, &[local("a.vpc")]] {
@@ -617,7 +617,7 @@ fn of_the_opening_of_a_dataset() {
         }
         let url = rig.server.url(&format!("/{directory}/ept.json"));
         for location in [
-            Location::Local(local.join("ept.json")),
+            Location::local(local.join("ept.json")),
             Location::parse(&url).unwrap(),
         ] {
             for missing in [MissingUnits::Fail, MissingUnits::Skip] {

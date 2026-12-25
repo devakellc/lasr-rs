@@ -74,12 +74,11 @@ impl fmt::Debug for MemorySource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn reads_are_clamped_to_the_bytes() {
         let bytes: Vec<u8> = (0..100).collect();
-        let source = MemorySource::new(Location::Local(PathBuf::from("tile.laz")), bytes.clone());
+        let source = MemorySource::new(Location::local("tile.laz"), bytes.clone());
         assert_eq!(source.length(), Some(100));
         assert_eq!(source.location().to_string(), "tile.laz");
         assert_eq!(source.read(10..20).unwrap(), &bytes[10..20]);
@@ -91,7 +90,7 @@ mod tests {
         assert!(source.read(reversed).unwrap().is_empty());
         assert_eq!(source.read_all(100).unwrap(), bytes);
         assert!(source.read_all(99).is_err());
-        let empty = MemorySource::new(Location::Local(PathBuf::from("empty")), Vec::new());
+        let empty = MemorySource::new(Location::local("empty"), Vec::new());
         assert_eq!(empty.length(), Some(0));
         assert!(empty.read(0..1).unwrap().is_empty());
     }

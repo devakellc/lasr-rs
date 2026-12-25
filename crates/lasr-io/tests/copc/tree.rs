@@ -28,7 +28,7 @@ pub(super) struct Input {
 
 impl Input {
     pub(super) fn of(data: Vec<u8>) -> Self {
-        let source = MemorySource::new(Location::Local("in.las".into()), data);
+        let source = MemorySource::new(Location::local("in.las"), data);
         let file = LasFile::open(Arc::new(source)).unwrap_or_else(|e| panic!("{e}"));
         let selected = file.select(&Selection::all());
         let mut cloud = file.read(0..file.point_count(), &selected).unwrap();
@@ -55,7 +55,7 @@ impl Input {
         let times = self.header.gps_encoding();
         let timed: Vec<TimedSource> = times
             .map(|encoding| TimedSource {
-                location: Location::Local("in.las".into()),
+                location: Location::local("in.las"),
                 encoding,
             })
             .into_iter()
@@ -63,7 +63,7 @@ impl Input {
         CopcPlan::new(
             options,
             &LasContent {
-                location: &Location::Local("out.copc.laz".into()),
+                location: &Location::local("out.copc.laz"),
                 schema: self.cloud.schema(),
                 crs: self.crs.as_ref(),
                 header: &self.header,

@@ -52,7 +52,7 @@ fn cost(dir: &Path, n: usize, feature: impl Fn(usize) -> (String, String)) -> (u
     let sources = ByteSources::new(HttpSettings::default(), Environment::default());
     std::fs::write("/proc/self/clear_refs", "5").unwrap();
     let before = status("VmRSS:");
-    let catalog = Catalog::build(&[Location::Local(path)], &sources).unwrap();
+    let catalog = Catalog::build(&[Location::local(path)], &sources).unwrap();
     let peak = status("VmHWM:");
     assert_eq!(catalog.sources().len(), n);
     (size, peak.saturating_sub(before))
