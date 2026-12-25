@@ -148,13 +148,8 @@ impl CopcFile {
     /// that, once they have come. `most` is the most points it may have, if that is
     /// known.
     pub(super) fn memory(&self, share: CopcMemory, most: Option<u64>) -> (u64, u64) {
-        let record = u64::from(self.plan.las().record_length());
-        let all = most.map_or(u64::MAX, |most| {
-            let sampling = Tree::sampling_memory(most);
-            most.saturating_mul(record).saturating_add(sampling)
-        });
-        if all <= share.begins.min(share.waiting).min(share.sampling) {
-            // No pass is needed.
+        if self.is_small(share, most) {
+            let all = self.whole(most);
             return (all, all);
         }
         let (tree, bounds) = match (self.guess(), self.expected) {
@@ -169,6 +164,26 @@ impl CopcFile {
             .saturating_add(Pass::memory(&tree, DEPTHS, bounds))
             .saturating_add(FILLING);
         (coming, share.sampling)
+    }
+
+    /// What this many points and sampling them take, all in memory.
+    pub(super) fn whole(&self, points: Option<u64>) -> u64 {
+        let record = u64::from(self.plan.las().record_length());
+        points.map_or(u64::MAX, |points| {
+            let sampling = Tree::sampling_memory(points);
+            points.saturating_mul(record).saturating_add(sampling)
+        })
+    }
+
+    /// Whether a file of at most so many points needs no pass over them.
+    pub(super) fn is_small(&self, share: CopcMemory, most: Option<u64>) -> bool {
+        self.whole(most) <= share.begins.min(share.waiting).min(share.sampling)
+    }
+
+    /// [`encoding_memory`](Self::encoding_memory) for the most points that are
+    /// expected, if that is known.
+    pub(super) fn encoding(&self, threads: u64, most: Option<u64>) -> u64 {
+        self.encoding_memory(threads, most.unwrap_or(u64::MAX))
     }
 
     /// What a file takes for each point while it is one of few, all in memory: twice
@@ -408,7 +423,7 @@ impl Copc {
         let bounds = self.bounds();
         self.check_box(bounds)?;
         let tree = self.file.tree(self.points, bounds);
-        let memory = self.sampling(&tree, bounds, pool.threads().get() as u64);
+        let (memory, beyond) = self.sampling(&tree, bounds, pool.threads().get() as u64);
         // Every chunk has ended, and with it what gave points.
         let input = Arc::into_inner(self.input);
         let input = input.ok_or(Error::Misused("points come to a file that ends"))?;
@@ -420,6 +435,7 @@ impl Copc {
             largest: AtomicU64::new(0),
         };
         let over = (input.input).finish(&tree, memory, pool.own(), &nodes, check)?;
+        let over = over.saturating_add(beyond);
         let crowded = nodes.crowded(tree.deepest());
         let octree = Octree {
             center: tree.space().center(),
@@ -434,8 +450,9 @@ impl Copc {
     /// What there is for the passes and for sampling on so many threads: what the
     /// process leaves of the budget, and encoding the nodes. The process holds more
     /// than its parts say, since what the chunks gave back does not all go to the
-    /// system.
-    fn sampling(&self, tree: &Tree, bounds: [f64; 6], threads: u64) -> Sampling {
+    /// system. Beside it, by how much what is there and the encoding alone are more
+    /// than the budget.
+    fn sampling(&self, tree: &Tree, bounds: [f64; 6], threads: u64) -> (Sampling, u64) {
         // Beside the first pass, which is one of those that `all` is for.
         let beside = match resident() {
             Some(now) => (now.saturating_sub(self.before)).saturating_sub(self.input.input.held()),
@@ -444,10 +461,11 @@ impl Copc {
         let beside = beside.saturating_add(self.file.encoding_memory(threads, self.points));
         let first = Pass::memory(tree, DEPTHS, bounds);
         let asked = self.memory.sampling.saturating_add(first);
-        Sampling {
+        let sampling = Sampling {
             all: asked.min(self.memory.all.saturating_sub(beside)),
             least: self.memory.sampling.min(LEAST_MEMORY),
-        }
+        };
+        (sampling, beside.saturating_sub(self.memory.all))
     }
 
     /// The box of the points that came.
@@ -617,6 +635,26 @@ impl Queue {
             Some((kind, text)) => Err(Error::Spill(io::Error::new(*kind, text.clone()))),
         }
     }
+
+    /// Takes the next block to write, with its place, which nobody reads or uses again
+    /// until it [is written](Self::wrote).
+    fn next(&mut self) -> Option<(u64, Vec<u8>)> {
+        let (at, bytes) = self.waiting.pop_first()?;
+        self.writing.insert(at, None);
+        Some((at, bytes))
+    }
+
+    /// Notes that a block of [`next`](Self::next) was written, or why not.
+    fn wrote(&mut self, at: u64, length: usize, written: io::Result<()>) {
+        self.bytes -= length as u64;
+        if let Some(place) = self.writing.remove(&at).flatten() {
+            self.free.give_back(&place);
+        }
+        if let Err(error) = written {
+            let failed = (error.kind(), error.to_string());
+            self.failed.get_or_insert(failed);
+        }
+    }
 }
 
 impl Disk {
@@ -627,21 +665,13 @@ impl Disk {
 
     /// Writes the next block, if there is one. The queue is not locked meanwhile.
     fn write<'a>(&'a self, mut queue: MutexGuard<'a, Queue>) -> MutexGuard<'a, Queue> {
-        let Some((at, bytes)) = queue.waiting.pop_first() else {
+        let Some((at, bytes)) = queue.next() else {
             return queue;
         };
-        queue.writing.insert(at, None);
         drop(queue);
         let written = self.file.write_all_at(&bytes, at);
         let mut queue = lock(&self.queue);
-        queue.bytes -= bytes.len() as u64;
-        if let Some(place) = queue.writing.remove(&at).flatten() {
-            queue.free.give_back(&place);
-        }
-        if let Err(error) = written {
-            let failed = (error.kind(), error.to_string());
-            queue.failed.get_or_insert(failed);
-        }
+        queue.wrote(at, bytes.len(), written);
         self.changed.notify_all();
         queue
     }
@@ -875,6 +905,123 @@ mod tests {
         let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
         let files = OutputFiles::new(false, None).unwrap();
         Blocks::new(files.scratch(&output).unwrap(), record, most)
+    }
+
+    /// Blocks of which none is in memory, and which only the test writes.
+    fn by_hand(test: &str) -> Blocks {
+        let blocks = blocks(test, 32, 0);
+        blocks.writer.set(None).unwrap();
+        blocks
+    }
+
+    fn full_block(blocks: &Blocks, value: u8) -> List {
+        let mut list = List::default();
+        blocks.put(&mut list, &vec![value; BLOCK]).unwrap();
+        list
+    }
+
+    fn place(list: &List) -> u64 {
+        match &list.blocks[0] {
+            Block::Written(place) => place.start(),
+            Block::Held(_) => panic!("a block is in memory"),
+        }
+    }
+
+    /// Whoever reads a block that is written at this moment has it after that, not what
+    /// the file held before.
+    #[test]
+    fn a_block_that_is_written_is_waited_for() {
+        let blocks = by_hand("wait");
+        let mut list = full_block(&blocks, 7);
+        let (at, bytes) = lock(&blocks.disk.queue).next().unwrap();
+        blocks.disk.file.write_all_at(&vec![0; BLOCK], at).unwrap();
+        thread::scope(|scope| {
+            let (sender, read) = std::sync::mpsc::channel();
+            let of = &blocks;
+            scope.spawn(move || {
+                let mut records = Vec::new();
+                let end = of.take(&mut list, &mut records);
+                sender.send((end.is_ok(), records)).unwrap();
+            });
+            // However slow the thread is, it does not come before the block is written.
+            let early = read.recv_timeout(std::time::Duration::from_millis(100));
+            blocks.disk.file.write_all_at(&bytes, at).unwrap();
+            lock(&blocks.disk.queue).wrote(at, bytes.len(), Ok(()));
+            blocks.disk.changed.notify_all();
+            assert!(early.is_err(), "it was read before it was written");
+            assert!(read.recv().unwrap() == (true, bytes));
+        });
+    }
+
+    /// The place of a block that is dropped while it is written is used again after that
+    /// and not before, when the block would be written over the next one there.
+    #[test]
+    fn a_place_that_is_written_to_is_not_given_out() {
+        let blocks = by_hand("place");
+        let dropped = full_block(&blocks, 1);
+        let at = place(&dropped);
+        let (written, bytes) = lock(&blocks.disk.queue).next().unwrap();
+        assert_eq!(written, at);
+        blocks.forget(dropped);
+        let next = full_block(&blocks, 2);
+        assert_ne!(place(&next), at);
+        lock(&blocks.disk.queue).wrote(at, bytes.len(), Ok(()));
+        assert_eq!(place(&full_block(&blocks, 3)), at);
+        assert_eq!(lock(&blocks.disk.queue).bytes, 2 * BLOCK as u64);
+    }
+
+    /// Only so much waits for the disk, also when no thread writes beside.
+    #[test]
+    fn settling_leaves_little_for_the_disk() {
+        let blocks = by_hand("settle");
+        let mut list = List::default();
+        let given = vec![1; BESIDE as usize + 2 * BLOCK];
+        blocks.put(&mut list, &given).unwrap();
+        assert_eq!(lock(&blocks.disk.queue).bytes, given.len() as u64);
+        blocks.settle().unwrap();
+        assert_eq!(lock(&blocks.disk.queue).bytes, BESIDE);
+    }
+
+    /// The points of a chunk that failed take no memory and no room on the disk.
+    #[test]
+    fn points_that_waited_apart_are_given_back() {
+        let blocks = blocks("apart", 32, BLOCK as u64);
+        blocks.writer.set(None).unwrap();
+        let of = Arc::new(Points {
+            input: Input::new(blocks, 32, 0, None),
+            by_chunk: true,
+        });
+        let mut list = List::default();
+        let store = of.input.store();
+        store.put(&mut list, &vec![1; 2 * BLOCK]).unwrap();
+        let waits = || {
+            (
+                store.held.load(Ordering::Relaxed),
+                lock(&store.disk.queue).bytes,
+            )
+        };
+        assert_eq!(waits(), (BLOCK as u64, BLOCK as u64));
+        drop(Apart {
+            list,
+            of: Arc::clone(&of),
+        });
+        assert_eq!(waits(), (0, 0));
+        // One block fits in memory again, and the next takes the place of the other.
+        let _held = full_block(store, 2);
+        assert_eq!(place(&full_block(store, 3)), 0);
+    }
+
+    /// The first pass over the one file of a run begins early however large the budget,
+    /// and over that of a chunk when its memory is full.
+    #[test]
+    fn the_first_pass_begins_early() {
+        for budget in [1 << 30, 64 << 30] {
+            let run = CopcMemory::of(budget, true);
+            assert_eq!(run.begins, LEAST_MEMORY);
+            assert!(run.begins < run.waiting);
+            let chunk = CopcMemory::of(budget, false);
+            assert_eq!(chunk.begins, chunk.waiting);
+        }
     }
 
     /// Several threads give, take and forget at once, and each has what it gave.

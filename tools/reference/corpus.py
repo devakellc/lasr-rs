@@ -38,14 +38,18 @@ HANDWRITTEN = CORPUS / "handwritten"
 
 # Roots used while the JSON is generated, and their placeholders. TESTDATA is
 # tests/data of the repository; DATA is the data directory (LASR_RS_DATA);
-# OUT is the output directory of one case, made by the runner.
+# OUT is the output directory of one case, made by the runner, and COPY its
+# directory of copies: COPY/<path> is a copy of tests/data/<path> that the case
+# may change, with the .lax file beside it.
 TESTDATA_ROOT = str(REPO / "tests" / "data")
 DATA_ROOT = "/data"
 OUT_ROOT = "/lasr-rs-out"
+COPY_ROOT = "/lasr-rs-copy"
 PLACEHOLDERS = [
     (TESTDATA_ROOT, "@TESTDATA@"),
     (DATA_ROOT, "@DATA@"),
     (OUT_ROOT, "@OUT@"),
+    (COPY_ROOT, "@COPY@"),
 ]
 
 # Room for all cases without a garbage collection. lasR's `+` of pipelines
@@ -71,6 +75,16 @@ def absolute_paths(value) -> list:
     if isinstance(value, dict):
         return [p for v in value.values() for p in absolute_paths(v)]
     return []
+
+
+def changes_inputs(pipeline: dict) -> list:
+    """The inputs that a stage of the pipeline writes beside or into and that are
+    no copies."""
+    stages = pipeline["pipeline"]
+    if all(stage.get("algoname") != "write_lax" for stage in stages):
+        return []
+    files = [f for stage in stages for f in stage.get("files", [])]
+    return [f for f in files if not f.startswith("@COPY@/")]
 
 
 def without_uids(pipeline: dict) -> dict:
@@ -221,6 +235,8 @@ def handwritten_header(path: Path) -> dict:
     label = doc.get("_comment", "")
     if not label.startswith("Hand-written"):
         raise ValueError(f"{path.name}: _comment must say it is hand-written")
+    if changes_inputs(doc):
+        raise ValueError(f"{path.name}: write_lax on files that are no copies")
     flags = {k.lower(): doc["_" + k.lower()] for k in KEYS if "_" + k.lower() in doc}
     return entry(path.stem, doc.get("_description", ""), flags, handwritten=True)
 
@@ -241,6 +257,7 @@ def main() -> int:
                 TESTDATA_ROOT,
                 DATA_ROOT,
                 OUT_ROOT,
+                COPY_ROOT,
                 staging,
             ],
             env=dict(os.environ, **NO_COLLECTION),
@@ -255,6 +272,10 @@ def main() -> int:
             leftover = absolute_paths(new)
             if leftover:
                 print(f"{case_id}: absolute paths left: {leftover}", file=sys.stderr)
+                return 1
+            if changes_inputs(new):
+                print(f"{case_id}: write_lax on files that are no copies (copy()):"
+                      f" {changes_inputs(new)}", file=sys.stderr)
                 return 1
             target = CORPUS / (case_id + ".json")
             if target.exists():
@@ -274,6 +295,7 @@ def main() -> int:
             "@TESTDATA@": "tests/data of the repository",
             "@DATA@": "the data directory, LASR_RS_DATA",
             "@OUT@": "the output directory of the case",
+            "@COPY@": "copies of files of tests/data, made for the case",
         },
         "cases": [header(c) for c in cases]
         + [handwritten_header(p) for p in sorted(HANDWRITTEN.glob("*.json"))],

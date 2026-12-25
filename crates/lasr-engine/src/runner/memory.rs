@@ -161,13 +161,13 @@ impl fmt::Display for Bytes {
 }
 
 /// The highest resident memory of the process during a run (EN-28).
-pub(super) struct Peak {
+pub(crate) struct Peak {
     before: Option<ProcessMemory>,
     seen: Option<u64>,
 }
 
 impl Peak {
-    pub(super) fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self::from(platform::process_memory())
     }
 
@@ -192,7 +192,7 @@ impl Peak {
         self.seen = self.seen.max(Some(peak));
     }
 
-    pub(super) fn end(mut self) -> Option<u64> {
+    pub(crate) fn end(mut self) -> Option<u64> {
         self.look();
         self.seen
     }

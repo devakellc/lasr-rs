@@ -1599,7 +1599,13 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
   `transform_with`, `rasterize` with `max` at 1 m, `local_maximum` with `ws` 5.
   Its needs add up to about 24.5 m, within the 30 m by which the recording can
   be grown. With `region_growing`, 20 m more, or `pit_fill`, 23 cells, it is
-  not: those run from the network, or need a wider recording.
+  not: those run from the network, or need a wider recording. Recorded on
+  2026-12-25 on a busy machine: 1,602 requests, 390,949,569 bytes, a peak of
+  2,111 MiB of a budget of 8 GiB, 217 s ([benchmarks.md](benchmarks.md)). The
+  recording is of an EPT dataset. The tests are in
+  `lasr-cli/tests/tops_remote.rs`: a circle in a small COPC file in every
+  round, and the recording by hand, with `--ignored`, and in no nightly job.
+  The time beside lasR stays open until the long comparison.
 - That pipeline and `local_maximum` alone take no more wall time than lasR on a
   benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
@@ -1647,6 +1653,8 @@ Left for later, when it is asked for:
 |---|---|---|
 | `write_cog` of the crowns of `region_growing` (D435): the final numbers of the trees in the raster that it takes when the run ends, and overviews by `nearest` or `mode` alone | P4c-2, P5a-2 | IO-60, ST-32 |
 | A `stop_if` that stops a query between two stages that write triangles, where another query reads points of it (D437): an owner of each point for each such stage | P4a-1 | ST-33, V472 |
+| `pit_fill` in the cells far from any data: for each the search goes over up to 20 cells in four directions. With windows of 21 cells of 0.25 m, 1,000,000 points on a strip of 10 km by 1 m took 16 s, on a square 3 s. It grows with the cells, not faster | P3b-6 | ST-22 |
+| Rasters by the points and not by the box around them: two spots of 500,000 points each, 7 km apart in x and in y, cost all 50,000,000 cells of 1 m of their box, and runs of the raster of a `triangulate`, of `spikefree` and of `classify_with_csf` (its cloth) were ended after some 230 s of processor time each | P3b-4, P3b-3b, P3c-3a | DM-30 |
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
@@ -1770,6 +1778,10 @@ Work: a stable library interface; the C function of BN-1; documented schemas
 of the result and report JSON. A trial in the lasR repository runs its R and
 Python test suites through this engine for the supported stages. Work of this
 phase may be merged (User, 2026-12-25).
+
+P6c-1 is that trial, built for good (D401, D402): `tools/bindings` runs lasR's
+own tests through `lasr run`, and the nightly workflow holds each to a list of
+what it gives and why (`docs/benchmarks.md`, P6c-1).
 
 **Exit.** The trial runs, and the list of failing tests is the list of
 unsupported stages and listed deviations, nothing else.
