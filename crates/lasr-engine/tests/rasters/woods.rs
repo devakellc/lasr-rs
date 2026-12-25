@@ -101,12 +101,12 @@ fn las(points: &[[f64; 3]], scale: f64, east: f64) -> Vec<u8> {
 
 /// What a run writes of trees.
 #[derive(Debug, PartialEq)]
-struct Found {
+pub struct Found {
     /// The places of the tops, in the order of the bits of X, Y and Z.
-    tops: Vec<[u64; 3]>,
+    pub tops: Vec<[u64; 3]>,
     /// The size and the origin of the raster of crowns, and the place of the tree in each
     /// cell.
-    crowns: Option<(String, Vec<Option<[u64; 3]>>)>,
+    pub crowns: Option<(String, Vec<Option<[u64; 3]>>)>,
     /// The place of each tree of `neighborhood_metrics` and what it says of its neighbours,
     /// in the order of the tops.
     around: Vec<([u64; 3], String)>,
@@ -186,7 +186,12 @@ fn features(file: &[u8]) -> Vec<(usize, [u64; 3])> {
 
 /// Runs the stages in these ways, which write the same bytes: `tops.geojson`, and
 /// `crowns.tif` when there are crowns.
-fn found(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value, ways: &[Way]) -> Found {
+pub fn found(
+    files: &[String],
+    catalog: &Value,
+    stages: &dyn Fn(&Dir) -> Value,
+    ways: &[Way],
+) -> Found {
     let files = files_of_run(ways, &|dir| {
         String::from_utf8(text(files, catalog, &stages(dir))).unwrap()
     });
