@@ -43,7 +43,7 @@ fi
 mkdir "$1"
 OUT=$(cd "$1" && pwd)
 # After Ctrl-C nothing stays: what python3 started it ends itself, and the rest goes here.
-trap 'trap "" INT; echo "stopped by hand; what was measured until then: python3 tools/bench/engine.py tables --cut $OUT/engine.log; to begin again, give another OUT" >&2; exit 130' INT
+trap 'trap "" INT; [ ! -f "$OUT/engine.log" ] || echo "what was measured until then: python3 tools/bench/engine.py tables --cut $OUT/engine.log" >&2; echo "stopped by hand; to begin again, give another OUT" >&2; exit 130' INT
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 cd "$(dirname "$0")/../.."
 # NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
@@ -68,7 +68,7 @@ if [ -d "${LASR_RS_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
         --ignored --nocapture replay >"$OUT/replay.log" 2>&1 &
     # It has a group of its own, which Ctrl-C does not reach.
     replay=$!
-    trap 'trap "" INT; kill "$replay" 2>/dev/null; wait "$replay"; echo "stopped by hand in the replay; the tables are in $OUT/tables.md" >&2; exit 130' INT
+    trap 'trap "" INT; kill "$replay" 2>/dev/null || true; wait "$replay" || true; echo "stopped by hand in the replay; the tables are in $OUT/tables.md" >&2; exit 130' INT
     wait "$replay"
 fi
 echo "done: $OUT/tables.md"

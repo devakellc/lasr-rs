@@ -22,7 +22,7 @@ fi
 mkdir "$1"
 OUT=$(cd "$1" && pwd)
 # After Ctrl-C nothing stays: what python3 started it ends itself, and the rest goes here.
-trap 'trap "" INT; echo "stopped by hand; what was measured until then: python3 tools/bench/terrain_time.py tables --cut $OUT/terrain.log; to begin again, give another OUT" >&2; exit 130' INT
+trap 'trap "" INT; [ ! -f "$OUT/terrain.log" ] || echo "what was measured until then: python3 tools/bench/terrain_time.py tables --cut $OUT/terrain.log" >&2; echo "stopped by hand; to begin again, give another OUT" >&2; exit 130' INT
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."

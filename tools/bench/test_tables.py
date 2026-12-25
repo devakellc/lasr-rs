@@ -14,6 +14,7 @@ import os
 import pty
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -797,7 +798,8 @@ run)
     while kill -0 "$(cat "$of/$2" 2> /dev/null)" 2> /dev/null; do sleep 0.1; done
     exit 137
     ;;
-rm) [ ! -f "$of/$3" ] || { kill -KILL "$(cat "$of/$3")"; mv "$of/$3" "$of/../ended"; } ;;
+rm) [ -z "${HANGS:-}" ] || exec sleep 300
+    [ ! -f "$of/$3" ] || { kill -KILL "$(cat "$of/$3")"; mv "$of/$3" "$of/../ended"; } ;;
 esac
 """
 READER = """#!/usr/bin/env bash
@@ -811,7 +813,7 @@ class Stops(unittest.TestCase):
     """Ctrl-C, as a terminal sends it, while a made program or container runs that would last
     five minutes: one of each kind."""
 
-    def stopped(self, command: list, waits_for: str, more: dict) -> tuple:
+    def stopped(self, command: list, waits_for: str, more: dict, is_left=False) -> tuple:
         """The status and what was said, once nothing is left of it."""
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -822,7 +824,7 @@ class Stops(unittest.TestCase):
                 (base / "tiles" / name).write_bytes(b"no tile")
             git = shutil.which("git")
             for name, text in {
-                "docker": DOCKER, "cargo": f"#!/bin/sh\ncase $* in *--no-run*|build*) exit 0;; esac\n"
+                "docker": DOCKER, "cargo": f"#!/bin/sh\n[ x$SLOW != x ] || case $* in *--no-run*|build*) exit 0;; esac\n"
                                            f"echo $$ > {base}/containers/cargo; exec sleep 300\n",
                 "git": f'#!/bin/sh\n[ "$1" = status ] || exec {git} "$@"\n',
                 "target/release/examples/readers": READER}.items():
@@ -831,7 +833,9 @@ class Stops(unittest.TestCase):
                 (base / name).chmod(0o755)
             environment = os.environ | {"PATH": f"{base}:{os.environ['PATH']}", "WORK_IN": str(base / "work"),
                                         "TMPDIR": str(base / "work"), "CPUS": "0",
-                                        "CARGO_TARGET_DIR": str(base / "target")} | more
+                                        "CARGO_TARGET_DIR": str(base / "target")} | \
+                {key: value.replace("@", directory) for key, value in more.items()}
+            (base / "replay").mkdir()
             ours, theirs = pty.openpty()
             process = subprocess.Popen([directory if one == "@" else one.replace("@/", f"{directory}/") for one in command], cwd=engine.ROOT,
                                        env=environment, stdin=theirs, stdout=theirs, stderr=theirs,
@@ -858,6 +862,9 @@ class Stops(unittest.TestCase):
             status = process.wait(60)
             self.assertLess(time.monotonic() - begun, 15)
             time.sleep(1.2)  # the `sleep 1` of what watches the frequency
+            if is_left:
+                os.kill(ran, signal.SIGKILL)
+                time.sleep(0.2)
             for left in (lambda: os.kill(ran, 0), lambda: os.killpg(process.pid, 0)):
                 self.assertRaises(ProcessLookupError, left)
             reading.join(10)
@@ -885,7 +892,8 @@ class Stops(unittest.TestCase):
     def test_a_piece_of_the_night(self):
         # The functions of night.sh around a real script. night.sh itself is not started.
         night = (engine.ROOT / "tools/bench/night.sh").read_text("utf-8")
-        functions = night[night.index("status=0\n"):night.index("# The readers of phase 1")]
+        functions = (night[night.index("# After Ctrl-C the piece"):night.index("# Nothing is begun before")] +
+                     night[night.index("status=0\n"):night.index("# The readers of phase 1")])
         functions = "\n".join(line for line in functions.splitlines() if "machine.py show" not in line)
         text = ('set -euo pipefail\nOUT=$1/out TILES=$1/tiles pieces=(copc rest)\nmkdir "$OUT"\n' + functions +
                 '\nmeasure copc copc tile\necho "the next piece"\n')
@@ -896,6 +904,32 @@ class Stops(unittest.TestCase):
         self.assertIn('to go on, with another OUT: PIECES="copc rest" tools/bench/night.sh OUT @/tiles', said)
         self.assertIn("copc.py tables --cut @/out/copc/copc.log", said)
         self.assertIn('"part": "setup"', kept["copc.log"])
+
+    def test_a_build_of_the_night(self):
+        night = (engine.ROOT / "tools/bench/night.sh").read_text("utf-8")
+        text = ('set -euo pipefail\nOUT=$1/out TILES=$1/tiles pieces=(copc)\nmkdir "$OUT"\n' +
+                night[night.index("# After Ctrl-C the piece"):night.index("status=0\n")] + 'echo "went on"\n')
+        status, said, _ = self.stopped(["bash", "-c", text, "night", "@"], "cargo", {"SLOW": "1"})
+        self.assertEqual(status, 130, said)
+        self.assertIn('to go on, with another OUT: PIECES="copc" tools/bench/night.sh OUT @/tiles', said)
+        self.assertNotIn("went on", said)
+
+    def test_a_docker_that_hangs(self):
+        readers = ["tools/bench/readers.sh", "@/tiles/a.laz", "/rlib", "/bin", "1"]
+        for command, waits_for, more in ((readers, "lasr-rs-readers-*", {"PARTS": "checks", "LASR_IMAGE": "one"}),
+                                         (["tools/bench/copc.sh", "@/out", "@/tiles"], "lasr-rs-*", {})):
+            status, said, _ = self.stopped(command, waits_for, {"HANGS": "1", "RM_LIMIT": "1"} | more, is_left=True)
+            self.assertEqual(status, 130, said)
+            self.assertRegex(said, r"docker did not end the container lasr-rs-[\w-]+, which may be left")
+            self.assertIn("stopped by hand", said)
+
+    def test_the_replay(self):
+        command = ["tools/bench/engine.sh", "@/out", "@/tiles"]
+        # The cargo of the replay is the made one that sleeps.
+        status, said, kept = self.stopped(command, "cargo", {"NOTHING": "1", "UNCHECKED": "1", "LASR_RS_DATA": "@"})
+        self.assertEqual(status, 130, said)
+        self.assertIn("stopped by hand in the replay", said)
+        self.assertIn("tables.md", kept)
 
     def test_the_hosts(self):
         command = [sys.executable, "tools/bench/hosts.py", "run", "@/a.log", "--hosts", "--runs", "absent",

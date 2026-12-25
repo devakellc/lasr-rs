@@ -114,12 +114,25 @@ def container(command: list):
     except (KeyboardInterrupt, subprocess.TimeoutExpired, TimeoutError) as why:
         if isinstance(why, KeyboardInterrupt):
             stopping()
-        # Twice, for one that docker was still making.
-        for wait in (0, 1) if name else ():
-            time.sleep(wait)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60, check=False)
+        if name:
+            remove(name)
         raise
+
+
+def remove(name: str) -> None:
+    """Ends the container of that name: twice, for one that docker was still making. A docker
+    that hangs does not keep the script from ending."""
+    for wait in (0, 1):
+        time.sleep(wait)
+        try:
+            done = subprocess.run(["docker", "rm", "-f", name], text=True, capture_output=True,
+                                  timeout=int(os.environ.get("RM_LIMIT", 30)), check=False)
+            if not done.returncode or "No such container" in done.stderr:
+                continue
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        print(f"docker did not end the container {name}, which may be left: docker rm -f {name}", file=sys.stderr)
+        return
 
 
 def stopping() -> None:

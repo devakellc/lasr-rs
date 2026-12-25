@@ -71,7 +71,7 @@ LIMIT=${LIMIT:-3300} # seconds after which a process hangs, and is ended
 SAMPLER=
 trap '[ -z "$SAMPLER" ] || kill "$SAMPLER" 2> /dev/null || true; rm -r "$STATE"' EXIT
 # After Ctrl-C it does not go on. `timeout --foreground` lets the signal reach what it runs.
-trap 'trap "" INT; echo "stopped by hand: this log ends here; to begin again, take another" >&2; exit 130' INT
+trap 'trap "" INT; [ ! -f "$STATE/left" ] || cat "$STATE/left" >&2; echo "stopped by hand: this log ends here; to begin again, take another" >&2; exit 130' INT
 
 # The CPUs of a list such as 0-2,6, one a line.
 expand() {
@@ -218,12 +218,16 @@ readers() {
 }
 
 # Ends a client of docker, and the container of that name, and no other: twice, for one
-# that docker was still making.
+# that docker was still making. A docker that hangs does not keep the script from ending.
 stop() {
     [ -z "$1" ] || kill -KILL -- "-$1" 2> /dev/null || kill -KILL "$1" 2> /dev/null || true
-    docker rm -f "$2" > /dev/null 2>&1 || true
-    sleep 1
-    docker rm -f "$2" > /dev/null 2>&1 || true
+    for pause in 0 1; do
+        sleep "$pause"
+        said=$(timeout -k 5 "${RM_LIMIT:-30}" docker rm -f "$2" 2>&1) || [[ $said == *"No such container"* ]] || {
+            echo "docker did not end the container $2, which may be left: docker rm -f $2" > "$STATE/left"
+            return
+        }
+    done
 }
 
 # A command of R or of LAStools: on the host, or in a container that sees the

@@ -84,6 +84,19 @@ python3 tools/bench/machine.py check "${pieces[@]}" --data "$TILES" --out "$OUT"
     ${OCTREE:+--octree "$OCTREE"} ${OFFLINE:+--offline} ${CPUS:+--busy} || missing "the lines above say what is missing"
 [ -d "${LASR_RS_DATA:-}/replay" ] || echo "without the replay (QR-4): no \$LASR_RS_DATA/replay" >&2
 
+# After Ctrl-C the piece that ran has ended, and no other begins.
+left=("${pieces[@]}")
+stopped() {
+    trap "" INT
+    # What the readers said is in their log alone.
+    { grep -h "may be left" "$OUT/readers/readers.log" 2>/dev/null || true; } >&2
+    echo "stopped by hand; what was measured is in $OUT; to go on, with another OUT:" \
+        "${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
+        tee -i -a "$OUT/stopped.txt" >&2
+    exit 130
+}
+trap stopped INT
+
 # Nothing is begun before this line, and nothing is measured before the builds are done.
 cargo build --release -p lasr-cli -p lasr-engine -p lasr-io --examples --bins
 cargo test --release -p lasr-engine --test runs --no-run
@@ -94,16 +107,6 @@ ends=()
 work=
 # Also after a stop by hand nothing stays in memory.
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
-# After Ctrl-C the piece that ran has ended, and no other begins.
-left=("${pieces[@]}")
-stopped() {
-    trap "" INT
-    echo "stopped by hand; what was measured is in $OUT; to go on, with another OUT:" \
-        "${CHECKED:+CHECKED=$CHECKED }${OCTREE:+OCTREE=$OCTREE }PIECES=\"${left[*]}\" tools/bench/night.sh OUT $TILES" |
-        tee -i -a "$OUT/stopped.txt" >&2
-    exit 130
-}
-trap stopped INT
 python3 tools/bench/machine.py show | tee "$OUT/machine.txt"
 
 # measure NAME SCRIPT PARTS: a script into its own directory. One that fails keeps no
