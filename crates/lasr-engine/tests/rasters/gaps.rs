@@ -62,7 +62,12 @@ pub fn written(dir: &Dir, tiles: &[Vec<[i32; 3]>]) -> Vec<String> {
     tiles.iter().enumerate().map(write).collect()
 }
 
-fn run(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value, threads: usize) -> Made {
+pub fn run(
+    files: &[String],
+    catalog: &Value,
+    stages: &dyn Fn(&Dir) -> Value,
+    threads: usize,
+) -> Made {
     let dir = Dir::new();
     let text = String::from_utf8(text(files, catalog, &stages(&dir))).unwrap();
     let way = Way {
@@ -269,6 +274,203 @@ fn a_source_that_is_not_asked_for_is_no_gap() {
         }
     }
     assert!(between > 30, "{between}");
+}
+
+/// D440: a file that is `noprocess` gives its points to the surfaces that later stages
+/// take, up to and beyond its edge: what the others make is what they make in a run of all
+/// files. In its own region nothing is written.
+#[test]
+fn a_source_that_is_not_asked_for_is_in_the_surfaces_of_others() {
+    let dir = Dir::new();
+    let mut r = Rng(41);
+    let trees: Vec<[f64; 3]> = (0..60)
+        .map(|_| [r.below(6000), r.below(4000), 500 + r.below(1500)].map(|v| v as f64))
+        .collect();
+    // Hills of 0 to 20 m over six tiles of 20 m, with no point on an edge of two: the file
+    // that has it goes by which are asked for (D266, D430).
+    let mut wood = |x: i32, y: i32| {
+        let [x, y] = [x, y].map(f64::from);
+        let points = tile(&mut r, [x + 0.01, y + 0.01, x + 19.99, y + 19.99], 600);
+        let heights = points.into_iter().map(|[x, y, z]| {
+            let from = |t: &[f64; 3]| t[2] - 3.0 * (f64::from(x) - t[0]).hypot(f64::from(y) - t[1]);
+            let height = trees.iter().map(from).fold(0.0, f64::max);
+            [x, y, height.round() as i32 + z % 10]
+        });
+        heights.collect::<Vec<_>>()
+    };
+    let tiles: Vec<_> = (0..6).map(|n| wood(n % 3 * 20, n / 3 * 20)).collect();
+    let files = written(&dir, &tiles);
+    let triangles = json!([{"algoname": "triangulate", "uid": "t", "max_edge": 0,
+            "use_attribute": "Z"},
+        {"algoname": "rasterize", "uid": "s", "connect": "t", "res": 1}]);
+    let surface = json!([{"algoname": "spikefree", "uid": "s", "res": 1, "freeze_distance": 1}]);
+    for (first, taken, left_out) in [
+        (&triangles, "s", &[1][..]),
+        (&triangles, "f", &[0, 4]),
+        (&surface, "s", &[0, 4]),
+        (&surface, "p", &[1]),
+    ] {
+        // Files of chunks, which hold the cells of their regions alone, or files of the run.
+        let stages = |each: &'static str| {
+            move |dir: &Dir| {
+                let to = |name: &str| dir.text(&format!("{each}{name}"));
+                let mut all = first.as_array().unwrap().clone();
+                all.extend([
+                    json!({"algoname": "focal", "uid": "f", "connect": "s", "size": 5,
+                        "fun": "mean", "output": to("f.tif")}),
+                    json!({"algoname": "pit_fill", "uid": "p", "connect": "s",
+                        "output": to("p.tif")}),
+                    json!({"algoname": "local_maximum", "uid": "l", "connect": "s", "ws": 5,
+                        "min_height": 2, "output": dir.text("l.geojson")}),
+                    json!({"algoname": "region_growing", "connect1": "s", "connect2": "l",
+                        "output": to("g.tif")}),
+                    json!({"algoname": "transform_with", "connect": taken}),
+                    json!({"algoname": "rasterize", "res": 1, "method": ["max", "min"],
+                        "output": to("c.tif")}),
+                ]);
+                Value::Array(all)
+            }
+        };
+        let is_left_out: Vec<bool> = (0..6).map(|n| left_out.contains(&n)).collect();
+        let asked = json!({"buffer": 20, "noprocess": is_left_out});
+        let all = run(&files, &json!({"buffer": 20}), &stages("*_"), 4);
+        let found = run(&files, &asked, &stages("*_"), 4);
+        let mut compared = 0;
+        for (name, bytes) in found
+            .files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".tif"))
+        {
+            let what = format!("{name} {left_out:?} {taken} {}", first[0]["algoname"]);
+            if name.ends_with("g.tif") {
+                // The trees have other numbers when fewer are in the run.
+                let crowns = |of: &Made| -> Vec<bool> {
+                    let image = of.image(name);
+                    image.bands[0].1.iter().map(|v| *v == NODATA).collect()
+                };
+                assert!(crowns(&found) == crowns(&all), "{what}");
+            } else {
+                let bands = |of: &Made| of.image(name).bands;
+                let (ours, of_all) = (bands(&found), bands(&all));
+                for ((_, ours), (_, of_all)) in ours.iter().zip(&of_all) {
+                    let differ = ours.iter().zip(of_all).enumerate();
+                    let differ: Vec<_> = differ.filter(|(_, (a, b))| a != b).take(4).collect();
+                    assert!(differ.is_empty(), "{what}: {differ:?}");
+                }
+                assert!(*bytes == all.files[name], "{what}");
+            }
+            compared += 1;
+        }
+        assert_eq!(compared, 4 * (6 - left_out.len()));
+        let is_in = |[x, y]: [f64; 2]| {
+            let tile = (x / 20.0) as usize + 3 * (y / 20.0) as usize;
+            left_out.contains(&tile)
+        };
+        let tops = |of: &Made| -> Vec<[f64; 2]> {
+            let made: Value = serde_json::from_slice(&of.files["l.geojson"]).unwrap();
+            let features = made["features"].as_array().unwrap().iter();
+            let places = features
+                .map(|f| [0, 1].map(|axis| f["geometry"]["coordinates"][axis].as_f64().unwrap()));
+            let mut places: Vec<_> = places.collect();
+            places.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            places
+        };
+        let (tops, mut of_all) = (tops(&found), tops(&all));
+        of_all.retain(|place| !is_in(*place));
+        assert!(tops.len() > 10 && tops == of_all, "{left_out:?} {first}");
+        // Nor does a raster of the run have a value there, the edge aside.
+        let merged = run(&files, &asked, &stages(""), 2);
+        for name in ["f.tif", "p.tif", "g.tif", "c.tif"] {
+            let image = merged.image(name);
+            let (ncols, [west, north, _]) = (image.size[0] as usize, image.origin);
+            let mut inside = 0;
+            for (at, value) in image.bands[0].1.iter().enumerate() {
+                let place = [
+                    west + (at % ncols) as f64 + 0.5,
+                    north - (at / ncols) as f64 - 0.5,
+                ];
+                let is_deep = place.iter().all(|v| (1.0..19.0).contains(&(v % 20.0)));
+                if is_deep && is_in(place) {
+                    assert_eq!(*value, NODATA, "{name} {place:?}");
+                    inside += 1;
+                }
+            }
+            assert_eq!(inside, 18 * 18 * left_out.len());
+        }
+    }
+}
+
+/// D440 and DM-29: with the region of such a file come the cells beside it that the points
+/// on its closed edges bring, also where a gap follows and the edges lie on lines of cells.
+#[test]
+fn the_edges_of_a_source_that_is_not_asked_for_are_in_the_surfaces_too() {
+    const SIDE: i32 = 15;
+    for (seed, gap) in [(51, 1), (52, 2), (53, 3), (54, 4)] {
+        let dir = Dir::new();
+        let mut r = Rng(seed);
+        let trees: Vec<[f64; 3]> = (0..60)
+            .map(|_| [r.below(4000), r.below(4000), 500 + r.below(1500)].map(|v| v as f64))
+            .collect();
+        let west_south = |n: i32| [n % 2, n / 2].map(|at| at * (SIDE + gap));
+        let mut wood = |n: i32| {
+            let [x, y] = west_south(n).map(f64::from);
+            let [east, north] = [x, y].map(|v| v + f64::from(SIDE));
+            // Beside those in the corners twelve lie on each edge.
+            let mut points = tile(&mut r, [x, y, east, north], 300);
+            for _ in 0..12 {
+                let mut on = |of: [f64; 4]| points.extend(tile(&mut r, of, 1));
+                on([x, y, x, north]);
+                on([east, y, east, north]);
+                on([x, y, east, y]);
+                on([x, north, east, north]);
+            }
+            let heights = points.into_iter().map(|[x, y, z]| {
+                let from =
+                    |t: &[f64; 3]| t[2] - 3.0 * (f64::from(x) - t[0]).hypot(f64::from(y) - t[1]);
+                let height = trees.iter().map(from).fold(0.0, f64::max);
+                [x, y, height.round() as i32 + z % 30]
+            });
+            heights.collect::<Vec<_>>()
+        };
+        let files = written(&dir, &[0, 1, 2, 3].map(&mut wood));
+        let stages = |dir: &Dir| {
+            json!([{"algoname": "spikefree", "uid": "s", "res": 1, "freeze_distance": 1,
+                    "output": dir.text("*_s.tif")},
+                {"algoname": "focal", "connect": "s", "size": 5, "fun": "mean",
+                    "output": dir.text("*_f.tif")},
+                {"algoname": "pit_fill", "connect": "s", "output": dir.text("*_p.tif")}])
+        };
+        let all = run(&files, &json!({"buffer": 30}), &stages, 4);
+        for left_out in 0..4 {
+            let asked = [0, 1, 2, 3].map(|n| n == left_out);
+            let found = run(
+                &files,
+                &json!({"buffer": 30, "noprocess": asked}),
+                &stages,
+                4,
+            );
+            let names = found.files.keys().filter(|name| name.ends_with(".tif"));
+            let mut compared = 0;
+            for name in names {
+                let (ours, of_all) = (found.image(name), all.image(name));
+                assert_eq!((ours.size, ours.origin), (of_all.size, of_all.origin));
+                let ncols = ours.size[0] as usize;
+                let pairs = ours.bands[0].1.iter().zip(&of_all.bands[0].1);
+                let differ: Vec<_> = pairs
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(at, pair)| ([at % ncols, at / ncols], pair))
+                    .take(4)
+                    .collect();
+                assert!(
+                    differ.is_empty(),
+                    "seed {seed}, without {left_out}: {name} {differ:?}"
+                );
+                compared += 1;
+            }
+            assert_eq!(compared, 9);
+        }
+    }
 }
 
 /// Where the regions of the chunks leave no cell out, nothing more is read; else as much

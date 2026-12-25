@@ -212,8 +212,8 @@ fn write_so(made: &Made, pool: &ThreadPool, working: Working) -> (Vec<u8>, u32) 
 #[test]
 #[ignore = "writes target/cog, for tools/reference/cog.py"]
 fn write_the_cog_files() {
+    // Beside those of runs, which a test of `lasr-engine` writes there.
     let dir = golden::path("target/cog");
-    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for made in made().into_iter().chain(made_large()) {
         let (bytes, _) = write_cog(&made, pool(), 4, u64::MAX);
@@ -226,7 +226,9 @@ fn write_the_cog_files() {
 fn assert_validated(all: &[Made], is_large: bool) {
     let known = golden::json(&golden::path("tests/golden/cog/gdal.json"));
     let files = known["files"].as_object().unwrap();
-    let is_of = |name: &&String| LARGE.iter().any(|n| name.starts_with(n)) == is_large;
+    let is_of = |name: &&String| {
+        LARGE.iter().any(|n| name.starts_with(n)) == is_large && !name.starts_with("run_")
+    };
     assert_eq!(files.keys().filter(is_of).count(), all.len());
     all.par_iter().for_each(|made| {
         let (name, found) = (&made.name, &files[&made.name]);

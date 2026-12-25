@@ -14,5 +14,6 @@
     {"kind":"las","location":"synthetic/edges/tiles/west.las","point_count":113},
     {"kind":"las","location":"synthetic/edges/tiles/east.las","point_count":112}
   ],
+  "squares": null,
   "threads": 1
 }

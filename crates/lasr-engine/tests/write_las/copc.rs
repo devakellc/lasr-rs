@@ -141,7 +141,8 @@ fn a_file_says_when_its_memory_was_too_little() {
 }
 
 /// What the process holds beside the file counts, and so does what encodes its nodes on
-/// each thread: either alone can leave too little (IO-66).
+/// each thread: either alone can leave too little (IO-66). The warning has all of it, also
+/// what these alone are over the budget.
 #[test]
 fn a_file_counts_what_the_process_holds_and_what_encodes() {
     let dir = Dir::new();
@@ -165,14 +166,21 @@ fn a_file_counts_what_the_process_holds_and_what_encodes() {
         };
         let done = run(&document, how).unwrap();
         assert_eq!(done.error, None);
-        done.warnings
+        let said = done
+            .warnings
             .iter()
-            .any(|w| w.contains("exceeded the budget"))
+            .find(|w| w.contains("exceeded the budget"));
+        said.cloned()
     };
-    assert!(warns(1, 256 << 20, 512 << 20));
+    let said = warns(1, 256 << 20, 512 << 20).unwrap();
+    let more = said.split(" needed up to ").nth(1).unwrap();
+    let (more, unit) = more.split_once(' ').unwrap();
+    let more: f64 = more.replace(',', "").parse().unwrap();
+    let is_all = unit.starts_with("GiB") || more >= 256.0;
+    assert!(is_all && !unit.starts_with("KiB"), "{said}");
     // More than 2 MiB for each thread, and no test beside this one holds so much.
-    assert!(warns(64, 128 << 20, 1));
-    assert!(!warns(1, 1 << 40, 1));
+    assert!(warns(64, 128 << 20, 1).is_some());
+    assert_eq!(warns(1, 1 << 40, 1), None);
 }
 
 /// `bbox` holds every point up to the rounding of a coordinate, half a step; the cube
@@ -349,6 +357,96 @@ fn a_small_chunk_counts_with_its_points() {
     let (copc, las) = (of("o_*.copc.laz"), of("o_*.las"));
     assert!(copc.point > las.point && copc.point < las.point + 200);
     assert!(copc.at_most > las.at_most);
+}
+
+/// EN-17: what the end of a run takes, and what waits on the disk, in amounts worked out
+/// by hand for six files of a million points, whose records have 34 bytes.
+#[test]
+fn the_end_of_a_run_is_planned() {
+    let dir = Dir::new();
+    let files: Vec<String> = (0..6)
+        .map(|i| {
+            let name = dir.text(&format!("{i}.las"));
+            let mut bytes = made(10, i, [f64::from(i) * 1_000.0, 0.0]);
+            // Only the header is read, so the points are a hole in the file.
+            let short = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+            let length = u64::from(u32::from_le_bytes(bytes[96..100].try_into().unwrap()))
+                + 1_000_000 * u64::from(short(105));
+            assert_eq!((bytes[25] < 4, bytes[104]), (true, 1));
+            bytes[107..111].copy_from_slice(&1_000_000_u32.to_le_bytes());
+            std::fs::write(&name, bytes).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&name);
+            file.unwrap().set_len(length).unwrap();
+            name
+        })
+        .collect();
+    let ends = |output: &str, budget: u64, asked: &[(usize, u64)]| {
+        let mut document = document(&files, &dir.text(output));
+        let stage = &mut document["pipeline"][2];
+        stage["max_points_per_chunk"] = json!(100_000);
+        super::run::planned(&document, |_, _, outputs| {
+            let stage = outputs.stages().next().unwrap();
+            let end = |&(threads, spare): &(usize, u64)| {
+                let run = outputs.memory(stage, threads, budget).run;
+                (outputs.ending(stage, threads, budget, spare), run)
+            };
+            Ok(asked.iter().map(end).collect::<Vec<_>>())
+        })
+        .unwrap()
+    };
+    let scratch = |output: &str, budget: u64, threads: usize| {
+        let [(end, _)] = ends(output, budget, &[(threads, 0)])[..] else {
+            panic!("one was asked for");
+        };
+        end.scratch
+    };
+    // Two chunks run at once for each thread, and there are six.
+    for (threads, points) in [(1, 2_000_000), (2, 4_000_000), (8, 6_000_000)] {
+        assert_eq!(scratch("o_*.copc.laz", 512 << 20, threads), points * 34);
+        assert_eq!(scratch("all.copc.laz", 512 << 20, threads), 6_000_000 * 34);
+        assert_eq!(scratch("all.copc.laz", 16 << 30, threads), 0);
+    }
+
+    let asked = [(8, u64::MAX), (8, 0), (1, u64::MAX)];
+    let [(all, run), (least, _), (one, run_of_one)] = ends("all.copc.laz", 512 << 20, &asked)[..]
+    else {
+        panic!("three were asked for");
+    };
+    // Sampling takes 3/8 of the budget, and 16 MiB when nothing is left.
+    assert!(least.memory > 0);
+    assert_eq!(all.memory - least.memory, (192 << 20) - (16 << 20));
+    let between = least.memory + 1_000_000;
+    let [(end, _)] = ends("all.copc.laz", 512 << 20, &[(8, between)])[..] else {
+        panic!("one was asked for");
+    };
+    assert_eq!(end.memory, between);
+    // Seven more threads encode a node each, whose records are there twice.
+    let more = (all.memory + run) - (one.memory + run_of_one);
+    assert!(more >= 7 * 2 * 100_000 * 34, "{more}");
+}
+
+/// Each thread takes the points of a run through the first pass, and the plan has set that
+/// aside. The memory for encoding is that of the first writer.
+#[test]
+fn the_pass_of_the_jobs_is_planned() {
+    let dir = Dir::new();
+    let mut document = document(&two(&dir), &dir.text("a.copc.laz"));
+    let stages = document["pipeline"].as_array_mut().unwrap();
+    stages.push(json!({"algoname": "write_las", "output": dir.text("b.copc.laz")}));
+    stages.push(json!({"algoname": "write_las", "output": dir.text("c.laz")}));
+    super::run::planned(&document, |_, _, outputs| {
+        let stages: Vec<usize> = outputs.stages().collect();
+        let more = |at: usize| {
+            let run = |threads| outputs.memory(stages[at], threads, 64 << 30).run;
+            run(9) - run(1)
+        };
+        // Only the first counts what encodes.
+        assert_eq!(more(2), 0);
+        assert!(more(1) > 0);
+        assert!(more(0) > more(1));
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// What samples and encodes the nodes of a file of the run comes after the chunks, whose

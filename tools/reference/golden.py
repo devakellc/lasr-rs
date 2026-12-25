@@ -82,7 +82,9 @@ OTHER_STEPS = ("cog", "copc", "crowns", "csf", "delaunay", "flatgeobuf", "geojso
                "geotiff", "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
                "noise", "outline", "plan", "raster_filters", "shape", "tops",
                "transform_with", "voxels", "written")
-ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
+ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data"),
+         # Copies of them, made for a case that changes its inputs.
+         "@COPY@": REPO / "tests" / "data"}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
 REFERENCE_ONLY = ("stdout.txt", "log.txt", "profile.json")

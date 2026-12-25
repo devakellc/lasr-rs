@@ -284,6 +284,7 @@ impl<'p, 'c> Listing<'p, 'c> {
             })
         });
         list(out, "sources", sources)?;
+        member(out, "squares", &json!(reads.squares()))?;
         writeln!(out, "  \"threads\": {}\n}}", settings.threads)
     }
 
@@ -341,7 +342,7 @@ impl<'p, 'c> Listing<'p, 'c> {
             let most = size(ending.memory);
             writeln!(
                 out,
-                "             {most} to write rasters, after the last chunk"
+                "             {most} to finish files, after the last chunk"
             )?;
         }
         if ending.scratch > 0 {
@@ -368,14 +369,21 @@ impl<'p, 'c> Listing<'p, 'c> {
             }
         }
         if pieces > 0 {
-            writeln!(out, "  pieces     {pieces}, of chunks that were split")?;
+            let squares = reads.squares().map_or(String::new(), |side| {
+                format!(" into squares of {side}: whole, their cells take too much memory")
+            });
+            writeln!(
+                out,
+                "  pieces     {pieces}, of chunks that were split{squares}"
+            )?;
         }
         let kept_by = self.kept_by();
         for (why, count) in &whole {
             let why = kept_by.as_deref().unwrap_or(match reads.mode() {
-                Mode::NoPoints if reads.has_cells() => {
-                    "chunks without points are not split, whatever their cells take"
+                Mode::NoPoints if self.totals.too_large.0 > 0 => {
+                    "the run does not split them, whatever their cells take"
                 }
+                Mode::NoPoints if reads.has_cells() => "their cells fit the memory for chunks",
                 Mode::Streaming if reads.has_cells() => {
                     "chunks that stream are not split, whatever their cells take"
                 }
