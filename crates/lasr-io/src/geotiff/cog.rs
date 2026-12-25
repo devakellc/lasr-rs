@@ -39,6 +39,14 @@ const ROWS: u32 = 128;
 /// The bytes of the cells of a tile.
 const RAW: u64 = (TILE_CELLS * size_of::<f32>()) as u64;
 
+/// The most bytes that so many cells take compressed, in so many tiles: what a tile has
+/// beyond the edge of its image is all alike, and takes next to nothing.
+fn packed(cells: u64, tiles: u64) -> u64 {
+    let whole = tiles * MOST_BYTES as u64;
+    let apart = cells * size_of::<f32>() as u64 * 110 / 100 + tiles * (RAW / 50);
+    apart.min(whole)
+}
+
 /// Where the overviews wait when they are more than memory is given for.
 pub trait Scratch {
     /// Writes all bytes at a place.
@@ -207,10 +215,18 @@ impl CogPlan {
     /// The most bytes that [`write`](Self::write) holds when it works so, `keep`
     /// included, but for what the output and the source of the cells hold.
     pub fn memory(&self, working: Working) -> u64 {
-        let kept: u64 = self.overviews.iter().map(Image::count).sum();
-        let waiting = working.keep.min(kept * Slot::BYTES);
+        let waiting = working.keep.min(self.waiting());
         let of_raster = self.raster.memory(working.tiles);
         of_raster.max(self.making(working.of_overview, working.strip)) + waiting + self.places()
+    }
+
+    /// The most bytes of all overviews, which wait compressed.
+    fn waiting(&self) -> u64 {
+        let of_image = |image: &Image| {
+            let [rows, cols] = image.size.map(u64::from);
+            packed(rows * cols * image.bands as u64, image.count())
+        };
+        self.overviews.iter().map(of_image).sum()
     }
 
     /// The bytes that say where the tiles of the overviews are.
@@ -275,8 +291,7 @@ impl CogPlan {
     /// The most bytes that the overviews take in the scratch file, when it is needed at
     /// all: with so much that waits in memory.
     pub fn scratch(&self, keep: u64) -> u64 {
-        let kept: u64 = self.overviews.iter().map(Image::count).sum();
-        let all = kept * MOST_BYTES as u64;
+        let all = self.waiting();
         if all <= keep { 0 } else { all }
     }
 
@@ -588,6 +603,30 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cells that do not compress, in a corner of a tile without data.
+    #[test]
+    fn a_tile_at_an_edge_waits_in_little_more_than_its_cells() {
+        let mut seed = 1u64;
+        for rows in [1, 2, 7, 64, 300, 512] {
+            for cols in [1, 2, 7, 64, 300, 512] {
+                let mut slot = Slot::default();
+                slot.cells().fill(NODATA);
+                for line in slot.cells().chunks_mut(TILE_SIZE as usize).take(rows) {
+                    for v in &mut line[..cols] {
+                        seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+                        *v = f32::from_bits((seed >> 32) as u32);
+                    }
+                }
+                slot.compress();
+                let (found, most) = (
+                    slot.compressed().len() as u64,
+                    packed((rows * cols) as u64, 1),
+                );
+                assert!(found <= most, "{rows} x {cols}: {found} of {most}");
+            }
+        }
+    }
 
     #[test]
     fn a_strip_is_made_before_the_next() {
