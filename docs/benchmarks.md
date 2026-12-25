@@ -3461,6 +3461,66 @@ lowest point:
   chunk, 311,327 in chunks as lasR and 311,950 with one start and grid. What one
   start gives is that chunks do not show.
 
+#### What the chunks do to a terrain model
+
+The recipe "From points to a terrain model" (noise by `classify_with_sor`, the
+ground, `triangulate`, a raster of 1 m), in one chunk and cut, 2026-12-25: the
+two tiles of `tests/data/terrain` by files, `Topography.las` in squares of 143 m,
+and the four `bcts` tiles of lasR by files. The figures are cells of the terrain
+model that differ by more than 0.5 m. First with a `cloth_resolution` of 1, cut
+against one chunk:
+
+| | Small tiles | `Topography.las` | `bcts` |
+|---|---|---|---|
+| Cells | 12,683 | 81,276 | 200,654 |
+| lasr-rs | 2,725 | 18,369 | 4,143 |
+| lasR, one thread | 2,738 | 22,543 | 4,281 |
+| lasR, several threads | 3,000 | 22,810 | 4,518 |
+| The ground classes of the files | 0 | 7 | 17 |
+| One start for all cloths | 95 | 1,341 | 3,360 |
+| One grid for all | 2,735 | 17,929 | 2,756 |
+| One start and grid | 96 | 5 | 1,469 |
+| 300 steps for every cloth | 2,730 | 18,396 | 4,133 |
+| `buffer` of 60 m | 49 | 12,224 | 4,322 |
+
+- In one chunk every point has the class that lasR gives with one thread, and
+  so it has in chunks when both get a `buffer` of 60 m. Without one the classes
+  in chunks differ, probably since the two read buffers of other widths. With
+  several threads lasR differs from itself, by 3,016 points on `bcts`.
+- The rows with one start, one grid, both, and 300 steps are experiments, whose
+  changes to the kernel are not kept, each against one chunk with the same
+  change.
+- The cells lie everywhere and not along the cuts: on `Topography.las` 14 % of
+  those within 5 m of a cut, and 30 % of those more than 40 m away.
+- The start decides, as for the classes above. Of `bcts` 1,469 cells remain
+  with one start and grid, which are not explained.
+- In one chunk the model of the small tiles is 0.94 m lower on average than
+  that of the ground classes of the files, and 6.9 m at most, in lasR too.
+
+`classify_with_csf` and `classify_with_ptd` with their defaults, and the cloth
+of 1 m, against the model of the ground classes that the files bring, and cut
+against one chunk with several `buffer`s:
+
+| | Off the ground of the files | Cut, `buffer` 0 or 20 | 50 | 100 |
+|---|---|---|---|---|
+| Small tiles, CSF, 1 m | 4,905 | 2,725 | 52 | 0 |
+| Small tiles, CSF | 2,038 | 287 | 231 | 0 |
+| Small tiles, PTD | 687 | 122 | 122 | 0 |
+| `Topography.las`, CSF, 1 m | 13,529 | 18,369 | 15,832 | 7,102 |
+| `Topography.las`, CSF | 8,004 | 7,877 | 6,479 | 4,319 |
+| `Topography.las`, PTD | 5,599 | 864 | 864 | 886 |
+| `bcts`, CSF, 1 m | 41,503 | 4,143 | 4,323 | 3,601 |
+| `bcts`, CSF | 46,350 | 2,906 | 2,861 | 2,904 |
+| `bcts`, PTD | 18,302 | 404 | 404 | 373 |
+
+- PTD depends less on the cut and is nearer to the ground of the files on all
+  three. How that ground was made is not known: a method of its kind would
+  favour it in the first column, though not in the others.
+- With 100 m each of the small tiles reads all of the other, so 0 says nothing.
+- `slope_smooth` with the default cloth is nearer to the files on the first two
+  (1,166 and 7,170) and farther on `bcts` (50,191). A cloth of 2 m, a
+  `rigidness` of 0 and a `time_step` of 0.45 are worse in most columns.
+
 Four cloths side by side on a pool of 8 threads (`Topography.las`, a
 `cloth_resolution` of 0.25 m, 60 steps, a load of 47 to 97): 2.9 to 3.5 s with one
 thread each, and 1.9 to 4.9 s when each may use all, for some 1.5 times the CPU
