@@ -4860,3 +4860,152 @@ The sides of an outline are up to 0.97 a point, most where `max_edge` is just
 above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
 characters. A chunk that was planned at 304 MB so took 686 MB at its peak.
+
+## How the stages grow (the survey of 2026-12-25)
+
+Whether the time or the memory of a stage grows faster than its points, and
+whether it stands on one thread: every stage alone, behind the reader and before
+`summarise`, with its defaults and with a hard setting (`tools/bench/stages.py`
+has them). Our own program only, release builds of 8366da33, and of 3ea945e4 for
+the stages of trees. The machine was very busy (a load of 85 to 490 on 36 CPUs),
+so what is given is processor time, not the time of the clock. Most was run once;
+what stood out was run three times, median given, and those runs are within 15 %
+of each other, but for `classify_with_csf` on 8 threads (up to 2.5 times).
+
+Squares of a benchmark tile with 0.5, 2 and 8.1 million points, each one chunk.
+Seconds without what the same pipeline takes without the stage; the exponents of
+the points on one thread, where the times are long enough (n log n is 1.07);
+then on 8 threads, and by how much more than its busiest thread all threads
+together worked: the most that threads can bring. The memory is the most that was
+resident, beside that of `lasr plan`. Stages below half a second at 8 million
+points are left out.
+
+| Stage | 0.5 | 2 | 8 | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads | GB at 8 | plan | GB at 8, 8 threads |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `nothing` | 0.07 | 0.28 | 1.10 | 0.99 | 0.97 | 1.20 | 5.7 | 0.32 | 0.24 | 0.32 |
+| `nothing`, streaming | 0.07 | 0.25 | 0.90 | 0.90 | 0.91 | 1.05 | 5.5 | 0.12 | 0.07 | 0.22 |
+| `summarise` | 0.03 | 0.15 | 0.52 |  | 0.88 | 0.49 | 5.1 | 0.38 | 0.32 | 0.38 |
+| `summarise`, hard | 0.13 | 0.51 | 1.92 | 0.95 | 0.96 | 1.93 | 3.6 | 0.45 | 0.32 | 0.48 |
+| `sort` | 0.06 | 0.21 | 0.89 | 0.93 | 1.05 | 0.85 | 7.1 | 0.45 | 0.57 | 0.45 |
+| `write_las` | 0.06 | 0.23 | 0.87 | 0.99 | 0.95 | 0.87 | 5.6 | 0.11 | 0.11 | 0.29 |
+| `write_las`, laz | 0.32 | 1.24 | 4.91 | 0.95 | 0.99 | 4.88 | 6.9 | 0.11 | 0.11 | 0.40 |
+| `rasterize` | 0.06 | 0.22 | 0.80 | 0.91 | 0.93 | 0.79 | 5.0 | 0.12 | 0.09 | 0.28 |
+| `rasterize`, mean | 0.18 | 0.67 | 2.89 | 0.93 | 1.05 | 2.72 | 5.3 | 0.45 | 0.49 | 0.45 |
+| `rasterize`, hard | 6.68 | 27.51 | 111.21 | 1.01 | 1.00 | 109.99 | 7.7 | 0.45 | 0.50 | 0.46 |
+| `rasterize`, fine | 0.09 | 0.40 | 1.52 | 1.05 | 0.95 | 1.48 | 5.0 | 0.13 | 0.09 | 0.28 |
+| `triangulate` | 0.15 | 0.67 | 3.90 | 1.08 | 1.27 | 3.84 | 1.5 | 0.46 | 0.81 | 0.50 |
+| `triangulate`, all | 0.60 | 2.94 | 15.43 | 1.13 | 1.19 | 15.80 | 1.2 | 0.89 | 0.81 | 0.89 |
+| `rasterize a mesh` | 0.02 | 0.17 | 1.54 |  | 1.57 | -0.58 | 1.3 | 0.89 | 0.81 | 0.90 |
+| `rasterize a mesh`, hard | 0.83 | 3.70 | 20.35 | 1.06 | 1.22 | 18.71 | 2.4 | 0.92 | 0.88 | 0.93 |
+| `focal` | 0.05 | 0.22 | 1.02 | 1.02 | 1.08 | 1.01 | 6.3 | 0.33 | 0.39 | 0.33 |
+| `focal`, hard | 0.35 | 1.46 | 6.42 | 1.01 | 1.06 | 6.33 | 5.9 | 0.32 | 0.46 | 0.35 |
+| `pit_fill` | 0.05 | 0.23 | 1.04 | 1.04 | 1.07 | 1.01 | 5.5 | 0.33 | 0.39 | 0.31 |
+| `pit_fill`, hard | 1.27 | 4.62 | 18.03 | 0.92 | 0.98 | 18.65 | 6.7 | 0.33 | 0.46 | 0.37 |
+| `spikefree` | 0.87 | 3.99 | 19.71 | 1.09 | 1.15 | 19.84 | 1.1 | 0.85 | 2.60 | 0.86 |
+| `spikefree`, hard | 0.95 | 4.08 | 20.68 | 1.03 | 1.16 | 19.38 | 1.9 | 0.57 | 2.73 | 0.56 |
+| `classify_with_csf` | 0.23 | 0.73 | 3.43 | 0.81 | 1.11 | 15.63 | 5.0 | 0.51 | 0.42 | 0.50 |
+| `classify_with_csf`, hard | 0.63 | 2.85 | 15.62 | 1.08 | 1.22 | 74.64 | 6.8 | 0.60 | 0.51 | 0.60 |
+| `classify_with_ptd` | 1.01 | 4.06 | 18.19 | 0.99 | 1.08 | 18.44 | 2.3 | 0.63 | 1.20 | 0.66 |
+| `classify_with_ptd`, hard | 2.74 | 11.69 | 54.44 | 1.03 | 1.10 | 51.52 | 1.6 | 1.03 | 2.70 | 1.11 |
+| `classify_with_ivf` | 0.06 | 0.24 | 0.95 | 0.99 | 0.98 | 0.92 | 6.1 | 0.45 | 1.00 | 0.44 |
+| `classify_with_ivf`, hard | 0.19 | 0.78 | 3.22 | 1.01 | 1.02 | 3.22 | 5.1 | 0.78 | 1.00 | 0.78 |
+| `classify_with_ipf` | 0.25 | 1.11 | 4.99 | 1.07 | 1.08 | 5.10 | 5.9 | 0.45 | 0.36 | 0.45 |
+| `classify_with_ipf`, hard | 3.12 | 13.16 | 55.60 | 1.02 | 1.03 | 54.90 | 7.1 | 0.45 | 0.36 | 0.46 |
+| `classify_with_sor` | 1.08 | 4.57 | 19.13 | 1.03 | 1.03 | 18.92 | 6.6 | 0.51 | 0.47 | 0.53 |
+| `classify_with_sor`, hard | 7.02 | 29.00 | 118.64 | 1.01 | 1.01 | 118.69 | 7.3 | 0.51 | 0.47 | 0.50 |
+| `filter_grid`, hard | 0.09 | 0.36 | 1.55 | 0.99 | 1.04 | 1.57 | 4.8 | 0.45 | 0.57 | 0.44 |
+| `sampling_pixel` | 0.08 | 0.32 | 1.39 | 1.00 | 1.04 | 1.37 | 7.4 | 0.45 | 0.57 | 0.45 |
+| `sampling_pixel`, hard | 0.09 | 0.35 | 1.53 | 1.01 | 1.05 | 1.54 | 6.5 | 0.51 | 0.63 | 0.51 |
+| `sampling_voxel` | 0.11 | 0.48 | 1.96 | 1.03 | 1.01 | 1.89 | 7.7 | 0.45 | 0.57 | 0.44 |
+| `sampling_voxel`, hard | 0.16 | 0.74 | 3.23 | 1.09 | 1.06 | 3.06 | 6.5 | 0.45 | 0.57 | 0.44 |
+| `sampling_poisson` | 0.37 | 1.69 | 7.05 | 1.08 | 1.02 | 6.95 | 6.5 | 0.61 | 1.05 | 0.61 |
+| `sampling_poisson`, hard | 0.38 | 1.57 | 6.75 | 1.02 | 1.04 | 6.70 | 5.5 | 1.06 | 1.05 | 1.07 |
+| `svd` | 2.23 | 9.83 | 39.90 | 1.06 | 1.00 | 41.96 | 6.6 | 0.53 | 0.70 | 0.58 |
+| `svd`, hard | 9.26 | 38.69 | 156.70 | 1.02 | 1.00 | 158.52 | 6.7 | 2.05 | 3.16 | 2.17 |
+| `local_maximum` | 0.13 | 0.52 | 1.94 | 0.97 | 0.94 | 1.97 | 6.8 | 0.53 | 0.54 | 0.56 |
+| `local_maximum`, hard | 0.11 | 0.49 | 1.84 | 1.09 | 0.94 | 1.86 | 5.9 | 0.53 | 0.54 | 0.55 |
+| `local_maximum`, raster | 0.06 | 0.23 | 1.00 | 0.97 | 1.05 | 1.01 | 6.0 | 0.27 | 0.40 | 0.32 |
+| `local_maximum`, raster, hard | 0.13 | 0.56 | 2.34 | 1.03 | 1.03 | 2.28 | 5.0 | 0.34 | 0.54 | 0.43 |
+| `region_growing`, hard | 0.10 | 0.32 | 1.72 | 0.79 | 1.21 | 1.75 | 6.1 | 0.34 | 0.66 | 0.47 |
+| `neighborhood_metrics` | 0.13 | 0.57 | 2.47 | 1.06 | 1.05 | 2.61 | 6.7 | 0.40 | 0.41 | 0.45 |
+| `neighborhood_metrics`, hard | 1.09 | 4.56 | 18.61 | 1.02 | 1.01 | 18.34 | 5.3 | 0.40 | 0.41 | 0.45 |
+| `hulls`, mesh | 0.13 | 0.37 | 2.46 | 0.76 | 1.36 | 0.64 | 1.3 | 0.85 | 0.82 | 0.87 |
+| `hulls`, hard | 0.33 | 1.35 | 6.99 | 1.00 | 1.18 | 5.95 | 1.6 | 1.03 | 0.82 | 1.10 |
+
+- `triangulate` stands out: its walk along the hull grew with the cloud. It is
+  mended since ("The triangulation (P3b-1)").
+- `classify_with_csf` takes 4 to 5 times the processor time on 8 threads, 82 to
+  85 % of it in threads that wait for each other. On a quiet machine it is
+  faster with them; on this one it was not. In eight chunks it does not happen.
+- `spikefree`, `triangulate` and `classify_with_ptd` are on one thread for most
+  of a chunk. The tile in eight chunks, 8 threads: the raster of a mesh 18.0 s,
+  of which the busiest thread has 3.6; `spikefree` 22 and 6.0; PTD 31, since its
+  buffer counts eight times, and 4.5 to 6.7. The largest chunk has 14 % of the
+  points, which allows 7 times.
+- By these figures one chunk of 45 million points would take `spikefree` 140 s
+  on one thread, `classify_with_ptd` 115, `triangulate` of all points 125 before
+  its mend. That was not run.
+- Of what is up to 0.15 GB over the plan, most is memory that the allocator
+  keeps: with `MALLOC_MMAP_THRESHOLD_=65536` the baseline, `summarise` and
+  `triangulate` are below their plans. `write_las`, `classify_with_csf`,
+  `classify_with_ipf` and `classify_with_sor` were not run so.
+- The hard `hulls`, with a limit on edges of 0.3 m that leaves a great many
+  holes, holds 26 % more than its plan, and 11 % with that setting: the outline
+  is known only when it is there, and no plan has it (P4c-3).
+- What is added to a mesh (`rasterize a mesh`, `hulls`, mesh) is a small part of
+  a run of 15 s and more. Its exponents and its times on 8 threads say little;
+  one is even below 0. The time is that of the triangulation.
+
+Hard clouds of 1 million points, 0.25 million in brackets as an exponent, on one
+thread: `even`, at random; `cell`, all in one square metre; `lattice`; `same`,
+half of them at one place; `strip`, 10 km by 1 m; `spots`, two of 5 m that lie
+10 km apart. Where the smaller cloud took under 0.05 s there is no exponent, and
+where a run was ended after its limit of processor time, or for memory, it says
+so, and in brackets how the smaller one went. Only stages that took a second or
+more on one of the clouds:
+
+| Stage | `even` | `cell` | `lattice` | `same` | `strip` | `spots` |
+|---|---|---|---|---|---|---|
+| `rasterize`, hard | 14.75 (1.00) | 2.70 (0.91) | 8.00 (1.01) | 12.49 (1.02) | 7.47 (0.71), 2.0 × plan | 28.77 (1.05) |
+| `triangulate`, all | 1.31 (1.11) | 1.12 (1.02) | 1.44 (1.15) | 1.28 (1.08) | 0.91 (1.18) | 1.81 (1.11) |
+| `rasterize a mesh` | 0.06 | 0.05 | 0.11 | 0.04 | 0.16 (-0.06) | > 229 (74.66) |
+| `rasterize a mesh`, hard | 2.42 (1.19) | 0.07 | 1.81 (1.20) | 1.95 (1.12) | 2.31 (0.08), 1.7 × plan | memory (memory) |
+| `focal` | 0.11 | 0.10 | 0.11 | 0.11 | 0.25 (0.27) | 2.12 (0.05) |
+| `focal`, hard | 1.10 (1.09) | 0.11 | 0.48 (0.91) | 1.06 (1.08) | 0.78 (0.08), 2.0 × plan | > 229 (> 114) |
+| `pit_fill` | 0.11 | 0.09 | 0.11 | 0.11 | 0.12 | 3.93 (0.04) |
+| `pit_fill`, hard | 3.23 (0.96) | 0.14 (0.69) | 0.86 (0.59) | 3.21 (0.90) | 16.25 (-0.01) | memory (memory) |
+| `load_raster` | 0.01 | 0.00 | 0.02 | 0.02 | 0.16 (0.01) | 1.90 (0.01) |
+| `spikefree` | 2.07 (1.16) | 1.04 (1.47) | 3.77 (1.11) | 1.46 (1.09) | 1.99 (0.64) | > 231 (> 114) |
+| `spikefree`, hard | 1.73 (1.04) | 0.56 (1.20) | 5.30 (1.12) | 1.49 (1.02) | 3.00 (0.21) | memory (memory) |
+| `classify_with_csf` | 0.41 (1.06) | 0.13 | 0.16 | 0.38 (0.97) | 0.96 (0.23) | > 234 (> 115) |
+| `classify_with_csf`, hard | 1.66 (1.01) | 0.13 | 0.28 (0.92) | 1.77 (0.97) | 1.90 (-0.01) | memory (memory) |
+| `classify_with_ptd` | 1.60 (1.27) | 0.21 (0.99) | 2.66 (0.99) | 1.14 (1.21) | 1.04 (0.56) | 0.22 (0.85) |
+| `classify_with_ptd`, hard | 4.75 (1.35) | 0.20 (0.90) | 7.46 (1.04) | 2.37 (1.32) | 4.53 (1.06) | 0.48 (0.40) |
+| `classify_with_ipf`, hard | 8.04 (1.03) | 3.07 (1.01) | 3.54 (1.08) | 4.49 (0.97) | 2.86 (1.43) | 2.89 (0.98) |
+| `classify_with_sor` | 2.67 (1.01) | 2.65 (1.03) | 1.89 (1.02) | 2.10 (0.97) | 1.88 (1.05) | 2.69 (1.04) |
+| `classify_with_sor`, hard | 16.03 (1.00) | 16.16 (1.03) | 12.04 (1.01) | 13.89 (0.97) | 11.62 (1.04) | 15.96 (0.99) |
+| `sampling_poisson` | 2.78 (1.05) | 0.31 (1.00) | 0.38 (1.09) | 1.69 (1.05) | 1.08 (0.80) | 0.42 (0.97) |
+| `sampling_poisson`, hard | 0.69 (1.03) | 1.50 (0.67) | 0.48 (0.99) | 0.43 (0.99) | 0.70 (1.08) | 1.01 (1.22) |
+| `svd` | 6.04 (1.01) | 5.91 (1.04) | 3.89 (1.02) | 4.33 (0.95) | 4.45 (1.04) | 6.13 (1.04) |
+| `svd`, hard | 22.36 (1.01) | 22.26 (1.04) | 16.37 (1.03) | 18.83 (0.97) | 17.00 (1.03) | 22.83 (1.02) |
+| `local_maximum` | 0.35 (1.14) | 0.22 (1.02) | 0.23 (1.01) | 0.46 (1.08) | 0.35 (1.01) | 1.11 (1.20) |
+| `local_maximum`, raster | 0.13 | 0.11 | 0.12 | 0.12 | 0.10 | 1.81 (0.03) |
+| `local_maximum`, raster, hard | 0.43 (1.11) | 0.12 | 0.22 (0.94) | 0.39 (1.07) | 0.24 (0.41) | 26.86 (-0.01) |
+| `region_growing` | 0.02 | 0.00 | 0.01 | 0.01 | 0.16 (0.05) | 1.25 (0.00) |
+| `region_growing`, hard | 0.27 (1.06) | 0.02 | 0.05 | 0.27 (0.90) | 0.67 (-0.07) | 20.07 (0.04) |
+| `neighborhood_metrics`, hard | 6.22 (1.14) | 0.38 (1.04) | 0.25 (1.05) | 4.94 (1.16) | 1.17 (1.05) | 0.60 (0.96) |
+
+- No stage grew as the square of its points on any cloud of which both sizes
+  ended. The exponents of `spikefree` in one cell and of `classify_with_ptd` are
+  between these two small sizes; on the tile they are 1.15 and 1.10.
+- `spots` costs the raster of all that lies between them, 50 million cells of
+  1 m; `strip` its cells too. A raster holds about two rows of output tiles that
+  the plan did not count: 98 MB with 40,000 columns, for 4 rows as for 280, and
+  59 MB with 20,000.
+
+```sh
+cargo build --release -p lasr-cli
+python3 tools/bench/stages.py make /dev/shm/survey tile.laz
+python3 tools/bench/stages.py run /dev/shm/survey survey.log
+python3 tools/bench/stages.py tables survey.log
+```
