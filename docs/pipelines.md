@@ -2250,6 +2250,10 @@ in seconds, and so may a batch system. A plain `ulimit -t` sets both alike, and
 Linux then kills the program: there is no message, and incomplete files whose
 names end in `.part` stay behind.
 
+On Windows the scratch files are to be seen too while a run goes on, under names
+that end in `.part`; the system removes them when the program ends, also when it
+is killed.
+
 ## Stages of lasR that are not here
 
 A pipeline with one of these is refused before anything is read, with a message

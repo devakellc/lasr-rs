@@ -1550,6 +1550,7 @@ impl Execute for Rasterize<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use lasr_core::BoundingBox;
@@ -1944,6 +1945,64 @@ pub(super) mod tests {
                 let ended = engine.unwrap().run(settings);
                 assert_eq!(ended.message, None);
                 assert_eq!(gathered.into_inner(), gathers, "{method}, {keep_going}");
+            });
+        }
+    }
+
+    /// EN-23: the end of a run works in the memory that the chunks leave. Without any it
+    /// holds one tile at a time, and each is in the file before the next is read; a run is
+    /// asked whether it goes on before each. The questions and the writes are counted, and no
+    /// length of a file is looked at: a system may tell it late, and scratch files have names
+    /// on Windows, beside the raster.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_raster_is_written_in_the_memory_that_is_left() {
+        use serde_json::json;
+
+        use crate::engine::{Engine, Settings};
+        use crate::output::WRITES;
+
+        // Of 3 by 2 tiles, fewer than four threads take at once, all with values.
+        const TILES: usize = 6;
+        for (budget, is_cog) in [(1, false), (1, true), (1 << 32, false), (1 << 32, true)] {
+            let directory = Directory::new("memory-left");
+            let output = directory.0.join("a.tif");
+            let raster = |output: &Path| {
+                json!({"algoname": "rasterize", "res": 0.15, "window": 2, "method": "max",
+                    "uid": "r", "output": output})
+            };
+            let stages = match is_cog {
+                true => json!([raster(Path::new("")),
+                    {"algoname": "write_cog", "connect": "r", "output": output}]),
+                false => json!([raster(&output)]),
+            };
+            planned(&stages, |plan| {
+                let grid = *raster_of_run(&Setup::of(plan, 1)).unwrap().unwrap().grid();
+                assert_eq!([grid.tile_cols(), grid.tile_rows()], [3, 2]);
+                let pool = Pool::separate(std::num::NonZeroUsize::new(4).unwrap()).unwrap();
+                let files = OutputFiles::new(false, None).unwrap();
+                // The writes before each question, once the file has its beginning. This
+                // thread ends the run, and asks and writes by itself then.
+                let (thread, before) = (std::thread::current().id(), WRITES.get());
+                let questions = Mutex::new(Vec::new());
+                let look = || {
+                    if std::thread::current().id() == thread && WRITES.get() > before {
+                        questions.lock().unwrap().push(WRITES.get());
+                    }
+                    None
+                };
+                let mut settings = Settings::new(&pool, budget, &files);
+                settings.interrupted = &look;
+                let ended = Engine::new(plan).unwrap().run(settings);
+                assert_eq!(ended.message, None);
+                let questions = questions.into_inner().unwrap();
+                let of_tiles = &questions[..TILES];
+                let has_one_at_once = of_tiles.windows(2).all(|pair| pair[0] < pair[1]);
+                assert_eq!(has_one_at_once, budget == 1, "cog {is_cog}: {questions:?}");
+                // The last one is in the file before the run is asked again.
+                if budget == 1 {
+                    assert!(of_tiles[TILES - 1] < questions[TILES], "{questions:?}");
+                }
             });
         }
     }

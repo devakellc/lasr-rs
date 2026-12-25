@@ -360,7 +360,8 @@ impl OutputFiles {
             use std::os::windows::fs::OpenOptionsExt;
             // FILE_FLAG_DELETE_ON_CLOSE and FILE_ATTRIBUTE_TEMPORARY, which
             // keeps it from the disk while memory lasts. Nobody else opens it,
-            // as the mode has it on Unix.
+            // as the mode has it on Unix. It has its name until it is closed: who
+            // lists the directory finds it beside the output.
             options
                 .custom_flags(0x0400_0000 | 0x0000_0100)
                 .share_mode(0);
@@ -691,8 +692,16 @@ impl Drop for OutputFile {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has written to a file of an output, scratch files aside.
+    pub(crate) static WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl Write for OutputFile {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        WRITES.set(WRITES.get() + 1);
         self.written()?.write(bytes)
     }
 
