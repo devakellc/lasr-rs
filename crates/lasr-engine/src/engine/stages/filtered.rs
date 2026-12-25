@@ -165,11 +165,12 @@ impl Filtered {
         Ok(most)
     }
 
-    /// The results for the cells of a window.
+    /// The results for the cells of a window. Whatever has loops of rayon runs by
+    /// `compute`.
     pub(super) fn of(
         &self,
         raster: &dyn RasterView,
-        check: &dyn Fn() -> Result<(), Error>,
+        compute: &Compute<'_>,
     ) -> Result<Image, Error> {
         let block = Block {
             rows: raster.rows(),
@@ -177,18 +178,24 @@ impl Filtered {
         };
         let mut bands = Vec::with_capacity(raster.bands());
         for band in 0..raster.bands() {
-            check()?;
             bands.push(match &self.filter {
                 _ if block.is_empty() => Vec::new(),
                 Filter::Focal(window, function) => {
-                    of_focal(raster, band, &block, (window, *function), check)?
+                    of_focal(raster, band, &block, (window, *function), compute)?
                 }
-                Filter::PitFill(parameters) => of_pit_fill(raster, band, &block, parameters)?,
+                Filter::PitFill(parameters) => {
+                    of_pit_fill(raster, band, &block, parameters, compute)?
+                }
             });
         }
         Ok(Image { block, bands })
     }
 }
+
+/// Does a job on the pool of the run, unless the run is to stop
+/// ([`runner::Chunk::compute`](crate::runner::Chunk::compute)).
+pub(super) type Compute<'a> =
+    dyn Fn(&(dyn Fn() -> Vec<f32> + Sync)) -> Result<Vec<f32>, Error> + 'a;
 
 /// The parts of a window, each with the rows around it that it takes: more memory than a
 /// few rows of the raster is needed for the results alone.
@@ -197,7 +204,7 @@ fn of_focal(
     band: usize,
     block: &Block,
     (window, function): (&Window, Function),
-    check: &dyn Fn() -> Result<(), Error>,
+    compute: &Compute<'_>,
 ) -> Result<Vec<f32>, Error> {
     let (reach, ncols) = (window.reach(), block.cols.len());
     let mut all = Vec::with_capacity(block.rows.len() * ncols);
@@ -206,15 +213,14 @@ fn of_focal(
     let step = ROWS.max(reach.saturating_mul(4));
     let mut first = block.rows.start;
     while first < block.rows.end {
-        check()?;
         let end = first.saturating_add(step).min(block.rows.end);
         let around = first.saturating_sub(reach).max(block.rows.start)
             ..end.saturating_add(reach).min(block.rows.end);
         cells.clear();
         cells.resize(around.len() * ncols, NODATA);
         raster.copy_block(band, around.clone(), block.cols.clone(), &mut cells);
-        let part = Cells::new(&cells, ncols, around.len(), NODATA);
-        let made = focal(&part.map_err(of_stage)?, window, function);
+        let part = Cells::new(&cells, ncols, around.len(), NODATA).map_err(of_stage)?;
+        let made = compute(&|| focal(&part, window, function))?;
         let own = (first - around.start) as usize * ncols..(end - around.start) as usize * ncols;
         all.extend_from_slice(&made[own]);
         first = end;
@@ -229,6 +235,7 @@ fn of_pit_fill(
     band: usize,
     block: &Block,
     parameters: &pit_fill::Parameters,
+    compute: &Compute<'_>,
 ) -> Result<Vec<f32>, Error> {
     let too_large = || {
         Error::Stage(
@@ -262,7 +269,7 @@ fn of_pit_fill(
         to[reach..][..row.len()].copy_from_slice(&row);
     }
     let given = Cells::new(&cells, cols, rows, NODATA).map_err(of_stage)?;
-    let made = pit_fill(&given, parameters);
+    let made = compute(&|| pit_fill(&given, parameters))?;
     drop(cells);
     let made = made.chunks(cols).skip(reach).take(block.rows.len());
     Ok(made
@@ -565,7 +572,7 @@ mod tests {
             (File::new([20.0, 20.0, 24.0, 23.0]), 0..=0),
             (none, 0..=0),
         ] {
-            let image = focal_of(1.0).of(&file, &|| Ok(())).unwrap();
+            let image = focal_of(1.0).of(&file, &|job| Ok(job())).unwrap();
             let patch = image.patch(&file, &layout, &cells, &|_| true);
             let mut found = 0;
             let mut expected = Vec::new();
@@ -598,14 +605,14 @@ mod tests {
             let all = Cells::new(&all, file.cols.len(), file.rows.len(), NODATA).unwrap();
             let expected = focal(&all, window, *function);
             let asked = std::cell::Cell::new(0);
-            let check = || {
+            let compute = |job: &(dyn Fn() -> Vec<f32> + Sync)| {
                 asked.set(asked.get() + 1);
-                Ok(())
+                Ok(job())
             };
-            let image = filtered.of(&file, &check).unwrap();
+            let image = filtered.of(&file, &compute).unwrap();
             assert!(image.bands == [expected], "{size}");
-            // Once for the band, and for each part.
-            assert_eq!(asked.get(), 4, "{size}");
+            // Once for each part.
+            assert_eq!(asked.get(), 3, "{size}");
         }
     }
 }
