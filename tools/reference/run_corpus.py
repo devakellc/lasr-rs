@@ -12,9 +12,10 @@ several queries need an index that is missing). So that it never writes into
 tests/data or the data directory, each case reads its inputs through a tree
 of symbolic links made for it, /runs/<id>/in, which mirrors tests/data
 (in/testdata) and the top directories of the data directory that the case
-uses (in/data). For each case <id> of tests/corpus/index.json (the cases made by lasR and
+uses (in/data). A case of write_lax, which with `embedded` writes through such a
+link, names copies (@COPY@), made in /runs/<id>/copy. For each case <id> of tests/corpus/index.json (the cases made by lasR and
 the hand-written ones), the placeholders of its JSON are replaced (@TESTDATA@ by /runs/<id>/in/testdata, @DATA@ by
-/runs/<id>/in/data, @OUT@ by /runs/<id>/out), the pipeline is written to
+/runs/<id>/in/data, @OUT@ by /runs/<id>/out, @COPY@ by /runs/<id>/copy), the pipeline is written to
 /runs/<id>/pipeline.json and run with lasr-run, the driver of the image. Each
 case directory then holds:
 
@@ -24,6 +25,7 @@ case directory then holds:
     stdout.txt      what lasR printed on standard output (info, for example)
     stderr.txt      what it printed on standard error (warnings, progress)
     in/             the links to the inputs, and what lasR wrote beside them
+    copy/           copies of inputs, as the case left them (@COPY@)
     out/            the files the pipeline wrote
     again/<n>/      those of its further runs (--ranges)
 
@@ -54,6 +56,8 @@ CORPUS = REPO / "tests" / "corpus"
 ROOTS = {
     "@TESTDATA@": str(REPO / "tests" / "data"),
     "@DATA@": "/data",
+    # For what a case reads: its copies are of these.
+    "@COPY@": str(REPO / "tests" / "data"),
 }
 
 
@@ -78,6 +82,27 @@ def mirror(source: Path, target: Path) -> None:
         (target / rel).mkdir(parents=True, exist_ok=True)
         for name in files:
             os.symlink(Path(directory, name), target / rel / name)
+
+
+def copies(text: str, target: Path) -> dict:
+    """Copy the files of tests/data that a pipeline names under @COPY@, with the
+    .lax file beside each, for a case that changes its inputs. Gives their digests."""
+    root = Path(ROOTS["@TESTDATA@"])
+    made = {}
+    for name in sorted(set(re.findall(r'"@COPY@/([^"]+)"', text))):
+        for path in (root / name, (root / name).with_suffix(".lax")):
+            if path.exists():
+                to = target / path.relative_to(root)
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, to)
+                made[str(to.relative_to(target))] = sha256(to)
+    return made
+
+
+def changed_copies(target: Path, made: dict) -> list:
+    """The files among the copies that are new or not as they were."""
+    found = {str(p.relative_to(target)): sha256(p) for p in target.rglob("*") if p.is_file()}
+    return sorted(name for name in found if found[name] != made.get(name))
 
 
 def written_beside_inputs(inputs: Path) -> list:
@@ -216,7 +241,10 @@ def run_case(case_id: str, source: Path, runs: Path, timeout: float) -> dict:
     mirror(Path(ROOTS["@TESTDATA@"]), inputs / "testdata")
     for top in sorted(set(re.findall(r'"@DATA@/([^/"]+)', text))):
         mirror(Path(ROOTS["@DATA@"], top), inputs / "data" / top)
+    copied = case_dir / "copy"
+    made = copies(text, copied)
     roots = {
+        "@COPY@": copied,
         "@TESTDATA@": inputs / "testdata",
         "@DATA@": inputs / "data",
         "@OUT@": out,
@@ -254,6 +282,9 @@ def run_case(case_id: str, source: Path, runs: Path, timeout: float) -> dict:
     beside = written_beside_inputs(inputs)
     if beside:
         entry["written_beside_inputs"] = beside
+    changed = changed_copies(copied, made)
+    if changed:
+        entry["changed_copies"] = changed
     entry["outputs"] = [
         {
             "path": str(p.relative_to(out)),
