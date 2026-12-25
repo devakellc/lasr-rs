@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
@@ -10,6 +11,32 @@ use rayon::prelude::*;
 
 use super::*;
 use crate::output::{Claims, OutputFiles, OutputName, ScratchFile};
+
+thread_local! {
+    /// The questions of chunks on this thread since [`interrupt_at`], and at which of them
+    /// the signal comes.
+    static ASKED: Cell<(u64, u64)> = const { Cell::new((0, u64::MAX)) };
+}
+
+/// Sends the run a signal at this [`Chunk::check`] on this thread from now on, the first
+/// being 1. The runner itself looks for one by the clock, so that a job may be over before.
+pub(crate) fn interrupt_at(question: u64) {
+    ASKED.set((0, question));
+}
+
+/// The questions on this thread since then.
+pub(crate) fn asked() -> u64 {
+    ASKED.get().0
+}
+
+/// Counts a question.
+pub(super) fn count(chunk: &Chunk<'_>) {
+    let (asked, at) = ASKED.get();
+    ASKED.set((asked + 1, at));
+    if asked + 1 == at {
+        chunk.interrupt(Signal::Terminate);
+    }
+}
 
 /// A directory of a test, removed at its end, or by [`ends`] when it hangs.
 pub(crate) struct Directory(pub PathBuf);

@@ -12,6 +12,7 @@ mod made;
 
 use lasr_engine::engine::{Engine, Outlook, RunKind};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::reads::WindowLimits;
 use lasr_engine::runner::Pool;
 use peak_alloc::PeakAlloc;
 use serde_json::{Value, json};
@@ -64,8 +65,9 @@ fn held(pool: &Pool, file: &str, stages: &Value) -> [u64; 2] {
         keep_going: false,
     };
     let outlook = Outlook::new(&plan, kind, 1).unwrap();
-    let chunk = plan.chunks().iter().next().unwrap();
-    let estimate = plan.units(&chunk).unwrap().estimate;
+    // Also of a chunk that reads no point (D433).
+    let mut window = plan.window(0, WindowLimits::default()).unwrap();
+    let (_, estimate) = window.chunks.remove(0).unwrap();
     let of_chunk = estimate.memory + outlook.beside.of(estimate.reads.decoded);
     // The raster of the run is written when the chunk has gone.
     let said = outlook.run_memory + of_chunk.max(outlook.ending.memory);
@@ -106,6 +108,12 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
                 "output": dir.text("e_*.tif")}]),
         ),
         (
+            "focal of a file",
+            json!([{"algoname": "load_raster", "uid": "r", "file": dir.text("in.tif")},
+                {"algoname": "focal", "connect": "r", "size": 3, "fun": "mean",
+                    "output": dir.text("h_*.tif")}]),
+        ),
+        (
             "triangles",
             json!([mesh, {"algoname": "rasterize", "connect": "m", "res": 0.25,
                 "output": dir.text("f_*.tif")}]),
@@ -118,7 +126,7 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
     ];
     // Its thread takes a little when it first looks for work.
     let pool = pool(1);
-    held(&pool, &file, &cases[0].1);
+    held(&pool, &file, &json!([raster(json!("max"), "in.tif")]));
     let mut wrong = Vec::new();
     for (name, stages) in &cases {
         let [most, said] = held(&pool, &file, stages);

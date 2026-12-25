@@ -117,9 +117,9 @@ The other 60:
 | `dsm`, `chm` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm`, of the first returns |
 | `normalize` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 | `hag` | [`triangulate`](#triangulate), [`add_attribute`](#add_attribute) and [`transform_with`](#transform_with) |
-| `write_copc` | `write_las` to a `.copc.laz` file, [not here yet](#stages-of-lasr-that-are-not-here) |
-| `local_maximum_raster` | `local_maximum`, [not here yet](#stages-of-lasr-that-are-not-here) |
-| `geometry_features` | `svd`, [not here yet](#stages-of-lasr-that-are-not-here) |
+| `write_copc` | [`write_las`](#write_las) to a `.copc.laz` file |
+| `local_maximum_raster` | [`local_maximum`](#local_maximum) with `connect` |
+| `geometry_features` | [`svd`](#svd) |
 | `temptif`, `templas`, `templaz`, `temppcd`, `tempgpkg`, `tempshp` | None: name the file |
 | `read_cloud`, `install_cmd_tools` | None: they serve R alone |
 
@@ -242,6 +242,12 @@ when `buffer` is not 0. So `buffer` is for `write_las` with
 `keep_buffer`, and for when a warning asks for a larger one, as those of a raster
 of a [`triangulate`](#triangulate) do.
 With `independent_files` there is none, and results have seams.
+
+Most stages share out the points of one chunk among all threads. `triangulate`,
+`spikefree` and `classify_with_ptd` sort them on all threads, but join them to
+triangles on one, which is most of their work. More threads help there with more
+chunks: for one large file set `chunk`, for example so that there are as many
+squares as threads or a few more.
 
 ## Processing
 
@@ -746,12 +752,13 @@ unchanged when the square root of twice the resolution is larger.
 
 ### `hulls`
 
-Writes the outline of what each chunk covers, as polygons in a GeoJSON file.
+Writes the outline of what each chunk covers, as polygons in a GeoJSON or a
+FlatGeobuf file.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
-| `output` | none | A `.geojson` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
 
 Without `connect` a chunk has its box, for a circle the box around it, and no
 point is read for that. With `connect` it has the outline of its triangles, with
@@ -950,7 +957,7 @@ Z, and later stages can take them.
 | `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
 | `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
 | `filter` | none | The points looked at: the others are no tops and hide none |
-| `output` | none | The file of the tops, `.geojson` or `.json`; with a `*` one for each chunk |
+| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk |
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
@@ -1021,7 +1028,7 @@ and writes them as points with an attribute for each metric.
 | `k` | 0 | How many of the nearest points count; 0 for all within `r` |
 | `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
 | `filter` | none | The points that count |
-| `output` | none | The file, `.geojson` or `.json`; with a `*` one for each chunk. Without it the stage does nothing |
+| `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk. Without it the stage does nothing |
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
@@ -1846,7 +1853,7 @@ whose corners a later stage reads heights or another value:
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
-| `output` | none | A `.geojson` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
 
 It needs a reader before it, and reads by itself a buffer of 20 metres. Of
 several points at one place in x and y the highest counts. A chunk whose points
@@ -2063,6 +2070,55 @@ the tiles are compressed with Deflate, not with Zstandard; each band has tiles
 of its own; a cell that holds NaN does not spread through the overviews; and an
 old `.ovr` beside the file is removed.
 
+### `write_lax`
+
+Makes the spatial index (LAX) of every LAS and LAZ file of `build_catalog`, with
+which a query or a buffer reads only the parts of a file that it needs. lasR and
+LAStools read the same indexes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `embedded` | `false` | `true` puts the index into each LAZ file; an uncompressed file gets it beside, all the same |
+| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over |
+
+It takes neither `filter` nor `output`, and may stand before the reader, which
+every pipeline has. Wherever it stands, the indexes are made first, of all files,
+before any point is read for the other stages: these already use them. During that
+time the progress stays at 0.
+
+Without `embedded` the index of `a.laz` is `a.lax` in the same directory, and
+the file itself is not touched. **With `embedded` your LAZ files are replaced**,
+each by a copy with the index at its end, once that copy is complete; its points
+and its header stay as they are. There must be room on the disk for the copies
+of the files in work, up to two for each thread. A copy has the mode of the old
+file, but not its owner nor its hard links. A run that fails or is stopped
+leaves every file whole, with an index or without. **No other program may write
+these files during the run**: one that changed is found and left as it is, and
+the run ends, but not when the change comes in the very moment in which the copy
+takes the name of the file.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "write_lax"}
+  ]
+}
+```
+
+These are refused before anything is written: files on a server; COPC files and
+EPT datasets, which have an index of their own; `a.las` beside `a.laz`, also
+with `embedded`, since `a.lax` would be read for both; and `embedded` with
+`overwrite` for a file that has a `.lax` beside it, which every program would
+read first: delete it before.
+
+When a run ends with the error that an index is not that of its file, or warns
+that one is not used, `"overwrite": true` puts it right.
+
+Unlike lasR: COPC files are refused and not passed over, and a LAZ file is never
+changed in its place.
+
 ## From points to a terrain model
 
 The stages above in one pipeline: noise is found and deleted, the ground is
@@ -2150,7 +2206,8 @@ The value of an option follows it, or is joined to it: `--threads=4`.
 
 **Memory.** As many chunks run at once as the budget has room for, by their
 estimates. One that is larger than the budget runs alone, with a warning; a
-smaller `chunk` helps then. A pipeline whose stages all work batch by batch
+smaller `chunk` helps then, also where a pipeline reads rasters alone, whose cells
+count. A pipeline whose stages all work batch by batch
 needs little memory whatever the size of the chunks: `lasr plan` calls its mode
 `streaming`.
 
@@ -2205,12 +2262,10 @@ names end in `.part` stay behind.
 ## Stages of lasR that are not here
 
 A pipeline with one of these is refused before anything is read, with a message
-that names the stage. The phases are steps of the [plan](plan.md): each comes with
-a later version.
+that names the stage.
 
 | Stages | State |
 |---|---|
-| `write_lax` | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 
@@ -2228,7 +2283,8 @@ What a user can notice, beside the "Unlike lasR" of the stages:
   `--allow-missing` is given. lasR goes on with a hole.
 - The files of a directory are read in the order of their names on every
   machine.
-- No `.lax` file is written beside the sources. One that is there is used.
+- No `.lax` file is written beside the sources, unless the pipeline has a
+  `write_lax`. One that is there is used.
 - LAS 1.5 is refused.
 - A file that is given twice is refused, not read twice.
 - `skew`, `kurt` and `mode` can differ from lasR's in cases where lasR's depend

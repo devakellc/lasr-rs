@@ -5,8 +5,8 @@ use super::chunk::Slot;
 use super::stages::{Making, Refused, made};
 use super::{Ending, Needs, RunKind, Setup, contract, join};
 use crate::listing::size;
-use crate::reads::ReadPlan;
-use crate::run::{Beside, RunSettings};
+use crate::reads::{ReadPlan, Smaller};
+use crate::run::{Beside, RunSettings, least_memory};
 use crate::runner;
 
 /// What the stages of a planned run say of it, without a run.
@@ -60,6 +60,20 @@ impl Outlook {
             ending,
         })
     }
+}
+
+/// A value of the option `chunk` with which no chunk of such a run is too large, by what
+/// warns of one (D433).
+pub(crate) fn smaller(plan: &ReadPlan<'_>, run: RunKind, threads: usize) -> Smaller {
+    let fits = |plan: &ReadPlan<'_>| {
+        Outlook::new(plan, run, threads).is_ok_and(|outlook| {
+            plan.chunks().iter().all(|chunk| {
+                let needed = least_memory(&plan.without_points(&chunk), plan.mode(), 0);
+                needed.saturating_add(outlook.beside.of(0)) <= outlook.chunk_memory
+            })
+        })
+    };
+    plan.chunk_that_fits(fits)
 }
 
 /// What the stages take when the last chunk has ended and leaves them so much, and a

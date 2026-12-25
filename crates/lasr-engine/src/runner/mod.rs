@@ -841,6 +841,8 @@ impl Chunk<'_> {
     ///
     /// [`Error::Stopped`], which the work gives back.
     pub fn check(&self) -> Result<(), Error> {
+        #[cfg(test)]
+        tests::count(self);
         if self.is_stopped() {
             return Err(Error::Stopped);
         }

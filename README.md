@@ -8,9 +8,11 @@ filter, count, describe and write points, that change their attributes or their
 CRS, that thin and order them, that find noise and the ground, that move points
 by a matrix or give them heights above the ground, by a raster or by a
 triangulation, that make rasters of their metrics, of the terrain or of the
-canopy and that filter rasters. There is no release yet. A pipeline with a stage
-that is not there is refused before anything is read. The
-[changelog](CHANGELOG.md) says what the first release has.
+canopy, that filter rasters, that find trees and their crowns, and that describe
+the shape of the neighbours of a point. They write LAS, LAZ, COPC, GeoTIFF,
+Cloud Optimized GeoTIFF, GeoJSON and FlatGeobuf files, and `.lax` indexes. There
+is no release yet. A pipeline with a stage that is not there is refused before
+anything is read. The [changelog](CHANGELOG.md) says what the first release has.
 
 ## Installing
 

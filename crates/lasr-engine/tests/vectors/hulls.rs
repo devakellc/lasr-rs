@@ -64,10 +64,15 @@ fn polygons(features: &[Value]) -> Vec<&Vec<Value>> {
 
 /// The triangles of a file, sorted, and the area that its polygons cover.
 fn read(dir: &Dir) -> (Vec<Vec<[i64; 3]>>, i128, i128) {
-    let mesh = features(&dir.read("mesh.geojson"));
+    let of = |name: &str| features(&dir.read(name));
+    read_of(&of("mesh.geojson"), &of("hulls.geojson"))
+}
+
+/// The same of these features.
+fn read_of(mesh: &[Value], hulls: &[Value]) -> (Vec<Vec<[i64; 3]>>, i128, i128) {
     let mut triangles = Vec::new();
     let mut of_mesh = 0;
-    for polygon in polygons(&mesh) {
+    for polygon in polygons(mesh) {
         let [ring] = &polygon[..] else {
             panic!("a triangle with a hole")
         };
@@ -78,9 +83,8 @@ fn read(dir: &Dir) -> (Vec<Vec<[i64; 3]>>, i128, i128) {
         triangles.push(ring[..3].iter().map(place).collect::<Vec<_>>());
     }
     triangles.sort_unstable();
-    let hulls = features(&dir.read("hulls.geojson"));
     let mut of_hulls = 0;
-    for polygon in polygons(&hulls) {
+    for polygon in polygons(hulls) {
         for (k, ring) in polygon.iter().enumerate() {
             assert_eq!(area(ring) > 0, k == 0);
             assert_eq!(ring[0].as_array().unwrap().len(), 2);
@@ -448,6 +452,177 @@ fn a_stopped_query_leaves_its_triangles_to_the_others() {
                 expected.len()
             );
             assert_eq!(of_mesh, of_hulls);
+        }
+    }
+}
+
+/// D424 for chunks by file and by square: one that is stopped keeps the points that it owns,
+/// so that a triangle whose first corner is among them is not written. Runs that stop what
+/// the others do not have each triangle of the run of all chunks once together, in one file
+/// and in one for each chunk, and so it is with what the hulls cover. The files overlap,
+/// without points in common and with them.
+#[test]
+fn runs_that_stop_complementary_chunks_write_each_triangle_once() {
+    let mut r = Random::new(4240);
+    let of_box = |[west, south, east, north]: [i32; 4]| {
+        json!({"algoname": "stop_if", "condition": "outside_bbox",
+            "xmin": west, "ymin": south, "xmax": east, "ymax": north})
+    };
+    // The files from one place to another. They begin at 0, 20 and 40 m and end at 60, 80
+    // and 100 m: the box stops those that begin east of it, and the index those before.
+    let of_files = |from: usize, to: usize| {
+        let east = [15, 35, 200][to];
+        let below = json!({"algoname": "stop_if", "condition": "chunk_id_below",
+            "index": from + 1});
+        vec![below, of_box([-50, -50, east, 200])]
+    };
+    let by_file = [
+        vec![(0, 0), (1, 2)],
+        vec![(0, 1), (2, 2)],
+        vec![(0, 0), (1, 1), (2, 2)],
+    ];
+    // The squares have their edges at multiples of 40 m. There is a row more for a point on
+    // the southern edge of the catalog, which belongs to the square south of it.
+    let by_square = [
+        vec![[-50, -50, 40, 200], [40, -50, 200, 200]],
+        vec![[-50, -50, 200, 80], [-50, 80, 200, 200]],
+        vec![
+            [-50, -50, 40, 40],
+            [40, -50, 200, 40],
+            [-50, 40, 40, 200],
+            [40, 40, 200, 200],
+        ],
+    ];
+    for shares in [false, true] {
+        let dir = Dir::new();
+        let mut points: [Vec<[i32; 3]>; 3] = Default::default();
+        // The first file that has a point at a place.
+        let mut first = std::collections::HashMap::new();
+        for number in 0..360 {
+            let file = number % 3;
+            let mut below = |most: u32| r.below(most) as i32;
+            let point = [2000 * file as i32 + below(6001), below(10_001), below(3000)];
+            let is_shared = shares && below(3) == 0;
+            for (of, points) in points.iter_mut().enumerate() {
+                let west = 2000 * of as i32;
+                let is_in = (west..=west + 6000).contains(&point[0]);
+                if of == file || is_shared && is_in {
+                    points.push(point);
+                    let place = [point[0], point[1]].map(|v| i64::from(v) * 1000);
+                    let known = first.entry(place).or_insert(of);
+                    *known = of.min(*known);
+                }
+            }
+        }
+        let files: Vec<String> = (points.iter().enumerate())
+            .map(|(k, points)| write_las(&dir, &format!("{k}.las"), points))
+            .collect();
+        is_well(&ran_over(
+            &files,
+            &json!({"chunk": 1000}),
+            &both(&dir, 0.0, "Z"),
+            2,
+        ));
+        let one = read(&dir).0;
+        // The stops of each run, and whether its chunks own a place.
+        type Owns<'a> = Box<dyn Fn([i64; 2]) -> bool + 'a>;
+        type Part<'a> = (Vec<Value>, Owns<'a>);
+        let first = &first;
+        let files_of = |&(from, to): &(usize, usize)| -> Part<'_> {
+            let owns = move |place| (from..=to).contains(&first[&place]);
+            (of_files(from, to), Box::new(owns))
+        };
+        let squares_of = |&b: &[i32; 4]| -> Part<'_> {
+            let [west, south, east, north] = b.map(|v| i64::from(v) * 100_000);
+            let owns = move |[x, y]: [i64; 2]| west <= x && x < east && south < y && y <= north;
+            (vec![of_box(b)], Box::new(owns))
+        };
+        let mut splits: Vec<(Value, Vec<Part<'_>>)> = Vec::new();
+        for buffer in [200, 10] {
+            let by_file = by_file.iter().map(|split| split.iter().map(files_of));
+            let catalog = json!({"buffer": buffer});
+            splits.extend(by_file.map(|parts| (catalog.clone(), parts.collect())));
+            let by_square = by_square.iter().map(|split| split.iter().map(squares_of));
+            let catalog = json!({"buffer": buffer, "chunk": 40});
+            splits.extend(by_square.map(|parts| (catalog.clone(), parts.collect())));
+        }
+        for (catalog, parts) in &splits {
+            for is_split in [false, true] {
+                if is_split && catalog["buffer"] == 10 {
+                    continue;
+                }
+                // The files of a run with these stops, by their names.
+                let runs = |stops: &[Value]| {
+                    let mut before: Option<Vec<(String, String)>> = None;
+                    for threads in [1, 8] {
+                        let out = Dir::new();
+                        let mut stages = both(&out, 0.0, "Z");
+                        if is_split {
+                            stages[0]["output"] = out.text("mesh*.geojson").into();
+                            stages[1]["output"] = out.text("hulls*.geojson").into();
+                        }
+                        let mut all = stops.to_vec();
+                        all.extend(stages.as_array().unwrap().iter().cloned());
+                        is_well(&ran_over(&files, catalog, &all.into(), threads));
+                        let names = out.names().into_iter();
+                        let made = names.map(|name| (name.clone(), out.read(&name)));
+                        let made: Vec<_> = made.collect();
+                        assert_eq!(*before.get_or_insert_with(|| made.clone()), made);
+                    }
+                    before.unwrap()
+                };
+                let gives = |made: &[(String, String)]| {
+                    let of = |what: &str| -> Vec<Value> {
+                        let of = made.iter().filter(|(name, _)| name.starts_with(what));
+                        of.flat_map(|(_, text)| features(text)).collect()
+                    };
+                    (of("mesh"), of("hulls"))
+                };
+                let whole = runs(&[]);
+                let (mesh, hulls) = gives(&whole);
+                let (expected, of_mesh, of_hulls) = read_of(&mesh, &hulls);
+                assert_eq!(of_mesh, of_hulls);
+                if catalog["buffer"] == 200 {
+                    assert_eq!(expected, one, "{catalog}");
+                }
+                let (mut triangles, mut outlines) = (Vec::new(), Vec::new());
+                let mut names = Vec::new();
+                for (stops, owns) in parts {
+                    let made = runs(stops);
+                    let (mesh, hulls) = gives(&made);
+                    let (found, of_mesh, of_hulls) = read_of(&mesh, &hulls);
+                    assert_eq!(of_mesh, of_hulls);
+                    let is_own = |t: &&Vec<[i64; 3]>| {
+                        let [x, y, _] = *t.iter().min().unwrap();
+                        owns([x, y])
+                    };
+                    assert!(found.len() > 30, "{catalog}: {}", found.len());
+                    assert!(
+                        found.iter().eq(expected.iter().filter(is_own)),
+                        "{catalog} {shares} {is_split}: {}",
+                        found.len()
+                    );
+                    triangles.extend(found);
+                    outlines.extend(hulls);
+                    if is_split {
+                        // The file of a chunk does not go by the others.
+                        assert!(made.iter().all(|file| whole.contains(file)));
+                        names.extend(made.into_iter().map(|(name, _)| name));
+                    }
+                }
+                triangles.sort_unstable();
+                assert!(triangles == expected, "{catalog} {shares} {is_split}");
+                let sorted = |all: &[Value]| {
+                    let mut all: Vec<_> = all.iter().map(Value::to_string).collect();
+                    all.sort_unstable();
+                    all
+                };
+                assert_eq!(sorted(&outlines), sorted(&hulls), "{catalog}");
+                if is_split {
+                    names.sort_unstable();
+                    assert!(names.iter().eq(whole.iter().map(|(name, _)| name)));
+                }
+            }
         }
     }
 }
