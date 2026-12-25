@@ -4591,6 +4591,31 @@ Seconds of wall time, median (least to most). "Faster" counts the rounds in whic
   aside memory for compressors while points still came, which left nothing for the
   chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
 
+In chunks, on the same machine, as busy (load 147 to 254), "after" with the rest
+of the phase merged: the same points with 32 threads and 2 GiB, 3 rounds in turns.
+Seconds, median (least to most); the CPU time is that of the user, the peak the
+most of the 3.
+
+| Chunks | Output | Before | After | CPU, before / after | Peak, before / after |
+|---|---|---|---|---|---|
+| one | one COPC file | 10.9 (9.4 to 12.4) | 6.3 (5.5 to 7.6) | 33.0 / 33.3 | 976 / 1,025 MiB |
+| 100 m | one COPC file | 12.2 (11.3 to 20.4) | 6.3 (6.0 to 8.1) | 40.4 / 40.2 | 1,061 / 1,028 MiB |
+| 100 m | a COPC file for each | 12.9 (11.7 to 23.0) | 10.4 (9.3 to 18.8) | 38.5 / 37.6 | 497 / 518 MiB |
+| 100 m | a LAZ file for each | 3.3 (3.0 to 4.7) | 3.9 (3.8 to 8.8) | 28.0 / 27.9 | 454 / 457 MiB |
+
+The LAZ files are not touched by the change; their last run fell into the highest
+load.
+
+A cube of 12 million random points in chunks of 250 m, one COPC file, one run each,
+the same bytes in all. The runs above their budget say so.
+
+| `--memory` | Threads | Peak before | Peak after |
+|---|---|---|---|
+| 512M | 8 | 877 MiB | 716 MiB |
+| 1G | 8 | 961 MiB | 851 MiB |
+| 1G | 32 | 1,518 MiB | 1,320 MiB |
+| 2G | 8 | 1,235 MiB | 1,007 MiB |
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on

@@ -7,7 +7,7 @@ use lasr_core::PointCloud;
 use lasr_io::MAX_WARNINGS_PER_KIND;
 
 use super::Refused;
-use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
+use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputFiles, OutputPath};
 use crate::plan;
 use crate::reads::{ReadError, ReadPlan};
@@ -155,6 +155,11 @@ impl<'c> Execute for WriteLas<'_, 'c> {
             point: memory.point,
             at_most: memory.at_most,
         }
+    }
+
+    fn ending(&self, threads: usize, spare: u64) -> Ending {
+        let budget = self.run.budget;
+        self.outputs.ending(self.index, threads, budget, spare)
     }
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
