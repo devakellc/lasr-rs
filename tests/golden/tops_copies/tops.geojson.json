@@ -1,0 +1,39 @@
+{
+ "source": "tops.geojson",
+ "name": "layer",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::26917"
+  }
+ },
+ "geometries": [
+  "Point"
+ ],
+ "attributes": {},
+ "count": 6,
+ "ids_in_file_order": [
+  0,
+  1,
+  2,
+  0,
+  1,
+  2
+ ],
+ "places_in_file": [
+  0,
+  3,
+  1,
+  4,
+  2,
+  5
+ ],
+ "features": [
+  {"id":0,"properties":{},"geometry":{"type":"Point","coordinates":[339002.88899999997,5248000.515,975.589]}},
+  {"id":0,"properties":{},"geometry":{"type":"Point","coordinates":[339002.88899999997,5248000.515,975.589]}},
+  {"id":1,"properties":{},"geometry":{"type":"Point","coordinates":[339009.564,5248000.374,978.345]}},
+  {"id":1,"properties":{},"geometry":{"type":"Point","coordinates":[339009.564,5248000.374,978.345]}},
+  {"id":2,"properties":{},"geometry":{"type":"Point","coordinates":[339015.091,5248000.386,976.313]}},
+  {"id":2,"properties":{},"geometry":{"type":"Point","coordinates":[339015.091,5248000.386,976.313]}}
+ ]
+}

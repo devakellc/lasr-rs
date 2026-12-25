@@ -14,6 +14,7 @@
 //! | [`grid`] | Grid alignment (DM-28), the cell of a point (DM-29), the integer cell path (DM-16) |
 //! | [`places`] | The coordinates of points as their sources give them (DM-29, D136) |
 //! | [`raster`] | Rasters (DM-26) |
+//! | [`vector`] | Layers of vector outputs and their features (DM-34) |
 //! | [`crs`] | CRS metadata (DM-35, DM-36) and the EPSG table (DM-40) |
 //!
 //! This crate depends on no other crate of the workspace (AR-1).
@@ -35,6 +36,8 @@ pub mod places;
 pub mod raster;
 pub mod record;
 pub mod schema;
+pub mod vector;
+mod whose;
 
 pub use alias::canonical_of_alias;
 pub use attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size};
@@ -48,6 +51,8 @@ pub use places::SourcePlaces;
 pub use raster::{Band, NODATA, Raster, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
 pub use record::{Payload, Record};
 pub use schema::{AttributeId, Schema};
+pub use vector::{Feature, Field, FieldType, FieldValue, Geometry, Layer, Polygon, Position};
+pub use whose::{Owner, Whose};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

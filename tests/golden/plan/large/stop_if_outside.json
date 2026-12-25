@@ -9,7 +9,7 @@
   ],
   "estimate": {"bytes":3663828,"bytes_once":3663828,"chunks_over_memory":0,"largest_memory":29147080,"points_decoded":823945,"points_kept":823945},
   "kept_whole_by": "stage 2, 'stop_if': it tests the index or the box of each chunk",
-  "memory": {"budget":4294967296,"chunks":4026531840},
+  "memory": {"budget":4294967296,"chunks":4026531840,"ending":0,"scratch":0},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

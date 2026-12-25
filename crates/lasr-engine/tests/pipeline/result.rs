@@ -51,6 +51,23 @@ fn typed(element: &Value) -> StageResult {
         "spikefree" => StageResult::Spikefree(files()),
         "focal" => StageResult::Focal(files()),
         "pit_fill" => StageResult::PitFill(files()),
+        "region_growing" => StageResult::RegionGrowing(files()),
+        "local_maximum" => StageResult::Vectors {
+            key: "local_maximum",
+            files: files(),
+        },
+        "hulls" => StageResult::Vectors {
+            key: "hulls",
+            files: files(),
+        },
+        "triangulate" => StageResult::Vectors {
+            key: "triangulate",
+            files: files(),
+        },
+        "neighborhood_metrics" => StageResult::Vectors {
+            key: "neighborhood_metrics",
+            files: files(),
+        },
         "summary" => {
             let pairs = |key: &str| {
                 let pairs = value[key].as_array().unwrap().iter();
@@ -149,6 +166,9 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
+                Operation::NeighborhoodMetrics { .. } if stage.output().is_some() => {
+                    Some("neighborhood_metrics")
+                }
                 Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. }
                     if stage.output().is_some() =>
                 {
@@ -157,6 +177,12 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Spikefree { .. } if stage.output().is_some() => Some("spikefree"),
                 Operation::Focal { .. } if stage.output().is_some() => Some("focal"),
                 Operation::PitFill { .. } if stage.output().is_some() => Some("pit_fill"),
+                Operation::Triangulate { .. } if stage.output().is_some() => Some("triangulate"),
+                Operation::Hulls if stage.output().is_some() => Some("hulls"),
+                Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
+                Operation::RegionGrowing { .. } if stage.output().is_some() => {
+                    Some("region_growing")
+                }
                 _ => None,
             })
             .collect();

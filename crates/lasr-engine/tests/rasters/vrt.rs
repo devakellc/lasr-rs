@@ -11,7 +11,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::made::{Dir, Input, data, hooked, pool, run, text, tiles};
-use super::runs::{FAR, Made, WAYS, image, made};
+use super::runs::{FAR, Made, WAYS, image, made, steps, stopped_at};
 use super::tiff::Vrt;
 
 fn raster(dir: &Dir, name: &str, methods: &[&str]) -> Value {
@@ -283,37 +283,22 @@ fn a_vrt_lists_no_file_of_a_chunk_that_failed() {
 /// has its name.
 #[test]
 fn an_interrupted_run_leaves_the_older_vrt() {
-    let calls = AtomicU32::new(0);
-    let of = |most: u32| {
+    let of = |at: u32| {
         let dir = Dir::new();
         std::fs::write(dir.0.join("a.vrt"), "before").unwrap();
-        calls.store(0, Ordering::Relaxed);
-        let stop = || calls.fetch_add(1, Ordering::Relaxed) >= most;
-        let made = made(
-            &document(&dir, "a.vrt", &json!({}), &["max"]),
-            &dir,
-            WAYS[0],
-            &stop,
-        );
-        (made, calls.load(Ordering::Relaxed))
+        let stages = json!([steps(), raster(&dir, "a.vrt", &["max"])]);
+        let text = String::from_utf8(text(&tiles(), &json!({}), &stages)).unwrap();
+        stopped_at(at, &text, &dir, WAYS[0])
     };
-    let (all, asked) = of(u32::MAX);
+    let (all, steps) = of(u32::MAX);
     assert_eq!(all.well().files.len(), 3);
-    let mut stopped = 0;
-    for most in 0..asked {
-        let (made, _) = of(most);
-        if made.ended.message.is_none() {
-            // Asked later than the first file got its name, or not at all: the number
-            // of questions goes by the time too.
-            assert_eq!(made.files.len(), 3, "{most} of {asked}");
-            assert_ne!(made.files["a.vrt"], b"before");
-            continue;
-        }
-        stopped += 1;
-        assert_eq!(names(&made), ["a.vrt"], "{most} of {asked}");
+    assert!(steps > 12, "{steps}");
+    for at in 0..steps {
+        let (made, _) = of(at);
+        assert!(made.ended.message.is_some(), "{at} of {steps}");
+        assert_eq!(names(&made), ["a.vrt"], "{at} of {steps}");
         assert_eq!(made.files["a.vrt"], b"before");
     }
-    assert!(stopped > 3, "{stopped} of {asked}");
 }
 
 /// EN-46 and EN-47: a chunk without points has a file in the VRT, a stopped one none,

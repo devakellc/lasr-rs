@@ -231,6 +231,40 @@ impl Column {
         Ok(Self(Data::Bytes { width, data }))
     }
 
+    /// Asks for room for so many more values, no more than that. When the system
+    /// does not have it nothing fails: the column then grows as values come.
+    pub fn reserve(&mut self, more: usize) {
+        let _ = each_numeric!(&mut self.0, v => v.try_reserve_exact(more), width, data => {
+            data.try_reserve_exact(more.saturating_mul(usize::from(width.get())))
+        });
+    }
+
+    /// Gives back the room that no value takes.
+    pub fn shrink_to_fit(&mut self) {
+        each_numeric!(&mut self.0, v => v.shrink_to_fit(), _width, data => data.shrink_to_fit());
+    }
+
+    /// Puts the values of another column behind its own, when both are of one type:
+    /// else nothing changes, and it gives `false`.
+    pub fn append(&mut self, other: &Self) -> bool {
+        if self.storage() != other.storage() {
+            return false;
+        }
+        macro_rules! same {
+            ($($variant:ident),*) => {
+                match (&mut self.0, &other.0) {
+                    $((Data::$variant(all), Data::$variant(more)) => all.extend_from_slice(more),)*
+                    (Data::Bytes { data: all, .. }, Data::Bytes { data: more, .. }) => {
+                        all.extend_from_slice(more);
+                    }
+                    _ => {}
+                }
+            };
+        }
+        same!(U8, I8, U16, I16, U32, I32, U64, I64, F32, F64);
+        true
+    }
+
     /// The storage type of the values.
     pub fn storage(&self) -> StorageType {
         each_numeric!(&self.0, v => element_storage(v), width, _data => StorageType::Bytes(*width))
@@ -342,6 +376,83 @@ mod tests {
 
     fn width(n: u16) -> NonZeroU16 {
         NonZeroU16::new(n).unwrap()
+    }
+
+    /// Of every type, whatever room there is; one of another type changes nothing.
+    #[test]
+    fn a_column_grows_by_the_values_of_another() {
+        let opaque = |data: &[u8]| Column::from_bytes(width(2), data.to_vec()).unwrap();
+        let columns: [[Column; 3]; 11] = [
+            [
+                vec![1u8].into(),
+                vec![2u8, 3].into(),
+                vec![1u8, 2, 3].into(),
+            ],
+            [
+                vec![1i8].into(),
+                vec![-2i8, 3].into(),
+                vec![1i8, -2, 3].into(),
+            ],
+            [
+                vec![1u16].into(),
+                vec![2u16, 3].into(),
+                vec![1u16, 2, 3].into(),
+            ],
+            [
+                vec![1i16].into(),
+                vec![-2i16, 3].into(),
+                vec![1i16, -2, 3].into(),
+            ],
+            [
+                vec![1u32].into(),
+                vec![2u32, 3].into(),
+                vec![1u32, 2, 3].into(),
+            ],
+            [
+                vec![1i32].into(),
+                vec![-2i32, 3].into(),
+                vec![1i32, -2, 3].into(),
+            ],
+            [
+                vec![1u64].into(),
+                vec![2u64, 3].into(),
+                vec![1u64, 2, 3].into(),
+            ],
+            [
+                vec![1i64].into(),
+                vec![-2i64, 3].into(),
+                vec![1i64, -2, 3].into(),
+            ],
+            [
+                vec![1f32].into(),
+                vec![2f32, 3.0].into(),
+                vec![1f32, 2.0, 3.0].into(),
+            ],
+            [
+                vec![1f64].into(),
+                vec![2f64, 3.0].into(),
+                vec![1f64, 2.0, 3.0].into(),
+            ],
+            [
+                opaque(&[1, 2]),
+                opaque(&[3, 4, 5, 6]),
+                opaque(&[1, 2, 3, 4, 5, 6]),
+            ],
+        ];
+        for (at, [first, more, all]) in columns.iter().enumerate() {
+            for room in [0, 1, 100, usize::MAX] {
+                let mut column = first.clone();
+                column.reserve(room);
+                assert!(!column.append(&columns[(at + 1) % columns.len()][1]));
+                assert_eq!(column, *first);
+                assert!(column.append(more));
+                column.shrink_to_fit();
+                assert_eq!(column, *all);
+            }
+        }
+        // Opaque values of another width are of another type.
+        let of_three = Column::from_bytes(width(3), vec![0; 3]).unwrap();
+        assert!(!opaque(&[1, 2]).append(&of_three));
     }
 
     #[test]

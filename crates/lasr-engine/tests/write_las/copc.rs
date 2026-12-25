@@ -220,6 +220,8 @@ fn a_box_holds_points_up_to_their_rounding() {
     assert_eq!(report.nodes.keys().map(|key| key[0]).max(), Some(5));
 }
 
+/// What tells the process of [`a_full_disk`] its case.
+#[cfg(target_os = "linux")]
 const FULL: &str = "LASR_RS_COPC_FULL_DISK";
 
 /// A disk that is full, which is here a limit of the system on the size of a file, for

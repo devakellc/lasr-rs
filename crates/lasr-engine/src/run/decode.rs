@@ -15,7 +15,7 @@ use super::shared::{Claim, Part};
 use super::strays::{self, Found};
 use super::window::{Indexed, WindowRun};
 use super::{Run, of_cloud};
-use crate::plan::{Chunk, Place};
+use crate::plan::{Chunk, Owners, Place};
 use crate::reads::{Plain, Reader, SharedSource, StoredBox, UnitId};
 use crate::runner::Error;
 
@@ -49,6 +49,9 @@ pub(super) struct Source<'r, 'c> {
     /// Whether its points keep the X and Y that it gives, once they are converted
     /// ([`ReadPlan::keeps_places`](crate::reads::ReadPlan::keeps_places)).
     pub(super) keeps_places: bool,
+    /// What says which chunk owns its points, when they keep that
+    /// ([`ReadPlan::keeps_owners`](crate::reads::ReadPlan::keeps_owners)).
+    pub(super) owners: Option<Arc<Owners<'r>>>,
     /// Whether it was read for the buffer alone and loses an attribute.
     pub(super) is_stripped: bool,
 }
@@ -367,8 +370,21 @@ impl<S> Run<'_, '_, S> {
             let [x, y, _] = points.schema().coordinates();
             SourcePlaces::new(points.x().to_vec(), points.y().to_vec(), [x, y])
         });
+        let owners = source.owners.as_ref().map(|owners| {
+            let [x, y, _] = points.schema().coordinates();
+            let all = points.flags().iter().zip(points.x().iter().zip(points.y()));
+            let whose = all.map(|(flags, (&at_x, &at_y))| {
+                let [x, y] = [x.coordinate(at_x), y.coordinate(at_y)];
+                match flags & BUFFERED {
+                    0 => owners.of_core(source.index, x, y),
+                    _ => owners.whose(source.index, x, y),
+                }
+            });
+            whose.collect()
+        });
         let mut points = source.conversion.convert(points)?;
         points.set_source_places(places);
+        points.set_owners(owners);
         if !self.filter.is_empty() {
             let mask = self.filter.evaluate_picked(&points);
             keep(&mut points, &mask)?;

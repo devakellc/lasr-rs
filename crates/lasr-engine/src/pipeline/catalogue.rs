@@ -48,17 +48,10 @@ const USER_CODE: Unsupported = Unsupported::NotPlanned("it runs R or Python code
 /// `type`.
 pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an object of R");
 
-/// Of `triangulate` with an `output`.
-pub(super) const VECTORS: Unsupported = Unsupported::Planned(4);
-
 /// Why the stage of this `algoname`, which is none of those supported, is
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
-            Unsupported::Planned(4)
-        }
-        "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),
         "write_pcd" => Unsupported::Deferred("PCD files"),

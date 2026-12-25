@@ -234,9 +234,10 @@ fn queries(r: &mut Rng, raster: &Raster, sources: &[Source], declared: &[plan::S
             Query::Rectangle(BoundingBox::new(x[0], y[0], x[1], y[1]).unwrap())
         })
         .collect();
+    let asked = r.pick(&[0.0, 0.4, 1.0, 2.5]) * raster.res;
     let cutting = Cutting {
         queries: &queries,
-        buffer: raster.buffer(0.0, true, false),
+        buffer: raster.buffer(asked, true, false),
         ..Cutting::default()
     };
     let whole = Chunks::new(declared.to_vec(), &cutting).unwrap();

@@ -222,7 +222,7 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
 
     /// Whether pieces are in the spill file.
     #[cfg(test)]
-    pub(super) fn spilled(&self) -> bool {
+    pub(crate) fn spilled(&self) -> bool {
         !self.state().space.is_empty()
     }
 

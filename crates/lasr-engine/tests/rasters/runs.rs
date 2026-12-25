@@ -1,20 +1,22 @@
 //! `rasterize` on the engine: the files that it writes.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lasr_core::{BoundingBox, Grid, PointCloud};
 use lasr_engine::engine::{Ended, Engine, Execute, Message, Needs, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::plan::Split;
 use lasr_engine::platform::Signal;
+use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::corpus::{self, CASES, Image, LARGE_CASES, is_as_lasr};
 use super::golden::{self, Manifest};
-use super::made::{Dir, Input, data, pool, run};
+use super::made::{Dir, Input, data, hooked, pool, run};
 use super::tiff::Tiff;
 
 /// How a run goes.
@@ -100,7 +102,8 @@ impl Made {
             StageResult::Rasterize(names)
             | StageResult::Spikefree(names)
             | StageResult::Focal(names)
-            | StageResult::PitFill(names) => Some(names),
+            | StageResult::PitFill(names)
+            | StageResult::WriteCog(names) => Some(names),
             _ => None,
         });
         let before = dir.0.to_str().unwrap();
@@ -123,10 +126,82 @@ pub fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// `interrupted` says whether the run got a signal. How often it is asked goes by the time:
+/// [`stopped_at`] stops a run at a step.
 pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
+    made_failing(text, dir, way, interrupted, None)
+}
+
+/// The same with a stage in the place of each `filter` that keeps all points and fails the
+/// chunk of this place.
+pub fn made_failing(
+    text: &str,
+    dir: &Dir,
+    way: Way,
+    interrupted: &(dyn Fn() -> bool + Sync),
+    fails: Option<usize>,
+) -> Made {
     let input = Input::of(text.as_bytes());
     let plan = input.plan();
-    let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
+    let call = |call: &'static str, chunk: Option<&StageChunk<'_>>| match (call, chunk) {
+        ("commit", Some(chunk)) if Some(chunk.plan().place()) == fails => {
+            Err(Error::Stage("it fails".into()))
+        }
+        _ => Ok(()),
+    };
+    let engine = match fails {
+        None => Engine::new(&plan).unwrap_or_else(|e| panic!("{e}")),
+        Some(_) => hooked(&plan, Needs::default(), &call),
+    };
+    ran(engine, dir, way, interrupted)
+}
+
+/// A stage for the pipelines of [`stopped_at`], right after the reader.
+pub fn steps() -> Value {
+    json!({"algoname": "filter", "filter": ["Z < 0"]})
+}
+
+/// A run that gets a signal once so many steps are behind it, and how many there were. They
+/// are what has happened, and as many in every run of a document, however long it takes:
+/// for each chunk the calls of [`steps`] that come once, and after the last chunk, when
+/// nothing waits any more, each time that the engine and its stages ask for a signal. The
+/// last of these is before the first file gets its name, so that a run ends at any step.
+pub fn stopped_at(at: u32, text: &str, dir: &Dir, way: Way) -> (Made, u32) {
+    let input = Input::of(text.as_bytes());
+    let plan = input.plan();
+    let (steps, are_joined) = (AtomicU32::new(0), AtomicBool::new(false));
+    let call = |call: &'static str, _: Option<&StageChunk<'_>>| {
+        if ["begin", "end", "commit", "merge", "join", "finish"].contains(&call) {
+            steps.fetch_add(1, Ordering::SeqCst);
+        }
+        if call == "finish" {
+            are_joined.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    };
+    let interrupted = || {
+        let step = match are_joined.load(Ordering::SeqCst) {
+            true => steps.fetch_add(1, Ordering::SeqCst),
+            // The runner asks every few milliseconds while it waits.
+            false => steps.load(Ordering::SeqCst),
+        };
+        step >= at
+    };
+    let made = ran(
+        hooked(&plan, Needs::default(), &call),
+        dir,
+        way,
+        &interrupted,
+    );
+    (made, steps.load(Ordering::SeqCst))
+}
+
+fn ran(
+    engine: Engine<'_, '_>,
+    dir: &Dir,
+    way: Way,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> Made {
     let warnings = Mutex::new(engine.warnings().to_vec());
     let tell = |message: Message<'_>| {
         if let Message::Warning(text) = message {
@@ -233,6 +308,9 @@ fn is_lasr(ids: &[&str], ways: &[Way]) {
         let named: usize = match *id {
             "rasterize_metrics_sparse" => 18,
             "rasterize_all_metrics" => 1985,
+            // Points on the south edge of the raster, which lasR loses (V21).
+            "rasterize_rectangles_rim" => 4,
+            "rasterize_rectangles_rim_streaming" => 2,
             _ => 0,
         };
         assert_eq!(skipped.values().flatten().sum::<usize>(), named, "{id}");
@@ -264,6 +342,9 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
             "rasterize_default_value",
             "rasterize_streaming_metrics",
             "rasterize_streaming_filter",
+            "rasterize_circle_rim",
+            "rasterize_rectangles_rim",
+            "rasterize_rectangles_rim_streaming",
             "rasterize_dsm",
             "rasterize_window",
             "rasterize_per_chunk",
@@ -273,6 +354,229 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
         ],
         &WAYS,
     );
+}
+
+/// A run with rasters whose chunks are split into pieces of few points, or not.
+fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
+    let input = Input::of(text.as_bytes());
+    let mut settings = ReadSettings::default();
+    if let Some(target) = target {
+        settings.split = Split {
+            target,
+            max_depth: 3,
+        };
+    }
+    let plan = ReadPlan::new(
+        &input.pipeline,
+        &input.catalog,
+        &input.sources,
+        settings,
+        &[],
+    );
+    let plan = plan.unwrap();
+    let pieces = plan.chunks().iter().filter(|c| c.piece().is_some()).count();
+    let (pool, files) = (pool(way.threads), OutputFiles::new(false, None).unwrap());
+    let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
+        settings.budget = way.budget;
+        settings.keep_going = way.keep_going;
+    });
+    let made = Made {
+        ended,
+        warnings: Vec::new(),
+        files: files_of(dir),
+    };
+    (made.well(), pieces)
+}
+
+/// DM-32: in a query with a buffer a metric that streams has the value that it has beside
+/// one that does not, in a run that streams and in one that is loaded, whether the query
+/// is split or not, and where queries overlap, touch or lie in one another.
+#[test]
+fn the_metrics_of_a_query_are_of_the_same_points() {
+    metrics_of_queries(&[1, 3], &WAYS[2..3], &[Some(200)]);
+}
+
+#[test]
+#[ignore = "takes a minute without optimizations"]
+fn large_fixtures_the_metrics_of_many_queries_are_of_the_same_points() {
+    metrics_of_queries(&[0, 1, 2, 3, 4], &WAYS, &[None, Some(200)]);
+}
+
+fn metrics_of_queries(numbers: &[usize], ways: &[Way], targets: &[Option<u64>]) {
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    let document = json!({"pipeline": [{"algoname": "build_catalog", "files": [file.clone()]},
+        {"algoname": "reader"}, {"algoname": "nothing"}]});
+    let b = Input::of(document.to_string().as_bytes()).catalog.sources()[0].bounds();
+    let at = |x: f64, y: f64| {
+        [
+            b.xmin() + x * (b.xmax() - b.xmin()),
+            b.ymin() + y * (b.ymax() - b.ymin()),
+        ]
+    };
+    let rectangles = |of: &[[f64; 4]]| {
+        let ends = |low: usize, axis: usize| -> Vec<f64> {
+            of.iter().map(|r| at(r[low], r[low + 1])[axis]).collect()
+        };
+        json!({"algoname": "reader", "xmin": ends(0, 0), "ymin": ends(0, 1),
+            "xmax": ends(2, 0), "ymax": ends(2, 1)})
+    };
+    let circles = |of: &[[f64; 3]]| {
+        let centre =
+            |axis: usize| -> Vec<f64> { of.iter().map(|c| at(c[0], c[1])[axis]).collect() };
+        let radius: Vec<f64> = of.iter().map(|c| c[2] * (b.xmax() - b.xmin())).collect();
+        json!({"algoname": "reader", "xcenter": centre(0), "ycenter": centre(1),
+            "radius": radius})
+    };
+    let mut pieces = [0; 2];
+    let readers = [
+        circles(&[[0.5, 0.45, 0.23]]),
+        circles(&[[0.4, 0.45, 0.2], [0.6, 0.5, 0.25]]),
+        rectangles(&[[0.12, 0.21, 0.83, 0.77]]),
+        rectangles(&[[0.1, 0.2, 0.47, 0.8], [0.47, 0.2, 0.9, 0.8]]),
+        rectangles(&[[0.3, 0.3, 0.6, 0.6], [0.1, 0.1, 0.9, 0.9]]),
+    ];
+    for (number, reader) in numbers.iter().map(|&number| (number, &readers[number])) {
+        let filter = [json!([""]), json!(["Intensity >= 3"])][number % 2].clone();
+        let raster = |dir: &Dir, method: Value, name: &str| {
+            json!({"algoname": "rasterize", "res": 1, "window": 1, "method": method,
+                    "filter": filter, "output": dir.text(name)})
+        };
+        let of = |rasters: &dyn Fn(&Dir) -> Vec<Value>, way: Way, target: Option<u64>| {
+            let dir = Dir::new();
+            let mut stages = vec![
+                json!({"algoname": "build_catalog", "files": [file.clone()], "buffer": 2}),
+                reader.clone(),
+            ];
+            stages.extend(rasters(&dir));
+            let text = json!({ "pipeline": stages }).to_string();
+            split_or_not(&text, &dir, way, target)
+        };
+        let streams = json!(["max", "min", "count"]);
+        let alone = |dir: &Dir| vec![raster(dir, streams.clone(), "a.tif")];
+        let both = |dir: &Dir| {
+            let all = json!(["max", "min", "count", "z_mean"]);
+            vec![
+                raster(dir, streams.clone(), "a.tif"),
+                raster(dir, all, "b.tif"),
+            ]
+        };
+        let (made, _) = of(&alone, WAYS[0], None);
+        let expected = made.image("a.tif");
+        assert!(expected.bands[2].1.iter().any(|&count| count > 1.0));
+        for &way in ways {
+            assert!(
+                of(&alone, way, None).0.files == made.files,
+                "{reader} {way:?}"
+            );
+            for &target in targets {
+                let (loaded, of_run) = of(&both, way, target);
+                pieces[usize::from(target.is_some())] += of_run;
+                assert!(
+                    loaded.files["a.tif"] == made.files["a.tif"],
+                    "{reader} {way:?}"
+                );
+                let beside = loaded.image("b.tif");
+                assert!(beside.bands[..3] == expected.bands[..], "{reader} {way:?}");
+            }
+        }
+    }
+    assert!(pieces[0] == 0 && pieces[1] > 3, "{pieces:?}");
+}
+
+/// DM-32: rectangles that touch or overlap give the counts of the one that they make up
+/// together, in runs of every kind; a file for each keeps all points of its own.
+#[test]
+fn rectangles_that_meet_count_each_point_once() {
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    let of = |ends: [&[f64]; 2], name: &str, way: Way, target: Option<u64>, loads: bool| {
+        let dir = Dir::new();
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [file.clone()]},
+            {"algoname": "reader", "xmin": ends[0], "xmax": ends[1],
+                "ymin": vec![4_400_003.0; ends[0].len()], "ymax": vec![4_400_027.0; ends[0].len()]},
+            {"algoname": "nothing", "loop": loads},
+            {"algoname": "rasterize", "res": 5, "window": 5, "method": ["count", "max"],
+                "output": dir.text(name)},
+        ]});
+        split_or_not(&text.to_string(), &dir, way, target)
+    };
+    let (west, east) = (500_018.0, 500_043.0);
+    let one: [&[f64]; 2] = [&[west], &[east]];
+    let (made, _) = of(one, "a.tif", WAYS[0], None, false);
+    let expected = made.image("a.tif");
+    for ends in [
+        [&[west, 500_031.5][..], &[500_031.5, east][..]],
+        [&[500_024.0, west], &[east, 500_037.0]],
+    ] {
+        let (made, _) = of(ends, "a.tif", WAYS[0], None, false);
+        assert!(made.image("a.tif") == expected, "{ends:?}");
+        let (made, pieces) = of(ends, "a.tif", WAYS[2], Some(200), true);
+        assert!(made.image("a.tif") == expected && pieces > 3, "{ends:?}");
+        let (made, _) = of(ends, "{XMIN}.tif", WAYS[2], None, false);
+        for (number, name) in made.files.keys().enumerate() {
+            let west: f64 = name.trim_end_matches(".tif").parse().unwrap();
+            let at = ends[0]
+                .iter()
+                .position(|&x| (x - west).abs() < 1.0)
+                .unwrap();
+            let own: [&[f64]; 2] = [&ends[0][at..=at], &ends[1][at..=at]];
+            let (alone, _) = of(own, "{XMIN}.tif", WAYS[0], None, false);
+            assert!(alone.files[name] == made.files[name], "{number} {name}");
+        }
+        assert_eq!(made.files.len(), 2);
+    }
+}
+
+/// D424: a query that is stopped before a raster owns none of its points and cells: what it
+/// shares with a later one is that one's, as if the first were not there. Stopped after the
+/// raster it is as if it were not stopped.
+#[test]
+fn a_query_that_is_stopped_owns_nothing() {
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    let count = json!([
+        {"algoname": "rasterize", "res": 2, "window": 2, "method": ["count", "max"]}]);
+    let triangles = json!([
+        {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+        {"algoname": "rasterize", "res": 2, "connect": "t"}]);
+    let both: [&[f64]; 2] = [&[500_018.0, 500_022.0], &[500_037.0, 500_043.0]];
+    let last: [&[f64]; 2] = [&both[0][1..], &both[1][1..]];
+    for stages in [&count, &triangles] {
+        // The values, without their places: the grid is over all queries.
+        let of = |ends: [&[f64]; 2], stop_at: Option<usize>, way: Way| {
+            let dir = Dir::new();
+            let mut all = vec![
+                json!({"algoname": "build_catalog", "files": [file.clone()]}),
+                json!({"algoname": "reader", "xmin": ends[0], "xmax": ends[1],
+                    "ymin": vec![4_400_003.0; ends[0].len()],
+                    "ymax": vec![4_400_027.0; ends[0].len()]}),
+            ];
+            all.extend(stages.as_array().unwrap().iter().cloned());
+            all.last_mut().unwrap()["output"] = json!(dir.text("a.tif"));
+            if let Some(at) = stop_at {
+                all.insert(at.min(all.len()), stop.clone());
+            }
+            let text = json!({ "pipeline": all }).to_string();
+            let made = made(&text, &dir, way, &|| false).well();
+            let bands = made.image("a.tif").bands;
+            let values = bands.into_iter().map(|(name, values)| {
+                let held = values.into_iter().filter(|&v| v != lasr_core::NODATA);
+                let mut held: Vec<f32> = held.collect();
+                held.sort_by(f32::total_cmp);
+                (name, held)
+            });
+            values.collect::<Vec<_>>()
+        };
+        let (whole, alone) = (of(both, None, WAYS[0]), of(last, None, WAYS[0]));
+        assert!(alone[0].1.len() > 50 && whole != alone, "{stages}");
+        for way in FAR {
+            // Before the reader, and between it and the raster.
+            for at in [1, 2] {
+                assert!(of(both, Some(at), way) == alone, "{at} {stages}");
+            }
+            assert!(of(both, Some(9), way) == whole, "{stages}");
+        }
+    }
 }
 
 /// The document of a pipeline over the two sources whose scales differ.
@@ -492,31 +796,25 @@ fn a_chunk_that_fails_leaves_nothing_in_the_raster() {
 /// the file stays.
 #[test]
 fn an_interrupted_run_leaves_no_raster() {
-    let calls = AtomicU32::new(0);
-    let of = |most: u32| {
+    let of = |at: u32| {
         let dir = Dir::new();
         let output = dir.text("a.tif");
         std::fs::write(&output, "before").unwrap();
         let stage = json!({"algoname": "rasterize", "res": 0.02, "window": 0.02,
             "method": ["max"], "output": output});
-        let text = over_scales(json!({}), json!([stage]));
-        calls.store(0, Ordering::Relaxed);
-        let stop = || calls.fetch_add(1, Ordering::Relaxed) >= most;
-        let made = made(&text, &dir, WAYS[0], &stop);
+        let text = over_scales(json!({}), json!([steps(), stage]));
+        let (made, steps) = stopped_at(at, &text, &dir, WAYS[0]);
         assert_eq!(made.files.len(), 1);
-        (made, calls.load(Ordering::Relaxed))
+        (made, steps)
     };
-    let (all, asked) = of(u32::MAX);
+    let (all, steps) = of(u32::MAX);
     assert_ne!(all.well().files["a.tif"], b"before");
-    // The last of the calls are those of the writer, one for each tile. How many come
-    // before goes by the time too, so that a late one may not come at all.
-    for most in [0, asked / 2, asked.saturating_sub(3)] {
-        let (made, _) = of(most);
-        if made.ended.message.is_none() && most > asked / 2 {
-            assert_ne!(made.files["a.tif"], b"before");
-            continue;
-        }
-        assert!(made.ended.message.is_some(), "{most} of {asked}");
+    // Eleven for the two chunks and the end of the first stage; the others are questions,
+    // also of the writer, one for each tile.
+    assert!(steps > 14, "{steps}");
+    for at in [0, 3, 8, steps / 2, steps - 3, steps - 1] {
+        let (made, _) = of(at);
+        assert!(made.ended.message.is_some(), "{at} of {steps}");
         assert_eq!(made.files["a.tif"], b"before");
     }
 }
@@ -718,7 +1016,7 @@ fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
 }
 
 /// A WKT that no GeoTIFF key holds (form 3 of IO-56).
-fn odd_crs() -> Value {
+pub fn odd_crs() -> Value {
     let wkt = golden::path("tests/data/wkt/gdal_esri102003_wkt1.wkt");
     json!({"algoname": "set_crs", "wkt": std::fs::read_to_string(wkt).unwrap()})
 }

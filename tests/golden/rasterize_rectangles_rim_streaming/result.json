@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/rectangles_rim.tif"
+    ]
+  }
+]

@@ -570,9 +570,10 @@ fn memory_is_bounded_by_the_points_alone() {
         [[0, 0], [0, 0]],
         [[0, 0], [i32::MAX, 0]],
         [[5, 0], [6, 9000]],
+        [[0, 0], [300, 300]],
     ] {
-        for points in [0, 1, 15, 16, 17, 1000, 4097] {
-            for cell in [1e-9, 1.0, 1e9] {
+        for points in [0, 1, 15, 16, 17, 1000, 4097, 100_000] {
+            for cell in [1e-9, 1.0, 1.99, 100.0, 1e9] {
                 let d = Incremental::new(plane(1.0, 1.0), bounds, cell, points);
                 let bytes = d.vertices.capacity() * size_of::<Corner>()
                     + d.faces.capacity() * size_of::<Face>()
@@ -583,6 +584,12 @@ fn memory_is_bounded_by_the_points_alone() {
                 assert!(
                     bytes as u64 <= most,
                     "{bounds:?} {points} {cell}: {bytes} {most}"
+                );
+                let sides = [0, 1].map(|k| f64::from(bounds[1][k]) - f64::from(bounds[0][k]));
+                let within = Incremental::memory_within(points as u64, sides, cell);
+                assert!(
+                    bytes as u64 <= within && within <= most,
+                    "{bounds:?} {points} {cell}: {bytes} {within}"
                 );
             }
         }
@@ -626,4 +633,66 @@ fn turning_ends() {
     sites.push([-1_000_000, 200_000]);
     let e = of(&sites);
     check("parabola from outside", &e);
+}
+
+/// A place on the outline of the points, on a side or at a corner of it, is outside,
+/// whatever the order of the points and the numbers of the triangles. One on a side
+/// between two triangles of the points is not.
+#[test]
+fn a_place_on_the_outline_is_outside() {
+    let mut r = Random(31);
+    let (mut on_sides, mut at_corners) = (0, 0);
+    for round in 0..60 {
+        // A lattice, a part of one, or points at random, turned in some rounds so that
+        // the outline has slanted sides with places on them.
+        let mut sites: Vec<Site> = match round % 3 {
+            0 => (0..5)
+                .flat_map(|x| (0..4).map(move |y| [4 * x, 4 * y]))
+                .collect(),
+            1 => (0..24).map(|_| [4 * r.below(6), 4 * r.below(6)]).collect(),
+            _ => r.sites(9, 20, 20),
+        };
+        if round % 2 == 1 {
+            sites
+                .iter_mut()
+                .for_each(|[x, y]| (*x, *y) = (*x + *y, *y - *x));
+        }
+        r.shuffle(&mut sites);
+        let d = of(&sites);
+        r.shuffle(&mut sites);
+        let same = of(&sites);
+        for x in -2..84 {
+            for y in -42..84 {
+                // Each half of a step.
+                let place = d
+                    .plane
+                    .place(f64::from(x) / 2.0, f64::from(y) / 2.0)
+                    .unwrap();
+                let holds = |t: Triangle| d.sides(place, t.0).iter().all(|&s| s >= 0);
+                let is_outside = d.triangles().any(|t| d.is_outer(t) && holds(t));
+                let found = d.locate_place(place).unwrap();
+                assert!(holds(found));
+                assert_eq!(d.is_outer(found), is_outside, "{x} {y} {sites:?}");
+                if is_outside {
+                    if d.triangles().any(|t| !d.is_outer(t) && holds(t)) {
+                        let is_corner = sites.iter().any(|&site| place.is_at(site));
+                        on_sides += usize::from(!is_corner);
+                        at_corners += usize::from(is_corner);
+                    }
+                    let other = same.locate_place(place).unwrap();
+                    assert!(same.is_outer(other));
+                    continue;
+                }
+                let other = same.locate_place(place).unwrap();
+                assert_eq!(turned(d.sites(found)), turned(same.sites(other)));
+                if x % 2 == 0 && y % 2 == 0 {
+                    assert_eq!(d.locate([x / 2, y / 2]), Some(found));
+                }
+            }
+        }
+    }
+    assert!(
+        on_sides > 500 && at_corners > 200,
+        "{on_sides} {at_corners}"
+    );
 }
