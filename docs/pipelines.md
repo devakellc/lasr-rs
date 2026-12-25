@@ -145,10 +145,9 @@ files that they write are in their `output`.
 
 ### From points to a terrain model
 
-Noise is found and deleted, the ground is
-found, and three rasters of 1 m are made: the terrain model from the ground, the
-surface model from the highest points, and the canopy height model from their
-heights above the terrain.
+Noise is found and deleted, the ground is found, and three rasters of 1 m are
+made: the terrain model from the ground, the surface model from the highest
+points, and the canopy height model from their heights above the terrain.
 
 ```json
 {
@@ -1124,12 +1123,6 @@ convex hull of the points.
 }
 ```
 
-The outline takes some 120 to 150 bytes of memory for each of its sides, beside
-what `lasr plan` names for a chunk: how many sides there are goes by the points
-on it, and is not known before the run. With a `max_edge` that is just above the
-distance between the points there is almost one side for each point. The run
-says so when that takes a chunk beyond the memory that it was given.
-
 GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
 bytes for each point on it. Of a run in several chunks it is in pieces, one
 feature for each chunk with triangles: for one outline join them in the program
@@ -1144,6 +1137,12 @@ that points outside the buffer could change, and the points at which triangles
 can be missing, as at a lake that lies across the edge of a file and is wider
 than the buffer: a larger `buffer` makes both fewer. Behind a matrix `hulls`
 needs a `connect`.
+
+The outline takes some 120 to 150 bytes of memory for each of its sides, beside
+what `lasr plan` names for a chunk: how many sides there are goes by the points
+on it, and is not known before the run. With a `max_edge` that is just above the
+distance between the points there is almost one side for each point. The run
+says so when that takes a chunk beyond the memory that it was given.
 
 Unlike lasR: the polygons are valid, with a hole in the part that has it, and
 leave out the triangles of the buffer; a chunk without a triangle has no
@@ -1489,25 +1488,6 @@ no-data. A raster of nothing but `max`, `min` and `count`, without a larger
 window, is made batch by batch in little memory; `default_value` has no effect
 on it.
 
-Where files are read alone with `independent_files`, or queries overlap, a cell
-of a raster in one file takes the value of any chunk that has one before the
-`default_value` of another. This does not hold for two other outputs. In a
-`.vrt` the default in the file of one chunk can hide the value in that of
-another. And `focal` and `pit_fill` take a default as a value in each chunk, so
-that their raster can keep what an earlier chunk made of a default where the
-raster before them has a value.
-
-Where queries meet, a point counts once, for the first query that has it. When
-the chunk of that one fails under `--keep-going`, or its reader leaves the point
-out with `head`, no other query counts it. Without a buffer `max`, `min` and
-`count` are put together over the queries, and the counts add up. With a buffer
-the cells at the rim of a query take the points of the buffer too, for every
-metric, and a cell that several queries reach has the value of the earliest that
-has one. A metric such as `z_mean`, or a larger `window`, brings a buffer of its
-own: the `count` of the cells at a rim can be higher with one beside it than
-alone. Behind a `transform_with` a matrix, `max`, `min` and `count` leave the
-buffer out.
-
 With `connect` the value of a cell is that of the triangle at its centre, in one
 band, and a cell whose centre is in no triangle is no-data. The points are those
 of the triangulation: `method`, `window`, `default_value` and `filter` are
@@ -1588,6 +1568,28 @@ tiles are far apart, so that one chunk takes them all, and no warning comes:
   ]
 }
 ```
+
+**Queries that meet, and files by themselves:** these paragraphs are for runs
+with several queries, or with `independent_files`.
+
+Where files are read alone with `independent_files`, or queries overlap, a cell
+of a raster in one file takes the value of any chunk that has one before the
+`default_value` of another. This does not hold for two other outputs. In a
+`.vrt` the default in the file of one chunk can hide the value in that of
+another. And `focal` and `pit_fill` take a default as a value in each chunk, so
+that their raster can keep what an earlier chunk made of a default where the
+raster before them has a value.
+
+Where queries meet, a point counts once, for the first query that has it. When
+the chunk of that one fails under `--keep-going`, or its reader leaves the point
+out with `head`, no other query counts it. Without a buffer `max`, `min` and
+`count` are put together over the queries, and the counts add up. With a buffer
+the cells at the rim of a query take the points of the buffer too, for every
+metric, and a cell that several queries reach has the value of the earliest that
+has one. A metric such as `z_mean`, or a larger `window`, brings a buffer of its
+own: the `count` of the cells at a rim can be higher with one beside it than
+alone. Behind a `transform_with` a matrix, `max`, `min` and `count` leave the
+buffer out.
 
 Unlike lasR: one raster for the run does not depend on how it is cut into
 chunks, where lasR loses or changes cells along the edges; with `connect` that
