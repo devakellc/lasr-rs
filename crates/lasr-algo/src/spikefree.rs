@@ -1130,13 +1130,35 @@ mod tests {
         }
     }
 
+    /// Through how many triangles the walks go for each of `cells` by `cells` over a square
+    /// of this side, in hundredths, and that the heights are those of places looked up alone.
+    fn steps_of_cells(points: &[[i32; 3]], side: i32, cells: u32) -> f64 {
+        use crate::delaunay::incremental::STEPS;
+        let made = surface(points, parameters(0.5, 0.5));
+        let end = f64::from(side) * CENTIMETRES;
+        let bbox = BoundingBox::new(0.0, 0.0, end, end).unwrap();
+        let grid = Grid::aligned(&bbox, end / f64::from(cells)).unwrap();
+        let mut heights = vec![0.0; (grid.nrows() * grid.ncols()) as usize];
+        // On one thread, whose steps are counted.
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        let steps = pool.unwrap().install(|| {
+            let before = STEPS.get();
+            fill(&made, &grid, &mut heights);
+            STEPS.get() - before
+        });
+        let round = |v: f64| (v / 0.0001).round() * 0.0001;
+        let alone = (0..grid.nrows()).flat_map(|row| (0..grid.ncols()).map(move |col| (row, col)));
+        for ((row, col), &height) in alone.zip(&heights) {
+            let [x, y] = grid.centre(Cell { row, col }).map(round);
+            assert_eq!(made.at(x, y).map_or(NODATA, |z| z as f32), height);
+        }
+        steps as f64 / heights.len() as f64
+    }
+
     /// The work for each cell is the same for sixteen times as many points, across the
-    /// gaps between them too, and the heights are those of places looked up alone.
+    /// gaps between them too.
     #[test]
     fn walks_do_not_get_longer_with_more_points() {
-        use crate::delaunay::incremental::STEPS;
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
-        let pool = pool.unwrap();
         let sizes = if cfg!(miri) { [100, 200] } else { [500, 8000] };
         for (k, count) in sizes.into_iter().enumerate() {
             let side = 1000 << (2 * k);
@@ -1145,26 +1167,20 @@ mod tests {
             for p in points.iter_mut().flat_map(|p| &mut p[..2]) {
                 *p += if *p < side { 0 } else { 6 * side };
             }
-            let made = surface(&points, parameters(0.5, 0.5));
-            let (end, cells) = (f64::from(8 * side) * CENTIMETRES, 80);
-            let bbox = BoundingBox::new(0.0, 0.0, end, end).unwrap();
-            let grid = Grid::aligned(&bbox, end / f64::from(cells)).unwrap();
-            let mut heights = vec![0.0; (grid.nrows() * grid.ncols()) as usize];
-            let steps = pool.install(|| {
-                let before = STEPS.get();
-                fill(&made, &grid, &mut heights);
-                STEPS.get() - before
-            });
-            let steps = steps as f64 / heights.len() as f64;
+            let steps = steps_of_cells(&points, 8 * side, 80);
             assert!(steps < 4.0, "{count}: {steps} steps for each cell");
-            let round = |v: f64| (v / 0.0001).round() * 0.0001;
-            let alone =
-                (0..grid.nrows()).flat_map(|row| (0..grid.ncols()).map(move |col| (row, col)));
-            for ((row, col), height) in alone.zip(heights) {
-                let [x, y] = grid.centre(Cell { row, col }).map(round);
-                assert_eq!(made.at(x, y).map_or(NODATA, |z| z as f32), height);
-            }
         }
+    }
+
+    /// From one large cell to the next is farther than from a point of the index: a walk
+    /// that always goes on from the last cell takes some 15 steps here.
+    #[test]
+    #[cfg_attr(miri, ignore = "of few points both ways are as short")]
+    fn walks_start_from_what_is_nearest() {
+        const COUNT: usize = 32_000;
+        let side = (10.0 * (COUNT as f64).sqrt()) as i32;
+        let steps = steps_of_cells(&Random(41).cloud(COUNT, side, 1, 300), side, 8);
+        assert!(steps < 6.0, "{steps} steps for each cell");
     }
 
     #[test]

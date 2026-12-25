@@ -5181,6 +5181,15 @@ points in four squares, 2.7 of their sides apart:
 - Not remedied: when nearly all points lie on the borders of gaps, as on two
   slanted lines far apart, 179 triangles for each cell among 100,000 points, 263
   before.
+- Shapes made by a program, like those of surveys, take less; no real file of a
+  road or a power line was measured. They are 5 km long and at 33 degrees to the
+  axes, with 200,000 points. For each cell of a raster, row by row: a corridor of
+  30 or 40 m, straight, winding or with corners, and two flight lines 200 m wide
+  and 0.8 or 3 km apart, 1.4 to 3.0; the edges of a road or three wires alone, 7
+  to 10. For each of the points themselves, as `transform_with` asks for them:
+  the straight corridor 34 in the order of flight, and the corridors 23 to 42 in
+  no order; the edges of the road and the wires about 100 in the order of flight,
+  and 190 to 270 in no order.
 - `transform_with` over a triangulation, on 2026-12-25: 1,000,000 points in no
   order all over a square of 3.2 km, whose ground, 1,000,000 points more, lies in
   its four corners. The run took 6.2 and 6.3 s of CPU, and 20.5 and 20.7 before.
@@ -5192,4 +5201,6 @@ points in four squares, 2.7 of their sides apart:
 ```sh
 cargo build --release -p lasr-algo --example delaunay
 target/release/examples/delaunay squares 2560000
+python3 tools/bench/survey_shapes.py corridor30 200000 points.xy  # --ordered
+target/release/examples/delaunay points.xy
 ```
