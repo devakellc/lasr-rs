@@ -45,6 +45,7 @@ mod writer;
 use std::fmt;
 use std::io::ErrorKind;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
@@ -495,6 +496,14 @@ impl LaxIndex {
     }
 }
 
+/// Whether an output can take the place of what is at `path`, as `write_lax` with
+/// `overwrite` tries it: a regular file that the user may write to. It is opened, and
+/// nothing is written.
+fn can_be_replaced(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|found| found.is_file())
+        && std::fs::OpenOptions::new().write(true).open(path).is_ok()
+}
+
 impl LasFile {
     /// The index in the `.lax` file beside a local file or, when there is none, that
     /// inside a LAZ file (IO-71), if there is one
@@ -535,7 +544,15 @@ impl LasFile {
         match index {
             Ok(index) => (Some(index), None),
             Err(reason) => {
-                let kind = WarningKind::IndexNotUsed { index: at, reason };
+                let is_in_the_way = match &at {
+                    Location::Local(path) if at != *self.location() => !can_be_replaced(path),
+                    _ => false,
+                };
+                let kind = WarningKind::IndexNotUsed {
+                    index: at,
+                    reason,
+                    is_in_the_way,
+                };
                 let location = self.location().clone();
                 (None, Some(Warning { location, kind }))
             }

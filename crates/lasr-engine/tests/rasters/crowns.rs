@@ -1,7 +1,7 @@
 //! `region_growing` (ST-32): the crowns of trees that a stage of the test hands on.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lasr_algo::cells::Cells;
@@ -11,7 +11,6 @@ use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{ConnectKey, Operation};
 use lasr_engine::plan::{self, Chunk, Chunks};
-use lasr_engine::platform::Signal;
 use lasr_engine::raster::{Layout, Merge, MergedCells, Patch, RasterWindow};
 use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::Error;
@@ -22,7 +21,7 @@ use super::corpus::{self, Image};
 use super::gaps::las;
 use super::golden::Manifest;
 use super::made::{Dir, Input, pool, run, text, tiles};
-use super::runs::{FAR, Made, WAYS, Way, files_of};
+use super::runs::{FAR, Made, WAYS, Way, files_of, steps, stopped_at};
 use super::tiff::Vrt;
 
 /// Of a chunk, before anything of it is given: an error of the test.
@@ -193,7 +192,6 @@ struct Runs<'t> {
     tops: &'t [[f64; 3]],
     way: Way,
     fails: Fails<'t>,
-    interrupted: &'t (dyn Fn() -> bool + Sync),
     /// The cells that the stage in the place of `transform_with` takes.
     taken: Option<&'t Mutex<Vec<Taken>>>,
     /// Where the bytes go that the runner counts for the chunk after the crowns.
@@ -213,7 +211,6 @@ impl Runs<'_> {
             tops,
             way,
             fails: &|_| false,
-            interrupted: &|| false,
             taken: None,
             counted: None,
             finds: false,
@@ -261,7 +258,6 @@ impl Runs<'_> {
                 warnings.lock().unwrap().push(text.to_owned());
             }
         };
-        let interrupted = || (self.interrupted)().then_some(Signal::Interrupt);
         let (pool, files) = (
             pool(self.way.threads),
             OutputFiles::new(false, None).unwrap(),
@@ -269,7 +265,6 @@ impl Runs<'_> {
         let ended = run(engine, &pool, &files, |settings| {
             settings.budget = self.way.budget;
             settings.keep_going = self.way.keep_going;
-            settings.interrupted = &interrupted;
             settings.tell = &tell;
         });
         Made {
@@ -1376,35 +1371,33 @@ fn a_crown_of_a_later_file_or_query_wins_over_none() {
 }
 
 /// Every file waits for the end of the run, so that a run that is stopped, whenever,
-/// leaves what was there before.
+/// leaves what was there before. The signal comes at a step of the run ([`stopped_at`]) and
+/// not after a time.
 #[test]
 fn an_interrupted_run_changes_no_file() {
-    let catalog = json!({"chunk": 40});
-    let tops = tops_of(bumps, &grid_of(&document(&catalog, "a.tif")));
-    let outputs = ["a.tif", "*_a.tif", "a.vrt"];
-    for output in outputs {
-        let of = |most: u32, asked: &AtomicU32| {
+    for output in ["a.tif", "*_a.tif", "a.vrt"] {
+        let of = |at: u32| {
             let dir = Dir::new();
             let older = ["a.tif", "a.vrt", "west_1_a.tif"];
             for name in older {
                 std::fs::write(dir.0.join(name), "before").unwrap();
             }
-            let mut runs = Runs::new(From::Function(bumps), &tops, WAYS[1]);
-            let stops = || asked.fetch_add(1, Ordering::Relaxed) >= most;
-            runs.interrupted = &stops;
-            let made = runs.made(&document(&catalog, &dir.text(output)), &dir);
+            let text = document(&json!({"chunk": 40}), &dir.text(output));
+            let mut document: Value = serde_json::from_str(&text).unwrap();
+            document["pipeline"]
+                .as_array_mut()
+                .unwrap()
+                .insert(2, steps());
+            let (made, steps) = stopped_at(at, &document.to_string(), &dir, WAYS[1]);
             let changed = made.files.values().any(|bytes| bytes != b"before");
-            assert_eq!(made.ended.message.is_none(), changed, "{output} {most}");
-            if !changed {
-                assert_eq!(dir.names(), older);
-            }
-            changed
+            (made.ended.message, changed, dir.names() == older, steps)
         };
-        let asked = AtomicU32::new(0);
-        assert!(of(u32::MAX, &asked));
-        let all = asked.into_inner();
-        for part in 0..8 {
-            of(all * part / 8, &AtomicU32::new(0));
+        let (message, changed, _, steps) = of(u32::MAX);
+        assert!(message.is_none() && changed, "{output}: {message:?}");
+        for at in (0..8).map(|part| steps * part / 8).chain([steps - 1]) {
+            let (message, changed, are_older, _) = of(at);
+            assert!(message.is_some(), "{output}: {at} of {steps}");
+            assert!(!changed && are_older, "{output}: {at} of {steps}");
         }
     }
 }
@@ -1505,6 +1498,48 @@ fn large_fixtures_crowns_of_chunks_are_those_of_one() {
         assert!(one.iter().flatten().count() > 5000);
         for chunk in [50.0, 100.0] {
             assert!(run(chunk, WAYS[3]) == one, "{id} {chunk}");
+        }
+    }
+}
+
+/// The exit of phase 4: where tops and crowns are both found in chunks of 50 and 100 m, on
+/// any number of threads, the trees are as many as those of one chunk and have its places,
+/// and each cell has the crown of the tree of the same place.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_trees_and_crowns_of_chunks_are_those_of_one() {
+    for (id, file, trees, least) in [
+        ("crowns_raster", "crowns.tif", 169, 5000),
+        ("crowns_megaplot", "crowns_megaplot.tif", 947, 30_000),
+    ] {
+        // The places of the trees, and that of the tree of each cell.
+        let run = |chunk: f64, way| {
+            let dir = Dir::new();
+            let mut runs = Runs::new(From::Points, &[], way);
+            runs.finds = true;
+            let made = runs.made(&of_case(id, chunk, &dir), &dir).well();
+            let tops: Value = serde_json::from_slice(&made.files["tops.geojson"]).unwrap();
+            let features = tops["features"].as_array().unwrap().iter();
+            let of = |feature: &Value| {
+                let place = feature["geometry"]["coordinates"].to_string();
+                (feature["id"].as_i64().unwrap() as i32, place)
+            };
+            let of: BTreeMap<i32, String> = features.map(of).collect();
+            assert_eq!(of.len(), trees, "{id} {chunk}");
+            let cells = made.image(file).bands.remove(0).1.into_iter();
+            let place = |value: f32| (value != NODATA).then(|| of[&(value as i32)].clone());
+            let cells: Vec<_> = cells.map(place).collect();
+            (of.into_values().collect::<BTreeSet<_>>(), cells)
+        };
+        let one = run(0.0, WAYS[0]);
+        assert_eq!(one.0.len(), trees, "{id}");
+        assert!(one.1.iter().flatten().count() > least, "{id}");
+        for chunk in [50.0, 100.0] {
+            for way in WAYS {
+                let (places, cells) = run(chunk, way);
+                assert!(places == one.0, "{id} {chunk} {way:?}: other trees");
+                assert!(cells == one.1, "{id} {chunk} {way:?}: other crowns");
+            }
         }
     }
 }

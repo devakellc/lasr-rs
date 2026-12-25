@@ -1,6 +1,6 @@
 # Test data
 
-The fixtures of lasr-rs (plan 2.3, work package P0-3). Seven groups, each
+The fixtures of lasr-rs (plan 2.3, work package P0-3). Eight groups, each
 with its own origin and license:
 
 | Where | What | Origin | License |
@@ -11,10 +11,11 @@ with its own origin and license:
 | `tests/data/raster/` | Two GeoTIFF files of 32 by 32 cells of 10 m over `Topography.las`, for `load_raster`: `topo_10m.tif` on multiples of 10 m with a hole without data, `topo_10m_beside.tif` 4 m beside them with two bands (V298) | Made by [rasters.py](../../tools/fixtures/rasters.py) | GPL-3, as this repository |
 | `tests/data/heights/` | `topography.laz`, the first point of each height of `Topography.las`, 46,779 points of which no two are equally high, for `spikefree` (ST-16) | Made by [heights.py](../../tools/fixtures/heights.py) from lasR's file | GPL-3 |
 | `tests/data/terrain/` | `west.laz` and `east.laz`, two tiles of 80 by 80 m side by side, points of ground, water and trees, for whole pipelines of the terrain stages | Cut from lasR's `Topography.las` by [terrain.py](../../tools/fixtures/terrain.py) | GPL-3 |
+| `tests/data/indexes/` | A LAZ file of 102,400 points and a LAS file of 400 beside it, without a spatial index, with that of lasR, with a wrong one and with that of lasr-rs, for `write_lax` (ST-37) | Made by [indexes.py](../../tools/fixtures/indexes.py), which describes them, with lasR; `own_*` by a test of `lasr-cli` | GPL-3, as this repository |
 | `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
-Everything committed under `tests/data` takes about 1.7 MB.
+Everything committed under `tests/data` takes about 1.8 MB.
 
 ## Synthetic fixtures
 

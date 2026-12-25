@@ -144,7 +144,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
     let rows = rows(&text, "## 8. Stage catalogue", "### 8.1");
     let (mut supported, mut refused) = (0, Vec::new());
     for row in &rows {
-        let (cell, phase, notes) = (row[0], row[2], row[3]);
+        let (cell, phase) = (row[0], row[2]);
         // The stage, and what of it the row is about.
         let (names, form) = match cell.split_once(" with ") {
             Some((names, _)) if names == "`rasterize`" => {
@@ -185,9 +185,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             let expected = match phase {
                 "Deferred" => "is not supported: it is deferred to a later version (".to_owned(),
                 "Not planned" => "is not supported and not planned: ".to_owned(),
-                phase if notes == "Optional" => {
-                    format!("is not supported: it is optional in phase {phase} of lasr-rs")
-                }
                 phase => {
                     assert!(phase.parse::<u8>().is_ok(), "{phase}");
                     format!("is not supported yet: it is planned for phase {phase} of lasr-rs")

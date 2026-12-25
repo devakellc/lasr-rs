@@ -1304,11 +1304,12 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// What was tolerated in the sources opened so far, in the order of the
-    /// catalog. For the end of a run: it grows as chunks open theirs.
+    /// catalog, but for what [`ReadPlan::warnings`] has. For the end of a run: it grows
+    /// as chunks open theirs.
     pub fn warnings_of_sources(&self) -> Vec<ReadWarning> {
         let mut late = lock(&self.late).clone();
         late.sort_by_key(|(source, _)| *source);
-        late.into_iter().map(|(_, warning)| warning).collect()
+        indexes::not_told(late, &self.warnings)
     }
 
     /// The pages of the hierarchies of COPC files that were left out so far

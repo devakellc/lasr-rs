@@ -39,7 +39,7 @@ on <- fixture("lasr", "Example.las")
 with <- list(ncores = sequential())
 ```
 
-`with$ncores` is required: lasR's default depends on the machine. Three
+`with$ncores` is required: lasR's default depends on the machine. Four
 helpers give paths:
 
 | Helper | Path under | Placeholder in the JSON |
@@ -47,6 +47,13 @@ helpers give paths:
 | `fixture(...)` | `tests/data` of the repository | `@TESTDATA@` |
 | `large(...)` | the data directory, `LASR_RS_DATA` | `@DATA@` |
 | `out(...)` | the output directory of the case | `@OUT@` |
+| `copy(...)` | copies of files of `tests/data`, made for the case, each with the `.lax` beside it | `@COPY@` |
+
+A case whose pipeline writes beside its inputs or into them, as `write_lax`
+does, names them with `copy()`: `corpus.py` refuses others. A program that runs
+the corpus and does not know `@COPY@` finds no such file, and so writes nothing
+either; the test of `lasr-cli` that runs it also looks that no file of
+`tests/data` has changed at the end, also when a case has failed.
 
 The header is a comment block: a description, then lines `Key: value`, a
 value continuing on the next comment lines:
@@ -95,7 +102,9 @@ the placeholders above, which the runner replaces:
 
 - `@TESTDATA@` by the directory `tests/data`;
 - `@DATA@` by the data directory;
-- `@OUT@` by an empty directory made for the case, where its outputs go.
+- `@OUT@` by an empty directory made for the case, where its outputs go;
+- `@COPY@` by a directory made for the case, with copies of the files that the
+  JSON names under it, the paths being those of `tests/data`.
 
 [cells/](cells) holds, per raster case, the cells in which lasr-rs is
 expected to differ from lasR, per band, written by
@@ -112,7 +121,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-340 cases: 326 made by lasR and 14 hand-written; 327 have golden files, 13
+352 cases: 338 made by lasR and 14 hand-written; 339 have golden files, 13
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -173,6 +182,14 @@ check an error or a crash.
   and `neighborhood_*`, whose builder lasR does not export.
 - `write_las` to LAS and LAZ, merged and per chunk, with and without
   `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries.
+- `write_lax`, on copies of a LAZ and a LAS file (`tests/data/indexes`): beside
+  and with `embedded`, on files without an index, with a good one that stays,
+  and with a wrong one, which `overwrite` replaces and by which lasR else loses
+  points (V86). The same run reads four rectangles by the index, one of them
+  over both files; the golden files are the points found. The same rectangles
+  by the indexes that lasR wrote (`lax_of_lasr*`), and, read by lasR, by those
+  that lasr-rs wrote (`lax_of_lasr_rs*`). All but the two with a wrong index
+  find the same points.
 - The processing options (`processing_*`): the four strategies, `buffer`,
   `chunk`, `independent_files`, `noprocess`, `progress`, `verbose` and the
   three log files.

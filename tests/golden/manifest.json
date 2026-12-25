@@ -104,6 +104,98 @@
       "size": 259164,
       "sha256": "d5df6dcb73a8a8a4338b13800e1859979b8830c311047e5020f4879e1e436241"
     },
+    "@TESTDATA@/indexes/lasr_beside/dense.lax": {
+      "size": 144,
+      "sha256": "9319fed9039d26b218b23d03a2fa26e4e187dfcbf91f0f468967b7caf0440994"
+    },
+    "@TESTDATA@/indexes/lasr_beside/dense.laz": {
+      "size": 3216,
+      "sha256": "658296bbee7686eb5bfa7c3813a7ee252b6a79f80af90dd6572f96aea8e0b20b"
+    },
+    "@TESTDATA@/indexes/lasr_beside/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/lasr_beside/sparse.lax": {
+      "size": 84,
+      "sha256": "a8fccb7b4cca2811ef463d6637f2253185cfe2f1e7f4b70a23e44b288d9b8c32"
+    },
+    "@TESTDATA@/indexes/lasr_inside/dense.laz": {
+      "size": 3420,
+      "sha256": "30d8fab2ca17b75d439e4df10bd2aaaffa5806b260cb68336864c6cafab6eb05"
+    },
+    "@TESTDATA@/indexes/lasr_inside/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/lasr_inside/sparse.lax": {
+      "size": 84,
+      "sha256": "a8fccb7b4cca2811ef463d6637f2253185cfe2f1e7f4b70a23e44b288d9b8c32"
+    },
+    "@TESTDATA@/indexes/own_beside/dense.lax": {
+      "size": 144,
+      "sha256": "e59ef743d09ed1823a5af2cfd28a0b4d3449324900d89b3933fa402532c90ec9"
+    },
+    "@TESTDATA@/indexes/own_beside/dense.laz": {
+      "size": 3216,
+      "sha256": "658296bbee7686eb5bfa7c3813a7ee252b6a79f80af90dd6572f96aea8e0b20b"
+    },
+    "@TESTDATA@/indexes/own_beside/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/own_beside/sparse.lax": {
+      "size": 84,
+      "sha256": "a8fccb7b4cca2811ef463d6637f2253185cfe2f1e7f4b70a23e44b288d9b8c32"
+    },
+    "@TESTDATA@/indexes/own_inside/dense.laz": {
+      "size": 3420,
+      "sha256": "5ffa6769e4d911c845a926f89e0550623290882a11dfac526188af1d850d45cd"
+    },
+    "@TESTDATA@/indexes/own_inside/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/own_inside/sparse.lax": {
+      "size": 84,
+      "sha256": "a8fccb7b4cca2811ef463d6637f2253185cfe2f1e7f4b70a23e44b288d9b8c32"
+    },
+    "@TESTDATA@/indexes/plain/dense.laz": {
+      "size": 3216,
+      "sha256": "658296bbee7686eb5bfa7c3813a7ee252b6a79f80af90dd6572f96aea8e0b20b"
+    },
+    "@TESTDATA@/indexes/plain/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/wrong_beside/dense.lax": {
+      "size": 144,
+      "sha256": "d86b23c2037a8a6959ac8c7478084bdaed1d6ec0b093671cd584a436139c1ec1"
+    },
+    "@TESTDATA@/indexes/wrong_beside/dense.laz": {
+      "size": 3216,
+      "sha256": "658296bbee7686eb5bfa7c3813a7ee252b6a79f80af90dd6572f96aea8e0b20b"
+    },
+    "@TESTDATA@/indexes/wrong_beside/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/wrong_beside/sparse.lax": {
+      "size": 84,
+      "sha256": "579d7d1b4c067a7d2f93a64ec7681fe1f440b0ce06df690a713ad9c3bef481b0"
+    },
+    "@TESTDATA@/indexes/wrong_inside/dense.laz": {
+      "size": 3420,
+      "sha256": "6be5b2128538e5c9282fcc19c4cb670ea45522c8d44abe8dd81601a29ea77a70"
+    },
+    "@TESTDATA@/indexes/wrong_inside/sparse.las": {
+      "size": 8227,
+      "sha256": "22e36c718d57fa725ab67dca1cde85926fe82d77c67e8fc3c3156b8cf8e23e52"
+    },
+    "@TESTDATA@/indexes/wrong_inside/sparse.lax": {
+      "size": 84,
+      "sha256": "579d7d1b4c067a7d2f93a64ec7681fe1f440b0ce06df690a713ad9c3bef481b0"
+    },
     "@TESTDATA@/lasr/Example.las": {
       "size": 1245,
       "sha256": "245b87ae15ff9c5ef002b69da2dc44d9ca07cfa979b3db5b79d3afbdae7a0c0b"
@@ -10620,6 +10712,54 @@
         "result.json",
         "example_kept.las.json",
         "example_kept.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "lax_of_lasr": {
+      "description": "The rectangles of write_lax through the .lax files that lasR wrote.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "lax_of_lasr_embedded": {
+      "description": "The rectangles of write_lax through the index that lasR put into the LAZ file.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "lax_of_lasr_rs": {
+      "description": "The rectangles of write_lax through the .lax files that lasr-rs wrote: the golden files are what lasR reads with them.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "lax_of_lasr_rs_embedded": {
+      "description": "The rectangles of write_lax through the index that lasr-rs put into the LAZ file: the golden files are what lasR reads with it.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -28906,6 +29046,124 @@
         "result.json",
         "example_14_6.las.json",
         "example_14_6.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax": {
+      "description": "write_lax beside copies of a LAZ and a LAS file without an index, which the same run then reads by it. Four rectangles: in one cell of the index, over two, over two others, and over the edge between the two files.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_embedded": {
+      "description": "As write_lax, with the index inside the LAZ file; that of the LAS file lies beside it all the same.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_kept": {
+      "description": "write_lax on files that have the .lax of lasR beside them, which stays.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_kept_embedded": {
+      "description": "write_lax on a LAZ file with the index of lasR inside, which stays.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_overwrite": {
+      "description": "write_lax anew over indexes that are not those of their files: with those lasR loses points (write_lax_wrong).",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_overwrite_embedded": {
+      "description": "As write_lax_overwrite, with the wrong index inside the LAZ file.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_wrong": {
+      "description": "write_lax without overwrite where the index beside each file is wrong.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V86"
+          ],
+          "touches": "a wrong index is used and points are lost",
+          "fields": [
+            "/0/summary",
+            "points.las"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_lax_wrong_embedded": {
+      "description": "As write_lax_wrong, with the wrong index inside the LAZ file.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V86"
+          ],
+          "touches": "a wrong index is used and points are lost",
+          "fields": [
+            "/0/summary",
+            "points.las"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "points.las.json",
+        "points.las"
       ],
       "reference_only": [],
       "other_outputs": []

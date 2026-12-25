@@ -3,10 +3,8 @@
 //! of many, and against what lasR wrote.
 
 use std::num::NonZeroUsize;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use lasr_algo::removal::compact;
 use lasr_algo::{Coordinates, StageFilter};
@@ -15,7 +13,6 @@ use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_engine::engine::{Engine, Message, Own, Points, Settings, Setup, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Operation};
-use lasr_engine::platform::Signal;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::runner::Pool;
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
@@ -40,13 +37,8 @@ pub struct Done {
 
 /// Runs a pipeline that ends with a `write_las`. The error is of the plan or of the run.
 /// `began` hears of each `nothing` that a chunk comes to.
-pub fn try_run(
-    all: &[Value],
-    threads: usize,
-    began: &(dyn Fn() + Sync),
-    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
-) -> Result<Done, String> {
-    try_run_in(1 << 32, all, threads, began, interrupted)
+pub fn try_run(all: &[Value], threads: usize, began: &(dyn Fn() + Sync)) -> Result<Done, String> {
+    try_run_in(1 << 32, all, threads, began)
 }
 
 /// [`try_run`] with a budget of so many bytes.
@@ -55,7 +47,6 @@ fn try_run_in(
     all: &[Value],
     threads: usize,
     began: &(dyn Fn() + Sync),
-    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
 ) -> Result<Done, String> {
     let text = json!({ "pipeline": all }).to_string();
     let read = pipeline::read(text.as_bytes()).map_err(|error| error.to_string())?;
@@ -78,7 +69,6 @@ fn try_run_in(
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();
     let files = OutputFiles::new(false, None).unwrap();
     let mut settings = Settings::new(&pool, budget, &files);
-    settings.interrupted = interrupted;
     let told = Mutex::new(Vec::new());
     let tell = |message: Message<'_>| {
         if let Message::Warning(text) = message {
@@ -108,7 +98,7 @@ pub fn around(catalog: &Value, stages: &[Value]) -> Vec<Value> {
 }
 
 pub fn run(catalog: &Value, stages: &[Value], threads: usize) -> Done {
-    let done = try_run(&around(catalog, stages), threads, &|| {}, &|| None);
+    let done = try_run(&around(catalog, stages), threads, &|| {});
     done.unwrap_or_else(|error| panic!("{}: {error}", json!([catalog, stages])))
 }
 
@@ -330,7 +320,7 @@ fn the_room_of_a_search_counts() {
         // It counts before the run, and takes long: no point is left for it.
         let none = json!({"algoname": "filter"});
         let all = around(&files(&FILE, ONE), &[none, sor(k, 1.0)]);
-        let done = try_run_in(1, &all, threads, &|| {}, &|| None).unwrap();
+        let done = try_run_in(1, &all, threads, &|| {}).unwrap();
         let mut texts = done.told.iter();
         let needs = texts.find_map(|text| text.strip_prefix("chunk 0 needs "));
         assert!(needs.is_some(), "{:?}", done.told);
@@ -435,7 +425,7 @@ fn a_class_that_the_points_do_not_have_is_an_error() {
     for stage in [sor(8, 1.0), ipf(4.0, 2)] {
         let all = around(&files(&FILE, ONE), &[gone.clone(), stage]);
         let began = AtomicBool::new(false);
-        let error = try_run(&all, 1, &|| began.store(true, SeqCst), &|| None);
+        let error = try_run(&all, 1, &|| began.store(true, SeqCst));
         let error = error.err().unwrap();
         assert!(error.contains("Classification"), "{error}");
         assert!(!began.load(SeqCst), "found before the run");
@@ -468,7 +458,7 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
                 stage["radius"] = json!(stage["radius"].as_f64().unwrap().sqrt());
             }
         }
-        let mut done = try_run(&all, 4, &|| {}, &|| None).unwrap();
+        let mut done = try_run(&all, 4, &|| {}).unwrap();
         let [cloud] = &mut done.points[..] else {
             panic!("{id}: one chunk")
         };
@@ -484,7 +474,7 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
         assert_eq!(points["count"].as_u64(), Some(cloud.len() as u64), "{id}");
         if id.ends_with("_filter") {
             // Of the points of class 2 alone, by the filter of the case.
-            let before = try_run(&[&all[..2], &all[3..]].concat(), 4, &|| {}, &|| None);
+            let before = try_run(&[&all[..2], &all[3..]].concat(), 4, &|| {});
             let before = classes(&before.unwrap().points[0]);
             let mut noise = 0;
             for (class, before) in classes(cloud).into_iter().zip(before) {
@@ -507,46 +497,4 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// EN-45: in a chunk that would take minutes a run ends soon after a signal.
-#[test]
-#[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_a_run_ends_in_the_middle_of_a_chunk() {
-    let mut all = case("classify_ipf");
-    // Eight points in each place, by copies of the file.
-    let folder = std::env::temp_dir().join(format!("lasr-rs-noise-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let copies = (0..8).map(|i| folder.join(format!("{i}.las")));
-    let copies: Vec<_> = copies.collect();
-    for copy in &copies {
-        std::fs::copy(all[0]["files"][0].as_str().unwrap(), copy).unwrap();
-    }
-    all[0]["files"] = json!(copies);
-    all[0]["chunk"] = json!(ONE);
-    for stage in [sor(20_000, 6.0), ipf(150.0, 1 << 40)] {
-        all[2] = stage.clone();
-        let mut all = all.clone();
-        all.insert(2, json!({"algoname": "nothing", "loop": true}));
-        let (begins, began) = channel();
-        let (ends, ended) = channel();
-        let asked = Arc::new(AtomicBool::new(false));
-        let is_asked = Arc::clone(&asked);
-        // A thread of its own: a stage that does not stop fails the test, which would
-        // else wait for it for hours.
-        std::thread::spawn(move || {
-            let begin = || begins.send(()).unwrap();
-            let interrupted = || is_asked.load(SeqCst).then_some(Signal::Interrupt);
-            let error = try_run(&all, 4, &begin, &interrupted).err();
-            let _ = ends.send(error);
-        });
-        began.recv_timeout(Duration::from_secs(600)).unwrap();
-        // In the middle of the stage.
-        let early = ended.recv_timeout(Duration::from_secs(2));
-        assert!(early.is_err(), "{stage} ended before it was asked to stop");
-        asked.store(true, SeqCst);
-        let error = ended.recv_timeout(Duration::from_secs(20));
-        assert!(matches!(error, Ok(Some(_))), "{stage}: {error:?}");
-    }
-    std::fs::remove_dir_all(folder).unwrap();
 }

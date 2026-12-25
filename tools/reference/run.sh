@@ -66,6 +66,8 @@
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
+#   tools/reference/run.sh indexes [--check]  tests/data/indexes: small clouds
+#                                             with the spatial indexes of lasR
 #   tools/reference/run.sh shell              a shell in the image
 #
 # Mounts: the repository read-only at /work, except the directory the step
@@ -83,7 +85,8 @@
 # tests/golden/geotiff_read for geotiff_read,
 # tests/golden/geojson for geojson, tests/golden/flatgeobuf for flatgeobuf,
 # tests/golden/outline for outline,
-# tests/data for fixtures, which replaces tests/data/synthetic); the data
+# tests/data for fixtures, which replaces tests/data/synthetic, and for indexes);
+# the data
 # directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
 # the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
 # at /runs. The
@@ -137,6 +140,7 @@ case $step in
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     terrain) cmd="python3 tools/fixtures/terrain.py"; writable=tests/data ;;
+    indexes) cmd="python3 tools/fixtures/indexes.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac

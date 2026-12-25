@@ -21,7 +21,7 @@ if (args[1] == "ours") {
     assign(name, do.call("$", list(before, name)), operations)
   operations$excecute_pipeline <- function(json) {
     if (reads_back(paste(readLines(json, warn = FALSE), collapse = "\n"))) {
-      cat('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, "", false]\n', sep = "", file = Sys.getenv("CALLS"), append = TRUE)
+      cat(paste0('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, "", false]\n'), file = Sys.getenv("CALLS"), append = TRUE)
       return(before$excecute_pipeline(json))
     }
     out <- tempfile(fileext = ".R"); told <- tempfile()

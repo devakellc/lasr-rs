@@ -1327,6 +1327,233 @@
     }
    ]
   },
+  "run_bands.bilinear.tif": {
+   "messages": [],
+   "sha256": "e402158ada268056ce8805ca6569a1461b25acbc5244b131db48012fbb1a84fd",
+   "size": [
+    1000,
+    2001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "max",
+     "sha256": "dff07f548b972722e3bd1f1c5d4d999e7e4d6887115f88f99a8935e712c6d3e8"
+    },
+    {
+     "name": "count",
+     "sha256": "6b5c2e4f70ba72740e90c2adaaf411db116c63a730f628424c1b84668b2e90fb"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      500,
+      1000
+     ],
+     "bands": [
+      {
+       "valid": 1077,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      },
+      {
+       "valid": 1077,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      250,
+      500
+     ],
+     "bands": [
+      {
+       "valid": 1887,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      },
+      {
+       "valid": 1887,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      }
+     ]
+    }
+   ]
+  },
+  "run_focal.average.tif": {
+   "messages": [],
+   "sha256": "7048bfd6fc5daa85f93c274496199e10561714c45b10db236bbf4abefbd2ac1c",
+   "size": [
+    501,
+    1001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "max",
+     "sha256": "3a6603c8dc5d4109025b47e6108fb004a77464ef88e817c1ac41d0c7b05b7f16"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      250,
+      500
+     ],
+     "bands": [
+      {
+       "valid": 3262,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      }
+     ]
+    }
+   ]
+  },
+  "run_mode.mode.tif": {
+   "messages": [],
+   "sha256": "5cbcd45e45ca71e4521acb49bec44cc45f625604cc0fe4f1d7d3289dd51bdef6",
+   "size": [
+    501,
+    1001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "count",
+     "sha256": "7d714fb46b92886957e13b7abced57570666f51863e99dfddd277693758cbb0d"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      250,
+      500
+     ],
+     "bands": [
+      {
+       "valid": 870,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      }
+     ]
+    }
+   ]
+  },
+  "run_one.cubic.tif": {
+   "messages": [],
+   "sha256": "b641579d353c2baa083c48655279f6777bcda4fac3d530e62a02ad0a145b8901",
+   "size": [
+    501,
+    1001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z_mean",
+     "sha256": "0b57713f33ef8153b1a6026b692b322513faae6823412673e21c3491def18498"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      250,
+      500
+     ],
+     "bands": [
+      {
+       "valid": 14292,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      }
+     ]
+    }
+   ]
+  },
+  "run_small.nearest.tif": {
+   "messages": [],
+   "sha256": "fdf81a1ac5534367b33b1d6a84201b2e4db7208c6a6a782e300e23191a5b41fa",
+   "size": [
+    21,
+    41
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "max",
+     "sha256": "da97a204ff53779a6f486f49f8289946ec096fdafe73963afb3976a0ba751153"
+    }
+   ],
+   "overviews": []
+  },
+  "run_tin.bilinear.tif": {
+   "messages": [],
+   "sha256": "a88b52292405b53987ffe84b350fe36373904088483870aa899a32d4a361cd13",
+   "size": [
+    501,
+    1001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "",
+     "sha256": "cd4d0b8b01d210c1e99be69d882c5ef7713724e421610f5fe19140bde73c726e"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      250,
+      500
+     ],
+     "bands": [
+      {
+       "valid": 121630,
+       "replaced": 0,
+       "nan": 0,
+       "unequal": 0,
+       "unequal_nan": 0
+      }
+     ]
+    }
+   ]
+  },
   "tile.bilinear.tif": {
    "messages": [],
    "sha256": "930cd52eaf3d941b4bfcb4989cb6bcc6c1d6bd7e1ea9a76faae3a0569cd99307",

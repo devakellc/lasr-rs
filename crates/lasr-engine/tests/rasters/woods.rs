@@ -2,7 +2,7 @@
 //! ST-35), and what they write: a run in many chunks finds the trees and the crowns of a run
 //! in one, whatever comes before them and beside them. No stage is replaced.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lasr_core::NODATA;
 use serde_json::{Value, json};
@@ -605,6 +605,42 @@ fn tops_that_nobody_takes_are_those_of_one_chunk() {
             assert!(one == many, "{connected} {chunk}: {}", one.unlike(&many));
         }
     }
+}
+
+/// A tree among the cells of a raster file is in the file of the chunk whose core region
+/// holds the centre of its cell, also when an earlier one touches the cell.
+#[test]
+fn tops_of_a_raster_file_are_in_the_file_of_their_chunk() {
+    let dir = Dir::new();
+    let files = one_file(&dir, 85);
+    let heights = dir.text("heights.tif");
+    let writes = json!({"algoname": "rasterize", "res": 3, "method": "max", "output": heights});
+    let run = |catalog: Value, stages: Value, dir: &Dir, way| {
+        let text = String::from_utf8(text(&files, &catalog, &stages)).unwrap();
+        made(&text, dir, way, &|| false).well().files
+    };
+    let _ = run(json!({}), json!([writes]), &dir, FAR[0]);
+    let out = Dir::new();
+    let stages = json!([
+        {"algoname": "load_raster", "file": heights, "uid": "r"},
+        {"algoname": "local_maximum", "connect": "r", "ws": 5, "min_height": 2,
+            "output": out.text("*_t.geojson")},
+    ]);
+    // The lines at 25 lie within the cells from 24 to 27, whose centres are of the later
+    // square to the east, and of the northern one.
+    let mut on_a_line = 0;
+    for (name, file) in run(json!({"chunk": 25}), stages, &out, FAR[1]) {
+        let squares: BTreeSet<[i64; 2]> = features(&file)
+            .into_iter()
+            .map(|(_, [x, y, _])| {
+                let place = [x, y].map(f64::from_bits);
+                on_a_line += usize::from(place.contains(&25.5));
+                place.map(|v| (v / 25.0).floor() as i64)
+            })
+            .collect();
+        assert!(squares.len() <= 1, "{name}: {squares:?}");
+    }
+    assert!(on_a_line > 1);
 }
 
 /// The trees of a run in the order of their numbers, and the raster of its crowns.
