@@ -243,6 +243,12 @@ when `buffer` is not 0. So `buffer` is for `write_las` with
 of a [`triangulate`](#triangulate) do.
 With `independent_files` there is none, and results have seams.
 
+Most stages share out the points of one chunk among all threads. `triangulate`,
+`spikefree` and `classify_with_ptd` sort them on all threads, but join them to
+triangles on one, which is most of their work. More threads help there with more
+chunks: for one large file set `chunk`, for example so that there are as many
+squares as threads or a few more.
+
 ## Processing
 
 Every key of `processing` is optional.
