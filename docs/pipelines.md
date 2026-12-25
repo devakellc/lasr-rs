@@ -2235,6 +2235,9 @@ something, in the order of the pipeline: `load_matrix`, `local_maximum`,
 `rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `summarise`,
 `write_cog` and `write_las`. A pipeline without such a stage gives `[]`.
 Progress, warnings, errors and the text of `info` go to standard error.
+Of the warnings the first 1,000 are printed, those before a run and those during
+it counted together, and a last line says how many more there were; `lasr plan`
+prints no more either.
 
 **The report** says how the run went:
 
@@ -2250,7 +2253,7 @@ Progress, warnings, errors and the text of `info` go to standard error.
 | `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
 | `new_files` | The files of the run that had got their names when it failed; those of a chunk are with the chunk in `failed_chunks` |
 | `outside_bounds` | Points outside the box that the header of their file declares |
-| `warnings` | Every warning |
+| `warnings` | The first 1,000 warnings, and how many more there were |
 
 **The exit status** is
 
