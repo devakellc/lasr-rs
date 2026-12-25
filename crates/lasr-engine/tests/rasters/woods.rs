@@ -465,6 +465,33 @@ fn tops_behind_a_matrix_are_those_of_one_chunk() {
     assert!(one == found(&files, &json!({"chunk": 25}), &stages, &FAR));
 }
 
+/// Tops alone, whose need no stage after them hides: among the cells of a raster, and among
+/// the points.
+#[test]
+fn tops_that_nobody_takes_are_those_of_one_chunk() {
+    let dir = Dir::new();
+    let files = one_file(&dir, 84);
+    for connected in [true, false] {
+        let stages = |dir: &Dir| {
+            let mut tops = json!({"algoname": "local_maximum", "ws": 9, "min_height": 2,
+                "output": dir.text("tops.geojson")});
+            if connected {
+                tops["connect"] = "r".into();
+            }
+            json!([
+                {"algoname": "rasterize", "res": 1, "method": "max", "uid": "r"},
+                tops,
+            ])
+        };
+        let one = found(&files, &json!({}), &stages, &FAR[..1]);
+        assert!(one.tops.len() > 10);
+        for chunk in [10, 17] {
+            let many = found(&files, &json!({"chunk": chunk}), &stages, &FAR);
+            assert!(one == many, "{connected} {chunk}: {}", one.unlike(&many));
+        }
+    }
+}
+
 /// The trees of a run in the order of their numbers, and the raster of its crowns.
 struct Numbered {
     places: Vec<[u64; 3]>,
