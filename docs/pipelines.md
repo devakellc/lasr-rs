@@ -243,8 +243,8 @@ model with it, all over the chunk and not only along its edges, as in lasR: the
 cloth starts at the lowest point that the chunk reads, and so meets the ground
 at another speed. Four real tiles by files, against all four in one chunk: 2,867
 of 201,763 cells of 1 m differ by more than half a metre, by 3 m at most. A
-hilly tile in four squares, against the whole: 8,239 of 81,289 cells, by 6.4 m
-at most. A larger `buffer` is no cure: one of 50 changed little. With the
+hilly tile in squares of 143 m, against the whole: 8,239 of 81,289 cells, by 6.4
+m at most. A larger `buffer` is no cure: one of 50 changed little. With the
 ground that the files came with it was 17 and 7 cells. So use the ground that
 the files came with where there is one, look at the model before you use it, on
 slopes most of all, and do not compare models from runs with other chunks.
@@ -278,10 +278,11 @@ points with their heights above the ground:
 ```
 
 - Choose the `res` of the canopy as [above](#from-points-to-a-terrain-model): a
-  hole in it can hide a tree.
-- `ws` and `max_cr` are the size of the crowns that you expect. Keep `ws` above
-  twice the `res`, or each cell is compared with too few others: with a `ws` of
-  5 a `res` of 3 found 5,650 trees on a file where 2 found 2,059.
+  hole in it can hide a tree, and makes false tops beside it.
+- `ws` and `max_cr` are the size of the crowns that you expect. Make `ws` at
+  least three times the `res`, or a cell is not compared with those at its
+  corners, and one tree has several tops: on a file with a `res` of 2 a `ws` of
+  5 found 2,059, and one of 6 found 1,228.
 - `trees.fgb` has a point for each top, whose Z is the height of the tree, with
   the number of the tree in the attribute `id`. The numbers start at 0.
 - `crowns.tif` is a raster whose cells hold the number of their tree. For
@@ -566,7 +567,7 @@ With it most stages give the same whatever the chunks are. These do not:
 | `classify_with_ptd`, `classify_with_sor` | Classes, since each chunk is judged by itself | The same |
 | `triangulate`, and what is made of it: rasters, heights, outlines | Triangles in gaps that are wider than the buffer. A warning counts the cells or points | A `buffer` wider than the gaps, or a `max_edge` below it, which leaves few |
 | `transform_with` a raster | Points far from a cell with data. A warning counts them | A `buffer` wider than the gaps in the points and in the raster |
-| `svd`, `neighborhood_metrics` | Neighbours that lie beyond the buffer. A warning counts them | The `buffer` that the warning names |
+| `svd`, `neighborhood_metrics` | Neighbours that lie beyond the buffer. A warning counts them | A larger `buffer`; the warning names one when it can |
 | `spikefree`, `region_growing` | A few cells near the edges | A larger `buffer`; a `max_cr` that is not below the size of the crowns |
 | `sampling_poisson` | A few points near the edges, many with a `shuffle_size` of 0 | A random order |
 | Rasters with [a file for each chunk](#rasterize) | Points on an edge can count in two files, or in none | One file |
@@ -1422,7 +1423,7 @@ one point.
 
 It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
 there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
-warning counts the trees and names the `buffer` that finds them.
+warning counts the trees, and names the `buffer` that finds them when it can.
 
 ```json
 {
@@ -2077,7 +2078,7 @@ decimal point. Points that the filter leaves out have 0, or what an earlier
 
 It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
 there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
-warning counts them and names the `buffer` that finds them.
+warning counts them, and names the `buffer` that finds them when it can.
 
 With fewer than three neighbours, or all at one place, there is no shape: λ1 to
 λ3, `omnivariance` and `eigensum` are 0, and the others are not a number. The
@@ -2616,9 +2617,10 @@ look for:
 | `triangles can be missing at` | The same for the triangles of `triangulate` and the outlines of `hulls` | The same |
 | `is not sure` | The same for the points of a `transform_with`: they have a value, taken from what the chunk had read | The same |
 | `without a value` | `transform_with` deleted points for which there was no height, as in the holes that `max_edge` leaves | A larger `max_edge`, or 0 |
+| `no point to triangulate` | `transform_with` deleted all points of a chunk, for none in it meets the `filter` of `triangulate` | See whether the files [have ground](#from-points-to-a-terrain-model) |
 | `there is no triangle in the whole run` | A stage that takes triangles gets nothing, and a terrain model is empty: most often no point meets the `filter` of `triangulate` | See whether the files [have ground](#from-points-to-a-terrain-model) |
 | `there is no cell with a value in the whole run` | The same for a raster of the points | Look at the `filter` |
-| `may have nearer neighbours than those that were found` | Points are so sparse that the nearest `k` may lie beyond the buffer | The `buffer` that the warning names |
+| `may have nearer neighbours than those that were found` | Points are so sparse that the nearest `k` may lie beyond the buffer | A larger `buffer`; the warning names one when it can |
 | `before it decides for each chunk by itself` | The ground or the noise was found chunk by chunk, and the terrain model depends on the cut, by metres in places. No other warning counts these cells | No `chunk`, so that a chunk is as large as a file: [how much it is](#when-the-ground-is-not-classified) |
 | `are cut into pieces, on which results depend` | A very large COPC file or EPT dataset is cut further: see [there](#very-large-copc-files-and-ept-datasets) | A `chunk` |
 | `the cloth still fell when its steps ended` | Ground is missing: see [`classify_with_csf`](#classify_with_csf) | More `iterations` |
@@ -2638,14 +2640,15 @@ look for:
 `transform_with` after it that of points that are not sure. Whether to worry
 goes by where the cells are. Four real tiles side by side, 455 m by 455 m
 together, with the ground that they came with, gave 145 cells with a value and
-4,825 without one, of 200,000. With all points in the buffer 39 of the 145 did
-change, half of them by less than 40 cm and the most by 1.3 m, and 468 of the
-4,825 got a value; the others lie beyond the ground points at the outer edge.
+4,825 without one, of 200,000. With all points in the buffer 39 of the 145
+changed by more than 5 cm, half of them by less than 40 cm and the most by 1.3
+m, and 468 of the 4,825 got a value; the others lie beyond the ground points at
+the outer edge.
 
 - A small number along the edges is no reason to run again.
 - For a lake, a quarry or a wide roof across an edge give a `buffer` wider than
-  it. A tile with a lake, in squares of 143 m, had 64 wrong cells, 9 with a
-  `buffer` of 40 and none with 80.
+  it. A tile with a lake, in squares of 143 m, had 64 cells that were wrong by
+  more than 5 cm, 9 with a `buffer` of 40 and none with 80.
 - The numbers do not go to 0. On the four tiles a `buffer` of 40 left 179 and
   4,781 cells in the warning, and 6 wrong ones in place of 39: a cell that gets
   a value moves from the second number to the first. When the `buffer` is wider
