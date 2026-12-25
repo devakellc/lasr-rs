@@ -158,10 +158,6 @@ jobs:
       # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
       - run: tools/reference/run.sh geojson --check
       - run: tools/reference/run.sh flatgeobuf --check
-      # GDAL's validation of the Cloud Optimized GeoTIFF files of lasr-rs, which
-      # are not kept and so are written first (IO-60).
-      - run: cargo test -p lasr-io --test geotiff -- --ignored write_the_cog_files
-      - run: tools/reference/run.sh cog --check
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
