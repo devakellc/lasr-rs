@@ -18,6 +18,8 @@ macOS (arm64) and Windows (x86-64).
 - `lasr plan` says what a run would read, and how, with estimates of points,
   bytes and memory, before anything is read.
 - `lasr info` prints the headers of the sources, as text or as JSON.
+- For other programs a C interface, `lasr-capi`: a shared library with a header,
+  which is built from the source (`docs/c-interface.md`).
 - Sources: LAS 1.0 to 1.4 and LAZ with `.lax` indexes, COPC, EPT datasets, and
   virtual point clouds (`.vpc`), on this machine, over HTTP and HTTPS, and on
   S3. Of a remote source only what is needed is fetched, many requests at once;
