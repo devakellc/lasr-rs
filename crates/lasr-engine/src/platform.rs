@@ -6,6 +6,7 @@
 //!   what the system reports and what the control groups leave;
 //! - [`process_memory`] is what the process holds now and held at most (EN-28);
 //! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
+//! - [`block_write_signals`] keeps a write that fails from ending the process (D441);
 //! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
 //!   what `File::sync_all` does not fall back to (EN-37).
 //!
@@ -319,9 +320,27 @@ pub fn raise_open_files() {
     }
 }
 
+/// Blocks the signals that a write can bring, for this thread and those that it starts:
+/// `SIGPIPE`, of a pipe that nobody reads any more, and `SIGXFSZ`, of a file beyond the
+/// limit of the process (D441). Both go to the thread that writes, and end the process
+/// unless something else is done with them. Where they are blocked the write fails with
+/// its error instead. What the process does with them is not touched. Windows has neither.
+///
+/// It has no error to give: the system takes every mask, and without this one a run goes
+/// on as well.
+pub(crate) fn block_write_signals() {
+    #[cfg(unix)]
+    {
+        let set = signal::of_writes();
+        // SAFETY: the pointer is valid for the set, which the call reads, and the old
+        // mask is not asked for.
+        unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut()) };
+    }
+}
+
 /// The handler of the signals of Unix.
 #[cfg(unix)]
-mod signal {
+pub(crate) mod signal {
     use std::io;
     use std::mem::MaybeUninit;
     use std::ptr;
@@ -375,6 +394,43 @@ mod signal {
         // SAFETY: the call wrote it; zero bytes are a value too.
         let now = unsafe { now.assume_init() };
         Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
+    pub(super) fn of_writes() -> libc::sigset_t {
+        let mut set = MaybeUninit::<libc::sigset_t>::zeroed();
+        // SAFETY: the first call writes the whole set, to memory of its size and
+        // alignment. The others change it, and take numbers of signals that there are.
+        unsafe {
+            libc::sigemptyset(set.as_mut_ptr());
+            libc::sigaddset(set.as_mut_ptr(), libc::SIGPIPE);
+            libc::sigaddset(set.as_mut_ptr(), libc::SIGXFSZ);
+            set.assume_init()
+        }
+    }
+
+    /// Has these signals end the process, as in a program that is not written in Rust.
+    #[cfg(test)]
+    pub(crate) fn writes_end_the_process() {
+        for number in [libc::SIGPIPE, libc::SIGXFSZ] {
+            // SAFETY: the action is that of the system, and no memory is passed.
+            let previous = unsafe { libc::signal(number, libc::SIG_DFL) };
+            assert_ne!(previous, libc::SIG_ERR);
+        }
+    }
+
+    /// Whether this thread blocks each of them.
+    #[cfg(test)]
+    pub(crate) fn writes_are_blocked() -> [bool; 2] {
+        let mut mask = MaybeUninit::<libc::sigset_t>::zeroed();
+        // SAFETY: without a new mask the call writes the one that there is, to memory of
+        // its size and alignment, which the others read.
+        unsafe {
+            let none = ptr::null();
+            let status = libc::pthread_sigmask(libc::SIG_BLOCK, none, mask.as_mut_ptr());
+            assert_eq!(status, 0);
+            [libc::SIGPIPE, libc::SIGXFSZ]
+                .map(|number| libc::sigismember(mask.as_ptr(), number) == 1)
+        }
     }
 
     /// Has the first signal come at another time than it did.
