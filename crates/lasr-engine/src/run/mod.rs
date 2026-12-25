@@ -76,7 +76,7 @@ use lasr_core::{PointCloud, Schema};
 use crate::pipeline::Operation;
 use crate::plan;
 use crate::reads::{Mode, ReadError, ReadPlan, WindowLimits};
-use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
+use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner, SmallerChunks};
 use first::First;
 use memory::Shortfalls;
 pub(crate) use memory::least as least_memory;
@@ -521,13 +521,13 @@ pub fn run<S: Stages>(
     runner.revise = &revise;
     let at_most = |place| state.at_most(place);
     runner.at_most = &at_most;
-    runner.cut = plan
-        .chunks()
-        .iter()
-        .next()
-        .is_some_and(|c| c.query().is_none())
-        // Where the stages may take all of it, fewer threads are the advice.
-        && settings.beside.most() < runner.memory;
+    // Where the stages may take all of it, fewer threads are the advice.
+    if settings.beside.most() < runner.memory
+        && let Some(chunk) = plan.chunks().get(0)
+    {
+        let is_alone = plan.pipeline().catalog().independent_files;
+        runner.smaller = SmallerChunks::of(is_alone, chunk.query().is_some());
+    }
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),

@@ -1,6 +1,7 @@
 {
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Keypoint"]},
   "buffer": 0.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[273480.0,5274480.0,273520.0,5274520.0],"buffer_sources":[],"circle":[273500.0,5274500.0,20.0],"error":null,"estimate":{"bytes":556444,"memory":971789,"points_decoded":19873,"points_kept":1695},"index":0,"name":"Topography_0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
     {"bounds":[273590.0,5274390.0,273610.0,5274410.0],"buffer_sources":[],"circle":[273600.0,5274400.0,10.0],"error":null,"estimate":{"bytes":350924,"memory":590926,"points_decoded":12533,"points_kept":424},"index":1,"name":"Topography_1","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},

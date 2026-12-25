@@ -1,6 +1,7 @@
 {
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"],"left_out":[]},
   "buffer": 0.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[885100.0,629990.0,885120.0,630010.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":1743205,"memory":8983779,"points_decoded":249506,"points_kept":8517},"index":0,"name":"bcts_4_0","piece":null,"sources":[2,3],"stopped_at":null,"whole":"stage"}
   ],

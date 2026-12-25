@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use crate::output::{LineFile, OutputError, OutputPath};
-use crate::plan::is_raised;
+use crate::plan::{is_raised, of_pieces};
 use crate::printable;
 use crate::report::without_secrets;
 
@@ -291,6 +291,8 @@ pub struct Processing {
     pub is_streaming: bool,
     /// The buffer of the run (EN-15).
     pub buffer: f64,
+    /// That of the pieces of files that are run alone (D452).
+    pub buffer_of_pieces: Option<f64>,
     /// The buffer that the user asked for, 0 for none.
     pub asked: f64,
     /// The threads of the pool.
@@ -336,7 +338,7 @@ impl LogFile {
                 let (width, asked) = (run.buffer, run.asked);
                 format!("{width}, not the {asked} asked for: the stages need more")
             }
-            false => format!("{:.1}", run.buffer),
+            false => format!("{:.1}{}", run.buffer, of_pieces(run.buffer_of_pieces)),
         };
         file.add(&format!(
             "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {buffer}\n  \

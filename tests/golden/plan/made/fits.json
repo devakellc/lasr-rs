@@ -1,6 +1,7 @@
 {
   "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld","Overlap"]},
   "buffer": 12.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[500016.0,4400000.02,500047.99,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":227866,"memory":222656,"points_decoded":3002,"points_kept":3002},"index":0,"name":"ept","piece":null,"sources":[0],"stopped_at":null,"whole":"fits"}
   ],

@@ -1,6 +1,7 @@
 {
   "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"]},
   "buffer": 8.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[1050.0,2010.0,1150.0,2090.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6300,"memory":15842,"points_decoded":225,"points_kept":188},"index":0,"name":"west_0","piece":null,"sources":[0,1],"stopped_at":null,"whole":"sources"}
   ],
