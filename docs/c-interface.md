@@ -91,8 +91,8 @@ capital.
 - **Panics** stay inside: they are the end of the run, `LASR_FAILED`. One outside
   of a run, in a function of the library itself, is an error of what that
   function gives: a pipeline with an error, a run that has failed, never null.
-  Memory
-  that the system refuses, as with `ulimit -v`, does not: it aborts the program.
+  Memory that the system refuses, as with `ulimit -v`, does not stay inside: it
+  aborts the program.
 - **`fork`.** A child process may start runs of its own, when no run went on in
   the parent at the moment of the `fork`. The runs of the parent have no threads
   in the child, and what they were given counts there as given, so that a run in
@@ -163,4 +163,11 @@ under Miri too: null and wrong texts, the life of an event, threads that ask, st
 and take events at once, and a panic within each sort of function. They go through
 every `unsafe` block. A run itself is not for Miri, which has no signal masks and
 few calls into the system: that a run is started, stopped and freed without a
-fault of memory is what the program shows under the sanitizers.
+fault of memory is what the program shows under the sanitizers. They do not judge
+threads. That a stop, a question and the next event can come at once without a
+race rests on the test under Miri, `threads_ask_at_once`, whose run is made up and
+has ended; between a stop and the end of a run that goes on no tool looks for one.
+
+A machine without a C compiler fails these tests: none is passed over. Only the
+sanitizers and `fork` are left out where they are not to be had, by the system and
+not by what is installed.
