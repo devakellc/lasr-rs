@@ -3372,8 +3372,34 @@ compared.
   other, and so does any with 2 threads. In no setting does the median of the
   processor time rise. By the clock the spread is wide, and with 2 threads
   nothing is gained. Of the quietest pairs, at a load of 123 to 160, some with 8
-  and 16 threads were slower now, the worst 23.1 s for 18.0. A machine with idle
-  CPUs is not measured.
+  and 16 threads were slower now, the worst 23.1 s for 18.0.
+- The same on two machines of GitHub with nothing else to do, 2026-12-25: 4
+  CPUs of an EPYC 7763, which are 2 cores, and 10 pairs in turns. The square
+  cloth is 1 by 1 km at 0.25 m with 20 iterations, the narrow one 2500 by 200 m
+  at 0.5 m with 100, both made from numbers. Medians in seconds, wall, user and
+  system time, the median of the ratios by the clock, and in how many pairs it
+  was slower now:
+
+  | Cloth | Threads | Before, first machine | Now | Ratio, slower | Before, second | Now | Ratio, slower |
+  |---|---|---|---|---|---|---|---|
+  | square | 1 | 6.70, 6.39, 0.41 | 6.62, 6.30, 0.42 | 0.987, 0 | 6.73, 6.41, 0.42 | 6.68, 6.36, 0.42 | 0.991, 2 |
+  | square | 2 | 4.48, 6.83, 0.42 | 4.42, 6.71, 0.42 | 0.984, 2 | 4.53, 6.92, 0.42 | 4.43, 6.71, 0.42 | 0.981, 1 |
+  | square | 4 | 4.07, 10.44, 0.45 | 4.07, 10.42, 0.43 | 1.001, 5 | 4.08, 10.44, 0.46 | 4.09, 10.49, 0.43 | 1.000, 5 |
+  | square | 8 | 4.46, 10.99, 1.47 | 4.55, 10.26, 0.54 | 1.023, 8 | 4.59, 11.04, 1.87 | 4.58, 10.30, 0.55 | 1.001, 5 |
+  | narrow | 1 | 2.91, 2.87, 0.05 | 2.86, 2.83, 0.05 | 0.987, 2 | 2.95, 2.92, 0.05 | 2.88, 2.85, 0.05 | 0.979, 1 |
+  | narrow | 2 | 1.66, 3.03, 0.05 | 1.63, 2.95, 0.06 | 0.979, 1 | 1.68, 3.06, 0.05 | 1.64, 2.97, 0.05 | 0.976, 0 |
+  | narrow | 4 | 1.44, 4.89, 0.09 | 1.44, 4.89, 0.08 | 1.001, 5 | 1.44, 4.92, 0.09 | 1.44, 4.90, 0.08 | 1.001, 7 |
+  | narrow | 8 | 1.70, 5.20, 0.85 | 1.67, 4.86, 0.17 | 0.988, 4 | 1.71, 5.22, 0.86 | 1.68, 4.88, 0.17 | 0.980, 1 |
+
+  With no more threads than CPUs nothing is lost. One thread never waits, and
+  still differs by 1 to 2 %: so much is not from the sleeping. With 8 threads on
+  the 4 CPUs the processor time falls by 13 to 17 %, and the square cloth took
+  2 % longer on one of the machines. 8 and 16 threads on as many idle CPUs are
+  still to be measured, with nothing else running, by
+
+  ```sh
+  python3 tools/bench/csf_threads.py
+  ```
 
 ```sh
 cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16
