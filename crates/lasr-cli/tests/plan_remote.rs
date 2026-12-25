@@ -379,7 +379,7 @@ fn a_signal_ends_a_plan_that_waits() {
             "plan",
             "XCPU",
             152,
-            "was stopped, since it reached the limit",
+            "was stopped, since it reached the soft limit",
         ),
     ] {
         let server = TestServer::start();

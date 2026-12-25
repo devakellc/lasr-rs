@@ -2165,12 +2165,18 @@ Progress, warnings, errors and the text of `info` go to standard error.
 | 1 | the run failed, or a chunk of it with `--keep-going`, or the result could not be written |
 | 2 | the command line, the pipeline or a source was refused, and nothing was read |
 | 130, 143, 129 | Ctrl-C, `SIGTERM` or `SIGHUP` stopped it |
-| 152 | it reached the limit of the system on its processor time (`ulimit -t`) |
+| 152 | it reached the soft limit of the system on its processor time (`ulimit -S -t`) |
 
 Ctrl-C ends a run and leaves no incomplete file, unless `--keep-partial` asks
 for them; a second one, half a second later or more, ends the program at once. A
 file that grows beyond a limit of the system (`ulimit -f`, which batch systems
 set) is an error like a full disk: status 1, and no incomplete file.
+
+A limit on processor time ends a run as cleanly, with status 152, when the soft
+limit is lower than the hard one: `ulimit -S -t 3600` sets the soft one alone,
+in seconds, and so may a batch system. A plain `ulimit -t` sets both alike, and
+Linux then kills the program: there is no message, and incomplete files whose
+names end in `.part` stay behind.
 
 ## Stages of lasR that are not here
 

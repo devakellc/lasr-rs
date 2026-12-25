@@ -117,7 +117,7 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
             "XCPU",
             152,
             "--keep-going",
-            "was stopped, since it reached the limit",
+            "was stopped, since it reached the soft limit",
         ),
     ] {
         let Some(program) = heeding(signal, LASR) else {

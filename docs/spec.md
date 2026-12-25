@@ -458,7 +458,7 @@ with evidence; the step is named.
 | D434 | A limit on the size of files | `lasr` itself takes `SIGXFSZ`, in the way it takes `SIGTERM` (D216, EN-45), so that a write beyond the limit of `ulimit -f`, which batch systems set, fails with its error: the run then ends as on a full disk, with exit status 1, and leaves no temporary file. By default the signal ends a program at once. The library changes no signal of the program that uses it (phase 6) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share points | Refused with the plan, with a message that names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit of `ulimit -t` is passed, cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again every second: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. At the hard limit the system ends the program with `SIGKILL`, so that this helps where the soft one is lower | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4926,15 +4926,18 @@ pub trait Execute: Sync {
   the chunks before a failed one included: no chunk is started, no piece of an
   output is written and no request is made any more, and running chunks stop
   at their next check. The signals are `SIGINT`, `SIGTERM` and `SIGHUP`
-  (D216), `SIGXCPU`, which comes when the limit of processor time is passed
-  (`ulimit -t`, D439), and Ctrl-C and Ctrl-Break on Windows. A `SIGINT`, or a
-  Ctrl-C or Ctrl-Break, that comes half a second or more after the first
-  signal of any kind ends the program at once, as if nobody listened, for a
-  run that is stuck where nothing is checked. Every other signal after the
-  first is ignored: one often comes twice, as when a terminal is closed, from
-  `timeout`, or from a program that passes a Ctrl-C on, and who sends
-  `SIGTERM` or `SIGHUP` follows with `SIGKILL` when it matters; and `SIGXCPU`
-  comes again every second. A program that was started with one of them
+  (D216), `SIGXCPU`, which comes when the soft limit on processor time is
+  passed (`ulimit -S -t`, D439), and Ctrl-C and Ctrl-Break on Windows. A
+  `SIGINT`, or a Ctrl-C or Ctrl-Break, that comes half a second or more after
+  the first signal of any kind ends the program at once, as if nobody
+  listened, for a run that is stuck where nothing is checked. Every other
+  signal after the first is ignored: one often comes twice, as when a terminal
+  is closed, from `timeout`, or from a program that passes a Ctrl-C on, and
+  who sends `SIGTERM` or `SIGHUP` follows with `SIGKILL` when it matters; and
+  `SIGXCPU` comes again for every second of processor time. A plain `ulimit
+  -t` sets the soft and the hard limit alike, and at the hard one Linux sends
+  `SIGKILL`, which no program can take: `lasr` then ends without a message and
+  leaves its temporary files. A program that was started with one of them
   ignored, as by `nohup` or by a shell that starts it in the background, goes
   on ignoring that one. The error of the run is then the signal, the first
   that came, also when a chunk had failed before, and the exit status is 130

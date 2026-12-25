@@ -1141,7 +1141,7 @@ fn a_limit_on_processor_time_ends_a_run() {
     let told = error.lines().filter(|line| line.starts_with("error: "));
     let told: Vec<&str> = told.collect();
     assert!(
-        told.len() == 1 && told[0].contains("processor time") && told[0].contains("ulimit -t"),
+        told.len() == 1 && told[0].contains("processor time") && told[0].contains("ulimit -S -t"),
         "{error}"
     );
     assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");

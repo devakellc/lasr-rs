@@ -74,8 +74,9 @@ pub enum Signal {
     Terminate,
     /// `SIGHUP`, when the terminal is closed. Never on Windows.
     HangUp,
-    /// `SIGXCPU`, when the process has used the processor for as long as it may
-    /// (`ulimit -t`), and every second after that. Never on Windows.
+    /// `SIGXCPU`, when the process has used the processor for as long as its soft limit
+    /// allows (`ulimit -S -t`), and for every second of its time after that. At the hard
+    /// limit the system sends `SIGKILL`. Never on Windows.
     ProcessorTime,
 }
 
@@ -157,7 +158,7 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 /// program at once, as if nobody listened: the program may be stuck where
 /// nothing is checked. Any other that follows is ignored: one signal often comes
 /// twice, who sends `SIGTERM` or `SIGHUP` sends `SIGKILL` when it matters, and
-/// `SIGXCPU` comes every second.
+/// `SIGXCPU` comes for every second of processor time.
 ///
 /// A program keeps this until it ends. Once it is dropped, a signal does what it
 /// did before, and the repeat of the one that stopped the run would cut off what
