@@ -669,12 +669,24 @@ fn written(
     before: &[Value],
     last: Value,
 ) -> Vec<Vec<Value>> {
+    written_by(4, dir, catalog, reader, before, last)
+}
+
+/// The same on so many threads.
+fn written_by(
+    threads: usize,
+    dir: &Dir,
+    catalog: &Value,
+    reader: &Value,
+    before: &[Value],
+    last: Value,
+) -> Vec<Vec<Value>> {
     let catalog = with(json!({"algoname": "build_catalog"}), catalog);
     let reader = with(json!({"algoname": "reader"}), reader);
     let stages = [&[catalog, reader], before, &[last]].concat();
     let input = Input::of(json!({"pipeline": stages}).to_string().as_bytes());
     let plan = input.plan();
-    let (threads, to) = (pool(4), no_files());
+    let (threads, to) = (pool(threads), no_files());
     let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
     assert!(ended.error.is_none(), "{:?}", ended.message);
     let Some(StageResult::Vectors { files, .. }) = ended.results.last() else {
@@ -1075,5 +1087,55 @@ fn turned_chunks_have_the_tops_of_one_chunk() {
         let half = 0.5_f64.sqrt() + 1e-9;
         assert!(x > 40.0 - half && x < 90.0 + half, "{x} {y}");
         assert!(y > 30.0 - half && y < 80.0 + half, "{x} {y}");
+    }
+}
+
+/// The exit of phase 4: in chunks of 50 and 100 m, with the buffer that the stage asks for
+/// and on any number of threads, the features of the two clouds are those of one chunk, each
+/// once, with their coordinates and all that is recorded of their points. How many there are
+/// is what the plan says of the exit.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_tops_of_chunks_are_those_of_one() {
+    let data = std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA");
+    for (cloud, counts) in [
+        ("MixedConifer", [294, 175, 169]),
+        ("Megaplot", [3708, 1002, 947]),
+    ] {
+        let points = |ws: u32| {
+            let more = json!({"ws": ws, "min_height": 2, "record_attributes": true});
+            (Vec::new(), tops(&more))
+        };
+        let cells = tops(&json!({"min_height": 2, "connect": "r"}));
+        let cases = [points(3), points(5), (vec![raster(&json!({}))], cells)];
+        for ((before, stage), count) in cases.iter().zip(counts) {
+            // Without the numbers, which follow the chunks: each is there once.
+            let run = |chunk: u32, threads| {
+                let dir = Dir::new();
+                let catalog = json!({"files": [format!("{data}/lasr/{cloud}.las")],
+                    "chunk": chunk, "buffer": 0});
+                let last = with(stage.clone(), &json!({"output": dir.text("tops.geojson")}));
+                let files = written_by(threads, &dir, &catalog, &json!({}), before, last);
+                let [features] = &files[..] else {
+                    panic!("{} files", files.len())
+                };
+                let ids = features.iter().map(|feature| feature["id"].as_u64());
+                assert!(ids.eq((0..features.len() as u64).map(Some)));
+                let of = |f: &Value| format!("{} {}", f["geometry"], f["properties"]);
+                let mut all: Vec<String> = features.iter().map(of).collect();
+                all.sort_unstable();
+                all
+            };
+            let one = run(0, 2);
+            assert_eq!(one.len(), count, "{cloud} {stage}");
+            assert!(one.is_sorted_by(|a, b| a < b), "{cloud} {stage}");
+            assert_eq!(one[0].contains("Intensity"), before.is_empty());
+            for (chunk, threads) in [(50, 1), (50, 8), (100, 1), (100, 3), (100, 8)] {
+                assert!(
+                    run(chunk, threads) == one,
+                    "{cloud} {stage}, {chunk} m, {threads} threads"
+                );
+            }
+        }
     }
 }
