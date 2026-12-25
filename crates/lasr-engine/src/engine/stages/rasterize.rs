@@ -300,6 +300,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Ok(file)
         };
         let of_run = || cells_of_run(plan, index, (res, window), moved);
+        let independent = plan.pipeline().catalog().independent_files;
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -309,14 +310,17 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             false => None,
         };
         // What a surface or a triangulation has between files goes by the points that its
-        // chunk has, and is not in the raster of the run either (D354, D357).
+        // chunk has, and is not in the raster of the run either (D354, D357). The window of
+        // a file that is run alone has no cell beyond its region (D442).
         let beyond = match &makes {
             Makes::Surface(_) => Some(Beyond::Points),
             Makes::Triangles(_) => Some(Beyond::Nothing),
             Makes::Metrics(..) | Makes::Filtered(_) | Makes::Crowns(_) => None,
         };
         let regions = match (&windows, beyond) {
-            (Some(windows), Some(beyond)) if !chunks.by_query() && moved.is_none() => {
+            (Some(windows), Some(beyond))
+                if !chunks.by_query() && !independent && moved.is_none() =>
+            {
                 Some(Regions::new(windows, chunks, beyond)?)
             }
             _ => None,
@@ -410,7 +414,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
                 Ok(vrt)
             });
-            let independent = plan.pipeline().catalog().independent_files;
             To::Chunks {
                 cells: Box::new(cells),
                 neighbours: Neighbours::of_trees(chunks, independent, |place| {
@@ -421,7 +424,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
-        let independent = plan.pipeline().catalog().independent_files;
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
         // With `independent_files` each cell is sure, with a value or without, and the
         // others may have one where this has none: the ranks decide (DM-32).

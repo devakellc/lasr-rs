@@ -325,6 +325,7 @@ fn filters_metrics_and_files_of_chunks_are_those_of_lasr() {
             "rasterize_extrabytes_filter",
             "rasterize_cell_lines_per_chunk",
             "rasterize_ept_per_chunk",
+            "independent_files_filters",
             "crs_wkt1_compound",
             "crs_none",
         ],

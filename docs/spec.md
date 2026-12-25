@@ -463,6 +463,7 @@ with evidence; the step is named.
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D442 | The raster that later stages of a file take with `independent_files` | That on the grid of the file itself, as in a run over it alone: a point on an edge of the file that lies on a line between cells is in the last row or column, whichever files are in the run beside it. So every file gives exactly what it gives alone: `focal`, `pit_fill`, tops, crowns and what `transform_with` takes from the raster. lasR does so too (the case `independent_files_filters`). The merged raster of `rasterize`, a triangulation or a `spikefree`, made from the points, stays as it is (DM-30, V21). That of `focal`, `pit_fill` and `region_growing` holds what the files give alone, and nothing in the row or column beyond a file: the point on the line counts in the last one of its file there, so that nothing is lost. In a cell that several files have, DM-32 decides as before | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -1041,6 +1042,13 @@ ymax' = round((ymax − r/2) / r) × r + r
   value over the one of the file that holds the points. The cells of its closed
   box it does write, since many are written by no other chunk, and DM-32 ranks
   them.
+
+  What later stages of a file see with `independent_files` is the raster of a
+  run over that file alone, on its own grid, whose last row and column hold the
+  points on its edges (D442). So the filters and the crowns made from it write
+  nothing in the row or the column beyond the file, in no raster: the point that
+  lies on the line counts in the last one there, and is not lost. In the merged
+  raster of a stage that goes by points it stays in the cell beyond.
 - **DM-31.** For a circular query whose chunk buffer is at least one cell, the
   written cells are masked as lasR masks a whole circle (`Raster::write`):
   with `nc` and `nr` the columns and rows of the window the whole circle would
@@ -6464,7 +6472,9 @@ vectors (DM-34, IO-61).
     trees: one that two files hold is a feature of each, with two numbers, and
     in the cells of each it has the number of the feature there. In a cell that
     several files write into a raster of the run, the first number holds: one of
-    a later file wins over no crown in an earlier one, as in DM-32.
+    a later file wins over no crown in an earlier one, as in DM-32. Trees and
+    crowns are those of the raster of the file alone (DM-30, D442), so they do not
+    go by the files beside it, and lie in no cell beyond its own.
   - Of chunks that see the same trees, those of queries too, the one whose value
     counts by DM-32 decides that a cell has no crown. One without a height there
     says nothing: it writes no data, and the crown of a later query holds.
@@ -10327,3 +10337,11 @@ The limit on the size of files (2026-12-24):
 The limit on processor time (2026-12-25):
 
 - EN-45 and CL-1 have `SIGXCPU`, with the exit status 152. New: D439.
+
+Files that are run alone (2026-12-25):
+
+- DM-30 says on which grid later stages take the raster of a file with
+  `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
+  edge of a file on a line of cells gave other filters, tops and crowns when
+  another file reached beyond it.
+- New: D442, the case `independent_files_filters`.
