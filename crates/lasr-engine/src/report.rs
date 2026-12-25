@@ -144,6 +144,9 @@ pub struct RunReport {
     pub buffer: f64,
     /// What the plan expected.
     pub estimated: Volume,
+    /// The side of the squares that chunks were split into for what their cells take
+    /// (EN-12).
+    pub squares: Option<f64>,
     /// What was measured.
     pub measured: Volume,
     /// The time that the engine waited for the disk to have what the stages wrote, which
@@ -342,6 +345,7 @@ impl RunReport {
                 "streaming": self.is_streaming,
                 "buffer": self.buffer,
                 "estimated": volume(&self.estimated),
+                "squares": self.squares,
                 "measured": volume(&self.measured),
             },
             "stages": self.stages.iter().map(stage).collect::<Vec<_>>(),

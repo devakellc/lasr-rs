@@ -13,5 +13,6 @@
     {"kind":"las","location":"west.las","point_count":113},
     {"kind":"las","location":"east.las","point_count":112}
   ],
+  "squares": null,
   "threads": 1
 }

@@ -45,6 +45,7 @@ pub(super) fn begun(plan: &ReadPlan<'_>, settings: &Settings<'_>) -> RunReport {
     report.memory_budget = settings.budget;
     report.chunks = plan.chunks().len();
     report.is_streaming = plan.mode() == Mode::Streaming;
+    report.squares = plan.squares();
     report.buffer = plan.chunks().buffer().width();
     settings.warnings.iter().for_each(|w| report.warning(w));
     report

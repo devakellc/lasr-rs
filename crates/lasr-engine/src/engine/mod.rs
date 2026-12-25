@@ -27,7 +27,7 @@ pub use contract::{
     StageRun,
 };
 pub use ended::{Ended, FailedChunk};
-pub use outlook::Outlook;
+pub use outlook::{Outlook, split_to_fit};
 pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};

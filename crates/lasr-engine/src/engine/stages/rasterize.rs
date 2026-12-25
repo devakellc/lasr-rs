@@ -62,6 +62,8 @@ pub(super) struct Rasterize<'p, 'c> {
     /// What a filter of cells or the crowns of trees need for a chunk beside what goes by
     /// its area.
     working: u64,
+    /// What each thread of the run needs for a filter of cells.
+    of_thread: u64,
     /// The raster of the run, when it has a file or a `write_cog` takes it.
     merged: Option<Box<Merged>>,
     /// Of the values of a triangulation, which chunk writes which cell of it.
@@ -325,10 +327,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
             _ => None,
         };
-        let working = match &makes {
+        let [working, of_thread] = match &makes {
             Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
-            Makes::Crowns(crowns) => crowns.memory(chunks, &of_run()?)?,
-            _ => 0,
+            Makes::Crowns(crowns) => [crowns.memory(chunks, &of_run()?)?, 0],
+            _ => [0; 2],
         };
         let own = plan.outputs().of_run(index);
         // Without a file of its own it spills beside that of whoever takes it.
@@ -468,6 +470,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             windows,
             regions,
             working,
+            of_thread,
             neighbours,
             merged,
             to,
@@ -1166,6 +1169,7 @@ impl Execute for Rasterize<'_, '_> {
         Needs {
             // One after the other.
             chunk: needs.chunk.max(self.working),
+            run: needs.run + self.of_thread.saturating_mul(threads as u64),
             ..needs
         }
     }

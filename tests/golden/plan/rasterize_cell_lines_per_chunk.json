@@ -20,5 +20,6 @@
   "sources": [
     {"kind":"las","location":"synthetic/edges/cell_lines.las","point_count":161}
   ],
+  "squares": null,
   "threads": 1
 }
