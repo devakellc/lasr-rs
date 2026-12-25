@@ -65,8 +65,8 @@ pub struct Window {
     /// The units.
     pub units: Vec<WindowUnit>,
     /// For each chunk, the units that it needs, by their index in
-    /// [`units`](Self::units), and what it takes: none for a chunk that reads
-    /// no points. The error of a chunk whose units cannot be listed is that of
+    /// [`units`](Self::units), and what it takes: no units, and its cells
+    /// alone, for a chunk that reads no points. The error of a chunk whose units cannot be listed is that of
     /// the chunk, or of the run when it says so ([`ReadError::concerns_run`]):
     /// the window then ends with that chunk.
     pub chunks: Vec<Result<(Vec<usize>, ChunkEstimate), ReadError>>,
@@ -111,7 +111,9 @@ impl ReadPlan<'_> {
             }
             let place = chunk.place();
             if !self.reads(&chunk) {
-                window.chunks.push(Ok(Default::default()));
+                window
+                    .chunks
+                    .push(Ok((Vec::new(), self.without_points(&chunk))));
                 window.of_sources.push(Vec::new());
                 window.places.end += 1;
                 continue;

@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
-use super::access::{Fault, GIVE_KEYS, switch};
+use super::access::{Fault, GIVE_KEYS, GIVE_KEYS_OF_ROLE, switch};
 use super::credentials::{Credentials, MAX_ANSWER, is_visible, parse_credentials};
 use super::outside::{EndpointAnswer, EndpointFailure, EndpointRequest, Method, Outside};
 use super::profiles::{MAX_SHARED_FILE, Section, Sections, SharedFile, parse_shared_file};
@@ -652,7 +652,7 @@ fn is_set(env: &Environment, variable: &str) -> bool {
 fn web_identity(variables: &str) -> Fault {
     Fault::unsupported(
         format!("a role taken with a web identity token ({variables})"),
-        GIVE_KEYS,
+        GIVE_KEYS_OF_ROLE,
     )
 }
 

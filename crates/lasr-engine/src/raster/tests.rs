@@ -86,6 +86,97 @@ fn any_order_gives_the_cells_of_the_first_query() {
     in_any_order(true);
 }
 
+/// D428: a default gives way to the value of any other chunk, whatever their order and rank,
+/// of files that are run alone and of queries, in memory and with the least of it.
+#[test]
+fn any_order_puts_a_value_before_a_default() {
+    let boxes = [[0.5, 0.5, 599.5, 59.5], [2.5, 2.5, 600.0, 59.5], [0.5; 4]];
+    let queries =
+        boxes.map(|b| Query::Rectangle(BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap()));
+    let all = Source {
+        stem: "f".into(),
+        bounds: BoundingBox::new(0.0, 0.0, 700.0, 100.0).unwrap(),
+    };
+    let cutting = Cutting {
+        queries: &queries,
+        buffer: Buffer::new(1.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let by_query = Chunks::new(vec![all], &cutting).unwrap();
+    let directory = Directory::new("raster-default");
+    for (chunks, independent) in [(chunks(&boxes), true), (by_query, false)] {
+        let merged = MergedCells::new(&chunks, 1.0, 1.0, independent).unwrap();
+        let grid = *merged.grid();
+        let cells: Vec<_> = chunks.iter().map(|c| merged.of(&c).unwrap()).collect();
+        // Nothing, the default, a value, and a value that is the same number.
+        let given = |chunk: usize, cell: Cell| match seed(
+            5,
+            chunk as u64,
+            cell.row.into(),
+            cell.col.into(),
+        ) % 4
+        {
+            0 => None,
+            1 => Some((-5.0, true)),
+            2 => Some((chunk as f32, false)),
+            _ => Some((-5.0, false)),
+        };
+        let layout = || Layout::new(grid, [("a", Merge::First), ("b", Merge::First)]).unwrap();
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+            for is_spilt in [false, true] {
+                let store = match is_spilt {
+                    false => Store::in_memory(layout()),
+                    true => Store::with_scratch(layout(), 0, scratch(&directory)),
+                };
+                for chunk in order {
+                    let cells = &cells[chunk];
+                    let mut patch = Patch::of_block(&layout(), cells.block().clone());
+                    for cell in cells.block().cells() {
+                        let slot = patch.slot(cell).unwrap();
+                        if let Some((value, is_default)) = given(chunk, cell) {
+                            patch.add(0, slot, value);
+                            patch.add(1, slot, value);
+                            if is_default {
+                                patch.set_default(slot);
+                            }
+                        }
+                    }
+                    store.merge(cells, &patch).unwrap();
+                }
+                let mut tile_cells = vec![0.0; TILE_CELLS];
+                let mut kinds = [0; 2];
+                for row in 0..grid.tile_rows() {
+                    for col in 0..grid.tile_cols() {
+                        let tile = Tile { row, col };
+                        for band in 0..2 {
+                            let any = store.read_tile(band, tile, &mut tile_cells).unwrap();
+                            for (at, &found) in tile_cells.iter().enumerate() {
+                                let at = at as u32;
+                                let cell = Cell {
+                                    row: row * TILE_SIZE + at / TILE_SIZE,
+                                    col: col * TILE_SIZE + at % TILE_SIZE,
+                                };
+                                let of = |i: usize| {
+                                    let rank = cells[i].rank(cell)?;
+                                    let (value, is_default) = given(i, cell)?;
+                                    Some(((is_default, rank == Rank::Edge, i), value))
+                                };
+                                let best = (0..3).filter_map(of).min_by_key(|(key, _)| *key);
+                                let expected = best.map_or(NODATA, |(_, value)| value);
+                                assert_eq!(if any { found } else { NODATA }, expected);
+                                if let Some(((is_default, ..), _)) = best {
+                                    kinds[usize::from(is_default)] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(kinds.iter().all(|&n| n > 1000), "{kinds:?}");
+            }
+        }
+    }
+}
+
 /// DM-30: behind a matrix the metrics that stream keep to the points of the core, whatever
 /// the buffer of the queries, and their values are put together.
 #[test]

@@ -1,0 +1,146 @@
+//! What ending the FlatGeobuf file of a chunk makes the process hold: several chunks end
+//! at once, so that each has less than the file of a run (IO-70, `VectorOutput::needs`). One
+//! test in its own process, that reads the most memory it had resident (`VmHWM`).
+
+#![cfg(all(target_os = "linux", not(miri)))]
+
+#[path = "../../lasr-io/tests/golden/mod.rs"]
+mod golden;
+#[allow(dead_code)]
+#[path = "engine/made.rs"]
+mod made;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use lasr_core::PointCloud;
+use lasr_core::vector::{Feature, Geometry, GeometryType, Layer, Position};
+use lasr_engine::engine::{Engine, Execute, Needs, Own, StageChunk, StageRun};
+use lasr_engine::pipeline::Operation;
+use lasr_engine::plan;
+use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
+use lasr_engine::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
+use serde_json::json;
+
+use made::{Dir, Input, data, no_files, pool, run};
+
+/// The most that the process held at the end of the run, in MiB (EN-28).
+static AT_THE_END: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// What the process held more at the end of the file, in MiB.
+static GROWN: AtomicU64 = AtomicU64::new(u64::MAX);
+
+fn peak() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+    let kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    kib >> 10
+}
+
+/// Gives points of its own when its chunk ends.
+struct Points(VectorOutput);
+
+impl Execute for Points {
+    type State = ();
+    type Part = ();
+    type Output = VectorsOfChunk;
+    type Sum = VectorSum;
+
+    fn needs(&self, threads: usize) -> Needs {
+        self.0.needs(threads, 1)
+    }
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, _: &StageChunk<'_>, _: &mut Arc<PointCloud>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn take(&self, _: &StageChunk<'_>, _: &mut (), _: ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, _: ()) -> Result<VectorsOfChunk, Error> {
+        let mut state = ChunkVectors::default();
+        for piece in 0..400_u32 {
+            let feature = |i: u32| {
+                let place = (piece * 1_000 + i).wrapping_mul(2_654_435_761);
+                let [x, y] = [place >> 16, place & 0xFFFF].map(f64::from);
+                Feature {
+                    id: None,
+                    geometry: Geometry::Point(Position::new(x, y)),
+                    values: Vec::new(),
+                }
+            };
+            self.0
+                .add(chunk, &mut state, (0..1_000).map(feature).collect())?;
+        }
+        let before = peak();
+        let ended = self.0.end(chunk, state)?;
+        GROWN.store(peak() - before, Ordering::SeqCst);
+        Ok(ended)
+    }
+
+    fn commit(&self, _: &StageChunk<'_>, output: &mut VectorsOfChunk) -> Result<(), Error> {
+        self.0.commit(output)
+    }
+
+    fn join(
+        &self,
+        run: &StageRun<'_>,
+        sum: &mut VectorSum,
+        _: &plan::Chunk,
+        output: Option<VectorsOfChunk>,
+    ) -> Result<(), Error> {
+        self.0.join(run, sum, output)
+    }
+
+    /// Takes more than all before.
+    fn finish(&self, _: &StageRun<'_>, _: &mut VectorSum) -> Result<(), Error> {
+        let before = peak();
+        let taken = std::hint::black_box(vec![1_u8; 128 << 20]);
+        AT_THE_END.store(peak(), Ordering::SeqCst);
+        assert!(peak() > before + 64, "{} MiB more", taken.len() >> 20);
+        Ok(())
+    }
+
+    fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {
+        let files = self.0.result(run, sum)?;
+        Ok(Some(StageResult::Vectors {
+            key: "points",
+            files,
+        }))
+    }
+}
+
+#[test]
+fn the_file_of_a_chunk_ends_within_its_share() {
+    let dir = Dir::new();
+    let stages = json!([{"algoname": "rasterize", "res": 1, "method": ["max"], "output": dir.text("*.fgb")}]);
+    let input = Input::new(&[data("lasr/las14_pdrf6.laz")], &json!({}), &stages);
+    let plan = input.plan();
+    let engine = Engine::with(&plan, |setup| {
+        let is_writer = matches!(setup.stage().operation(), Operation::Rasterize { .. });
+        is_writer.then(|| {
+            let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
+            let made = VectorOutput::new(setup.plan(), setup.index(), layer, Numbers::None);
+            Own::new(Points(made.unwrap().unwrap()))
+        })
+    });
+    let files = no_files();
+    let ended = run(engine.unwrap(), &pool(1), &files, |_| ());
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let names = dir.names();
+    let bytes = std::fs::metadata(dir.text(&names[0])).unwrap().len();
+    assert!(names.len() == 1 && bytes > 50 << 20, "{names:?}: {bytes}");
+    // The boxes alone take 18 MiB, and the file of a run may take 64.
+    let grown = GROWN.load(Ordering::SeqCst);
+    assert!(grown < 14, "{grown} MiB for {bytes} bytes");
+    let reported = ended.report.peak_memory.unwrap() >> 20;
+    let at_the_end = AT_THE_END.load(Ordering::SeqCst);
+    // The system counts pages by threads, and tells the sum a little late.
+    assert!(reported + 16 > at_the_end, "{reported} of {at_the_end} MiB");
+}

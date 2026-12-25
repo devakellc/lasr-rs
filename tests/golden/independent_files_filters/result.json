@@ -1,0 +1,16 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/max_se.tif",
+      "@OUT@/max_ne.tif",
+      "@OUT@/max_nw.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/mean_se.tif",
+      "@OUT@/mean_ne.tif",
+      "@OUT@/mean_nw.tif"
+    ]
+  }
+]

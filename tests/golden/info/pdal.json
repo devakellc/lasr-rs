@@ -42,6 +42,517 @@
     ]
    }
   ],
+  "indexes/lasr_beside/dense.laz.json": [
+   {
+    "source": "indexes/lasr_beside/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/lasr_beside/sparse.las.json": [
+   {
+    "source": "indexes/lasr_beside/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "indexes/lasr_inside/dense.laz.json": [
+   {
+    "source": "indexes/lasr_inside/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/lasr_inside/sparse.las.json": [
+   {
+    "source": "indexes/lasr_inside/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "indexes/own_beside/dense.laz.json": [
+   {
+    "source": "indexes/own_beside/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/own_beside/sparse.las.json": [
+   {
+    "source": "indexes/own_beside/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "indexes/own_inside/dense.laz.json": [
+   {
+    "source": "indexes/own_inside/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/own_inside/sparse.las.json": [
+   {
+    "source": "indexes/own_inside/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "indexes/plain/dense.laz.json": [
+   {
+    "source": "indexes/plain/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/plain/sparse.las.json": [
+   {
+    "source": "indexes/plain/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "indexes/wrong_beside/dense.laz.json": [
+   {
+    "source": "indexes/wrong_beside/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/wrong_beside/sparse.las.json": [
+   {
+    "source": "indexes/wrong_beside/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "indexes/wrong_inside/dense.laz.json": [
+   {
+    "source": "indexes/wrong_inside/dense.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 102400,
+    "bounds": [
+     1000.03125,
+     2000.03125,
+     11,
+     1019.96875,
+     2019.96875,
+     14.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      40
+     ]
+    ]
+   }
+  ],
+  "indexes/wrong_inside/sparse.las.json": [
+   {
+    "source": "indexes/wrong_inside/sparse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
+    "point_count": 400,
+    "bounds": [
+     1020.5,
+     2000.5,
+     15,
+     1039.5,
+     2019.5,
+     15.21875
+    ],
+    "scale": [
+     0.03125,
+     0.03125,
+     0.03125
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
   "large/lasr/Megaplot.las.json": [
    {
     "source": "lasr/Megaplot.las",

@@ -40,6 +40,7 @@ without any tool (spec VF-1, VF-2).
 | [outline.py](outline.py) | Records what GDAL finds of outlines of triangles that lasr-rs made, into `tests/golden/outline` |
 | [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
 | [geojson.py](geojson.py) | Records what GDAL reads from GeoJSON files that lasr-rs wrote, what it takes for their CRS and how large a feature it reads, into `tests/golden/geojson` |
+| [flatgeobuf.py](flatgeobuf.py) | Records what GDAL reads from FlatGeobuf files that lasr-rs wrote, and what it finds in them through their index, into `tests/golden/flatgeobuf` |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
@@ -171,6 +172,8 @@ tools/reference/run.sh heights           # tests/data/heights from Topography.la
 tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh terrain           # tests/data/terrain from Topography.las
 tools/reference/run.sh terrain --check   # fail if it would change
+tools/reference/run.sh indexes           # tests/data/indexes, lasR's indexes
+tools/reference/run.sh indexes --check   # fail if they would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh cog               # GDAL's validation of our COGs
@@ -185,6 +188,7 @@ tools/reference/run.sh geojson           # what GDAL reads of our vectors
 tools/reference/run.sh geojson --check   # fail if it would change
 tools/reference/run.sh outline           # what GDAL finds of our outlines
 tools/reference/run.sh outline --check   # fail if it would change
+tools/reference/run.sh flatgeobuf        # the same of FlatGeobuf files
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -210,7 +214,9 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/voxels` for `voxels`,
 `tests/golden/cog` for `cog`, `tests/golden/geotiff` for `geotiff`,
 `tests/golden/geotiff_read` for `geotiff_read`, `tests/golden/geojson` for
-`geojson`, `tests/golden/outline` for `outline`, `tests/data` for `fixtures`),
+`geojson`, `tests/golden/flatgeobuf` for `flatgeobuf`,
+`tests/golden/outline` for `outline`, `tests/data` for `fixtures`,
+`heights`, `terrain` and `indexes`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -375,7 +381,9 @@ codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
 
 `cog` needs files that are not kept: `cargo test -p lasr-io --test geotiff --
---ignored write_the_cog_files` writes them into `target/cog`. It runs the script
+--ignored write_the_cog_files` writes them into `target/cog`, and `cargo test -p
+lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs` those that
+the stage `write_cog` writes in runs. It needs both. It runs the script
 of GDAL that validates Cloud Optimized GeoTIFF files on each, has the COG driver
 of GDAL make one of the same raster with the options of lasR and the same
 resampling method, and counts the cells of the overviews that differ, bit for
@@ -402,6 +410,11 @@ largest feature with which it opens a file. As with `geotiff`, tests of
 written. `cargo test -p lasr-io --test geojson -- --ignored
 write_the_geojson_files` writes them again. It needs no run of the corpus and
 takes about 10 seconds.
+
+`flatgeobuf` does the same with the files of `tests/golden/flatgeobuf` (spec
+IO-70), most of them of the same layers, and compares some windows through the
+index with a search in memory. The test `write_the_flatgeobuf_files` of
+`--test flatgeobuf` writes them again.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,
@@ -430,7 +443,9 @@ lasR writes `.lax` files beside its inputs when a buffer or several queries
 need an index that is missing (spec V4). So that it never writes into
 `tests/data` or the data directory, each case reads its inputs through a tree
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
-the manifest as `written_beside_inputs`.
+the manifest as `written_beside_inputs`. A case of `write_lax`, which with
+`embedded` writes through such a link, gets copies in `<id>/copy/` (`@COPY@`),
+and `changed_copies` lists those that lasR changed or added.
 
 A run fails when a case does not give the outcome its header expects: ten
 cases document an error of lasR, two a crash.

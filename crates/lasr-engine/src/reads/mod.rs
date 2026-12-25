@@ -25,6 +25,7 @@ mod checks;
 mod depths;
 mod error;
 mod far;
+pub(crate) mod indexes;
 mod pieces;
 mod reuse;
 mod share;
@@ -33,6 +34,7 @@ mod window;
 
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -98,13 +100,26 @@ pub struct ReadSettings {
     /// The threads of the pool of the run, by which it is told how many chunks can run
     /// side by side; `None` for one chunk after the other.
     pub threads: Option<NonZeroUsize>,
+    /// Into what the chunks of a run that reads no point are split; `None` for none. It
+    /// has no effect where the result could change
+    /// ([`split_to_fit`](crate::engine::split_to_fit)).
+    pub squares: Option<Squares>,
+}
+
+/// How chunks are split by what their cells take, in a run that reads no point (D438).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Squares {
+    /// The lines that cut a chunk lie at the multiples of this.
+    pub side: f64,
+    /// A chunk that takes no more bytes than these stays whole.
+    pub within: u64,
 }
 
 /// Why a chunk is whole (EN-12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Whole {
-    /// Its memory does not depend on its size: the run streams, or reads no
-    /// points.
+    /// The run streams, and its memory does not depend on the size of a chunk, or it
+    /// reads no points.
     Mode,
     /// A stage needs the chunk as it is.
     Stage(StageName, KeepsChunks),
@@ -242,6 +257,26 @@ pub struct ReadPlan<'c> {
     warnings: Vec<ReadWarning>,
     /// Those of the sources opened since, by their place in the catalog.
     late: Mutex<Vec<(usize, ReadWarning)>>,
+}
+
+/// Which value of the option `chunk` makes chunks that are small enough.
+pub(crate) enum Smaller {
+    Such(f64),
+    /// None that was tried does.
+    None,
+    /// Points count, or the option makes no chunks.
+    Unknown,
+}
+
+/// The end of a warning that suggests the option.
+impl fmt::Display for Smaller {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Such(chunk) => write!(f, ", such as {chunk}"),
+            Self::None => f.write_str(", but no size was found that is small enough"),
+            Self::Unknown => Ok(()),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -619,6 +654,7 @@ impl<'c> ReadPlan<'c> {
             chunks,
         };
         plan.whole = plan.keeps_whole();
+        plan.split_into_squares();
         if mode != Mode::NoPoints {
             plan.fill()?;
             if plan.whole.is_none() {
@@ -643,7 +679,7 @@ impl<'c> ReadPlan<'c> {
         }
         checks::rasters(&plan, &mut warnings)?;
         warnings.extend(plan.store_blocks());
-        let (outputs, claims) = checks::outputs(&plan, inputs)?;
+        let (outputs, claims) = checks::outputs(&plan, inputs, &mut warnings)?;
         plan.outputs = outputs;
         plan.claims = Mutex::new(claims);
         plan.warnings = warnings;
@@ -842,6 +878,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::FilterGrid { .. }
             | Operation::ClassifyWithIvf { .. }
             | Operation::Sort { spatial: false }
+            | Operation::WriteLax { .. }
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
             | Operation::Svd { .. }
@@ -1045,6 +1082,70 @@ impl<'c> ReadPlan<'c> {
         Ok(())
     }
 
+    /// Splits the chunks whose cells take more than the settings say (D438). They stay
+    /// whole where there would be too many pieces: such a run warns of its memory (EN-25).
+    fn split_into_squares(&mut self) {
+        let squares = self.settings.squares.filter(|_| self.can_have_squares());
+        let Some(Squares { side, within }) = squares else {
+            return;
+        };
+        let mut chunks = self.chunks.clone();
+        let is_too_large = |chunk: &Chunk| self.without_points(chunk).memory > within;
+        if chunks.split_into_squares(side, is_too_large).is_ok() {
+            self.chunks = chunks;
+        }
+    }
+
+    /// Whether the run may split its chunks by their cells: it reads no point, has a chunk
+    /// for each file, and writes the same with any chunks. Around its cells a filter has
+    /// all that it takes, by the buffer (EN-15).
+    pub(crate) fn can_have_squares(&self) -> bool {
+        let keeps = self.descriptions.iter().any(|d| d.keeps_chunks.is_some());
+        self.cells_decide() && !keeps && self.pipeline.catalog().chunk == 0.0
+    }
+
+    /// Whether the chunks take what their cells do, and an option `chunk` would change it.
+    fn cells_decide(&self) -> bool {
+        let is_moved = self
+            .pipeline
+            .moved_before(self.descriptions.len())
+            .is_some();
+        self.mode == Mode::NoPoints
+            && !is_moved
+            && !self.pipeline.catalog().independent_files
+            && queries(self.pipeline).is_empty()
+    }
+
+    /// The same plan with its chunks split so, or whole.
+    pub(crate) fn split_again(
+        self,
+        squares: Option<Squares>,
+        inputs: &[Location],
+    ) -> Result<Self, ReadError> {
+        let settings = ReadSettings {
+            squares,
+            ..self.settings
+        };
+        let described = (self.descriptions, self.rasters);
+        Self::of(
+            self.pipeline,
+            self.catalog,
+            self.sources,
+            settings,
+            inputs,
+            described,
+        )
+    }
+
+    /// The side of the squares that chunks were split into for what their cells take;
+    /// `None` when none was.
+    pub fn squares(&self) -> Option<f64> {
+        let side = self.settings.squares?.side;
+        let mut chunks = self.chunks.iter();
+        let is_split = self.mode == Mode::NoPoints && chunks.any(|c| c.piece().is_some());
+        is_split.then_some(side)
+    }
+
     /// The warning that chunks were cut, when a stage has one of something for each
     /// chunk (D333).
     fn cut(&self) -> Option<ReadWarning> {
@@ -1203,11 +1304,12 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// What was tolerated in the sources opened so far, in the order of the
-    /// catalog. For the end of a run: it grows as chunks open theirs.
+    /// catalog, but for what [`ReadPlan::warnings`] has. For the end of a run: it grows
+    /// as chunks open theirs.
     pub fn warnings_of_sources(&self) -> Vec<ReadWarning> {
         let mut late = lock(&self.late).clone();
         late.sort_by_key(|(source, _)| *source);
-        late.into_iter().map(|(_, warning)| warning).collect()
+        indexes::not_told(late, &self.warnings)
     }
 
     /// The pages of the hierarchies of COPC files that were left out so far
@@ -1281,18 +1383,8 @@ impl<'c> ReadPlan<'c> {
 
     /// The stages that write the triangles that a chunk owns (ST-33, ST-34).
     pub(crate) fn writers_of_triangles(&self) -> impl Iterator<Item = usize> + '_ {
-        let writes = |(index, stage): (usize, &Stage)| {
-            let writes = match stage.operation() {
-                Operation::Triangulate { .. } => stage.output().is_some(),
-                Operation::Hulls => {
-                    let of = self.pipeline.connection(index, ConnectKey::Connect);
-                    of.is_some()
-                }
-                _ => false,
-            };
-            writes.then_some(index)
-        };
-        self.pipeline.stages().iter().enumerate().filter_map(writes)
+        let all = self.descriptions.iter().enumerate();
+        all.filter_map(|(index, d)| (d.triangles != Files::None).then_some(index))
     }
 
     /// Whether the points of a chunk keep which chunk owns them
@@ -1368,13 +1460,17 @@ impl<'c> ReadPlan<'c> {
         let depth = depth(self.pipeline);
         let missing = self.settings.allow_missing;
         let opened = OpenSource::open(self.catalog, index, self.sources, depth, missing);
-        let (open, warnings) = match opened {
+        let (open, mut warnings) = match opened {
             Err(ReadError::Source(error)) if !error.concerns_run() => {
                 let error = slot.failed.insert(Arc::new(error));
                 return Err(ReadError::Unopened(Arc::clone(error)));
             }
             opened => opened?,
         };
+        if indexes::makes_anew(self.pipeline) {
+            // Said of an index that is replaced before the run reads.
+            warnings.retain(|warning| !indexes::is_of_index(warning));
+        }
         let open = Arc::new(open);
         slot.open = Some(Arc::clone(&open));
         slot.is_plain = matches!(open.reader(), Reader::Plain(_));
@@ -1426,6 +1522,14 @@ impl<'c> ReadPlan<'c> {
                 slot.close();
             }
         }
+    }
+
+    /// Closes a source whose file or index was replaced: what opens it next finds the
+    /// new one.
+    pub(crate) fn replaced(&self, source: usize) {
+        let mut slot = lock(&self.slots[source]);
+        slot.close();
+        slot.failed = None;
     }
 
     /// The source that decides the schema of a chunk, by its place in the catalog
@@ -1655,6 +1759,120 @@ impl<'c> ReadPlan<'c> {
             .saturating_add(self.window_bytes(stage, chunk))
     }
 
+    /// So many bytes for each unit of the area of a chunk at a stage.
+    fn of_area(&self, stage: usize, chunk: &Chunk, bytes: f64) -> f64 {
+        // The area of a region without end is none too.
+        if bytes > 0.0 {
+            bytes * self.area_at(stage, chunk)
+        } else {
+            0.0
+        }
+    }
+
+    /// The bytes of the cells that a stage has for a chunk, those for later stages among
+    /// them.
+    fn cells_of(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let memory = &self.descriptions[stage].memory;
+        let of_window = memory.product_per_area + memory.taken_per_area;
+        let mut cells = self.of_area(stage, chunk, memory.per_area);
+        if of_window > 0.0 {
+            cells += of_window * self.product_area(stage, chunk);
+        }
+        cells
+    }
+
+    /// The most that one of the stages before `stopped` works in for a chunk.
+    fn working(&self, chunk: &Chunk, stopped: usize) -> f64 {
+        let stages = self.descriptions.iter().enumerate().take(stopped);
+        let each = stages.map(|(at, d)| self.of_area(at, chunk, d.memory.working_per_area));
+        each.fold(0.0, f64::max)
+    }
+
+    /// The bytes of each window of a raster file that a chunk has before it is stopped,
+    /// and of one while it is read.
+    fn windows(&self, chunk: &Chunk, stopped: usize) -> f64 {
+        let stages = 0..self.rasters.len().min(stopped);
+        let (mut windows, mut reading) = (0, 0);
+        for stage in stages.filter(|stage| self.is_read(*stage)) {
+            if let Some(file) = &self.rasters[stage] {
+                windows += self.window_bytes(stage, chunk);
+                reading = file.reading_bytes().max(reading);
+            }
+        }
+        windows as f64 + reading as f64
+    }
+
+    /// What a chunk takes that reads no point: its cells (D433).
+    pub(crate) fn without_points(&self, chunk: &Chunk) -> ChunkEstimate {
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stages = 0..self.descriptions.len().min(stopped);
+        let cells: f64 = stages.map(|stage| self.cells_of(stage, chunk)).sum();
+        ChunkEstimate {
+            memory: whole_number(
+                cells + self.working(chunk, stopped) + self.windows(chunk, stopped),
+            ),
+            ..ChunkEstimate::default()
+        }
+    }
+
+    /// Whether a chunk that reads no point takes memory: that of its cells.
+    pub(crate) fn has_cells(&self) -> bool {
+        let mut chunks = self.chunks.iter();
+        chunks.any(|chunk| self.without_points(&chunk).memory > 0)
+    }
+
+    /// The largest value of the option `chunk`, 1, 2 or 5 with zeros, with which a plan of
+    /// this run `fits`. Each is planned as a run plans it, so that it holds wherever the
+    /// rasters lie and the chunks begin (D433).
+    pub(crate) fn chunk_that_fits(&self, fits: impl Fn(&ReadPlan<'_>) -> bool) -> Smaller {
+        if !self.cells_decide() {
+            return Smaller::Unknown;
+        }
+        for size in self.sizes() {
+            let pipeline = self.pipeline.with_chunk(size);
+            let rasters = self.rasters.iter();
+            let rasters: Vec<_> = rasters
+                .map(|r| r.as_ref().map(RasterFile::to_plan))
+                .collect();
+            let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
+            let described = (describe_with(&pipeline, cell_of), rasters);
+            let (catalog, sources) = (self.catalog, self.sources);
+            let plan = ReadPlan::of(&pipeline, catalog, sources, self.settings, &[], described);
+            // A run may be refused with such chunks, as one with more files than it may have.
+            let Ok(plan) = plan else { continue };
+            if fits(&plan) {
+                return Smaller::Such(size);
+            }
+        }
+        Smaller::None
+    }
+
+    /// The sides of chunks that are worth a try where cells decide, the largest first: 1, 2
+    /// or 5 with zeros.
+    pub(crate) fn sizes(&self) -> Vec<f64> {
+        /// With more chunks than so many a value is not tried: planning takes long.
+        const MOST: f64 = 200_000.0;
+        let sides = |of: &BoundingBox| [of.xmax() - of.xmin(), of.ymax() - of.ymin()];
+        let chunks = self.chunks.iter().filter_map(|c| c.core().bounds());
+        let longest = chunks.flat_map(|b| sides(&b)).fold(0.0, f64::max);
+        let power = longest.log10().ceil();
+        let sizes = (0..=9).flat_map(|less| {
+            let unit = 10f64.powi(power as i32 - less);
+            [5.0, 2.0, 1.0].map(|size| size * unit)
+        });
+        // Much less than what is read around a chunk, or less than a cell, helps little.
+        let cells = self.rasters.iter().flatten().flat_map(RasterFile::cell);
+        let least = cells.fold(f64::INFINITY, f64::min);
+        let least = least.max(self.chunks.buffer().reach() / 10.0);
+        let is_few = |size: &f64| {
+            let sources = self.catalog.sources().iter().map(|source| source.bounds());
+            let count = sources.map(|b| sides(&b).map(|side| side / size + 1.0));
+            count.map(|[x, y]| x * y).sum::<f64>() <= MOST
+        };
+        let sizes = sizes.filter(|size| (least..longest).contains(size));
+        sizes.take_while(is_few).collect()
+    }
+
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
         let of_chunk = self.chunk_schema(chunk)?;
@@ -1704,21 +1922,10 @@ impl<'c> ReadPlan<'c> {
         let mut products = 0.0;
         let mut triangulated = 0;
         for (index, d) in self.descriptions.iter().enumerate().take(stopped) {
-            // The area of a region without end is none too.
-            let of_area = |bytes: f64| {
-                if bytes > 0.0 {
-                    bytes * self.area_at(index, chunk)
-                } else {
-                    0.0
-                }
-            };
-            cells += of_area(d.memory.per_area);
-            let of_window = d.memory.product_per_area + d.memory.taken_per_area;
-            if of_window > 0.0 {
-                cells += of_window * self.product_area(index, chunk);
-            }
+            cells += self.cells_of(index, chunk);
             // A patch has the cells of the chunk or those of its points alone.
-            let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);
+            let all = self.of_area(index, chunk, d.memory.patch_per_area);
+            let of_point = d.memory.patch_per_point;
             let of_points = of_point * reads.kept;
             if self.mode == Mode::Streaming {
                 // Twice when it goes from one form to the other.
@@ -1739,20 +1946,11 @@ impl<'c> ReadPlan<'c> {
             Mode::Streaming => reads.largest_points as f64,
             Mode::Loaded => reads.kept,
         };
-        // Each window of a raster file, and one while it is read.
-        let stages = 0..self.rasters.len().min(stopped);
-        let (mut windows, mut reading) = (0, 0);
-        for stage in stages.filter(|stage| self.is_read(*stage)) {
-            if let Some(file) = &self.rasters[stage] {
-                windows += self.window_bytes(stage, chunk);
-                reading = file.reading_bytes().max(reading);
-            }
-        }
         let batch = points * per_point + decoding;
         // Each goes with its stage: two are never there together.
         let laid = self.cloth_memory(chunk).max(triangulated);
-        let read = windows as f64 + reading as f64;
-        let memory = batch + cells + read + laid as f64;
+        let cells = cells + self.working(chunk, stopped);
+        let memory = batch + cells + self.windows(chunk, stopped) + laid as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),

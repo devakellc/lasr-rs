@@ -21,9 +21,9 @@
 //! local files, directories and virtual point clouds; and the schema of a
 //! chunk of several sources, with the conversion of their points into it
 //! ([`chunk_schema`], DM-9, DM-14); and the writer of GeoTIFF and VRT files of
-//! section 5.11 ([`geotiff`], IO-55, IO-56, IO-58); and the writer of GeoJSON
-//! files of section 5.12 ([`geojson`], IO-61, IO-62). What S3 needs of
-//! section 5.3 before its objects can be opened is in [`s3`] (IO-18 to
+//! section 5.11 ([`geotiff`], IO-55, IO-56, IO-58); and the writers of GeoJSON
+//! and FlatGeobuf files of section 5.12 ([`geojson`], [`flatgeobuf`], IO-61,
+//! IO-62, IO-70). What S3 needs of section 5.3 before its objects can be opened is in [`s3`] (IO-18 to
 //! IO-21): signed requests, credentials, regions and endpoints.
 
 #![forbid(unsafe_code)]
@@ -38,6 +38,7 @@ mod cutoff;
 mod env;
 pub mod ept;
 mod error;
+pub mod flatgeobuf;
 pub mod geojson;
 pub mod geotiff;
 #[cfg(feature = "remote")]

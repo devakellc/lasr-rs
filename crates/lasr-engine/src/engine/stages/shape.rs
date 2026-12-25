@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use lasr_algo::index::Points as Neighbours;
-use lasr_algo::shape::{Features, Near, bytes_of_thread, shapes_while};
+use lasr_algo::shape::{Around, Features, Near, bytes_of_thread, shapes_while};
 use lasr_algo::{Coordinates, Descriptors, Matrix};
 use lasr_core::flags::BUFFERED;
 use lasr_core::{AttributeId, BoundingBox, PointCloud, ValuesMut};
@@ -20,7 +20,7 @@ use crate::pipeline::Pipeline;
 use crate::plan;
 use crate::reads;
 use crate::result::StageResult;
-use crate::runner::Error;
+use crate::runner::{self, Error};
 
 fn failed(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::Stage(Box::new(error))
@@ -162,6 +162,17 @@ impl Known {
     }
 }
 
+/// What `make` makes of the neighbours of each point, unless the chunk is to stop (EN-45).
+fn shapes<T: Copy + Default + Send>(
+    runner: &runner::Chunk<'_>,
+    points: &Neighbours<'_, 3>,
+    near: Near,
+    make: impl Fn(&Around) -> T + Sync,
+) -> Result<Vec<T>, Error> {
+    let made = shapes_while(points, near, || !runner.is_stopped(), make);
+    made.map_err(failed)?.ok_or(Error::Stopped)
+}
+
 impl Shapes<'_> {
     /// Finds the features with places for `N` of them, and writes them to their columns.
     /// Returns how many points may have nearer neighbours than those that were found.
@@ -182,8 +193,7 @@ impl Shapes<'_> {
         let values = {
             let points = Neighbours::of(cloud, matched.as_ref()).map_err(failed)?;
             let (coordinates, flags) = (Coordinates::of(cloud), cloud.flags());
-            let go_on = || !chunk.runner().is_stopped();
-            let values = shapes_while(&points, self.near, go_on, |around| {
+            shapes(chunk.runner(), &points, self.near, |around| {
                 let point = around.point as usize;
                 if let Some(known) = &known
                     && flags[point] & BUFFERED == 0
@@ -195,8 +205,7 @@ impl Shapes<'_> {
                 self.features
                     .write(&around.shape, self.always_up, &mut values);
                 values
-            });
-            values.map_err(failed)?.ok_or(Error::Stopped)?
+            })?
         };
         // That descriptors were left unread was told by the plan (D166).
         let change = reads::change(
@@ -294,7 +303,10 @@ impl Execute for Shapes<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::*;
+    use crate::platform::Signal;
 
     #[test]
     fn what_a_chunk_knows() {
@@ -360,6 +372,45 @@ mod tests {
             // A strip is as wide as it was read.
             let of = Known { judged: 5.0, ..of };
             assert!(of.holds(place, 19.9 * times) && !of.holds(place, 20.1 * times));
+        }
+    }
+
+    /// EN-45: the signal comes with the hundredth point, and no thread takes another one
+    /// after the run has heard it.
+    #[test]
+    fn no_point_is_looked_at_after_a_stop() {
+        const THREADS: usize = 3;
+        let column: Vec<i32> = (0..10_000).collect();
+        let scalings = [lasr_core::Scaling::IDENTITY; 3];
+        let points = Neighbours::new([&column[..]; 3], scalings, None).unwrap();
+        let near = Near::of(4, 0.0).unwrap().unwrap();
+        let pool = runner::Pool::separate(THREADS.try_into().unwrap()).unwrap();
+        for stops in [false, true] {
+            let (has_signal, seen) = (AtomicBool::new(false), AtomicU64::new(0));
+            let mut runner = runner::Runner::new(&pool, 1);
+            let interrupted = || has_signal.load(Relaxed).then_some(Signal::Interrupt);
+            runner.interrupted = &interrupted;
+            let outcome = runner.run(&[1], &[], |chunk| {
+                let look = |around: &Around| {
+                    if seen.fetch_add(1, Relaxed) + 1 >= 100 && stops {
+                        has_signal.store(true, Relaxed);
+                        while !chunk.is_stopped() {
+                            std::thread::yield_now();
+                        }
+                    }
+                    around.count
+                };
+                chunk.compute(|| shapes(chunk, &points, near, look))?
+            });
+            let seen = seen.into_inner();
+            if stops {
+                let error = outcome.error.unwrap().error;
+                assert!(matches!(error, Error::Interrupted(_)), "{error:?}");
+                assert!((100..100 + THREADS as u64).contains(&seen), "{seen}");
+            } else {
+                assert!(outcome.error.is_none() && seen == 10_000);
+                assert_eq!(outcome.results, [Some(vec![4; 10_000])]);
+            }
         }
     }
 

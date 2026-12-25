@@ -325,6 +325,7 @@ fn filters_metrics_and_files_of_chunks_are_those_of_lasr() {
             "rasterize_extrabytes_filter",
             "rasterize_cell_lines_per_chunk",
             "rasterize_ept_per_chunk",
+            "independent_files_filters",
             "crs_wkt1_compound",
             "crs_none",
         ],
@@ -357,7 +358,7 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
 }
 
 /// A run with rasters whose chunks are split into pieces of few points, or not.
-fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
+pub fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
     let input = Input::of(text.as_bytes());
     let mut settings = ReadSettings::default();
     if let Some(target) = target {
@@ -375,16 +376,7 @@ fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, 
     );
     let plan = plan.unwrap();
     let pieces = plan.chunks().iter().filter(|c| c.piece().is_some()).count();
-    let (pool, files) = (pool(way.threads), OutputFiles::new(false, None).unwrap());
-    let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
-        settings.budget = way.budget;
-        settings.keep_going = way.keep_going;
-    });
-    let made = Made {
-        ended,
-        warnings: Vec::new(),
-        files: files_of(dir),
-    };
+    let made = ran(Engine::new(&plan).unwrap(), dir, way, &|| false);
     (made.well(), pieces)
 }
 
@@ -538,10 +530,12 @@ fn a_query_that_is_stopped_owns_nothing() {
         {"algoname": "rasterize", "res": 2, "window": 2, "method": ["count", "max"]}]);
     let triangles = json!([
         {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
-        {"algoname": "rasterize", "res": 2, "connect": "t"}]);
+        {"algoname": "rasterize", "res": 2, "connect": "t", "uid": "r"}]);
+    let filtered = json!([triangles[0], triangles[1],
+        {"algoname": "focal", "connect": "r", "size": 6, "fun": "mean"}]);
     let both: [&[f64]; 2] = [&[500_018.0, 500_022.0], &[500_037.0, 500_043.0]];
     let last: [&[f64]; 2] = [&both[0][1..], &both[1][1..]];
-    for stages in [&count, &triangles] {
+    for stages in [&count, &triangles, &filtered] {
         // The values, without their places: the grid is over all queries.
         let of = |ends: [&[f64]; 2], stop_at: Option<usize>, way: Way| {
             let dir = Dir::new();
@@ -576,6 +570,102 @@ fn a_query_that_is_stopped_owns_nothing() {
             }
             assert!(of(both, Some(9), way) == whole, "{stages}");
         }
+    }
+}
+
+/// D428: the default of a file that is run alone gives way to the value of another, in both
+/// orders, and stands where none has one: two files, which share out the points of a third,
+/// give its raster. A filter of cells behind it changes nothing in it.
+#[test]
+fn a_value_wins_over_the_default_of_another_file() {
+    let whole = data("synthetic/pdrf6/dataset.copc.laz");
+    let dir = Dir::new();
+    // Between two steps of Z. No point of 156 of the 256 cells passes.
+    let (high, low) = ("Z >= 201.203", "Z < 201.203");
+    let parts = [("low.las", low), ("high.las", high)].map(|(name, kept)| {
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [whole.clone()]},
+            {"algoname": "reader", "filter": [kept]},
+            {"algoname": "write_las", "output": dir.text(name)}]});
+        made(&text.to_string(), &dir, WAYS[0], &|| false).well();
+        dir.text(name)
+    });
+    let raster = |files: &[String], is_taken: bool, way: Way| {
+        let dir = Dir::new();
+        let mut stages = vec![
+            json!({"algoname": "build_catalog", "files": files}),
+            json!({"algoname": "reader"}),
+            json!({"algoname": "rasterize", "res": 2, "method": ["z_mean"], "uid": "r",
+                "default_value": -5, "filter": [high], "output": dir.text("a.tif")}),
+        ];
+        if is_taken {
+            stages.push(json!({"algoname": "focal", "connect": "r", "size": 6,
+                "fun": "mean", "output": dir.text("b.tif")}));
+        }
+        let text = json!({"processing": {"independent_files": true}, "pipeline": stages});
+        made(&text.to_string(), &dir, way, &|| false)
+            .well()
+            .image("a.tif")
+    };
+    let expected = raster(std::slice::from_ref(&whole), false, WAYS[0]);
+    let cells = &expected.bands[0].1;
+    assert_eq!(cells.iter().filter(|&&v| v == -5.0).count(), 156);
+    assert_eq!(cells.iter().filter(|&&v| v > 0.0).count(), 100);
+    let swapped = [parts[1].clone(), parts[0].clone()];
+    for files in [&parts, &swapped] {
+        for way in FAR {
+            for is_taken in [false, true] {
+                let found = raster(files, is_taken, way);
+                assert!(found == expected, "{files:?} {way:?} {is_taken}");
+            }
+        }
+    }
+}
+
+/// D428, of queries: at the rim of a circle a cell can have points of which none passes,
+/// where another circle reaches one that does.
+#[test]
+fn a_value_wins_over_the_default_of_another_circle() {
+    const DEFAULT: f32 = -5.0;
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    // The values by the places of the cells: the grid is over all queries.
+    let of = |circles: &[[f64; 3]], way: Way| -> BTreeMap<[i64; 2], f32> {
+        let along = |axis: usize| -> Vec<f64> { circles.iter().map(|c| c[axis]).collect() };
+        let dir = Dir::new();
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [file.clone()]},
+            {"algoname": "reader", "xcenter": along(0), "ycenter": along(1), "radius": along(2)},
+            {"algoname": "rasterize", "res": 2, "method": ["z_mean"], "default_value": DEFAULT,
+                "filter": ["Z >= 201.203"], "output": dir.text("a.tif")}]});
+        let made = made(&text.to_string(), &dir, way, &|| false).well();
+        let Image {
+            size,
+            origin,
+            bands,
+        } = made.image("a.tif");
+        let place = |i: usize| {
+            let (row, col) = (i as i64 / size[0] as i64, i as i64 % size[0] as i64);
+            [origin[0] as i64 + 2 * col, origin[1] as i64 - 2 * row]
+        };
+        let cells = bands[0].1.iter().enumerate().map(|(i, &v)| (place(i), v));
+        cells.filter(|&(_, v)| v != lasr_core::NODATA).collect()
+    };
+    let circles = [
+        [500_026.77, 4_400_016.78, 7.52],
+        [500_034.79, 4_400_014.0, 6.19],
+    ];
+    let [one, other] = [0, 1].map(|i| of(&circles[i..=i], WAYS[0]));
+    let mut expected = other.clone();
+    let mut gave_way = 0;
+    for (&place, &value) in &one {
+        let of_other = other.get(&place).copied().filter(|&v| v != DEFAULT);
+        let is_beaten = value == DEFAULT && of_other.is_some();
+        gave_way += usize::from(is_beaten);
+        expected.insert(place, of_other.filter(|_| is_beaten).unwrap_or(value));
+    }
+    assert_eq!(gave_way, 2);
+    for way in FAR {
+        assert!(of(&circles, way) == expected, "{way:?}");
     }
 }
 

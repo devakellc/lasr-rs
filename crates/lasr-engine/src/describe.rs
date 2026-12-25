@@ -39,6 +39,9 @@ pub struct Description {
     pub result_key: Option<&'static str>,
     /// What it makes.
     pub product: Product,
+    /// The files in which it writes the triangles that a chunk owns, or what it makes of
+    /// them (ST-33, ST-34): only for these do the points keep whose they are.
+    pub triangles: Files,
     /// Whether it reads points (8.1). The reader does; a pipeline of which no
     /// other stage does needs none, and reads headers alone (EN-16).
     pub reads_points: bool,
@@ -361,6 +364,9 @@ pub struct Memory {
     /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
     /// cells in.
     pub per_area: f64,
+    /// For each unit of area, what it works in and leaves before the next stage begins: of
+    /// all stages the most counts.
+    pub working_per_area: f64,
     /// For each unit of area of the raster that it takes from an earlier stage, which has
     /// the cells of the buffer too.
     pub taken_per_area: f64,
@@ -454,6 +460,7 @@ pub fn describe_with(
             }
             if is_connected && matches!(stage.operation(), Operation::Hulls) {
                 description.memory.per_point += OWN;
+                description.triangles = Files::of(stage.output(), false);
             }
             if is_connected && description.loads.is_none() {
                 description.loads = Some(Loads::Connection);
@@ -501,6 +508,9 @@ pub fn describe_with(
             {
                 let bands = pipeline.band_count(index);
                 of_cells(&mut description, res, around, bands);
+                if matches!(stage.operation(), Operation::PitFill { .. }) {
+                    description.memory.working_per_area = PIT_FILL_CELL as f64 / (res * res);
+                }
                 let maker = &pipeline.stages()[pipeline.maker(index)];
                 let is_of_triangles =
                     matches!(maker.operation(), Operation::RasterizeTriangulation { .. });
@@ -641,14 +651,12 @@ fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
         cell: res,
         ..BufferNeed::of(f64::from(around) * res)
     });
-    // The results, the patch of the chunk, and the raster that has a file; and what the
-    // filter works in, for a band after the other.
+    // The results, the patch of the chunk, and the raster that has a file.
     let copies = match d.product {
         Product::Raster(Files::PerChunk) => 3.0,
         _ => 2.0,
     };
-    let per_cell = copies * CELL * bands as f64 + PIT_FILL_CELL as f64;
-    d.memory.per_area = per_cell / (res * res);
+    d.memory.per_area = copies * CELL * bands as f64 / (res * res);
 }
 
 /// The size of the cells of the raster that a stage makes, the longer side: how far beyond
@@ -710,6 +718,7 @@ fn sides(
         | Operation::FilterGrid { .. }
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
+        | Operation::WriteLax { .. }
         | Operation::ClassifyWithCsf { .. }
         | Operation::Hulls
         | Operation::LocalMaximum { .. }
@@ -826,6 +835,7 @@ impl Description {
             uid: stage.uid().map(str::to_owned),
             result_key: None,
             product: Product::None,
+            triangles: Files::None,
             reads_points: operation.needs_points(),
             attributes: Attributes::default(),
             loads: None,
@@ -901,7 +911,7 @@ impl Description {
                 let kept = names.iter().map(String::as_str).chain(coordinates);
                 d.attributes.removes = Names::AllBut(set(kept));
             }
-            Operation::SetCrs { .. } => {}
+            Operation::SetCrs { .. } | Operation::WriteLax { .. } => {}
             Operation::StopIf(_) => d.keeps_chunks = Some(KeepsChunks::StopIf),
             Operation::Nothing { stream, r#loop, .. } => {
                 if !stream || *r#loop {
@@ -965,6 +975,7 @@ impl Description {
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
                 d.product = Product::Triangulation;
                 if stage.output().is_some() {
+                    d.triangles = Files::of(stage.output(), false);
                     d.result_key = Some("triangulate");
                     // The heights of its points, unless they are its values.
                     let heights = if attribute == z { 0.0 } else { 8.0 };

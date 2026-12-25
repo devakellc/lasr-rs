@@ -1,15 +1,14 @@
 //! Features, encoded on the pool and written in the order of the chunks.
 
 use std::fmt;
-use std::io::BufWriter;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::vector::{Feature, Layer};
-use lasr_io::geojson::{Features, GeoJsonPlan, GeoJsonWriter, Mark, VectorFormat, Written};
-use lasr_io::{Location, MAX_WARNINGS_PER_KIND, Warning};
+use lasr_io::geojson::{VectorFormat, Written};
+use lasr_io::{MAX_WARNINGS_PER_KIND, Warning};
 
+use super::format::{self, Features, Mark, Plan, Writer};
 use crate::engine::{Needs, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
 use crate::printable;
@@ -18,9 +17,6 @@ use crate::runner::{
     self, Commit, Error, Ordered, OrderedSink, SPILL_BYTES, Spill, WAITING_MEMORY,
 };
 use crate::trees::{self, TreeKey};
-
-/// The bytes that a file gathers before it gives them to the system.
-const BUFFER: usize = 1 << 20;
 
 /// The most features of a piece, and the positions after which it ends: a feature is
 /// never cut.
@@ -39,15 +35,14 @@ const VALUE_BYTES: u64 = 24;
 /// triangles, each of four positions.
 pub(crate) const POINT_BYTES: u64 = 512;
 
-type Writer = GeoJsonWriter<BufWriter<OutputFile>>;
-
 /// Whether the features of a stage get numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Numbers {
     /// None but those that they have.
     None,
     /// They are of trees, and get the numbers of these: the places among the features of
-    /// the run, from 0 (ST-30). They come without one, by [`VectorOutput::add_trees`].
+    /// the run, from 0 (ST-30). They come without one, by [`VectorOutput::add_trees`], and
+    /// every FlatGeobuf file has the attribute for them (D411).
     OfRun,
 }
 
@@ -55,7 +50,7 @@ pub enum Numbers {
 #[derive(Debug)]
 struct OfChunk {
     path: OutputPath,
-    plan: GeoJsonPlan,
+    plan: Plan,
 }
 
 /// Features that are written in the order of the chunks.
@@ -90,19 +85,8 @@ impl runner::Piece for Encoded {
 }
 
 /// An error of a file, that of a chunk too, which ends the run (D419).
-fn of_file(error: OutputError) -> Error {
+pub(super) fn of_file(error: OutputError) -> Error {
     Error::Run(Box::new(error))
-}
-
-fn plan_of(path: &OutputPath, layer: &Layer) -> GeoJsonPlan {
-    let location = Location::Local(PathBuf::from(path.name()));
-    GeoJsonPlan::new(&location, layer.clone())
-}
-
-fn create(plan: &GeoJsonPlan, path: &OutputPath, files: &OutputFiles) -> Result<Writer, Error> {
-    let out = files.create(path).map_err(of_file)?;
-    let out = BufWriter::with_capacity(BUFFER, out);
-    Ok(GeoJsonWriter::create(plan, out)?)
 }
 
 /// A file that is whole and has only a temporary name.
@@ -113,9 +97,15 @@ struct ReadyFile {
 }
 
 impl ReadyFile {
-    /// Ends a file, which is to hold so many features, and cuts what it holds after them.
-    fn of(writer: Writer, features: u64) -> Result<Self, Error> {
-        let (out, written) = writer.finish(features)?;
+    /// Ends a file, which is to hold so many features, and cuts what it holds after them,
+    /// unless `check` says to stop.
+    fn of(
+        writer: Writer,
+        features: u64,
+        is_of_run: bool,
+        check: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Self, Error> {
+        let (out, written) = writer.finish(features, is_of_run, check)?;
         let failed = |path: &OutputPath, error| {
             of_file(OutputError::File {
                 doing: "write",
@@ -123,15 +113,15 @@ impl ReadyFile {
                 error,
             })
         };
-        let path = out.get_ref().output().clone();
-        // Nothing is left in it: `finish` flushed it.
-        let mut file = out
-            .into_inner()
-            .map_err(|error| failed(&path, error.into_error()))?;
+        let mut file = out.map_err(|error| {
+            let (error, out) = error.into_parts();
+            failed(out.get_ref().output(), error)
+        })?;
         let Written {
             bytes, warnings, ..
         } = written;
-        file.cut(bytes).map_err(|error| failed(&path, error))?;
+        let cut = file.cut(bytes);
+        cut.map_err(|error| failed(file.output(), error))?;
         Ok(Self { file, warnings })
     }
 
@@ -217,13 +207,13 @@ const FINISHED: Error = Error::Misused("the vector file of the run was finished"
 impl Merged {
     /// Creates the file, under a temporary name.
     fn create(
-        plan: &GeoJsonPlan,
+        plan: &Plan,
         path: &OutputPath,
         files: &OutputFiles,
         trees: Option<OfTrees>,
     ) -> Result<Self, Error> {
         Ok(Self(Arc::new(Mutex::new(Some(OfRun {
-            writer: create(plan, path, files)?,
+            writer: plan.create(path, files)?,
             trees,
             features: 0,
             repeats: 0,
@@ -324,7 +314,7 @@ impl Turns {
             Some(open) => open,
             None => {
                 let file = file.ok_or(Error::Misused("features for no file of a chunk"))?;
-                let writer = create(&file.plan, &file.path, &self.files)?;
+                let writer = file.plan.create(&file.path, &self.files)?;
                 self.open.insert((writer, 0))
             }
         };
@@ -333,18 +323,26 @@ impl Turns {
         Ok(())
     }
 
-    fn end(&mut self, complete: bool) -> Result<(), Error> {
+    fn end(
+        &mut self,
+        complete: bool,
+        check: impl FnMut() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         self.trees.end_chunk(complete);
         // That of a chunk that failed goes, and one without a core region has none.
         if let Some((writer, written)) = self.open.take().filter(|_| complete) {
-            self.named.push(ReadyFile::of(writer, written)?.commit()?);
+            self.named
+                .push(ReadyFile::of(writer, written, false, check)?.commit()?);
             self.features += written;
         }
         Ok(())
     }
 
-    /// Says what is there of a run that ends here (D393).
+    /// Says what is there of a run that ends here (D393), unless a signal ends it.
     fn failed(&self, error: Error) -> Error {
+        if matches!(error, Error::Interrupted(_)) {
+            return error;
+        }
         Error::Run(Box::new(FileInTurn {
             error,
             files: self.named.len(),
@@ -360,9 +358,18 @@ impl Commit<Encoded> for InTurn {
         written.map_err(|error| turns.failed(error))
     }
 
-    fn end_chunk(&mut self, _: usize, complete: bool) -> Result<(), Error> {
+    fn end_chunk(&mut self, chunk: usize, complete: bool) -> Result<(), Error> {
+        self.end_chunk_asking(chunk, complete, &|| Ok(()))
+    }
+
+    fn end_chunk_asking(
+        &mut self,
+        _: usize,
+        complete: bool,
+        check: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut turns = self.turns();
-        let ended = turns.end(complete);
+        let ended = turns.end(complete, check);
         ended.map_err(|error| turns.failed(error))
     }
 }
@@ -421,7 +428,7 @@ enum Target {
     /// To the file of the run; what writes it is there once the stage is prepared.
     Run {
         path: OutputPath,
-        plan: GeoJsonPlan,
+        plan: Plan,
         open: Option<Box<(Merged, Sink)>>,
     },
     /// To a file of each chunk.
@@ -437,6 +444,7 @@ enum Target {
 /// The vector files of a stage. See the [module](super).
 pub struct VectorOutput {
     layer: Layer,
+    format: VectorFormat,
     /// Of features of trees, their numbers, until the stage is prepared.
     trees: Option<trees::Features>,
     /// Whether two chunks can have a feature of one tree: then its key goes with it.
@@ -531,15 +539,14 @@ impl VectorOutput {
         let Some(output) = output else {
             return Ok(None);
         };
-        let location = Location::Local(PathBuf::from(output));
-        let _: VectorFormat = VectorFormat::of(&location)?;
+        let numbered = numbers == Numbers::OfRun;
         // What is to say of the layer is the same for every file.
-        let of_stage = GeoJsonPlan::new(&location, layer.clone());
+        let of_stage = Plan::new(output, &layer, numbered)?;
         let warnings = of_stage.warnings().iter().map(ToString::to_string);
         let target = match plan.outputs().of_run(stage) {
             Some(path) => Target::Run {
                 path: path.clone(),
-                plan: plan_of(path, &layer),
+                plan: Plan::new(path.name(), &layer, numbered)?,
                 open: None,
             },
             None if numbers == Numbers::OfRun => {
@@ -555,6 +562,7 @@ impl VectorOutput {
         let trees = (numbers == Numbers::OfRun).then(|| trees::Features::new(plan));
         Ok(Some(Self {
             warnings: warnings.collect(),
+            format: of_stage.format(),
             layer,
             can_repeat: trees.as_ref().is_some_and(trees::Features::can_repeat),
             trees,
@@ -584,8 +592,10 @@ impl VectorOutput {
         // The memory of a piece grows by doubling.
         let pieces = piece.saturating_mul(2 * (threads as u64 + 1));
         let (run, file) = match self.target {
-            Target::Run { .. } | Target::InTurn { .. } => (WAITING_MEMORY + BUFFER as u64, 0),
-            Target::Chunks => (0, BUFFER as u64),
+            Target::Run { .. } => (WAITING_MEMORY + format::needs(self.format, true), 0),
+            // Others wait while one is ended.
+            Target::InTurn { .. } => (WAITING_MEMORY + format::needs(self.format, false), 0),
+            Target::Chunks => (0, format::needs(self.format, false)),
         };
         Needs {
             run,
@@ -703,12 +713,14 @@ impl VectorOutput {
 
     /// The file of a chunk; `None` for one whose core region is empty, and where the run has
     /// one file.
-    fn file_of(&self, chunk: &StageChunk<'_>) -> Option<Arc<OfChunk>> {
-        let path = chunk.output()?;
-        Some(Arc::new(OfChunk {
+    fn file_of(&self, chunk: &StageChunk<'_>) -> Result<Option<Arc<OfChunk>>, Error> {
+        let Some(path) = chunk.output() else {
+            return Ok(None);
+        };
+        Ok(Some(Arc::new(OfChunk {
             path: path.clone(),
-            plan: plan_of(path, &self.layer),
-        }))
+            plan: Plan::new(path.name(), &self.layer, self.numbers == Numbers::OfRun)?,
+        })))
     }
 
     fn write(
@@ -722,12 +734,12 @@ impl VectorOutput {
             Target::Run { plan, .. } => plan.clone(),
             Target::Chunks | Target::InTurn { .. } => {
                 if state.file.is_none() {
-                    state.file = self.file_of(chunk);
+                    state.file = self.file_of(chunk)?;
                 }
                 let file = state.file.as_ref();
                 let file = file.ok_or(Error::Misused("a chunk without a file has features"))?;
                 if matches!(self.target, Target::Chunks) && state.writer.is_none() {
-                    state.writer = Some(create(&file.plan, &file.path, chunk.files())?);
+                    state.writer = Some(file.plan.create(&file.path, chunk.files())?);
                 }
                 file.plan.clone()
             }
@@ -790,17 +802,19 @@ impl VectorOutput {
         match &self.target {
             Target::Run { .. } => {}
             Target::Chunks => {
-                let writer = match (state.writer, self.file_of(chunk)) {
+                let writer = match (state.writer, self.file_of(chunk)?) {
                     (Some(writer), _) => writer,
-                    (None, Some(file)) => create(&file.plan, &file.path, chunk.files())?,
+                    (None, Some(file)) => file.plan.create(&file.path, chunk.files())?,
                     (None, None) => return Ok(of_chunk),
                 };
-                of_chunk.ready = Some(ReadyFile::of(writer, state.given)?);
+                of_chunk.ready = Some(ReadyFile::of(writer, state.given, false, || {
+                    chunk.runner().check()
+                })?);
             }
             // A piece without a feature, for the file of a chunk that gave none.
             Target::InTurn { .. } if state.given == 0 => {
                 // Without a file of any chunk there is no sink either.
-                let Some(file) = self.file_of(chunk) else {
+                let Some(file) = self.file_of(chunk)? else {
                     return Ok(of_chunk);
                 };
                 if let Some(sink) = self.ordered_sink()? {
@@ -873,7 +887,8 @@ impl VectorOutput {
         let (merged, _) = &**open.as_ref().ok_or(UNPREPARED)?;
         let merged = merged.file().take().ok_or(FINISHED)?;
         // Repeats that it left out were given too.
-        let ready = ReadyFile::of(merged.writer, sum.features.saturating_sub(merged.repeats))?;
+        let held = sum.features.saturating_sub(merged.repeats);
+        let ready = ReadyFile::of(merged.writer, held, true, || run.check())?;
         if sum.features == 0 && merged.failed > 0 {
             run.warn(format_args!(
                 "{} was not written: no chunk gave it a feature, and {} failed; a file that \

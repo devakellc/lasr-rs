@@ -1,12 +1,14 @@
 //! What the stages say of a run before it starts, for `lasr plan` (EN-17), and how the
 //! budget is divided, as the run divides it (EN-23).
 
+use lasr_io::Location;
+
 use super::chunk::Slot;
 use super::stages::{Making, Refused, made};
 use super::{Ending, Needs, RunKind, Setup, contract, join};
 use crate::listing::size;
-use crate::reads::ReadPlan;
-use crate::run::{Beside, RunSettings};
+use crate::reads::{ReadError, ReadPlan, Smaller, Squares};
+use crate::run::{Beside, RunSettings, least_memory};
 use crate::runner;
 
 /// What the stages of a planned run say of it, without a run.
@@ -58,6 +60,55 @@ impl Outlook {
     }
 }
 
+/// What there is for the cells of a chunk that reads no point, and whether each chunk of
+/// the plan keeps to it, by what warns of one that does not (EN-25).
+fn room(plan: &ReadPlan<'_>, run: RunKind, threads: usize) -> Result<(u64, bool), Refused> {
+    let outlook = Outlook::new(plan, run, threads)?;
+    let within = outlook.chunk_memory.saturating_sub(outlook.beside.of(0));
+    let fits = plan.chunks().iter().all(|chunk| {
+        let needed = least_memory(&plan.without_points(&chunk), plan.mode(), 0);
+        needed.saturating_add(outlook.beside.of(0)) <= outlook.chunk_memory
+    });
+    Ok((within, fits))
+}
+
+/// A value of the option `chunk` with which no chunk of such a run is too large (D433).
+pub(crate) fn smaller(plan: &ReadPlan<'_>, run: RunKind, threads: usize) -> Smaller {
+    plan.chunk_that_fits(|plan| room(plan, run, threads).is_ok_and(|(_, fits)| fits))
+}
+
+/// Splits the chunks of a run that reads no point and has too large ones, each along the
+/// lines of the largest `chunk` with which none is (D438), where the result does not depend
+/// on the chunks. Else, and where no such size is found, the plan is as it was. `inputs` are
+/// those of [`ReadPlan::new`].
+///
+/// # Errors
+///
+/// Those of [`ReadPlan::new`]. What a stage refuses is left to [`Outlook::new`].
+pub fn split_to_fit<'c>(
+    mut plan: ReadPlan<'c>,
+    run: RunKind,
+    threads: usize,
+    inputs: &[Location],
+) -> Result<ReadPlan<'c>, ReadError> {
+    if !plan.can_have_squares() || !plan.has_cells() {
+        return Ok(plan);
+    }
+    let Ok((mut within, false)) = room(&plan, run, threads) else {
+        return Ok(plan);
+    };
+    for side in plan.sizes() {
+        plan = plan.split_again(Some(Squares { side, within }), inputs)?;
+        match room(&plan, run, threads) {
+            Ok((_, true)) => return Ok(plan),
+            // Smaller chunks leave less, by the strips of raster files that are kept.
+            Ok((left, false)) => within = within.min(left),
+            Err(_) => break,
+        }
+    }
+    plan.split_again(None, inputs)
+}
+
 /// What the stages take when the last chunk has ended and leaves them so much, and a
 /// warning for each that needs more.
 pub(super) fn ending(
@@ -73,7 +124,7 @@ pub(super) fn ending(
         let of = stage.ending(threads, spare);
         if of.memory > spare {
             warnings.push(format!(
-                "{}: writing its raster needs {} of memory once the chunks are done, and there \
+                "{}: writing its file needs {} of memory once the chunks are done, and there \
                  are {}: it may exceed the budget",
                 contract::name(plan.pipeline(), index),
                 size(of.memory),

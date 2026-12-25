@@ -329,12 +329,12 @@ impl Store {
     /// # Panics
     ///
     /// When the patch has other bands than the store, or cells outside its grid,
-    /// or when the run has 2³¹ chunks.
+    /// or when the run has 2³⁰ chunks.
     pub fn merge(&self, cells: &ChunkCells, patch: &Patch) -> io::Result<()> {
         let rules = self.layout.bands.iter().map(|(_, merge)| *merge);
         assert!(patch.rules().eq(rules), "a patch of other bands");
-        let place = u32::try_from(cells.place()).ok().filter(|p| p >> 31 == 0);
-        let place = place.expect("fewer than 2³¹ chunks");
+        let place = u32::try_from(cells.place()).ok().filter(|p| p >> 30 == 0);
+        let place = place.expect("fewer than 2³⁰ chunks");
         for tile in patch.tiles() {
             for (band, rule) in patch.rules().enumerate() {
                 self.merge_tile((band, tile), rule, place, cells, patch)?;
@@ -354,11 +354,15 @@ impl Store {
     ) -> io::Result<()> {
         let bits = patch.bits(id.0);
         let empty = rule.empty();
-        // The rank above the place. There are no more queries than chunks were given.
-        let writer = |cell| match rule {
-            Merge::First => cells.rank(cell).map(|rank| match rank {
-                Rank::Core => place,
-                Rank::Edge => 1 << 31 | place,
+        // Above the place the rank, and above that whether it is the default (D428). There
+        // are no more queries than chunks were given.
+        let writer = |cell, slot| match rule {
+            Merge::First => cells.rank(cell).map(|rank| {
+                let rank = match rank {
+                    Rank::Core => 0,
+                    Rank::Edge => 1 << 30,
+                };
+                u32::from(patch.has_default(slot)) << 31 | rank | place
             }),
             _ => cells.query_of(cell).map(|query| query as u32),
         };
@@ -366,7 +370,7 @@ impl Store {
         let (mut first, mut several) = (None, false);
         patch.any_in(id.1, |cell, slot| {
             if bits[slot] != empty
-                && let Some(writer) = writer(cell)
+                && let Some(writer) = writer(cell, slot)
             {
                 several = *first.get_or_insert(writer) != writer;
             }
@@ -381,7 +385,7 @@ impl Store {
         } = taken.cells();
         patch.any_in(id.1, |cell, slot| {
             if bits[slot] != empty
-                && let Some(writer) = writer(cell)
+                && let Some(writer) = writer(cell, slot)
             {
                 let at = within(cell);
                 match writers {
