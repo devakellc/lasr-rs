@@ -1141,6 +1141,10 @@ points or of another one. Of two trees in one cell the higher has the crown, and
 one in a cell without data has none. A warning counts the trees without a crown.
 There can be 16,777,216 trees in a run, the most whose numbers a raster can hold.
 
+With queries and a file for each chunk, a tree in the row of cells just south of
+a query can be in its file of tops and in none of its rasters, which end at the
+query; the crowns of the run in one file have it.
+
 ```json
 {
   "pipeline": [
