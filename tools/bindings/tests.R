@@ -1,6 +1,7 @@
 # Runs one file of lasR's own R tests, through lasR or through lasr-rs:
 #   Rscript tests.R lasr|ours test-x.R
-# Appends to $RESULTS a line for each test: file, name, status, why.
+# Appends to $RESULTS a line for each test: file, name, status (pass, fail, skip, or
+# text when it fails by the words of errors alone), why.
 suppressMessages({library(testthat); library(lasR)})
 args <- commandArgs(TRUE); of <- args[2]
 suite <- "/opt/lasr/src/tests/testthat"
@@ -20,7 +21,7 @@ if (args[1] == "ours") {
     assign(name, do.call("$", list(before, name)), operations)
   operations$excecute_pipeline <- function(json) {
     if (reads_back(paste(readLines(json, warn = FALSE), collapse = "\n"))) {
-      cat('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, ""]\n', sep = "", file = Sys.getenv("CALLS"), append = TRUE)
+      cat('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, "", false]\n', sep = "", file = Sys.getenv("CALLS"), append = TRUE)
       return(before$excecute_pipeline(json))
     }
     out <- tempfile(fileext = ".R"); told <- tempfile()
@@ -31,6 +32,18 @@ if (args[1] == "ours") {
     source(out, local = TRUE)$value
   }
   unlockBinding(".APIOPERATIONS", ns); assign(".APIOPERATIONS", operations, ns); lockBinding(".APIOPERATIONS", ns)
+}
+
+# An error with another text (D402) fails the test and does not end it, so that what the
+# test asks for after it is seen too: above all, whether that is refused as well.
+OTHER <- "another text: "
+tests <- new.env(parent = ns)
+if (args[1] == "ours") tests$expect_error <- function(object, regexp = NULL, ...) {
+  if (is.null(regexp) || is.na(regexp)) return(testthat::expect_error(object, regexp, ...))
+  error <- tryCatch({ force(object); NULL }, error = identity)
+  if (is.null(error)) fail(paste0("no error, and the test wants '", regexp, "'"))
+  else if (grepl(regexp, conditionMessage(error))) succeed()
+  else fail(paste0(OTHER, conditionMessage(error), " (the test wants '", regexp, "')"))
 }
 
 # The name of the test goes to call.py, which writes it beside each run.
@@ -45,7 +58,7 @@ Named <- R6::R6Class("Named", inherit = ListReporter, public = list(
 reporter <- Named$new()
 # lasR's functions that it does not export are in reach, as in a check of the package.
 stopped <- tryCatch({
-  test_file(file.path(suite, of), reporter = reporter, env = new.env(parent = ns),
+  test_file(file.path(suite, of), reporter = reporter, env = tests,
             package = "lasR", load_package = "none", stop_on_failure = FALSE)
   NULL
 }, error = conditionMessage)
@@ -56,6 +69,8 @@ for (test in reporter$get_results()) {
   kind <- function(what) Filter(function(r) inherits(r, paste0("expectation_", what)), test$results)
   bad <- c(kind("failure"), kind("error")); skipped <- kind("skip")
   status <- if (length(bad)) "fail" else if (length(skipped)) "skip" else "pass"
+  others <- vapply(bad, function(r) startsWith(conditionMessage(r), OTHER), NA)
+  if (length(bad) && all(others)) status <- "text"
   why <- vapply(if (length(bad)) bad else skipped, function(r)
     paste0(if (inherits(r, "expectation_error")) "ERROR ", conditionMessage(r)), "")
   cat(paste(c(of, one(test$test), status, one(why)), collapse = "\t"), "\n", sep = "",

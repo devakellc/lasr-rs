@@ -6,22 +6,76 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 LASR = os.environ.get("LASR", "/lasr/lasr")
 LOG = os.environ.get("CALLS")
 
 
+def lasr(path):
+    try:
+        return subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
+
+
 def run(path):
     """The status, the result and what was told on standard error."""
-    try:
-        ran = subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        ran = subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
-    names = [s["algoname"] for s in json.load(open(path)).get("pipeline", [])]
+    ran, pipeline = lasr(path), json.load(open(path)).get("pipeline", [])
+    turned = ran.returncode == 2 and ".gpkg is no format of vector outputs" in ran.stderr
+    if turned:
+        # Refused by decision (IO-61). So that the test sees the values, lasr-rs
+        # writes GeoJSON, of which sf makes the file that the test reads.
+        with tempfile.TemporaryDirectory() as beside:
+            path, places = as_geojson(path, beside)
+            ran, made = lasr(path), {}
+            result = as_gpkg(read(ran), places, made)
+            code = "f <- commandArgs(TRUE); for (i in seq(1, length(f), 2)) sf::st_write(sf::st_read(f[i], quiet = TRUE), f[i + 1], quiet = TRUE, delete_dsn = TRUE)"
+            if made:
+                for file in made.values():
+                    os.makedirs(os.path.dirname(file) or ".", exist_ok=True)
+                sf = subprocess.run(["Rscript", "-e", code, *(n for pair in made.items() for n in pair)], capture_output=True, text=True)
+                if sf.returncode:
+                    ran.returncode, ran.stderr = 1, "sf cannot turn the file: " + sf.stderr
+    else:
+        result = read(ran)
     if LOG:
         with open(LOG, "a") as log:
-            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr]) + "\n")
-    return ran.returncode, json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout else [], ran.stderr
+            names = [stage["algoname"] for stage in pipeline]
+            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr, turned]) + "\n")
+    return ran.returncode, result, ran.stderr
+
+
+def read(ran):
+    return json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout else []
+
+
+def as_geojson(path, beside):
+    """A copy of the pipeline in the directory `beside`, where it writes GeoJSON for each
+    .gpkg, and which directory of it stands for which of the test. Nothing of the test's
+    own is touched, a .geojson of the same name neither."""
+    whole, places = json.load(open(path)), {}
+    for stage in whole["pipeline"]:
+        if str(stage.get("output", "")).endswith(".gpkg"):
+            directory, name = os.path.split(stage["output"])
+            place = places.setdefault(directory, os.path.join(beside, str(len(places))))
+            stage["output"] = os.path.join(place, name.removesuffix(".gpkg") + ".geojson")
+    with open(os.path.join(beside, "pipeline.json"), "w") as out:
+        json.dump(whole, out)
+    return out.name, {place: directory for directory, place in places.items()}
+
+
+def as_gpkg(value, places, made):
+    """The result with the names that the test asked for; `made` gets the file of each."""
+    if isinstance(value, str) and os.path.dirname(value) in places:
+        name = os.path.basename(value).removesuffix(".geojson") + ".gpkg"
+        made[value] = os.path.join(places[os.path.dirname(value)], name)
+        return made[value]
+    if isinstance(value, list):
+        return [as_gpkg(v, places, made) for v in value]
+    if isinstance(value, dict):
+        return {k: as_gpkg(v, places, made) for k, v in value.items()}
+    return value
 
 
 def r(value):
