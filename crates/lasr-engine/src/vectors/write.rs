@@ -572,6 +572,11 @@ impl VectorOutput {
         }))
     }
 
+    /// Whether all chunks write to one file.
+    pub fn is_of_run(&self) -> bool {
+        matches!(self.target, Target::Run { .. })
+    }
+
     /// What other programs make of the files, once for the stage: for the setup.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
@@ -808,7 +813,11 @@ impl VectorOutput {
             }
             // A piece without a feature, for the file of a chunk that gave none.
             Target::InTurn { .. } if state.given == 0 => {
-                if let (Some(file), Some(sink)) = (self.file_of(chunk)?, self.ordered_sink()?) {
+                // Without a file of any chunk there is no sink either.
+                let Some(file) = self.file_of(chunk)? else {
+                    return Ok(of_chunk);
+                };
+                if let Some(sink) = self.ordered_sink()? {
                     let piece = Encoded {
                         features: file.plan.encode(&[])?,
                         keys: Vec::new(),

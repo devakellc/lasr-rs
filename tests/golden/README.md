@@ -10,8 +10,8 @@ not edit them by hand.
 
 They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `crowns/` 0.7 MB,
-`geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
+`written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 40 KB,
+`crowns/` 0.7 MB, `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
 
 ## Layout
 
@@ -64,6 +64,7 @@ tests/golden/
   copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
+  cog/gdal.json            what GDAL finds in the COGs of lasr-rs (cog.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
   outline/outlines.txt     outlines of triangles that lasr-rs made, as WKT
@@ -114,15 +115,15 @@ and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
 point source as `i16` and clamps it (V15), and both lose points of
 `coarse.copc.laz` (V114).
 
-The files of `written/` are not lasR's: a test of `lasr-io`
-(`writer_files.rs`) writes them, and checks that the writer still writes the
-same bytes and that what the programs read is what it was given. Their JSON
-holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
-warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
-`extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
-points of a file lasR wrote from it, and the `epsg` of `summarise`).
-`alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
-dimension Z: its `pdal` holds the values of that attribute there.
+The files of `written/` are not lasR's: a test of `lasr-io` (`writer_files.rs`,
+and `copc/written.rs` for the COPC files) writes them, and checks that the
+writer still writes the same bytes and that what the programs read is what it
+was given. Their JSON holds `laszip` (header, records and points, as in a
+summary), `lasinfo` (its warnings), `pdal` (as in `inputs/`, with the codes of
+the CRS and `extra_dimensions`, the extra bytes PDAL shows by itself) and
+`lasr` (the points of a file lasR wrote from it, and the `epsg` of
+`summarise`). `alias.las` has an extra-bytes attribute named `z`, which PDAL
+takes for its dimension Z: its `pdal` holds the values of that attribute there.
 
 Nor are those of `geotiff/`: tests of `lasr-io`
 ([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
@@ -140,6 +141,11 @@ Nor is `outline/outlines.txt`: a test of `lasr-algo`
 ([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,
 and checks that GDAL found each polygon valid, with the parts, the holes and the
 area of its triangles.
+
+`cog/` has the digests of files that are not kept: a test of `lasr-io`
+([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
+compares the digests, what GDAL read with what was written, and that no cell of
+an overview is `unequal` to that of GDAL.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
@@ -325,7 +331,7 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |
 | `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
-| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query | |
+| `spikefree_mixed`, `spikefree_adaptive`, `spikefree_megaplot`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query, of the third by more than 10⁻⁵ relative alone: in having data the 8 cells of V341 differ and no other | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
 | `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |

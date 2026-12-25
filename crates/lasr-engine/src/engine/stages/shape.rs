@@ -67,6 +67,9 @@ pub(super) struct Beyond {
     all: Option<BoundingBox>,
     /// The matrix from the coordinates of the chunks to those of the points.
     moved: Option<Matrix>,
+    /// How far from the edge of what a chunk read the points can be wrong, in the
+    /// coordinates that were read (D344).
+    judged: f64,
     buffer: f64,
 }
 
@@ -80,6 +83,7 @@ impl Beyond {
         Self {
             all: is_open.then(|| plan.chunks().bounds()),
             moved: setup.moved(),
+            judged: plan.judged(setup.index()),
             buffer: plan.chunks().buffer().width(),
         }
     }
@@ -95,6 +99,7 @@ impl Beyond {
             region: chunk.kept()?,
             all: self.all?,
             back,
+            judged: self.judged,
         })
     }
 
@@ -121,6 +126,9 @@ pub(super) struct Known {
     all: BoundingBox,
     /// The matrix from the coordinates of the points to those of both.
     back: Option<Matrix>,
+    /// How wide the strip along the edge of the region is where earlier stages may have
+    /// left or removed other points than in one chunk, in the coordinates of both.
+    judged: f64,
 }
 
 impl Known {
@@ -141,7 +149,8 @@ impl Known {
     }
 
     fn holds_box(&self, [x0, y0, x1, y1]: [f64; 4]) -> bool {
-        let all = &self.all;
+        let (all, by) = (&self.all, self.judged);
+        let [x0, y0, x1, y1] = [x0 - by, y0 - by, x1 + by, y1 + by];
         let xs = [x0.max(all.xmin()), x1.min(all.xmax())];
         let ys = [y0.max(all.ymin()), y1.min(all.ymax())];
         // Both regions are convex.
@@ -294,6 +303,7 @@ mod tests {
             region,
             all: bounds(0.0, 0.0, 100.0, 100.0),
             back,
+            judged: 0.0,
         };
         // On the west there is nothing beyond the box of all points.
         let west = Region::Rectangle(bounds(-10.0, 20.0, 60.0, 70.0));
@@ -313,6 +323,12 @@ mod tests {
         let disc = known(disc, None);
         assert!(disc.holds([50.0, 50.0, 0.0], 14.0));
         assert!(!disc.holds([60.0, 50.0, 0.0], 10.1));
+        // A strip along the edges counts only where points lie beyond.
+        let strip = |of: Known| Known { judged: 5.0, ..of };
+        let near = strip(known(west, None));
+        assert!(near.holds([5.0, 45.0, 9.0], 19.9) && !near.holds([5.0, 45.0, 9.0], 20.1));
+        assert!(!near.holds([57.0, 45.0, 9.0], 0.0));
+        assert!(strip(whole).holds([5.0, 45.0, 9.0], f64::INFINITY));
         // Each side by itself: 10 from one, more from the others.
         let sides = |of: &Known, matrix: Option<&Matrix>, times: f64| {
             for [x, y] in [[50.0, 45.0], [30.0, 30.0], [30.0, 60.0]] {
@@ -341,6 +357,9 @@ mod tests {
             assert!(!of.holds(place, 25.1 * times));
             assert!(!of.holds(place, f64::INFINITY));
             sides(&of, Some(&matrix), times);
+            // A strip is as wide as it was read.
+            let of = Known { judged: 5.0, ..of };
+            assert!(of.holds(place, 19.9 * times) && !of.holds(place, 20.1 * times));
         }
     }
 
@@ -365,6 +384,7 @@ mod tests {
             beyond: Beyond {
                 all: None,
                 moved: None,
+                judged: 0.0,
                 buffer: 0.0,
             },
         };

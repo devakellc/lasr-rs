@@ -62,6 +62,16 @@ impl Codec {
         Ok(compressor.box_into_inner())
     }
 
+    /// What compresses points of formats 6 to 8 into one chunk, record after
+    /// record.
+    pub(super) fn layers(&self) -> Result<LayeredPointRecordCompressor<'static, Vec<u8>>, String> {
+        let mut compressor = LayeredPointRecordCompressor::new(Vec::new());
+        compressor
+            .set_fields_from(self.vlr.items())
+            .map_err(|e| e.to_string())?;
+        Ok(compressor)
+    }
+
     /// The chunk table of chunks of these points and bytes.
     pub(super) fn table(&self, chunks: &[(u32, u32)]) -> std::io::Result<Vec<u8>> {
         let mut table = ChunkTable::with_capacity(chunks.len());

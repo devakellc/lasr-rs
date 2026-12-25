@@ -9,7 +9,7 @@ use lasr_io::las::Region;
 use super::complete::Complete;
 
 use crate::pipeline::{Matrix, Query};
-use crate::plan::{Buffer, Chunk, Chunks, Core};
+use crate::plan::{Buffer, Chunk, Chunks, Core, Earlier, Share};
 
 use super::gaps;
 
@@ -206,6 +206,8 @@ pub struct MergedCells {
     left_out: Vec<Block>,
     buffer: Buffer,
     independent: bool,
+    /// Whether there are several chunks, the pieces of one that was split taken as one.
+    has_several: bool,
 }
 
 impl MergedCells {
@@ -258,7 +260,22 @@ impl MergedCells {
             left_out: Vec::new(),
             buffer: chunks.buffer(),
             independent: independent_files,
+            has_several: chunks.has_several(),
         })
+    }
+
+    /// Whether the metrics that stream take the points of the buffer too, and each query
+    /// for itself (DM-32): with queries, which no neighbour completes, and a buffer. Behind
+    /// a matrix only cells with a point of the core are written, and which these are a
+    /// batch does not know.
+    fn takes_buffer(&self) -> bool {
+        self.by_query && self.moved.is_none() && self.buffer.width() > 0.0
+    }
+
+    /// Whether a cell of a metric that streams is that of one query, so that the store of
+    /// the raster has to know of which ([`Layout::of_queries`](super::Layout::of_queries)).
+    pub fn tells_queries(&self) -> bool {
+        self.takes_buffer() && self.has_several
     }
 
     /// The same, of a stage that makes them of the cells of another raster (ST-21, ST-22),
@@ -371,8 +388,18 @@ impl MergedCells {
                 parts.closed = Block::default();
             }
         }
+        let taken = match self.takes_buffer() {
+            true => Taken::Read(chunk.share()),
+            false => Taken::Core(Earlier::default()),
+        };
         Ok(ChunkCells {
             place: chunk.place(),
+            query_index: if self.tells_queries() {
+                chunk.index()
+            } else {
+                0
+            },
+            taken,
             grid,
             frame: grid,
             origin: [0; 2],
@@ -458,6 +485,8 @@ impl MergedCells {
         };
         let mut cells = ChunkCells {
             place: chunk.place(),
+            query_index: 0,
+            taken: Taken::All,
             grid,
             frame,
             origin: origin_in(&grid, &frame),
@@ -715,6 +744,8 @@ impl FileCells {
         };
         Ok(Some(ChunkCells {
             place: chunk.place(),
+            query_index: 0,
+            taken: Taken::All,
             grid,
             frame: Grid::aligned_with_margin(&core, self.res, margin)?,
             origin: [-i64::from(margin); 2],
@@ -749,10 +780,29 @@ enum Edge {
     Open,
 }
 
+/// Which points a metric that streams takes, and in which cells.
+#[derive(Clone, Debug)]
+enum Taken {
+    /// Those of the core that none of these queries owns, in every cell (DM-32).
+    Core(Earlier),
+    /// All that the chunk read, in every cell: a file of the chunk (DM-33), or the window
+    /// for later stages.
+    All,
+    /// All that the chunk of a query read, but of the buffer of a piece only those that no
+    /// other piece takes, in the cells that the chunk writes for the other metrics. Those
+    /// of a piece hold all cells of the query that such a point can lie in: it is beside
+    /// the piece, in its rows or in its columns, or beyond a corner of both.
+    Read(Option<Share>),
+}
+
 /// The cells of a chunk in a raster.
 #[derive(Clone, Debug)]
 pub struct ChunkCells {
     place: usize,
+    /// The query whose value a cell of a metric that streams takes, or 0 when the values of
+    /// all chunks are put together.
+    query_index: usize,
+    taken: Taken,
     /// The raster that is written.
     grid: Grid,
     /// The grid on which points are placed: that of the raster, for a file of the
@@ -777,6 +827,25 @@ pub struct ChunkCells {
 }
 
 impl ChunkCells {
+    /// The same, for a metric that streams, where a point that several queries own counts
+    /// for the first of them alone (D403): `chunks` are those of the run, and `takes` says
+    /// by its place whether one gets to the raster and is not stopped (D424). It changes
+    /// nothing where only one query gives a cell its value ([`query_of`](Self::query_of)).
+    /// Behind a matrix, where a point no longer lies in the query that owns it, a run has
+    /// one chunk (D251).
+    #[must_use]
+    pub fn counted_once(
+        mut self,
+        chunks: &Chunks,
+        chunk: &Chunk,
+        takes: impl Fn(usize) -> bool,
+    ) -> Self {
+        if let Taken::Core(earlier) = &mut self.taken {
+            *earlier = chunks.earlier(chunk, takes);
+        }
+        self
+    }
+
     /// The grid of the raster: the whole one, or that of the file of the chunk.
     pub fn grid(&self) -> &Grid {
         &self.grid
@@ -811,14 +880,41 @@ impl ChunkCells {
         })
     }
 
+    /// How the chunk writes a cell for a metric that streams, in a merged raster: the
+    /// number of the query that the value is of, and the one with the lowest wins
+    /// (DM-32). It is 0 where the values of all chunks are put together. `None` when it
+    /// does not write the cell (DM-30, DM-31).
+    pub fn query_of(&self, cell: Cell) -> Option<usize> {
+        let is_written = match &self.taken {
+            Taken::Read(_) => self.parts.contains(cell),
+            Taken::Core(_) | Taken::All => true,
+        };
+        (is_written && !self.is_blank(cell)).then_some(self.query_index)
+    }
+
+    /// Whether a metric that streams takes the points of the buffer.
+    pub(super) fn takes_buffer(&self) -> bool {
+        !self.of_core && !matches!(self.taken, Taken::Core(_))
+    }
+
+    /// Whether a metric that streams takes a point, by the coordinates that its source
+    /// gives; one of the buffer only where it takes [any](Self::takes_buffer).
+    #[inline]
+    pub(super) fn takes(&self, is_buffered: bool, x: f64, y: f64) -> bool {
+        match &self.taken {
+            Taken::Read(Some(share)) => !is_buffered || share.holds(x, y),
+            Taken::Core(earlier) => earlier.is_empty() || !earlier.own(x, y),
+            Taken::Read(None) | Taken::All => true,
+        }
+    }
+
     /// Whether a cell is one of the aligned core region of the chunk, or of the window
     /// that later stages see.
     pub fn is_aligned(&self, cell: Cell) -> bool {
         self.parts.aligned.contains(cell)
     }
 
-    /// Whether the mask of a circle blanks a cell (DM-31): the only cells that a
-    /// metric that streams does not write in a merged raster (DM-30).
+    /// Whether the mask of a circle blanks a cell (DM-31).
     pub fn is_blank(&self, cell: Cell) -> bool {
         self.mask.is_some_and(|mask| mask.blanks(cell))
     }

@@ -431,6 +431,15 @@ impl Numbers {
         }
     }
 
+    /// Whether a chunk [shows](Self::show) this tree, in a run whose chunks see the same
+    /// trees.
+    pub(crate) fn is_shown(&self, key: &TreeKey) -> bool {
+        let table = self.table();
+        let known = table.trees.get(key);
+        let provisional = known.map(|known| known.provisional as usize);
+        provisional.is_some_and(|at| table.shown.get(at).is_some_and(|&is_shown| is_shown))
+    }
+
     /// The features of the next chunk, in the order of the chunks: the trees that it owns,
     /// in that of its product.
     pub(crate) fn join(&self, chunk: usize, owned: &[TreeKey]) -> Result<(), Error> {

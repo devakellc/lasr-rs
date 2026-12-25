@@ -12,6 +12,8 @@
 //! - `damaged`: hierarchies that lie, and what lasR and PDAL do with them;
 //! - `hostile`: mutations, in bounded time, through the body of the fuzz
 //!   target `copc_read` (`fuzz/src/copc.rs`, QR-8);
+//! - `written`: files that the COPC writer wrote, of the octree of `tree`,
+//!   against the assertions of `copc_check`, and read back;
 //! - `remote`: the requests, bytes and pages a query costs, from the counters
 //!   of the scheduler and from what the test server saw.
 
@@ -43,12 +45,16 @@ mod scratch;
 mod test_server;
 
 mod cases;
+#[path = "../copc_check/mod.rs"]
+mod copc_check;
 mod damaged;
 mod hostile;
 mod queries;
 #[cfg(feature = "remote")]
 mod remote;
 mod scales;
+mod tree;
+mod written;
 
 use std::sync::Arc;
 

@@ -14,6 +14,7 @@ Both programs get the same JSON but for the paths of their results.
 import json
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 # 200 by 200 m of the first benchmark tile.
@@ -21,6 +22,10 @@ SQUARE = {"xmin": [502500.0], "ymin": [4378500.0], "xmax": [502700.0], "ymax": [
 SQUARE_POINTS = 1_601_917
 # Of lasR, whose range is taken, and one more that is held against it as lasr-rs is.
 RUNS = 20
+# By how much a normalised height may differ, in metres.
+MOST = 0.1
+# The square of the distance beside a triangle that lasR counts as inside (V329).
+INSIDE_OF_LASR = Fraction(2, 10**8)
 
 CLOUDS = {
     "topography": "Topography.las",
@@ -256,15 +261,79 @@ def two_clouds(work, name):
     return head, form, a, b
 
 
+def class_of(form, records):
+    return records[:, 16] if form >= 6 else records[:, 15] & 31
+
+
+def turn(a, b, c) -> int:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def hull(places) -> list:
+    """The corners of the hull of places of whole numbers, against the clock."""
+    ordered = sorted({(int(x), int(y)) for x, y in places})
+
+    def half(places):
+        line = []
+        for place in places:
+            while len(line) > 1 and turn(line[-2], line[-1], place) <= 0:
+                line.pop()
+            line.append(place)
+        return line[:-1]
+
+    return half(ordered) + half(ordered[::-1])
+
+
+def is_beside_the_hull(point, height, ground, corners, scale) -> bool:
+    """Whether a point lies outside the hull of the ground points, by no more than lasR
+    takes for inside, and its height is that above the nearest of them (D429). All in whole
+    numbers and fractions; `height` is in steps of Z."""
+    import numpy as np
+
+    x, y, z = (int(v) for v in point)
+    step = Fraction(repr(float(scale[0])))
+    if len(corners) < 3 or scale[0] != scale[1]:
+        return False
+    is_near = False
+    for a, b in zip(corners, corners[1:] + corners[:1]):
+        beyond = -turn(a, b, (x, y))
+        along = (x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])
+        length = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+        # Between the ends of the side.
+        if beyond > 0 and 0 <= along <= length:
+            is_near |= Fraction(beyond**2, length) * step**2 <= INSIDE_OF_LASR
+    away = ((ground[:, :2] - np.array([x, y])) ** 2).sum(1)
+    nearest = ground[away == away.min(), 2]
+    return is_near and any(z - int(of) == height for of in nearest)
+
+
 def heights(work, name):
     import numpy as np
 
     head, _, a, b = two_clouds(work, name)
-    step = np.frombuffer(head, "<f8", 3, 131)[2]
-    by = np.abs(places(a)[:, 2] - places(b)[:, 2])
-    beyond, largest = int((by > 1).sum()), by.max() * step
-    is_met = beyond * 10_000 <= len(a) and largest <= 0.1
-    return len(a), f"{beyond} by more than a step", f"{largest:.3g} m", is_met
+    scale, offset = np.frombuffer(head, "<f8", 6, 131).reshape(2, 3)
+    ours = places(b)[:, 2]
+    by = np.abs(places(a)[:, 2] - ours)
+    beyond, largest = int((by > 1).sum()), by.max() * scale[2]
+    # In steps, of which a product with the scale can be a little more.
+    far = np.flatnonzero(by > round(MOST / scale[2]))
+    explained = 0
+    if len(far):
+        head, form, records = points(cloud(work, name.removesuffix("_heights")))
+        if (np.frombuffer(head, "<f8", 6, 131) != [*scale, *offset]).any():
+            raise ValueError("the scale or the offset is not that of the source")
+        whole = places(records)
+        ground = whole[np.isin(class_of(form, records), (2, 9))]
+        corners, zero = hull(ground[:, :2]), round(offset[2] / scale[2])
+        explained = sum(
+            is_beside_the_hull(whole[at], int(ours[at]) + zero, ground, corners, scale)
+            for at in far)
+    is_met = beyond * 10_000 <= len(a) and explained == len(far)
+    is_met = is_met and explained * 1_000_000 <= 10 * len(a)
+    differ = f"{beyond} by more than a step"
+    if len(far):
+        differ += f"; {len(far)} by more than {MOST} m, {explained} of them explained (**)"
+    return len(a), differ, f"{largest:.3g} m", is_met
 
 
 def classes(work, name, allowed):
@@ -273,8 +342,7 @@ def classes(work, name, allowed):
     import numpy as np
 
     _, form, a, b = two_clouds(work, name)
-    of = lambda r: r[:, 16] if form >= 6 else r[:, 15] & 31
-    a, b = of(a), of(b)
+    a, b = class_of(form, a), class_of(form, b)
     ground, outlier = (int(((a == c) != (b == c)).sum()) for c in (2, 7))
     count = int((np.isin(a, (2, 7)) != np.isin(b, (2, 7))).sum())
     if allowed is None:
@@ -333,6 +401,9 @@ def table(work: Path) -> int:
     print(f"\n(*) Outside the range of {RUNS} runs of lasR, widened by 1 mm. Evidence beside "
           "the exit, which\nthe ten runs of the golden file chm_tin_first decide (D413). "
           "docs/benchmarks.md, P3-2,\nsays how far the choice of the runs moves these numbers.")
+    print("\n(**) Outside the hull of the ground points, by no more than the 0.14 mm that lasR "
+          "takes for\ninside, with the height above the nearest ground point: up to 10 in "
+          "1,000,000 points count\nas explained. Any other fails the line (D429).")
     return 0 if all_met else 1
 
 

@@ -183,11 +183,11 @@ fn every_kind_of_source_has_the_plan_that_it_has_on_disk() {
                 let (_, bytes) = line
                     .strip_prefix("  \"memory\": ")?
                     .split_once("\"chunks\":")?;
-                bytes.trim_end_matches("},").parse::<u64>().ok()
+                bytes.split(',').next()?.parse::<u64>().ok()
             };
             let memory = moved.lines().find_map(of_chunks).unwrap();
-            let less = format!("\"chunks\":{}}}", memory - (1 << 30));
-            let moved = moved.replace(&format!("\"chunks\":{memory}}}"), &less);
+            let less = format!("\"chunks\":{},", memory - (1 << 30));
+            let moved = moved.replace(&format!("\"chunks\":{memory},"), &less);
             let (requested, others): (Vec<&str>, Vec<&str>) =
                 out.lines().partition(|line| line.contains("\"requested\""));
             let none = r#"  "requested": {"bytes":0,"requests":0},"#;

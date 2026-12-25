@@ -3,6 +3,7 @@
 
 use std::error::Error as StdError;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use lasr_algo::index::{KdTree, Neighbour, Points as Neighbours};
 use lasr_algo::shape::Near;
@@ -19,7 +20,7 @@ use crate::pipeline::{ConnectKey, Metrics, Stage};
 use crate::plan;
 use crate::result::StageResult;
 use crate::runner::{Error, Ordered};
-use crate::trees::{Tree, Trees};
+use crate::trees::{Features, Owners, Tree, TreeKey, Trees};
 use crate::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
 
 /// The name of the layer, that of lasR.
@@ -43,6 +44,9 @@ pub(super) struct Neighborhood<'p> {
     /// The most points of a chunk.
     points: u64,
     beyond: Beyond,
+    owners: Owners,
+    /// The bytes of the trees that were told, which grow with the run.
+    of_open: AtomicU64,
 }
 
 impl<'p> Neighborhood<'p> {
@@ -75,10 +79,12 @@ impl<'p> Neighborhood<'p> {
             of_cells: maker.is_some_and(|maker| !pipeline.connections(maker.stage).is_empty()),
             points: setup.plan().catalog().point_count().unwrap_or(u64::MAX),
             beyond: Beyond::new(setup, near),
+            owners: Owners::of(setup.plan()),
+            of_open: AtomicU64::new(0),
         }))
     }
 
-    /// The metrics of the trees that the chunk owns, and how many trees may have nearer
+    /// The metrics of the trees that the chunk owns, and which of them may have nearer
     /// neighbours than those that were found.
     fn around(&self, chunk: &StageChunk<'_>, cloud: &PointCloud) -> Result<Found, Error> {
         let trees: &Trees = chunk.connected(ConnectKey::Connect)?;
@@ -93,14 +99,18 @@ impl<'p> Neighborhood<'p> {
         let runner = chunk.runner();
         if let Near::Within(radius) = self.near {
             // Nothing said how many there are.
-            let count = |of: &&Tree| tree.count_within(&tree.at(of.place), radius, usize::MAX);
-            let most = owned.par_iter().map(count).max().unwrap_or(0) as u64;
+            let count = |of: &&Tree| {
+                (!runner.is_stopped())
+                    .then(|| tree.count_within(&tree.at(of.place), radius, usize::MAX))
+            };
+            let most = (owned.par_iter().map(count)).try_reduce(|| 0, |a, b| Some(a.max(b)));
+            let most = most.ok_or(Error::Stopped)? as u64;
             let threads = rayon::current_num_threads() as u64;
             runner.needs_more(most.saturating_mul(OF_NEIGHBOUR).saturating_mul(threads));
         }
         let set = self.metrics.set();
-        let size = size_of::<Option<f32>>() * set.metrics().len() * owned.len();
-        runner.needs_more(size as u64);
+        let of_tree = size_of::<Option<f32>>() * set.metrics().len() + size_of::<TreeKey>();
+        runner.needs_more((of_tree * owned.len()) as u64);
         let known = self.beyond.known(chunk.plan());
         let mut all = Found::default();
         all.values.reserve_exact(set.metrics().len() * owned.len());
@@ -119,9 +129,10 @@ impl<'p> Neighborhood<'p> {
                 Ok((set.evaluate_points(cloud, points, sample), is_open))
             };
             let made = some.par_iter().map_init(Default::default, of);
-            for (values, is_open) in made.collect::<Result<Vec<_>, Error>>()? {
+            let made = made.collect::<Result<Vec<_>, Error>>()?;
+            for (tree, (values, is_open)) in some.iter().zip(made) {
                 all.values.extend(values);
-                all.open += u64::from(is_open);
+                all.open.extend(is_open.then_some(tree.key));
             }
         }
         Ok(all)
@@ -149,16 +160,17 @@ impl<'p> Neighborhood<'p> {
 pub(super) struct Found {
     /// The metrics of each tree, one tree after the other.
     values: Vec<Option<f32>>,
-    /// How many trees may have nearer neighbours.
-    open: u64,
+    /// The trees that may have nearer neighbours.
+    open: Vec<TreeKey>,
 }
 
 impl Execute for Neighborhood<'_> {
     /// `None` until points came: a chunk without any can have trees, those of a raster file.
     type State = Option<Found>;
     type Part = Found;
-    type Output = (VectorsOfChunk, u64);
-    type Sum = (VectorSum, u64);
+    type Output = (VectorsOfChunk, Vec<TreeKey>);
+    /// With the trees that may have nearer neighbours, each once (D408).
+    type Sum = (VectorSum, Option<Features>);
 
     fn needs(&self, threads: usize) -> Needs {
         let mut needs = self.vectors.needs(threads, 1);
@@ -177,7 +189,7 @@ impl Execute for Neighborhood<'_> {
     }
 
     fn grown(&self) -> u64 {
-        self.vectors.grown()
+        self.vectors.grown() + self.of_open.load(Relaxed)
     }
 
     fn sink(&self) -> Option<&dyn Ordered> {
@@ -203,22 +215,19 @@ impl Execute for Neighborhood<'_> {
         Ok(())
     }
 
-    fn end(
-        &self,
-        chunk: &StageChunk<'_>,
-        state: Option<Found>,
-    ) -> Result<(VectorsOfChunk, u64), Error> {
+    fn end(&self, chunk: &StageChunk<'_>, state: Option<Found>) -> Result<Self::Output, Error> {
         let trees: &Trees = chunk.connected(ConnectKey::Connect)?;
         let none = self.metrics.set().without_points();
         let width = none.len();
         let open = match &state {
-            Some(found) => found.open,
+            Some(found) => found.open.clone(),
             None => {
                 let known = self.beyond.known(chunk.plan());
                 let is_open = |tree: &Tree| {
                     (known.as_ref()).is_some_and(|known| !known.holds(tree.place, f64::INFINITY))
                 };
-                trees.owned().filter(|(_, tree)| is_open(tree)).count() as u64
+                let owned = trees.owned().map(|(_, tree)| tree);
+                owned.filter(|t| is_open(t)).map(|t| t.key).collect()
             }
         };
         let mut owned = (trees.owned().enumerate()).map(|(place, (_, tree))| {
@@ -252,12 +261,18 @@ impl Execute for Neighborhood<'_> {
         output: Option<Self::Output>,
     ) -> Result<(), Error> {
         let (vectors, of_chunk) = output.unzip();
-        *open += of_chunk.unwrap_or(0);
+        let open = open.get_or_insert_with(|| Features::with(self.owners));
+        for tree in of_chunk.unwrap_or_default() {
+            open.number(tree);
+        }
+        open.end_chunk(true);
+        self.of_open.store(open.held(), Relaxed);
         self.vectors.join(run, sum, vectors)
     }
 
     fn finish(&self, run: &StageRun<'_>, (sum, open): &mut Self::Sum) -> Result<(), Error> {
-        self.beyond.warn(run, *open, ["tree", "trees"]);
+        let open = open.as_ref().map_or(0, Features::count);
+        self.beyond.warn(run, open, ["tree", "trees"]);
         self.vectors.finish(run, sum)
     }
 

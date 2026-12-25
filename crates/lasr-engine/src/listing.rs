@@ -166,6 +166,18 @@ impl<'p, 'c> Listing<'p, 'c> {
         ))
     }
 
+    /// Whether a stage writes the outline of triangles, whose size only the run knows
+    /// (EN-22).
+    fn has_outlines(&self) -> bool {
+        let pipeline = &self.planned.prepared.pipeline;
+        let mut stages = pipeline.stages().iter().enumerate();
+        stages.any(|(index, stage)| {
+            matches!(stage.operation(), Operation::Hulls)
+                && stage.output().is_some()
+                && !pipeline.connections(index).is_empty()
+        })
+    }
+
     fn has_queries(&self) -> bool {
         let stages = self.planned.prepared.pipeline.stages();
         let mut operations = stages.iter().map(|stage| stage.operation());
@@ -233,7 +245,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         });
         member(out, "estimate", &estimate)?;
         member(out, "kept_whole_by", &json!(self.kept_by()))?;
-        let memory = json!({ "budget": settings.memory, "chunks": self.outlook.chunk_memory });
+        let ending = self.outlook.ending;
+        let memory = json!({
+            "budget": settings.memory,
+            "chunks": self.outlook.chunk_memory,
+            "ending": ending.memory,
+            "scratch": ending.scratch,
+        });
         member(out, "memory", &memory)?;
         member(out, "mode", &json!(mode(reads.mode()).0))?;
         let (requests, bytes) = self.requested;
@@ -299,6 +317,21 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        let ending = self.outlook.ending;
+        if ending.memory > 0 {
+            let most = size(ending.memory);
+            writeln!(
+                out,
+                "             {most} to write rasters, after the last chunk"
+            )?;
+        }
+        if ending.scratch > 0 {
+            writeln!(
+                out,
+                "scratch      {} on the disk at most",
+                size(ending.scratch)
+            )?;
+        }
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
         let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),
@@ -358,7 +391,15 @@ impl<'p, 'c> Listing<'p, 'c> {
             let name = chunks.get(place).map(|c| c.name().to_owned());
             let name = name.unwrap_or_default();
             let (bytes, name) = (size(bytes), printable(&name));
-            writeln!(out, "  memory     {bytes} at most for a chunk, {name}")?;
+            if self.has_outlines() {
+                writeln!(
+                    out,
+                    "  memory     {bytes} for a chunk, {name}, and the outline of `hulls` on top, \
+                     which goes by the points on it and is not known before the run"
+                )?;
+            } else {
+                writeln!(out, "  memory     {bytes} at most for a chunk, {name}")?;
+            }
         }
         for chunk in chunks.iter().take(MAX_SHOWN) {
             self.write_chunk(out, &chunk)?;
@@ -583,7 +624,11 @@ mod tests {
         let prepared = prepared.unwrap();
         let catalog = prepared.catalog().unwrap();
         let planned = prepared.plan(&catalog).unwrap();
-        let outlook = Outlook::new(&planned.reads, 1 << 30, 1).unwrap();
+        let run = crate::engine::RunKind {
+            budget: 1 << 30,
+            keep_going: false,
+        };
+        let outlook = Outlook::new(&planned.reads, run, 1).unwrap();
         let mut listing = Listing::new(&planned, &outlook).unwrap();
         let failed = FailedChunk {
             index: 0,

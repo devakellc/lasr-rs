@@ -1,0 +1,401 @@
+{
+  "sha256": "1c8eb5d794f5d4fe3c60329b2baad573b9b2ccf25fe38c205e4ea6b60ffa21ef",
+  "laszip": {
+    "header": {
+      "version": "1.4",
+      "file_source_id": 0,
+      "global_encoding": 16,
+      "guid": "00000000000000000000000000000000",
+      "system_identifier": "",
+      "generating_software": "lasr-rs 0.0.0",
+      "creation_day": 0,
+      "creation_year": 0,
+      "header_size": 375,
+      "offset_to_point_data": 683,
+      "number_of_vlrs": 2,
+      "point_format_byte": 134,
+      "point_format": 6,
+      "compressed": true,
+      "point_record_length": 30,
+      "legacy_point_count": 0,
+      "legacy_points_by_return": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bounds": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "start_of_waveform_data": 0,
+      "start_of_first_evlr": 699,
+      "number_of_evlrs": 1,
+      "point_count": 0,
+      "points_by_return": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "records": [
+      {
+        "kind": "vlr",
+        "user_id": "copc",
+        "record_id": 1,
+        "description": "COPC info",
+        "length": 160,
+        "sha256": "aeaf88fcb13b917979b2c8d2a461b8f1e5205d0d5d552a2b2f7f66b45bc8bc23"
+      },
+      {
+        "kind": "vlr",
+        "user_id": "laszip encoded",
+        "record_id": 22204,
+        "description": "LASzip",
+        "length": 40,
+        "sha256": "dafb6cc554cf9aef3f1baaa7330fd706c99c71d6c086dd03707f403f41c53867"
+      },
+      {
+        "kind": "evlr",
+        "user_id": "copc",
+        "record_id": 1000,
+        "description": "COPC hierarchy",
+        "length": 32,
+        "sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
+      }
+    ],
+    "points": {
+      "count": 0,
+      "extra_bytes_per_record": 0,
+      "attributes": {
+        "Classification": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "EdgeOfFlightline": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Intensity": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Keypoint": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "NumberOfReturns": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Overlap": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "PointSourceID": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "ReturnNumber": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "ScanAngle": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "ScanDirectionFlag": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "ScannerChannel": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Synthetic": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "UserData": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Withheld": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "X": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Y": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "Z": {
+          "sum": 0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "gpstime": {
+          "sum": 0.0,
+          "min": null,
+          "max": null,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "records_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "records_sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "lasinfo": {
+    "complaints": []
+  },
+  "pdal": {
+    "count": 0,
+    "header": {
+      "bounds": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creation_day": 0,
+      "creation_year": 0,
+      "file_source_id": 0,
+      "generating_software": "lasr-rs 0.0.0",
+      "global_encoding": 16,
+      "guid": "00000000-0000-0000-0000-000000000000",
+      "header_size": 375,
+      "offset": [
+        0,
+        0,
+        0
+      ],
+      "offset_to_point_data": 683,
+      "point_format": 6,
+      "point_record_length": 30,
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "system_identifier": "",
+      "version": "1.4"
+    },
+    "attributes": {
+      "Classification": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "EdgeOfFlightline": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Intensity": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Keypoint": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "NumberOfReturns": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Overlap": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "PointSourceID": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ReturnNumber": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ScanAngle": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ScanDirectionFlag": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ScannerChannel": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Synthetic": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "UserData": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Withheld": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "X": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Y": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Z": {
+        "kind": "stored",
+        "sum": 0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "gpstime": {
+        "kind": "value",
+        "sum": 0.0,
+        "min": null,
+        "max": null,
+        "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "extra_dimensions": [],
+    "epsg": null,
+    "vertical_epsg": null
+  },
+  "lasr": {
+    "error": "Execution failed: In the parser while reading the file collection: There is no file to read"
+  }
+}

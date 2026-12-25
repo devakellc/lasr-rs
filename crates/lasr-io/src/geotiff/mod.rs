@@ -27,8 +27,10 @@
 //! ([`GeoTiffPlan::aux_xml`], [`aux_xml_path`]). Who replaces a raster removes
 //! what the old one left beside it ([`remove_beside`]).
 
+mod cog;
 mod crs;
 mod directory;
+mod overview;
 mod read;
 mod tile;
 mod vrt;
@@ -46,6 +48,8 @@ use lasr_core::grid::Grid;
 use lasr_core::raster::{ReadTiles, TILE_SIZE, Tile};
 use rayon::ThreadPool;
 
+pub use self::cog::{CogPlan, Scratch, Working};
+pub use self::overview::Resampling;
 pub use self::read::{GeoTiff, Placement, aux_xml_crs};
 pub use self::vrt::VrtPlan;
 
@@ -100,8 +104,21 @@ impl GeoTiffPlan {
         bands: impl IntoIterator<Item = S>,
         crs: Option<&Crs>,
     ) -> Result<Self, Error> {
+        let bands = bands.into_iter().map(Into::into).collect();
+        Self::with(location, grid, bands, crs, |bands, tiles, keys| {
+            Directory::new(grid, bands, tiles, keys)
+        })
+    }
+
+    /// With what `directory` makes of the bands, the number of tiles and the keys.
+    fn with(
+        location: &Location,
+        grid: &Grid,
+        bands: Vec<String>,
+        crs: Option<&Crs>,
+        directory: impl FnOnce(&[String], u64, Option<crs::Keys>) -> Directory,
+    ) -> Result<Self, Error> {
         let refused = |reason: String| refused(location, reason);
-        let bands: Vec<String> = bands.into_iter().map(Into::into).collect();
         if bands.is_empty() || bands.len() > MAX_BANDS {
             return Err(refused(format!(
                 "it would have {} bands, and a GeoTIFF file has 1 to {MAX_BANDS}",
@@ -127,7 +144,7 @@ impl GeoTiffPlan {
             )));
         }
         let crs = crs::projection(location, crs);
-        let directory = Directory::new(grid, &bands, tiles, crs.keys);
+        let directory = directory(&bands, tiles, crs.keys);
         let warning = |reason| Warning {
             location: location.clone(),
             kind: WarningKind::CrsNotWritten { reason },
@@ -167,7 +184,19 @@ impl GeoTiffPlan {
     pub fn memory(&self, at_once: usize) -> u64 {
         // No more are made than there are tiles.
         let slots = (at_once.max(1) as u64).min(self.tiles);
-        slots * Slot::BYTES + self.tiles * 12 + self.directory.len()
+        slots * Slot::BYTES + self.tables_memory()
+    }
+
+    /// How many tiles at once stay within `room` bytes ([`memory`](Self::memory)): no
+    /// more than `at_once`, and one at least.
+    pub fn within(&self, at_once: usize, room: u64) -> usize {
+        let slots = room.saturating_sub(self.tables_memory()) / Slot::BYTES;
+        at_once.min(slots as usize).max(1)
+    }
+
+    /// The bytes of the tables and the directory.
+    fn tables_memory(&self) -> u64 {
+        self.tiles * 12 + self.directory.len()
     }
 
     /// Writes the file, from the start of `out`.
@@ -192,6 +221,21 @@ impl GeoTiffPlan {
         at_once: usize,
         out: W,
     ) -> Result<(W, GeoTiffSummary), Error> {
+        self.check(cells)?;
+        let failed = |error| Error::Output {
+            location: self.location.to_string(),
+            error,
+        };
+        let mut writer = Writer::create(&self.directory, out).map_err(failed)?;
+        self.compress(cells, pool.into(), at_once.max(1), &mut |tile| {
+            writer.write(tile)
+        })
+        .map_err(failed)?;
+        writer.finish(&self.directory).map_err(failed)
+    }
+
+    /// Whether the cells are those of the plan.
+    fn check(&self, cells: &dyn ReadTiles) -> Result<(), Error> {
         let names = (0..cells.band_count()).map(|i| cells.band_name(i));
         if cells.grid() != &self.grid || !names.eq(self.bands.iter().map(String::as_str)) {
             return Err(refused(
@@ -199,16 +243,7 @@ impl GeoTiffPlan {
                 "its cells are not of the grid and the bands it was planned for".into(),
             ));
         }
-        let failed = |error| Error::Output {
-            location: self.location.to_string(),
-            error,
-        };
-        let mut writer = Writer::create(&self.directory, self.tiles, out).map_err(failed)?;
-        self.compress(cells, pool.into(), at_once.max(1), &mut |tile| {
-            writer.write(tile)
-        })
-        .map_err(failed)?;
-        writer.finish(&self.directory).map_err(failed)
+        Ok(())
     }
 
     /// The place of a tile, counted as in the file.
@@ -232,81 +267,105 @@ impl GeoTiffPlan {
         at_once: usize,
         write: &mut dyn FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        // A thread of the pool that waited for the others could be the one
-        // they wait for: it works for them instead.
-        let of_pool = pool.map_or_else(
-            rayon::current_thread_index,
-            ThreadPool::current_thread_index,
-        );
-        let of_pool = of_pool.is_some();
-        let (done, results) = mpsc::channel::<(u64, thread::Result<Box<Slot>>)>();
-        let mut free: Vec<Box<Slot>> = Vec::new();
-        let mut made = 0;
-        // The tiles that wait for one before them; `None` for one left out.
-        let mut ready: BTreeMap<u64, Option<Box<Slot>>> = BTreeMap::new();
-        let (mut read, mut written) = (0, 0);
-        in_scope(pool, |scope| {
-            while written < self.tiles {
-                // A tile left out holds nothing: its place alone is kept, for
-                // no more of them than twice the tiles held.
-                let room = ready.len() < at_once.saturating_mul(2);
-                let slot = if read < self.tiles && room {
-                    free.pop().or_else(|| {
-                        (made < at_once).then(|| {
-                            made += 1;
-                            Box::default()
-                        })
+        let start = |index, slot: &mut Slot| {
+            let (band, tile) = self.place(index);
+            let any = cells.read_tile(band, tile, slot.cells())?;
+            Ok(any.then_some(Slot::compress))
+        };
+        in_order(self.tiles, pool, at_once, start, &mut |_, slot| {
+            write(slot.map_or(&[], |slot| slot.compressed()))
+        })
+    }
+}
+
+/// Does `count` jobs on the pool and gives `end` their results in order. `start` is
+/// called on this thread, in order too, with the place of a job and what it works on,
+/// of which `at_once` are made at most. It gives the job, or `None` where there is
+/// nothing to do, and so nothing to end with.
+fn in_order<S, J>(
+    count: u64,
+    pool: Option<&ThreadPool>,
+    at_once: usize,
+    mut start: impl FnMut(u64, &mut S) -> io::Result<Option<J>>,
+    end: &mut dyn FnMut(u64, Option<&mut S>) -> io::Result<()>,
+) -> io::Result<()>
+where
+    S: Default + Send + 'static,
+    J: FnOnce(&mut S) + Send + 'static,
+{
+    // A thread of the pool that waited for the others could be the one
+    // they wait for: it works for them instead.
+    let of_pool = pool.map_or_else(
+        rayon::current_thread_index,
+        ThreadPool::current_thread_index,
+    );
+    let of_pool = of_pool.is_some();
+    let (done, results) = mpsc::channel::<(u64, thread::Result<Box<S>>)>();
+    let mut free: Vec<Box<S>> = Vec::new();
+    let mut made = 0;
+    // Those that wait for one before them; `None` for one without a job.
+    let mut ready: BTreeMap<u64, Option<Box<S>>> = BTreeMap::new();
+    let (mut started, mut ended) = (0, 0);
+    in_scope(pool, |scope| {
+        while ended < count {
+            // One without a job holds nothing: its place alone is kept, for
+            // no more of them than twice those held.
+            let room = ready.len() < at_once.saturating_mul(2);
+            let slot = if started < count && room {
+                free.pop().or_else(|| {
+                    (made < at_once).then(|| {
+                        made += 1;
+                        Box::default()
                     })
+                })
+            } else {
+                None
+            };
+            if let Some(mut slot) = slot {
+                let index = started;
+                started += 1;
+                if let Some(job) = start(index, &mut slot)? {
+                    let done = done.clone();
+                    scope.spawn(move |_| {
+                        // Whoever waits for the result must hear of a panic.
+                        let work = AssertUnwindSafe(|| job(&mut slot));
+                        let result = panic::catch_unwind(work).map(|()| slot);
+                        // Nobody listens any more after an error.
+                        let _ = done.send((index, result));
+                    });
                 } else {
-                    None
-                };
-                if let Some(mut slot) = slot {
-                    let index = read;
-                    read += 1;
-                    let (band, tile) = self.place(index);
-                    if cells.read_tile(band, tile, slot.cells())? {
-                        let done = done.clone();
-                        scope.spawn(move |_| {
-                            // Whoever waits for the tile must hear of a panic.
-                            let compress = AssertUnwindSafe(|| slot.compress());
-                            let result = panic::catch_unwind(compress).map(|()| slot);
-                            // Nobody listens any more after an error.
-                            let _ = done.send((index, result));
-                        });
-                    } else {
-                        free.push(slot);
-                        ready.insert(index, None);
-                    }
-                    while let Ok((index, result)) = results.try_recv() {
-                        ready.insert(index, Some(compressed(result)));
-                    }
-                } else if !ready.contains_key(&written) {
-                    // The next tile is being compressed.
-                    let (index, result) = if of_pool {
-                        loop {
-                            match results.try_recv() {
-                                Ok(result) => break result,
-                                Err(_) => {
-                                    if rayon::yield_now() != Some(rayon::Yield::Executed) {
-                                        thread::yield_now();
-                                    }
+                    free.push(slot);
+                    ready.insert(index, None);
+                }
+                while let Ok((index, result)) = results.try_recv() {
+                    ready.insert(index, Some(finished(result)));
+                }
+            } else if !ready.contains_key(&ended) {
+                // The next one is being worked on.
+                let (index, result) = if of_pool {
+                    loop {
+                        match results.try_recv() {
+                            Ok(result) => break result,
+                            Err(_) => {
+                                if rayon::yield_now() != Some(rayon::Yield::Executed) {
+                                    thread::yield_now();
                                 }
                             }
                         }
-                    } else {
-                        results.recv().map_err(io::Error::other)?
-                    };
-                    ready.insert(index, Some(compressed(result)));
-                }
-                while let Some(tile) = ready.remove(&written) {
-                    write(tile.as_ref().map_or(&[], |slot| slot.compressed()))?;
-                    free.extend(tile);
-                    written += 1;
-                }
+                    }
+                } else {
+                    results.recv().map_err(io::Error::other)?
+                };
+                ready.insert(index, Some(finished(result)));
             }
-            Ok(())
-        })
-    }
+            while let Some(mut slot) = ready.remove(&ended) {
+                end(ended, slot.as_deref_mut())?;
+                free.extend(slot);
+                ended += 1;
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Runs `body` on this thread, which gives jobs to the pool through the scope.
@@ -320,8 +379,8 @@ fn in_scope<'scope, T>(
     }
 }
 
-/// The slot of a tile, or the panic that compressing it ended with.
-fn compressed(result: thread::Result<Box<Slot>>) -> Box<Slot> {
+/// What a job worked on, or the panic that it ended with.
+fn finished<S>(result: thread::Result<Box<S>>) -> Box<S> {
     result.unwrap_or_else(|panic| panic::resume_unwind(panic))
 }
 
@@ -332,45 +391,86 @@ fn refused(location: &Location, reason: String) -> Error {
     }
 }
 
-/// Writes the tiles after the directory, and the tables when they are known.
+/// Writes the tiles after the directories, and the tables when they are known.
 struct Writer<W> {
     out: W,
-    offsets: Vec<u64>,
-    counts: Vec<u32>,
+    /// Those of each image, by the place of its directory.
+    tables: Vec<Table>,
+    /// The image whose tiles are written.
+    image: usize,
+    /// Whether what [`FRAME`](tile::FRAME) says is around the tiles. They then follow
+    /// each other without a gap, as GDAL expects.
+    framed: bool,
     /// The bytes written.
     end: u64,
     omitted: u64,
 }
 
+/// Where the tiles of an image are, and how long they are.
+struct Table {
+    offsets: Vec<u64>,
+    counts: Vec<u32>,
+}
+
 impl<W: Write + Seek> Writer<W> {
-    fn create(directory: &Directory, tiles: u64, mut out: W) -> io::Result<Self> {
+    fn create(directory: &Directory, out: W) -> io::Result<Self> {
+        Self::new(directory, false, out)
+    }
+
+    fn framed(directory: &Directory, out: W) -> io::Result<Self> {
+        Self::new(directory, true, out)
+    }
+
+    fn new(directory: &Directory, framed: bool, mut out: W) -> io::Result<Self> {
         out.seek(SeekFrom::Start(0))?;
         directory.write(&mut out)?;
-        // At most `MOST`.
-        let tiles = usize::try_from(tiles).map_err(io::Error::other)?;
+        let tables = directory.tiles().iter().map(|&tiles| {
+            // At most `MOST`.
+            let tiles = usize::try_from(tiles).map_err(io::Error::other)?;
+            Ok(Table {
+                offsets: Vec::with_capacity(tiles),
+                counts: Vec::with_capacity(tiles),
+            })
+        });
         Ok(Self {
             out,
-            offsets: Vec::with_capacity(tiles),
-            counts: Vec::with_capacity(tiles),
+            tables: tables.collect::<io::Result<_>>()?,
+            image: 0,
+            framed,
             end: directory.len(),
             omitted: 0,
         })
     }
 
+    /// The tiles that follow are of the image of this directory.
+    fn begin(&mut self, image: usize) {
+        self.image = image;
+    }
+
     /// The next tile; without bytes, one left out.
     fn write(&mut self, tile: &[u8]) -> io::Result<()> {
+        let table = &mut self.tables[self.image];
         if tile.is_empty() {
-            self.offsets.push(0);
-            self.counts.push(0);
+            table.offsets.push(0);
+            table.counts.push(0);
             self.omitted += 1;
             return Ok(());
         }
+        let len = tile.len() as u32;
+        if self.framed {
+            self.out.write_all(&len.to_le_bytes())?;
+            self.end += 4;
+        }
         self.out.write_all(tile)?;
-        self.offsets.push(self.end);
-        self.counts.push(tile.len() as u32);
-        self.end += tile.len() as u64;
-        // Everything in a TIFF file starts at an even byte.
-        if !self.end.is_multiple_of(2) {
+        table.offsets.push(self.end);
+        table.counts.push(len);
+        self.end += u64::from(len);
+        if self.framed {
+            // Deflate ends with a checksum of four bytes.
+            self.out.write_all(&tile[tile.len() - 4..])?;
+            self.end += 4;
+        } else if !self.end.is_multiple_of(2) {
+            // Everything in a TIFF file starts at an even byte.
             self.out.write_all(&[0])?;
             self.end += 1;
         }
@@ -379,14 +479,18 @@ impl<W: Write + Seek> Writer<W> {
 
     fn finish(mut self, directory: &Directory) -> io::Result<(W, GeoTiffSummary)> {
         let out = &mut self.out;
-        let [offsets, counts] = directory.tables();
-        write_table(out, offsets, self.offsets.iter().copied())?;
-        write_table(out, counts, self.counts.iter().map(|&c| u64::from(c)))?;
+        let mut tiles = 0;
+        for (table, places) in self.tables.iter().zip(directory.tables()) {
+            let [offsets, counts] = *places;
+            write_table(out, offsets, table.offsets.iter().copied())?;
+            write_table(out, counts, table.counts.iter().map(|&c| u64::from(c)))?;
+            tiles += table.offsets.len() as u64;
+        }
         out.seek(SeekFrom::Start(self.end))?;
         out.flush()?;
         let summary = GeoTiffSummary {
             bytes: self.end,
-            tiles: self.offsets.len() as u64 - self.omitted,
+            tiles: tiles - self.omitted,
             omitted: self.omitted,
         };
         Ok((self.out, summary))

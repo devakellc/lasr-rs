@@ -1,9 +1,6 @@
 //! `lasr run` as a user runs it (section 9, EN-9, EN-39, EN-44, EN-45): the corpus
 //! against what lasR returned, the exit statuses, what goes to which stream, and
 //! what is left on the disk.
-//!
-//! A case with a stage that this version does not have yet is refused with a
-//! message that says so, and is left out here; it joins once the stage is there.
 
 mod cases;
 mod features;
@@ -24,16 +21,10 @@ use std::time::Instant;
 use running::Running;
 use serde_json::Value;
 
-/// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 3] = [
-    "does not run this stage yet",
-    "is planned for phase 3",
-    "is planned for phase 4",
-];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (153, 23);
-const LEAST_LARGE: (usize, usize) = (125, 24);
+const LEAST: (usize, usize) = (162, 39);
+const LEAST_LARGE: (usize, usize) = (135, 28);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -56,6 +47,23 @@ const WITHIN: [&str; 6] = [
     "svd_letters",
     "svd_nearest",
     "svd_sphere",
+];
+
+/// Records of `labels.laz` of `crowns_label` with the numbers that lasR stores in them:
+/// each point lies exactly as near to a cell of one tree as to one of another (V447).
+const TIES: [(usize, i32); 12] = [
+    (3841, 9400),
+    (3991, 3300),
+    (4510, 900),
+    (9798, 9900),
+    (12578, 1600),
+    (19264, 15200),
+    (24807, 13700),
+    (28290, 9400),
+    (28583, 900),
+    (30196, 15200),
+    (30453, 15200),
+    (36829, 5300),
 ];
 
 fn repository() -> PathBuf {
@@ -264,6 +272,14 @@ impl Case<'_> {
         assert_eq!(counted, count, "{id}: {name}");
         let start = number(96) as usize;
         let mut records = bytes[start..start + count as usize * length].to_vec();
+        if id == "crowns_label" {
+            // The number of the tree ends a record. With these every byte is that of lasR.
+            for (record, number) in TIES {
+                let place = &mut records[(record + 1) * length - 4..][..4];
+                assert_ne!(place, number.to_le_bytes(), "{id}: {name}: {record}");
+                place.copy_from_slice(&number.to_le_bytes());
+            }
+        }
         let mut key = "records_sha256";
         if self.names(name, "order") {
             let mut sorted: Vec<&[u8]> = records.chunks_exact(length).collect();
@@ -287,9 +303,8 @@ impl Case<'_> {
         compared.unwrap_or_else(|difference| panic!("{id}: {name}: {difference}"));
     }
 
-    /// Runs the case, and says whether this version has its stages, and of how many
-    /// files it compared the points.
-    fn runs(&self, text: &str) -> Option<usize> {
+    /// Runs the case, and says of how many files it compared the points.
+    fn runs(&self, text: &str) -> usize {
         let id = self.id;
         let mut compared = 0;
         let scratch = Scratch::new();
@@ -303,10 +318,6 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if NOT_YET.iter().any(|text| error.contains(text)) {
-            assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
-            return None;
-        }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
         assert_eq!(once.len(), lines.len(), "{id}: told twice: {error}");
@@ -352,13 +363,13 @@ impl Case<'_> {
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
         assert!(part.is_empty(), "{id}: {part:?}");
-        Some(compared)
+        compared
     }
 }
 
 /// Runs the cases of the corpus, those on the data directory or the others,
-/// several at a time, and gives how many this version has the stages for, and of how
-/// many files the points were compared.
+/// several at a time, and gives how many, and of how many files the points were
+/// compared.
 fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
@@ -382,10 +393,8 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
         // Of a run that does not end only the first line is there.
         println!("{id} starts");
         let start = Instant::now();
-        if let Some(files) = case.runs(&text) {
-            done.fetch_add(1, Ordering::Relaxed);
-            compared.fetch_add(files, Ordering::Relaxed);
-        }
+        compared.fetch_add(case.runs(&text), Ordering::Relaxed);
+        done.fetch_add(1, Ordering::Relaxed);
         println!("{id} took {:.1?}", start.elapsed());
     });
     (done.into_inner(), compared.into_inner())
@@ -394,6 +403,7 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
+    println!("{done:?} ran and compared");
     assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
@@ -402,6 +412,7 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
+    println!("{done:?} ran and compared");
     assert!(
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
@@ -499,6 +510,22 @@ fn a_cloth_finds_the_ground() {
         assert_eq!((status, printed.as_str()), (Some(2), ""), "{error}");
         let expected = "'classify_with_csf': `time_step` must be a number above 0";
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// A COPC file of few points needs little memory, however many threads there are, and
+/// the run does not say that it had too little (IO-66).
+#[test]
+fn a_small_copc_file_has_enough_memory() {
+    let scratch = Scratch::new();
+    let output = in_json(Path::new(&scratch.at("a.copc.laz")));
+    let stages = format!(r#", {{"algoname": "write_las", "output": {output}}}"#);
+    let file = scratch.pipeline(&[&data("synthetic/pdrf6/dataset.las")], &stages);
+    let few = ["--threads", "8", "--memory", "100M"];
+    for options in [few, ["--threads", "36", "--memory", "512M"]] {
+        let (status, _, error) = run(&[&["run", &file, "--no-progress"], &options[..]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        assert!(!error.contains("more than there was"), "{error}");
     }
 }
 
