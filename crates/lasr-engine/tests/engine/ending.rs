@@ -661,24 +661,25 @@ fn the_other_files_of_a_chunk_that_fails_in_its_turn_are_told() {
             let what = format!("{blocked} {keep_going}: {:?}", ended.message);
             assert!(ended.error.is_some(), "{what}");
             std::fs::remove_dir_all(&taken).unwrap();
-            let there: Vec<String> = dir.names().iter().map(|name| dir.text(name)).collect();
-            let texts =
-                |files: &Value| -> Vec<String> { serde_json::from_value(files.clone()).unwrap() };
+            // Names within the directory: the report writes `/` on Windows too.
+            let place = dir.text("").replace('\\', "/");
+            let texts = |files: &Value| -> Vec<String> {
+                let files = files.as_array().unwrap().iter();
+                let files = files.map(|file| file.as_str().unwrap().replace('\\', "/"));
+                files
+                    .map(|file| file.strip_prefix(&place).unwrap().to_owned())
+                    .collect()
+            };
             let mut told = texts(&report["new_files"]["listed"]);
             assert!(!told.iter().any(|name| name.contains(blocked)), "{what}");
             let chunks = report["failed_chunks"]["listed"].as_array().unwrap();
             assert_eq!(chunks.len(), 1, "{what}");
             assert_eq!(chunks[0]["name"], blocked, "{what}");
             let of_failed = texts(&chunks[0]["files"]);
-            assert_eq!(
-                of_failed,
-                [".tif", ".las"].map(|e| dir.text(&format!("{blocked}{e}")))
-            );
+            assert_eq!(of_failed, [".tif", ".las"].map(|e| format!("{blocked}{e}")));
             told.extend(of_failed);
             told.sort();
-            let mut there = there;
-            there.sort();
-            assert_eq!(told, there, "{what}");
+            assert_eq!(told, dir.names(), "{what}");
         }
     }
 }
