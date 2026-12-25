@@ -1661,7 +1661,7 @@ State on 2026-12-25: IO-67 is not shown on a benchmark tile.
 | Line | State |
 |---|---|
 | IO-65 | The assertions of 10a, by `crates/lasr-io/tests/copc_check`, on files of its own (`copc/written.rs` of `lasr-io`, where `copc-reader` reads them too) and of the stage (`engine/copc.rs` and `write_las/copc.rs` of `lasr-engine`); PDAL reads those of `tests/golden/written`. The test on a whole tile, `large_fixtures_benchmark_a_copc_file_is_whole`, is not run by the nightly job, which has no tile. `copcverify` (VF-5) was not run |
-| IO-67 | On made points alone: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo` and in `engine/copc.rs` of `lasr-engine` give the same bytes for every order, memory and number of threads. The series on the benchmark tile, as it is, shuffled and by GPS time, is still to be run |
+| IO-67 | On small made clouds alone, where the bytes are the same: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo`, shuffled and sorted, with little memory and with enough, on 1 and 3 threads; `the_order_of_the_points_does_not_count` in `engine/copc.rs` of `lasr-engine`, 3,002 points as they are, by GPS time and shuffled, with the least memory and with enough. The series on the benchmark tile is still to be run |
 | COG | Met: `the_files_are_those_that_gdal_validated` and its large fixtures in `geotiff/cog.rs` of `lasr-io`, against `tests/golden/cog/gdal.json`, where GDAL's script has no message |
 
 The time and the memory of a COPC file beside lasR are no line of the exit; one
