@@ -13,7 +13,7 @@ use lasr_engine::runner::{Error, Runner, Warning};
 use serde_json::json;
 
 use super::behave::Do;
-use super::engine::{Input, Keep, LIMIT, keep_in, pipeline, pool};
+use super::engine::{Input, Keep, LIMIT, Watch, keep_in, pipeline, pool};
 use super::made::{Directory, directory, extended, laz_in_chunks};
 use super::random::{las_of, stages};
 
@@ -703,17 +703,19 @@ fn first_units_that_fail_hold_nobody_back() {
         let whole = [-10.0, -10.0, 110.0, 110.0];
         let input = rectangles(&path, &[whole; 5]);
         let plan = input.plan();
-        let start = std::time::Instant::now();
-        let is_late = || {
-            let is_late = start.elapsed() > LIMIT;
-            is_late.then_some(lasr_engine::platform::Signal::Interrupt)
-        };
+        let watch = Watch::new();
+        let (is_late, ended) = (
+            || watch.is_late(),
+            |_: usize, _: Result<(), &Error>| watch.ended(),
+        );
         let pool = pool(threads);
         // For one chunk alone.
         let mut runner = Runner::new(&pool, 1);
         runner.keep_going = true;
         runner.interrupted = &is_late;
+        runner.ended = &ended;
         let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        watch.tell(run.outcome.results.len(), "damaged pieces");
         assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
         let failed: Vec<usize> = run.outcome.failed.iter().map(|(chunk, _)| *chunk).collect();
         assert_eq!(failed, [0, 1, 2, 3, 4], "{threads} threads");

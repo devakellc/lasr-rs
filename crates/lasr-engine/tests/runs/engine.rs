@@ -1,7 +1,7 @@
 //! A pipeline with what a run of it needs, and stages that keep what they get.
 
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use lasr_core::{PointCloud, Values};
@@ -154,46 +154,53 @@ pub fn keep_in(
     run
 }
 
-/// Far more than any of these runs takes, on any machine.
-pub const LIMIT: Duration = Duration::from_secs(60);
+/// Far more than any of these runs takes for a chunk, on any machine. The run may take
+/// longer: one of 28 chunks that takes half a second alone took 51 s where hundreds of
+/// threads wanted 36 processors, for it gives point after point to another thread.
+pub const LIMIT: Duration = Duration::from_secs(120);
 
-/// Interrupts a run that does not end, and says how far it came: whether it stood still,
-/// was only slow, or the machine stood still, which a run is not asked in.
-struct Watch {
+/// Interrupts a run in which no chunk ended for so long, and says how far it came. When
+/// the machine stood still and not the run, it looked seldom whether to stop.
+pub struct Watch {
     start: Instant,
+    was_late: AtomicBool,
     /// How often the run asked whether to stop: every 50 ms at least.
     looks: AtomicUsize,
     chunks: AtomicUsize,
-    /// When the last chunk ended, in milliseconds after the start.
+    /// When the last chunk ended, in milliseconds after the start, 0 before one did.
     last: AtomicU64,
 }
 
 impl Watch {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             start: Instant::now(),
+            was_late: AtomicBool::new(false),
             looks: AtomicUsize::new(0),
             chunks: AtomicUsize::new(0),
             last: AtomicU64::new(0),
         }
     }
 
-    fn is_late(&self) -> Option<Signal> {
+    pub fn is_late(&self) -> Option<Signal> {
         self.looks.fetch_add(1, Relaxed);
-        (self.start.elapsed() > LIMIT).then_some(Signal::Interrupt)
+        let last = Duration::from_millis(self.last.load(Relaxed));
+        let is_late = self.start.elapsed().saturating_sub(last) > LIMIT;
+        self.was_late.fetch_or(is_late, Relaxed);
+        is_late.then_some(Signal::Interrupt)
     }
 
-    fn ended(&self) {
+    pub fn ended(&self) {
         self.chunks.fetch_add(1, Relaxed);
         let now = self.start.elapsed().as_millis();
-        self.last.store(now.try_into().unwrap(), Relaxed);
+        self.last.fetch_max(now.try_into().unwrap(), Relaxed);
     }
 
-    fn tell(&self, chunks: usize, what: &str) {
-        if self.start.elapsed() > LIMIT {
+    pub fn tell(&self, chunks: usize, what: &str) {
+        if self.was_late.load(Relaxed) {
             eprintln!(
-                "a run did not end in {LIMIT:?}: {} of {chunks} chunks did, the last after {} ms; \
-                 it looked {} times whether to stop; {what}",
+                "no chunk ended for {LIMIT:?}: {} of {chunks} did, the last after {} ms; \
+                 the run looked {} times whether to stop; {what}",
                 self.chunks.load(Relaxed),
                 self.last.load(Relaxed),
                 self.looks.load(Relaxed),
