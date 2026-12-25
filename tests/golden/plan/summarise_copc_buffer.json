@@ -10,7 +10,7 @@
   ],
   "estimate": {"bytes":116096,"bytes_once":29024,"chunks_over_memory":0,"largest_memory":112292,"points_decoded":12008,"points_kept":3800},
   "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
-  "memory": {"budget":4294967296,"chunks":3758096384,"ending":0,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":3758096384,"ending":0,"run":0,"scratch":0},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

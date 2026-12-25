@@ -4399,8 +4399,9 @@ Before reading any point the planner decides what to read and how.
   the same with any, since every filter has the cells that it takes (EN-15). The
   pieces are named and numbered as those of an octree. Nothing is split where a
   stage of the list above keeps the chunks whole, with queries, `chunk`,
-  `independent_files` or a matrix, where no number is small enough or where
-  there would be more than 1,000,000 pieces: EN-25 applies.
+  `independent_files` or a matrix, and where no number is small enough that gives
+  some 200,000 pieces at most: EN-25 applies to the whole chunks, and `lasr plan`
+  says which of these it was.
 
   An `info` does not prevent it: its text describes the source and needs no
   point, and is printed once for the pieces of a chunk (ST-2).
@@ -4418,7 +4419,11 @@ Before reading any point the planner decides what to read and how.
   coordinates of the file can be. The footprint of a unit is the part of its
   cube in the declared box of the source. Of a sequential unit (IO-29) the
   memory of decoding is that of a batch of 1,000,000 points and what the cursor
-  holds: 16 MiB, or a chunk of formats 6 to 10 when that is longer.
+  holds: 16 MiB, or a chunk of formats 6 to 10 when that is longer. The raster
+  of a chunk that has a file of its own counts in the whole tiles of 512 × 512
+  cells that hold it: of a long, narrow chunk they are many times its cells.
+  `focal` and `pit_fill` let it go before the next stage works, so that of a
+  chain of them the one that takes most counts, tiles included.
   The units of a chunk are listed when they are asked for, for some chunks that
   follow each other at a time, and not kept for all (EN-42, OQ-176).
   A chunk that reads no point has no units, and its memory is that of its cells:
@@ -4476,9 +4481,10 @@ Before reading any point the planner decides what to read and how.
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
     `buffer_of_pieces`, that of the pieces of files that are run alone (EN-15),
     null when none was split, and `memory`, in bytes, as the run has them
-    (EN-23): the `budget`, what is left of it for `chunks`, what `ending` the
-    run takes at most, once the chunks are gone, to write its rasters and its
-    COPC files, and the most that their `scratch` files take on the disk, 0 when
+    (EN-23): the `budget`, what is left of it for `chunks`, what the stages keep
+    for the whole `run`, the raster of the run among it, what `ending` the run
+    takes at most, once the chunks are gone, to write its rasters and its COPC
+    files, and the most that their `scratch` files take on the disk, 0 when
     there are none. For a COPC file the latter is a record for every point of
     its sources, when more than the memory holds; it leaves out the points of a
     `keep_buffer`, and the file of a source that does not count its points
@@ -4714,8 +4720,9 @@ Before reading any point the planner decides what to read and how.
   the one that the system keeps, when it rose during the run, and otherwise,
   when the process held more before the run, the highest of what was seen every
   50 ms. The program `lasr`, which makes one run, looks so while chunks run and
-  once at the end. The figure is that of the whole process: of runs at once in
-  one program each has what all of them and the program held together.
+  once at the end: what the end of its run took and freed is not in the figure
+  then. The figure is that of the whole process: of runs at once in one program
+  each has what all of them and the program held together.
 
 ### 6.5 Stage contract
 
