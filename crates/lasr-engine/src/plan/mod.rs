@@ -39,6 +39,7 @@ pub(crate) use chunk::Share;
 use owner::Cell;
 use squares::{Lattice, Square};
 
+pub(crate) use buffer::LargerBuffer;
 pub(crate) use buffer::is_raised;
 pub use buffer::{Buffer, Need, add_up};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
@@ -384,6 +385,31 @@ impl Chunks {
     fn buffer_at(&self, is_piece: bool) -> Buffer {
         let of_pieces = self.of_pieces.filter(|_| is_piece);
         of_pieces.unwrap_or(self.buffer)
+    }
+
+    /// The box beyond which there is no point for a chunk: that of the catalog, or of its
+    /// file when that is run alone.
+    pub(crate) fn bounds_of(&self, chunk: &Chunk) -> BoundingBox {
+        let core = match self.of_pieces {
+            Some(_) => chunk.core().bounds(),
+            None => return self.catalog,
+        };
+        let whole = chunk.piece().map(|piece| piece.whole);
+        whole.or(core).unwrap_or(self.catalog)
+    }
+
+    /// Whether a chunk was split.
+    pub(crate) fn has_pieces(&self) -> bool {
+        !self.pieces.is_empty()
+    }
+
+    /// What helps where the buffer was too small.
+    pub(crate) fn larger_buffer(&self) -> LargerBuffer {
+        let of_pieces = self.of_pieces.filter(|_| self.has_pieces());
+        LargerBuffer {
+            than: of_pieces.unwrap_or(self.buffer).width(),
+            is_alone: self.of_pieces.is_some(),
+        }
     }
 
     /// The queries that meet no source and make no chunk, each a warning of

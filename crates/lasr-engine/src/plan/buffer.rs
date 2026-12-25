@@ -76,6 +76,36 @@ pub struct Buffer {
     reach: f64,
 }
 
+/// The advice to ask for a larger buffer than that of the run. Files that are run alone
+/// exclude it (`independent_files`), so that there it is one to run them otherwise.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LargerBuffer {
+    /// The buffer that the run had, of the pieces of files that are run alone.
+    pub(crate) than: f64,
+    pub(crate) is_alone: bool,
+}
+
+impl LargerBuffer {
+    /// One larger than this.
+    pub(crate) fn than(self, width: impl std::fmt::Display) -> String {
+        let tail = if self.is_alone {
+            ", without `independent_files`,"
+        } else {
+            ""
+        };
+        format!("a `buffer` larger than {width}{tail}")
+    }
+}
+
+impl std::fmt::Display for LargerBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_alone && self.than == 0.0 {
+            return f.write_str("a `buffer`, without `independent_files`,");
+        }
+        f.write_str(&self.than(self.than))
+    }
+}
+
 impl Buffer {
     /// No buffer: that of a run with `independent_files`, whatever its stages
     /// need.

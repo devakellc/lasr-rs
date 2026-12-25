@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::pipeline::Pipeline;
-use crate::plan;
+use crate::plan::{self, LargerBuffer};
 use crate::reads;
 use crate::result::StageResult;
 use crate::runner::{self, Error};
@@ -65,26 +65,27 @@ pub(super) struct Beyond {
     /// The box of the catalog, beyond which there is no point; `None` when what lies
     /// beyond a chunk does not matter.
     all: Option<BoundingBox>,
+    /// Whether each file is run alone, beyond which there is no point for its pieces.
+    is_alone: bool,
     /// The matrix from the coordinates of the chunks to those of the points.
     moved: Option<Matrix>,
     /// How far from the edge of what a chunk read the points can be wrong, in the
     /// coordinates that were read (D344).
     judged: f64,
-    buffer: f64,
+    larger: LargerBuffer,
 }
 
 impl Beyond {
     pub(super) fn new(setup: &Setup<'_, '_>, near: Near) -> Self {
         let plan = setup.plan();
-        // A radius is the need of the stage. A file that is asked to be alone has no
-        // points beyond its edge.
-        let is_open =
-            matches!(near, Near::Nearest(_)) && !plan.pipeline().catalog().independent_files;
+        // A radius is the need of the stage.
+        let is_open = matches!(near, Near::Nearest(_));
         Self {
             all: is_open.then(|| plan.chunks().bounds()),
+            is_alone: plan.pipeline().catalog().independent_files,
             moved: setup.moved(),
             judged: plan.judged(setup.index()),
-            buffer: plan.chunks().buffer().width(),
+            larger: plan.chunks().larger_buffer(),
         }
     }
 
@@ -97,7 +98,11 @@ impl Beyond {
         };
         Some(Known {
             region: chunk.kept()?,
-            all: self.all?,
+            all: match self.is_alone {
+                // A whole file has no points beyond its edge.
+                true => self.all.and(chunk.piece())?.whole,
+                false => self.all?,
+            },
             back,
             judged: self.judged,
         })
@@ -110,9 +115,13 @@ impl Beyond {
             let what = if count == 1 { one } else { several };
             run.warn(format!(
                 "{}: {count} {what} may have nearer neighbours than those that were found, \
-                 beyond the {} around the chunk that are read; a larger `buffer` finds them",
+                 beyond the {} around the chunk that are read; {} finds them",
                 run.name(),
-                self.buffer,
+                self.larger.than,
+                match self.larger.is_alone {
+                    true => "a larger `buffer`, without `independent_files`,",
+                    false => "a larger `buffer`",
+                },
             ));
         }
     }
@@ -436,7 +445,11 @@ mod tests {
                 all: None,
                 moved: None,
                 judged: 0.0,
-                buffer: 0.0,
+                is_alone: false,
+                larger: LargerBuffer {
+                    than: 0.0,
+                    is_alone: false,
+                },
             },
         };
         for (k, points) in [(9, 1000), (1_000_000_000, 5000), (300, 20)] {

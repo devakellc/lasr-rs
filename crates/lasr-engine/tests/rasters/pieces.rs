@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 
 use lasr_core::NODATA;
+use lasr_engine::plan::Split;
+use lasr_engine::reads::{ChunkEstimate, ReadPlan, ReadSettings};
 use serde_json::{Value, json};
 
 use super::alone::copc;
 use super::gaps::tile;
-use super::made::{Dir, text};
+use super::made::{Dir, Input, text};
 use super::random::Rng;
 use super::runs::{Made, WAYS, split_or_not};
 use super::woods::features;
@@ -47,14 +49,14 @@ fn stages(r: &mut Rng, maker: usize) -> impl Fn(&Dir) -> Value + use<> {
     let res = r.pick(&[0.5, 1.0, 2.0]);
     let mut made = match maker {
         1 => vec![
-            json!({"algoname": "triangulate", "uid": "m", "max_edge": 6, "use_attribute": "Z",
+            json!({"algoname": "triangulate", "uid": "m", "max_edge": r.pick(&[6, 6, 0]), "use_attribute": "Z",
                 "output": "m.geojson"}),
             json!({"algoname": "hulls", "connect": "m", "output": "h.geojson"}),
             json!({"algoname": "rasterize", "connect": "m", "res": res}),
         ],
         2 => vec![json!({"algoname": "spikefree", "res": res, "freeze_distance": 2})],
         _ => vec![json!({"algoname": "rasterize", "res": res,
-            "method": r.pick(&["max", "mean", "zq50", "count"]),
+            "method": r.pick(&["max", "mean", "p50", "count"]),
             "window": res * r.pick(&[1.0, 2.0, 3.3])})],
     };
     let raster = made.last_mut().unwrap();
@@ -80,7 +82,9 @@ fn stages(r: &mut Rng, maker: usize) -> impl Fn(&Dir) -> Value + use<> {
         "th_tree": 1, "max_cr": 4.0 * res, "output": "c.tif"}),
     );
     made.push(json!({"algoname": "transform_with", "connect": last, "operator": "-"}));
-    made.push(json!({"algoname": "svd", "k": 0, "r": 1.5, "features": "s"}));
+    // A radius is known before the run, and how far the nearest few lie is not.
+    let (k, r) = r.pick(&[(0, 1.5), (0, 1.5), (8, 0.0)]);
+    made.push(json!({"algoname": "svd", "k": k, "r": r, "features": "s"}));
     made.push(json!({"algoname": "write_las", "output": "p.las"}));
     move |dir: &Dir| {
         let mut all = made.clone();
@@ -174,10 +178,14 @@ fn unlike(a: &Given, b: &Given) -> Vec<String> {
     all
 }
 
-fn is_unsure(made: &Made) -> bool {
-    made.warnings
-        .iter()
-        .any(|w| w.contains("sure") || w.contains("buffer"))
+/// What a run says of values that are not sure, whatever helps.
+fn unsure(made: &Made) -> Vec<String> {
+    let told = made.warnings.iter().filter(|w| w.contains("buffer"));
+    let mut told: Vec<_> = told
+        .map(|w| w.replace(", without `independent_files`,", ""))
+        .collect();
+    told.sort_unstable();
+    told
 }
 
 /// Cut and uncut, and each file cut in a run of its own that is not told to be alone. Gives
@@ -187,10 +195,16 @@ fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
     for seed in seeds {
         let mut r = Rng(seed);
         let boxes = boxes(&mut r);
-        let points = boxes.iter().map(|&b| tile(&mut r, b, 700));
+        // Of few points the nearest lie, and the triangles reach, beyond the buffer.
+        let is_sparse = r.below(3) == 0;
+        let count = if is_sparse { 40 } else { 700 };
+        let points = boxes.iter().map(|&b| tile(&mut r, b, count));
         let points: Vec<_> = points.collect();
         let stages = stages(&mut r, seed as usize % MAKERS);
-        let target = r.pick(&[60, 150, 400]);
+        let target = match is_sparse {
+            true => 12,
+            false => r.pick(&[60, 150, 400]),
+        };
         let dir = Dir::new();
         let files = copc(&dir, &points);
         let alone = json!({"independent_files": true});
@@ -210,9 +224,14 @@ fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
             let (b, _) = cut(one, &json!({}), &stages, Some(target));
             let unlike = unlike(&given(&a), &given(&b));
             assert!(unlike.is_empty(), "{}", told(&format!("plain: {unlike:?}")));
-            assert_eq!(is_unsure(&a), is_unsure(&b), "{}", told("warnings"));
+            assert_eq!(unsure(&a), unsure(&b), "{}", told("warnings"));
+            for warning in &a.warnings {
+                let is_told =
+                    !warning.contains("`buffer`") || warning.contains("independent_files");
+                assert!(is_told, "{warning}");
+            }
         }
-        if is_unsure(&made) {
+        if !unsure(&made).is_empty() {
             seen[1] += 1;
             continue;
         }
@@ -225,21 +244,64 @@ fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
     seen
 }
 
+/// What is estimated of a piece counts the points around it, as in a run over its file.
+#[test]
+fn the_estimates_of_pieces_count_their_buffers() {
+    let dir = Dir::new();
+    let files = copc(&dir, &[tile(&mut Rng(4), [0.0, 0.0, 30.0, 20.0], 700)]);
+    let stages = json!([
+        {"algoname": "rasterize", "uid": "r", "res": 1, "window": 3, "method": "max"},
+        {"algoname": "focal", "connect": "r", "size": 5, "fun": "mean",
+            "output": dir.text("f.tif")},
+    ]);
+    let of = |catalog: Value| -> Vec<ChunkEstimate> {
+        let input = Input::of(&text(&files, &catalog, &stages));
+        let mut settings = ReadSettings::default();
+        settings.split = Split {
+            target: 100,
+            max_depth: 3,
+        };
+        let plan = ReadPlan::new(
+            &input.pipeline,
+            &input.catalog,
+            &input.sources,
+            settings,
+            &[],
+        );
+        let plan = plan.unwrap();
+        let of = |chunk| plan.units(&chunk).unwrap().estimate;
+        plan.chunks().iter().map(of).collect()
+    };
+    let alone = of(json!({"independent_files": true}));
+    assert!(alone.len() > 3);
+    assert_eq!(alone, of(json!({})));
+    // More than the points there are, since those of the buffers count for each piece.
+    let kept: f64 = alone.iter().map(|of| of.reads.kept).sum();
+    assert!(kept > 1.2 * 704.0, "{kept}");
+}
+
 #[test]
 fn pieces_give_what_their_file_gives() {
-    let seen = check(0..6);
-    assert!(seen[0] > 2, "{seen:?}");
+    // Each maker, and one that is not sure of all.
+    let seen = check([0, 3, 4, 8]);
+    assert!(seen == [3, 1], "{seen:?}");
 }
 
 /// More of them. The name is that of the tests that the nightly run takes.
 #[test]
 #[ignore = "takes minutes without optimizations"]
 fn large_fixtures_many_pieces_give_what_their_file_gives() {
-    let seen = std::thread::scope(|scope| {
-        let part = |from: u64| scope.spawn(move || check((from..240).step_by(4)));
-        let parts = [0, 1, 2, 3].map(part).map(|part| part.join().unwrap());
-        parts.iter().fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]])
+    let of = |seed: u64| std::panic::catch_unwind(|| check([seed])).map_err(|_| seed);
+    let seen: Vec<_> = std::thread::scope(|scope| {
+        let part = |from: u64| scope.spawn(move || (from..240).step_by(4).map(of).collect());
+        let parts = [0, 1, 2, 3].map(part);
+        let parts = parts.map(|part| -> Vec<_> { part.join().unwrap() });
+        parts.into_iter().flatten().collect()
     });
+    let failed: Vec<_> = seen.iter().filter_map(|of| of.as_ref().err()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let seen = seen.iter().flatten();
+    let seen = seen.fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
     println!("{seen:?}");
-    assert!(seen[0] > 100, "{seen:?}");
+    assert!(seen[0] > 150 && seen[1] > 20, "{seen:?}");
 }

@@ -335,7 +335,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
         let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),
-            false => String::new(),
+            false => match chunks.larger_buffer() {
+                // Of files that are run alone only the pieces have one (D452).
+                of if of.is_alone && of.than > 0.0 => {
+                    format!(", and {} for the pieces of a file, from that file", of.than)
+                }
+                _ => String::new(),
+            },
         };
         writeln!(out, "buffer       {width}{raised}")?;
         writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;

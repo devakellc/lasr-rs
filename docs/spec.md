@@ -10357,4 +10357,5 @@ Files that are run alone (2026-12-25):
   advises a larger `buffer`, which `independent_files` excludes.
 - EN-15 gives the pieces of such a file a buffer from it, so that a file that was
   split gives what it gives whole; DM-30 says which of their cells are complete.
+  A warning about them advises a larger `buffer` without `independent_files`.
 - New: D442, D452, the case `independent_files_filters`.

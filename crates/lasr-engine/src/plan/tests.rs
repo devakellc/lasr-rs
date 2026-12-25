@@ -754,6 +754,7 @@ fn the_pieces_of_a_file_alone_are_those_of_a_run_over_it() {
                 core: true,
             }];
             assert_eq!(chunk.sources(), own);
+            assert_eq!(edges(&all.bounds_of(&chunk)), *b);
             let width = all.buffer_of(&chunk).width();
             if source == 2 {
                 assert_eq!(width, 0.0);

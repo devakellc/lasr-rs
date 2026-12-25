@@ -9,7 +9,7 @@ use lasr_core::{Cell, Grid, NODATA};
 use rayon::prelude::*;
 
 use super::Triangulation;
-use crate::plan::{self, Boxes, Core};
+use crate::plan::{self, Boxes, Core, LargerBuffer};
 use crate::raster::{Block, ChunkCells, Complete, MergedCells};
 use crate::runner::Error;
 
@@ -117,13 +117,19 @@ impl Unsure {
     /// What the run says of them, once, by the stage that wrote them, with the buffer
     /// that it had and the `max_edge` of the triangles when a buffer larger than that says
     /// which cells have no value (D359).
-    pub(super) fn warning(self, stage: &str, width: f64, max_edge: Option<f64>) -> Option<String> {
+    pub(super) fn warning(
+        self,
+        stage: &str,
+        larger: LargerBuffer,
+        max_edge: Option<f64>,
+    ) -> Option<String> {
         let Self { valued, empty } = self;
-        let helps = match max_edge.filter(|&max_edge| max_edge >= width) {
+        let helps = match max_edge.filter(|&max_edge| max_edge >= larger.than) {
             Some(max_edge) => {
-                format!("a `buffer` larger than the `max_edge` of {max_edge} makes them few")
+                let larger = larger.than(format_args!("the `max_edge` of {max_edge}"));
+                format!("{larger} makes them few")
             }
-            None => format!("a `buffer` larger than {width} makes them fewer"),
+            None => format!("{larger} makes them fewer"),
         };
         let what = match (valued, empty) {
             (0, 0) => return None,
@@ -490,7 +496,11 @@ mod tests {
     #[test]
     fn the_warning_says_what_can_change_first() {
         let of = |valued, empty, max_edge| {
-            Unsure { valued, empty }.warning("stage 4, 'focal'", 20.0, max_edge)
+            let larger = LargerBuffer {
+                than: 20.0,
+                is_alone: false,
+            };
+            Unsure { valued, empty }.warning("stage 4, 'focal'", larger, max_edge)
         };
         assert_eq!(of(0, 0, None), None);
         let both = of(5, 7, None).unwrap();

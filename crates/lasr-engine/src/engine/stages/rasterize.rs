@@ -1469,9 +1469,9 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
-        let width = self.plan.chunks().buffer().width();
+        let larger = self.plan.chunks().larger_buffer();
         let says = self.says_unsure.as_ref();
-        let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.max_edge));
+        let warning = says.and_then(|stage| sum.unsure.warning(stage, larger, self.max_edge));
         if let Some(warning) = warning {
             run.warn(warning);
         }
