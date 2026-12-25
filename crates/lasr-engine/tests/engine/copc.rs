@@ -1,17 +1,16 @@
 //! `write_las` to a `.copc.laz` file (IO-54, IO-63 to IO-69): each file is checked
 //! from its bytes against the assertions of the plan (`copc_check`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use lasr_engine::engine::{Ended, Engine};
-use lasr_engine::output::OutputFiles;
+use lasr_engine::engine::{Ended, Engine, Needs, StageChunk};
 use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::copc_check::{Report, check};
-use super::made::{Dir, Input, data, no_files, pool, run, tiles};
+use super::made::{Dir, Input, data, hooked, no_files, pool, run, tiles};
 
 /// Few points in an octant, so that small files have deep trees.
 fn deep(output: &str) -> Value {
@@ -386,38 +385,59 @@ fn the_box_of_the_octree() {
 }
 
 /// A run that is interrupted leaves neither the file nor what it had beside it, also
-/// when it is while the nodes are written, after the last chunk.
+/// when it is while the nodes are written, after the last chunk. The signal comes once so
+/// many steps are behind the run, which are as many however long it takes: the calls of a
+/// stage before the writer, and from the last of these on each question for a signal.
 #[test]
 fn an_interrupted_run_leaves_nothing() {
-    let (mut interrupted, mut whole) = (0, 0);
-    for after in 0.. {
+    let of = |at: u64| {
         let dir = Dir::new();
-        let input = Input::new(
-            &dataset(),
-            &json!({}),
-            &json!([deep(&dir.text("a.copc.laz"))]),
-        );
+        let filter = json!({"algoname": "filter", "filter": ["Z < 0"]});
+        let stages = json!([filter, deep(&dir.text("a.copc.laz"))]);
+        let input = Input::new(&dataset(), &json!({}), &stages);
         let plan = input.plan();
-        let calls = AtomicU64::new(0);
-        let ask = || {
-            let asked = calls.fetch_add(1, Ordering::Relaxed);
-            (asked >= after).then_some(Signal::Interrupt)
-        };
-        let files = OutputFiles::new(false, None).unwrap();
-        let ended = run(Engine::new(&plan).unwrap(), &pool(1), &files, |s| {
-            s.interrupted = &ask;
-        });
-        if let Some(error) = ended.error {
-            assert!(matches!(error.error, Error::Interrupted(_)), "{error:?}");
-            assert_eq!(dir.names(), [""; 0], "{after}");
-            interrupted += 1;
-        } else {
-            assert_eq!(dir.names(), ["a.copc.laz"], "{after}");
-            whole += 1;
-            if whole == 3 {
-                break;
+        let (steps, is_ending) = (AtomicU64::new(0), AtomicBool::new(false));
+        let call = |call: &'static str, _: Option<&StageChunk<'_>>| {
+            if ["begin", "end", "commit", "merge", "join", "finish"].contains(&call) {
+                steps.fetch_add(1, Ordering::SeqCst);
             }
+            if call == "finish" {
+                is_ending.store(true, Ordering::SeqCst);
+            }
+            Ok(())
+        };
+        let ask = || {
+            let step = match is_ending.load(Ordering::SeqCst) {
+                true => steps.fetch_add(1, Ordering::SeqCst),
+                // The runner asks by the clock.
+                false => steps.load(Ordering::SeqCst),
+            };
+            (step >= at).then_some(Signal::Interrupt)
+        };
+        let engine = hooked(&plan, Needs::default(), &call);
+        let ended = run(engine, &pool(1), &no_files(), |s| s.interrupted = &ask);
+        let is_ending = is_ending.into_inner();
+        (ended.error, dir.names(), steps.into_inner(), is_ending)
+    };
+    let (error, names, steps, _) = of(u64::MAX);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(names, ["a.copc.laz"]);
+    // Those of the chunks, and some of the hundreds of the writer up to the last.
+    let some = (0..12).chain((12..steps).step_by(23)).chain([steps - 1]);
+    let (mut at_the_end, mut most) = (0, 0);
+    for at in some {
+        let (error, names, asked, is_ending) = of(at);
+        let error = error.unwrap_or_else(|| panic!("{at} of {steps}")).error;
+        assert!(matches!(error, Error::Interrupted(_)), "{error:?}");
+        assert_eq!(names, [""; 0], "{at} of {steps}");
+        if is_ending {
+            most = most.max(asked - at);
+            at_the_end += 1;
         }
     }
-    assert!(interrupted > 3, "{interrupted}");
+    println!("{at_the_end} at the end of {steps}, most {most}");
+    // The writer asks for each node, and not only as it begins, and does no more than it had
+    // in hand.
+    assert!(at_the_end > 10, "{at_the_end} of {steps}");
+    assert!(most <= 16, "{most} of {steps}");
 }

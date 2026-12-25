@@ -3,7 +3,6 @@
 
 use std::io::Cursor;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use lasr_core::vector::Polygon;
 use lasr_io::Location;
@@ -11,25 +10,31 @@ use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
 
 use super::*;
 
-/// The file whose end is watched, and when that began and whether it gave an error.
-pub struct Ends {
-    of: usize,
-    seen: Mutex<(Option<Instant>, Option<bool>)>,
+/// The end of the file of a run, which gets a signal at one of its questions.
+pub struct End {
+    /// The questions so far, while it is written.
+    asked: Mutex<Option<u64>>,
+    /// Those that it asked, and whether it gave the error of a signal.
+    ended: Mutex<Option<(u64, bool)>>,
 }
 
-/// Ends a file, that of a chunk by its place or that of the run.
-pub fn told<T>(
-    ends: Option<&Ends>,
-    place: usize,
-    end: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
-    let Some(ends) = ends.filter(|ends| ends.of == place) else {
-        return end();
-    };
-    ends.seen.lock().unwrap().0 = Some(Instant::now());
-    let gave = end();
-    ends.seen.lock().unwrap().1 = Some(matches!(gave, Err(Error::Interrupted(_) | Error::Stopped)));
-    gave
+impl End {
+    pub fn watch(&self, end: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+        *self.asked.lock().unwrap() = Some(0);
+        let gave = end();
+        let asked = self.asked.lock().unwrap().take().unwrap();
+        let is_stopped = matches!(gave, Err(Error::Interrupted(Signal::Terminate)));
+        *self.ended.lock().unwrap() = Some((asked, is_stopped));
+        gave
+    }
+
+    /// Answers a question, with the signal from this one of the end on.
+    fn answer(&self, at: u64) -> Option<Signal> {
+        let mut asked = self.asked.lock().unwrap();
+        let asked = asked.as_mut()?;
+        *asked += 1;
+        (*asked >= at).then_some(Signal::Terminate)
+    }
 }
 
 /// The features that a GeoJSON file holds, written to a FlatGeobuf file without the engine.
@@ -134,44 +139,35 @@ fn a_run_that_fails_leaves_no_part_of_a_flatgeobuf_file() {
     assert_eq!(dir.read("all.fgb"), "an earlier file");
 }
 
-/// EN-45: that of the run, and that of a chunk on its own thread. One that is written in its
-/// turn is a test of `vectors::write`.
+/// EN-45: that of the run, whose end asks itself, for each feature at least. That of a chunk
+/// asks the runner, and has its test in `engine::stages::vector_ends`; one that is written in
+/// its turn is a test of `vectors::write`.
 #[test]
 fn a_signal_stops_the_end_of_a_flatgeobuf_file() {
-    static OF_RUN: Ends = Ends {
-        of: usize::MAX,
-        seen: Mutex::new((None, None)),
+    static END: End = End {
+        asked: Mutex::new(None),
+        ended: Mutex::new(None),
     };
-    static OF_CHUNK: Ends = Ends {
-        of: 0,
-        seen: Mutex::new((None, None)),
+    // In the middle, by the count of the questions and not by the time.
+    const QUESTION: u64 = 500;
+    let dir = Dir::new();
+    let stages = writer(&dir, "all.fgb");
+    let files = [data("synthetic/edges/tiles")];
+    let input = Input::new(&files, &json!({"chunk": 40}), &stages);
+    let change = |_: usize, stage: &mut Tops| {
+        stage.times = 20;
+        stage.end = Some(&END);
     };
-    for (output, numbers, times, ends) in [
-        ("all.fgb", Numbers::OfRun, 200, &OF_RUN),
-        ("*_t.fgb", Numbers::None, 1_000, &OF_CHUNK),
-    ] {
-        let dir = Dir::new();
-        let stages = writer(&dir, output);
-        let files = [data("synthetic/edges/tiles")];
-        let input = Input::new(&files, &json!({"chunk": 40}), &stages);
-        let change = |_: usize, stage: &mut Tops| {
-            stage.times = times;
-            stage.ends = Some(ends);
-        };
-        let signal = || ends.seen.lock().unwrap().0.map(|_| Signal::Terminate);
-        let ended = write_until(&input, &stages, 1, numbers, true, change, &signal);
-        let (since, stopped) = *ends.seen.lock().unwrap();
-        // Not after the file was whole.
-        assert_eq!(stopped, Some(true), "{output}");
-        let took = since.unwrap().elapsed();
-        assert!(took < Duration::from_secs(1), "{output}: {took:?}");
-        let error = ended.error.unwrap().error;
-        assert!(
-            matches!(error, Error::Interrupted(Signal::Terminate)),
-            "{error:?}"
-        );
-        assert_eq!(dir.names(), [""; 0], "{output}");
-    }
+    let signal = || END.answer(QUESTION);
+    let ended = write_until(&input, &stages, 1, Numbers::OfRun, true, change, &signal);
+    // Not after the file was whole, and nothing went on after the signal.
+    assert_eq!(*END.ended.lock().unwrap(), Some((QUESTION, true)));
+    let error = ended.error.unwrap().error;
+    assert!(
+        matches!(error, Error::Interrupted(Signal::Terminate)),
+        "{error:?}"
+    );
+    assert_eq!(dir.names(), [""; 0]);
 }
 
 fn positions(line: &Value) -> Vec<Position> {

@@ -2,7 +2,6 @@
 //! the run goes. What is in the file besides is tested in `lasr-io`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use lasr_engine::engine::{Engine, Outlook, RunKind};
 use lasr_engine::reads::Mode;
@@ -16,7 +15,7 @@ use super::gaps;
 use super::golden;
 use super::made::{Dir, Input, data, text, tiles};
 use super::random::Rng;
-use super::runs::{Made, WAYS, image, made, odd_crs};
+use super::runs::{Made, WAYS, image, made, odd_crs, steps, stopped_at};
 
 fn raster(output: &str, methods: &[&str], res: f64) -> Value {
     json!({"algoname": "rasterize", "res": res, "window": res, "method": methods,
@@ -483,31 +482,29 @@ fn a_new_cog_takes_what_lay_beside_the_old_one_away() {
 /// A signal ends the run also while the file is written.
 #[test]
 fn an_interrupted_run_leaves_no_cog() {
-    let calls = AtomicU32::new(0);
-    let of = |most: u32| {
+    let of = |at: u32| {
         let dir = Dir::new();
-        let stages = json!([raster("", &["max"], 0.05), cog(&dir.text("cog.tif"))]);
+        let stages = json!([
+            steps(),
+            raster("", &["max"], 0.05),
+            cog(&dir.text("cog.tif"))
+        ]);
         let text = document(&tiles(), &json!({}), &stages);
-        calls.store(0, Ordering::Relaxed);
-        let stop = || calls.fetch_add(1, Ordering::Relaxed) >= most;
-        (
-            made(&text, &dir, WAYS[0], &stop),
-            calls.load(Ordering::Relaxed),
-        )
+        stopped_at(at, &text, &dir, WAYS[0])
     };
-    let (all, asked) = of(u32::MAX);
+    let (all, steps) = of(u32::MAX);
     assert_eq!(all.well().files.len(), 1);
-    // One for each of the 32 tiles comes last. How many come before goes by the time too,
-    // so that a late one may not come at all.
-    assert!(asked > 32, "{asked}");
-    for most in [0, asked / 2, asked - 10] {
-        let (made, _) = of(most);
-        if made.ended.message.is_none() && most > asked / 2 {
-            assert_eq!(made.files.len(), 1);
-            continue;
-        }
-        assert!(made.ended.message.is_some(), "{most} of {asked}");
-        assert!(made.files.is_empty(), "{most} of {asked}");
+    // The last are questions of the writer, one for each of the 32 tiles.
+    assert!(steps > 32, "{steps}");
+    for at in [0, steps / 2, steps - 30, steps - 10, steps - 1] {
+        let (made, asked) = of(at);
+        assert!(made.ended.message.is_some(), "{at} of {steps}");
+        assert!(made.files.is_empty(), "{at} of {steps}");
+        // Nothing went on after the signal.
+        assert!(
+            at < steps - 30 || asked == at + 1,
+            "{at} of {steps}: {asked}"
+        );
     }
 }
 
