@@ -24,6 +24,8 @@ mod summarise;
 mod tops;
 mod transform;
 mod triangulate;
+#[cfg(test)]
+mod vector_ends;
 mod write_cog;
 mod write_las;
 
