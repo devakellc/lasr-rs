@@ -563,32 +563,46 @@ fn files_of_failed(call: Call<'_>, failed: &[&str], whole: &[&str]) {
     }
 }
 
-/// EN-45, at every call in turn.
+/// EN-45, at every call in turn. However late the run looks for a signal, it does so once
+/// more before it calls `result`, and from then on it is whole.
 #[test]
 fn an_interrupted_run_leaves_whole_files_alone() {
     for merged in [false, true] {
-        for after in 1..14 {
+        let mut seen = std::collections::BTreeSet::new();
+        for after in 1.. {
+            assert!(after < 100, "the run has no end");
             let dir = Dir::new();
             let case = Case {
                 merged,
                 interrupt: after,
                 ..Case::default()
             };
-            let (ended, _) = case.run(&dir);
+            let (calls, at) = (AtomicU64::new(0), Mutex::new(None));
+            let told = |call: &str| {
+                if calls.fetch_add(1, Ordering::SeqCst) + 1 == after {
+                    *at.lock().unwrap() = Some(call.to_owned());
+                }
+            };
+            let (ended, _) = case.run_told(&dir, &told);
+            let at = at.into_inner().unwrap();
             let left = outputs(&dir);
-            if let Some(error) = ended.error {
-                assert!(
-                    matches!(error.error, Error::Interrupted(_)),
-                    "{after}: {error:?}"
-                );
-                assert_eq!(report(&dir)["outcome"], "interrupted", "{after}");
-                assert_ne!(dir.read("progress"), "100", "{after}");
-                assert!(!merged || left.is_empty(), "{after}: {left:?}");
+            let what = format!("call {after}, {at:?}: {left:?}");
+            assert!(!left.iter().any(|name| name.ends_with(".part")), "{what}");
+            if at.as_ref().is_some_and(|call| call != "result") {
+                let error = ended.error.expect(&what).error;
+                assert!(matches!(error, Error::Interrupted(_)), "{what}: {error:?}");
+                assert_eq!(report(&dir)["outcome"], "interrupted", "{what}");
+                assert_ne!(dir.read("progress"), "100", "{what}");
+                assert!(!merged || left.is_empty(), "{what}");
             } else {
-                assert!(!left.is_empty(), "{after}");
+                assert!(ended.error.is_none(), "{what}: {:?}", ended.message);
+                assert_eq!(left.len(), if merged { 1 } else { 3 }, "{what}");
             }
-            assert!(!left.iter().any(|name| name.ends_with(".part")), "{left:?}");
+            let Some(at) = at else { break };
+            seen.insert(at);
         }
+        let all: Vec<&str> = OF_CHUNK.into_iter().chain(OF_RUN).collect();
+        assert!(all.iter().all(|call| seen.contains(*call)), "{seen:?}");
     }
 }
 

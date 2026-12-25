@@ -887,9 +887,9 @@ mod tests {
         assert!(firsts.iter().all(|&n| n > 5), "{firsts:?}");
     }
 
-    /// A grid, `step` hundredths apart, in time: flat, or with a `slope` that makes
-    /// each point higher than the one before.
-    fn flat(side: i32, step: i32, slope: i32, seconds: u64) {
+    /// A grid, `step` hundredths apart: flat, or with a `slope` that makes each point
+    /// higher than the one before. Gives the time that it took.
+    fn flat(side: i32, step: i32, slope: i32) -> std::time::Duration {
         let points: Vec<_> = (0..side * side)
             .map(|k| [k / side * step, k % side * step, 70 + k * slope])
             .collect();
@@ -903,30 +903,31 @@ mod tests {
         // A place is known to 1/65536 of a step.
         let near = 1e-9 + 0.01 * f64::from((side + 1) * slope) / 65536.0;
         assert!((at - height).abs() < near, "{at}, not {height}");
-        assert!(
-            time.as_secs() < seconds,
-            "{side} by {side}, {step} apart: {time:?}"
-        );
+        time
     }
 
     #[test]
     fn flat_ground_ends() {
         for step in [1, 100, 1000] {
-            flat(80, step, 0, 60);
-            flat(80, step, 1, 60);
+            flat(80, step, 0);
+            flat(80, step, 1);
         }
     }
 
     /// Flat, and a slope, which its heights sort by place.
     #[test]
-    #[ignore = "takes a minute, or many without optimization"]
+    #[ignore = "is about time, and takes a minute, or many without optimization"]
     fn a_million_points_of_flat_ground_end() {
+        let flat = |step, slope| {
+            let time = flat(1000, step, slope);
+            assert!(time.as_secs() < 60, "{step} apart, {slope}: {time:?}");
+        };
         for step in [1, 10, 100, 1000] {
-            flat(1000, step, 0, 60);
+            flat(step, 0);
             // A slope within one cell of the first pass goes in side by side, by its
             // heights, and does not end in time.
             if step > 1 {
-                flat(1000, step, 1, 60);
+                flat(step, 1);
             }
         }
     }

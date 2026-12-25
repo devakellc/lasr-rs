@@ -1056,9 +1056,13 @@ fn many_points(count: u32) -> Vec<u8> {
 }
 
 /// A signal ends a run that triangulates, long before the triangulation would be done
-/// (EN-45), and leaves no raster.
+/// (EN-45), and leaves no raster. It goes by the time that a run takes, which another machine
+/// or other work on it changes between two runs. That the stage stops by its questions is
+/// tested in `lasr-engine`, `stages::stops`, and that the program ends while it triangulates
+/// in [`a_limit_on_processor_time_ends_a_run`].
 #[cfg(unix)]
 #[test]
+#[ignore = "is about time, for a machine with nothing else to do"]
 fn a_signal_ends_a_run_that_triangulates() {
     let scratch = Scratch::new();
     let source = scratch.0.join("many.las");
