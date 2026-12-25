@@ -3,21 +3,18 @@
 A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud processing
 engine in Rust.
 
-Status: the engine and the command line are there, with the stages that read,
-filter, count, describe and write points, that change their attributes or their
-CRS, that thin and order them, that find noise and the ground, that move points
-by a matrix or give them heights above the ground, by a raster or by a
-triangulation, that make rasters of their metrics, of the terrain or of the
-canopy, that filter rasters, that find trees and their crowns, and that describe
-the shape of the neighbours of a point. They write LAS, LAZ, COPC, GeoTIFF,
-Cloud Optimized GeoTIFF, GeoJSON and FlatGeobuf files, and `.lax` indexes. There
-is no release yet. A pipeline with a stage that is not there is refused before
-anything is read. The [changelog](CHANGELOG.md) says what the first release has.
+It reads tiles of points, as LAS, LAZ, COPC or EPT, on disk or from a server, and
+runs a pipeline of stages over them: find noise and the ground, make terrain and
+canopy models, find trees and their crowns, thin, cut and write points. The
+[guide](docs/pipelines.md) says how to get what you want, and lists the stages.
+
+There is no release yet: until then build it [from source](#from-source). The
+[changelog](CHANGELOG.md) says what the first one has.
 
 ## Installing
 
-A release has one archive for each platform: Linux on x86-64 and arm64, macOS on
-arm64 and Windows on x86-64. Take it from the
+A release will have one archive for each platform: Linux on x86-64 and arm64,
+macOS on arm64 and Windows on x86-64. Take it from the
 [releases](https://github.com/devakellc/lasr-rs/releases), with the file
 `SHA256SUMS`, unpack it, and put `lasr` where your shell finds it. It is one
 file that needs nothing else installed; on Linux it needs glibc 2.35 or later
@@ -34,7 +31,9 @@ The programs are not signed. macOS refuses to start one that a browser fetched
 until `xattr -d com.apple.quarantine lasr` has removed its mark; Windows asks
 once.
 
-From source, with [rustup](https://rustup.rs) and a C compiler, which the TLS
+### From source
+
+With [rustup](https://rustup.rs) and a C compiler, which the TLS
 library needs (on Windows that of the Visual Studio Build Tools, which Rust
 needs too):
 
@@ -86,11 +85,10 @@ chunk, and without it one file is written for the run; `clipped/` is made:
 
 The result goes to standard output, or to the file of `--result`; progress,
 warnings and errors go to standard error. The exit status is 0 when all went
-well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
-143, 129 or 152 after a signal.
+well, 1 when the run or a chunk failed, and 2 when the pipeline is refused.
 
-[docs/pipelines.md](docs/pipelines.md) is the reference: every stage and its
-keys with examples, filters, metrics, options, result and report. `lasr help`
+[docs/pipelines.md](docs/pipelines.md) is the guide: from a wish to the stages,
+recipes, what the warnings mean, and every stage with its keys. `lasr help`
 lists the options. `--memory` is what a run plans with, not a limit that holds:
 the process can take more, and says so at the end of the run when it did.
 
@@ -108,7 +106,7 @@ error and does not hide the others; the exit status is then 1.
 
 ## Documents
 
-- [Pipelines](docs/pipelines.md): the reference of the JSON of a pipeline.
+- [Pipelines](docs/pipelines.md): how to write one, recipes, and every stage.
 - [Results](docs/results.md): the result and the report of a run, for programs
   that read them.
 - [C interface](docs/c-interface.md): lasr-rs as a library, for programs in C and
