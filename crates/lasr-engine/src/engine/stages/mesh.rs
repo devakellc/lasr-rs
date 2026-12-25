@@ -6,6 +6,7 @@ use lasr_algo::plane::Site;
 use lasr_core::vector::{Geometry, Polygon, Position};
 use rayon::prelude::*;
 
+use super::words::wider;
 use crate::engine::Needs;
 use crate::plan;
 
@@ -206,7 +207,7 @@ impl Unsure {
         let all: Vec<String> = triangles.into_iter().chain(corners).collect();
         (!all.is_empty()).then(|| {
             let what = all.join(", and ");
-            format!("{what}; a `buffer` larger than {width} makes them fewer")
+            format!("{what}; {}", wider(width, "the points"))
         })
     }
 }
@@ -285,7 +286,7 @@ mod tests {
     fn the_warning_counts_the_triangles_and_where_some_can_be_missing() {
         let warning = |triangles, corners| Unsure { triangles, corners }.warning(20.0);
         assert_eq!(warning(0, 0), None);
-        let tail = "; a `buffer` larger than 20 makes them fewer";
+        let tail = "outer edge of all points";
         let one = warning(1, 0).unwrap();
         assert!(one.starts_with("at least 1 triangle ") && one.ends_with(tail));
         let both = warning(2, 3).unwrap();

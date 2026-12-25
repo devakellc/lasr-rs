@@ -22,6 +22,7 @@ use super::raster_files::{
     AUX, Files, Merged, memory_of_store, not_written, of_grid, of_output, while_running, write_aux,
 };
 use super::spikefree::{self, Spikefree};
+use super::words::Nothing;
 use crate::describe::{Description, cells_around};
 use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFiles, OutputPath};
@@ -68,6 +69,8 @@ pub(super) struct Rasterize<'p, 'c> {
     merged: Option<Box<Merged>>,
     /// Of the values of a triangulation, which chunk writes which cell of it.
     neighbours: Option<Neighbours>,
+    /// Of values of points: whether there are any in the run.
+    nothing: Option<Nothing<'p>>,
     to: To,
 }
 
@@ -457,9 +460,11 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Operation::Triangulate { max_edge, .. } if plan.judged(made) == 0.0 => Some(*max_edge),
             _ => None,
         });
+        let is_of_points = matches!(makes, Makes::Metrics(..) | Makes::Surface(_));
         Ok(Some(Self {
             plan,
             index,
+            nothing: is_of_points.then(|| Nothing::new(setup)),
             makes,
             max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
             says_unsure: says.then(|| setup.name().to_string()),
@@ -1241,6 +1246,9 @@ impl Execute for Rasterize<'_, '_> {
         if self.goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
             return Err(Error::Misused("points without the places of their sources"));
         }
+        if let Some(nothing) = &self.nothing {
+            nothing.points(&self.plan.pipeline().stages()[self.index], points);
+        }
         let check = || chunk.runner().check();
         let spare = chunk.spare();
         let cells = self.cells(chunk.plan())?;
@@ -1449,6 +1457,9 @@ impl Execute for Rasterize<'_, '_> {
         made: Option<Made>,
     ) -> Result<(), Error> {
         sum.chunks += 1;
+        if let Some(nothing) = &self.nothing {
+            nothing.ended(made.is_some());
+        }
         match made {
             Some(made) => {
                 sum.names.extend(made.name);
@@ -1472,6 +1483,9 @@ impl Execute for Rasterize<'_, '_> {
         let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.max_edge));
         if let Some(warning) = warning {
             run.warn(warning);
+        }
+        if let Some(nothing) = &self.nothing {
+            nothing.warn(run);
         }
         let numbers = match &self.makes {
             Makes::Crowns(crowns) => {

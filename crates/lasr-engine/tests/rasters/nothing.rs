@@ -1,0 +1,226 @@
+//! What a run says when a triangulation without a triangle, or a raster without a value,
+//! leaves the stages that take it with nothing (D455).
+
+use serde_json::{Value, json};
+
+use super::gaps::{tile, written};
+use super::made::{Dir, text};
+use super::random::Rng;
+use super::runs::{Made, WAYS, Way, made, made_failing};
+
+const NOBODY: &str = "Classification == 99";
+
+fn triangles(filter: &str) -> Value {
+    json!({"algoname": "triangulate", "uid": "g", "max_edge": 0, "use_attribute": "Z",
+        "filter": filter})
+}
+
+fn highest(filter: &str) -> Value {
+    json!({"algoname": "rasterize", "uid": "r", "res": 2, "method": "max", "filter": filter})
+}
+
+fn heights(dir: &Dir) -> Value {
+    json!({"algoname": "rasterize", "uid": "r", "connect": "g", "res": 2,
+        "output": dir.text("r.tif")})
+}
+
+fn with(from: &str, operator: &str) -> Value {
+    let mut stage = json!({"algoname": "transform_with", "connect": from, "operator": operator});
+    if operator == "=" {
+        stage["store_in_attribute"] = json!("Z");
+    }
+    stage
+}
+
+/// Two tiles side by side, of which the first goes from 0 to 20 along X.
+fn files(dir: &Dir) -> Vec<String> {
+    let mut r = Rng(3);
+    let tiles = [[0.0, 0.0, 20.0, 20.0], [20.0, 0.0, 40.0, 20.0]];
+    let tiles = tiles.map(|at| tile(&mut r, at, 200));
+    written(dir, &tiles)
+}
+
+fn ran(files: &[String], stages: &dyn Fn(&Dir) -> Value, way: Way) -> Made {
+    let dir = Dir::new();
+    let text = text(files, &json!({"chunk": 0}), &stages(&dir));
+    made(&String::from_utf8(text).unwrap(), &dir, way, &|| false)
+}
+
+/// The warnings of nothing, in every way to run; they are the same.
+fn told(stages: &dyn Fn(&Dir) -> Value) -> Vec<String> {
+    let dir = Dir::new();
+    let files = files(&dir);
+    let all = WAYS.map(|way| {
+        let mut warnings = ran(&files, stages, way).well().warnings;
+        warnings.retain(|w| w.contains("in the whole run"));
+        warnings
+    });
+    assert!(all.iter().all(|one| *one == all[0]), "{all:?}");
+    all[0].clone()
+}
+
+const LOOK: &str = "no point meets its `filter`, 'Classification == 99'; `npoints_per_class` of \
+                    `summarise` says which classes the points have";
+
+/// One warning for the run, by the stage that made nothing, which names those that take it.
+#[test]
+fn stages_that_get_nothing_are_told_of() {
+    let trees = |dir: &Dir| {
+        json!({"algoname": "local_maximum", "uid": "t", "connect": "r", "ws": 5, "min_height": 0,
+            "output": dir.text("t.geojson")})
+    };
+    let focal = |dir: &Dir| {
+        json!({"algoname": "focal", "uid": "f", "connect": "r", "size": 6, "fun": "mean",
+            "output": dir.text("f.tif")})
+    };
+    type Stages<'a> = &'a dyn Fn(&Dir) -> Value;
+    let of_triangles: [(Stages<'_>, &str); 4] = [
+        (
+            &|dir| json!([triangles(NOBODY), heights(dir)]),
+            "stage 4, 'rasterize', gets nothing",
+        ),
+        (
+            &|dir| {
+                json!([triangles(NOBODY),
+                {"algoname": "hulls", "connect": "g", "output": dir.text("h.geojson")}])
+            },
+            "stage 4, 'hulls', gets nothing",
+        ),
+        (
+            &|_| json!([triangles(NOBODY), with("g", "=")]),
+            "stage 4, 'transform_with', gets nothing",
+        ),
+        // The raster of nothing says no more, and neither does what takes that.
+        (
+            &|dir| {
+                json!([
+                    triangles(NOBODY),
+                    heights(dir),
+                    with("g", "="),
+                    focal(dir),
+                    trees(dir)
+                ])
+            },
+            "stage 4, 'rasterize', and stage 5, 'transform_with', get nothing",
+        ),
+    ];
+    for (stages, takers) in of_triangles {
+        let expected = format!(
+            "stage 3, 'triangulate': there is no triangle in the whole run, and {takers}: {LOOK}"
+        );
+        assert_eq!(told(stages), [expected]);
+    }
+    let of_raster: [(Stages<'_>, &str); 6] = [
+        (&|dir| json!([highest(NOBODY), focal(dir)]), "'focal'"),
+        (
+            &|dir| {
+                json!([highest(NOBODY), {"algoname": "pit_fill", "connect": "r",
+                "output": dir.text("p.tif")}])
+            },
+            "'pit_fill'",
+        ),
+        (
+            &|dir| json!([highest(NOBODY), trees(dir)]),
+            "'local_maximum'",
+        ),
+        (
+            &|dir| {
+                json!([highest(NOBODY), {"algoname": "write_cog", "connect": "r",
+                "output": dir.text("c.tif")}])
+            },
+            "'write_cog'",
+        ),
+        (
+            &|_| json!([highest(NOBODY), with("r", "=")]),
+            "'transform_with'",
+        ),
+        (
+            &|dir| {
+                json!([highest(NOBODY), trees(dir), {"algoname": "region_growing",
+                "connect1": "r", "connect2": "t", "th_tree": 2, "th_seed": 0.45, "th_cr": 0.55,
+                "max_cr": 20, "output": dir.text("g.tif")}])
+            },
+            "'local_maximum', and stage 5, 'region_growing'",
+        ),
+    ];
+    for (stages, takers) in of_raster {
+        let gets = if takers.contains("and") {
+            "get"
+        } else {
+            "gets"
+        };
+        let expected = format!(
+            "stage 3, 'rasterize': there is no cell with a value in the whole run, and stage 4, \
+             {takers}, {gets} nothing: {LOOK}"
+        );
+        assert_eq!(told(stages), [expected]);
+    }
+}
+
+/// Points that make no triangle, a filter without classes, and none.
+#[test]
+fn the_reason_is_told() {
+    let of = |before: Vec<Value>, filter: &'static str| {
+        let case = json!([before, filter]);
+        let said = told(&move |dir| {
+            let mut stages = before.clone();
+            stages.extend([triangles(filter), heights(dir)]);
+            json!(stages)
+        });
+        let [said] = &said[..] else {
+            panic!("{case}: {said:?}")
+        };
+        said.split_once(" nothing: ").unwrap().1.to_owned()
+    };
+    assert_eq!(
+        of(vec![], "Z > 1000"),
+        "no point meets its `filter`, 'Z > 1000'"
+    );
+    assert_eq!(
+        of(vec![], "X <= 0"),
+        "no chunk has three points that are not on one line and meet its `filter`, 'X <= 0'"
+    );
+    // This stage deletes the points that meet its filter.
+    let nobody = json!({"algoname": "filter", "filter": "Classification != 99"});
+    assert_eq!(of(vec![nobody], ""), "no point came to it");
+    let line = json!({"algoname": "filter", "filter": "X > 0"});
+    assert_eq!(
+        of(vec![line], ""),
+        "no chunk has three points that are not on one line"
+    );
+}
+
+/// None when one chunk had something, when nobody takes it, when the taker speaks itself
+/// or got the value of a point, and when a chunk failed.
+#[test]
+fn a_run_that_gave_something_says_nothing() {
+    let west = "X < 15";
+    for stages in [
+        &|dir: &Dir| json!([triangles(west), heights(dir)]) as Value,
+        &|dir: &Dir| {
+            json!([highest(west), {"algoname": "focal", "connect": "r", "size": 6,
+            "fun": "mean", "output": dir.text("f.tif")}])
+        },
+        &|_: &Dir| json!([triangles(NOBODY)]),
+        &|_: &Dir| json!([triangles(NOBODY), with("g", "-")]),
+        &|_: &Dir| json!([highest(NOBODY), with("r", "+")]),
+        &|_: &Dir| json!([triangles("X <= 0"), with("g", "=")]),
+    ] as [&dyn Fn(&Dir) -> Value; 6]
+    {
+        assert_eq!(told(stages), [""; 0]);
+    }
+    // A stage in the place of `filter` fails one of the two chunks, or none.
+    let input = Dir::new();
+    let files = files(&input);
+    for (fails, count) in [(Some(1), 0), (Some(9), 1)] {
+        let dir = Dir::new();
+        let stages = json!([{"algoname": "filter", "filter": "Z < 0"}, triangles(NOBODY),
+            heights(&dir)]);
+        let text = String::from_utf8(text(&files, &json!({"chunk": 0}), &stages)).unwrap();
+        let made = made_failing(&text, &dir, WAYS[2], &|| false, fails);
+        assert_eq!(made.ended.failed.len(), 1 - count);
+        let told = made.warnings.iter();
+        let told = told.filter(|w| w.contains("in the whole run")).count();
+        assert_eq!(told, count, "{:?}", made.warnings);
+    }
+}

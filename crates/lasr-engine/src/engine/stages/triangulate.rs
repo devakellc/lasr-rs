@@ -20,6 +20,7 @@ use lasr_core::{AttributeId, Owner, PointCloud, RasterView, Scaling, Whose};
 use rayon::prelude::*;
 
 use super::mesh::{self, Own, Unsure};
+use super::words::Nothing;
 use super::{Refused, hulls};
 use crate::engine::{Connectable, Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
@@ -633,6 +634,7 @@ pub(super) struct Triangulate<'p> {
     matrices: Vec<Matrix>,
     /// How far from the edge of what a chunk reads the points can be wrong.
     judged: f64,
+    nothing: Nothing<'p>,
 }
 
 impl<'p> Triangulate<'p> {
@@ -658,6 +660,7 @@ impl<'p> Triangulate<'p> {
                 .filter_map(|at| pipeline.moves_by(at).copied())
                 .collect(),
             judged: setup.plan().judged(setup.index()),
+            nothing: Nothing::new(setup),
         })
     }
 
@@ -780,6 +783,8 @@ impl Execute for Triangulate<'_> {
         let written = vectors.map(|vectors| self.write(chunk, vectors, &made));
         let written = written.transpose()?;
         if self.is_taken {
+            let of = &made.triangulation;
+            self.nothing.made(!of.is_empty(), of.has_triangles());
             chunk.give(made.triangulation)?;
         }
         Ok(written)
@@ -799,6 +804,7 @@ impl Execute for Triangulate<'_> {
         _: &plan::Chunk,
         output: Option<Self::Output>,
     ) -> Result<(), Error> {
+        self.nothing.ended(output.is_some());
         match &self.vectors {
             Some(vectors) => sum.join(run, vectors, output.flatten()),
             None => Ok(()),
@@ -806,6 +812,7 @@ impl Execute for Triangulate<'_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Self::Sum) -> Result<(), Error> {
+        self.nothing.warn(run);
         match &self.vectors {
             Some(vectors) => sum.finish(run, vectors),
             None => Ok(()),

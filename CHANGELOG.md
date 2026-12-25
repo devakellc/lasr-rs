@@ -86,4 +86,7 @@ notices first:
   warning.
 - `edit_attribute` keeps the fraction of a value; removing one flag leaves the
   others; `add_rgb` keeps the colours that are set after it.
+- A run in which a triangulation has no triangle, or a raster no value, for the
+  stages that take it says so in a warning, as when no point has the class that
+  a `filter` asks for.
 - LAS 1.5 is refused.

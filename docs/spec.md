@@ -397,7 +397,7 @@ with evidence; the step is named.
 | D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it. For later stages the region of a `noprocess` source is no such gap (D440) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D358 | What a chunk counts with when stages that lead delete points (EN-26) | As if they deleted nothing, before the chunk and while it runs, as for a filter of the reader. The run stays within its budget, and where most points go fewer chunks run at once than would fit. If a run that matters is seen to wait for it, a chunk counts with less once its points are together, option (c). Answers OQ-314 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` wider than `max_edge`, with which every cell without a value is sure to have none. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D360 | Which of equal heights in one window is the tree top | One that has no equal before it in its window, in the order of the catalog, whether that one is a top or not (FX-30). The points in the window alone decide, so that threads and chunks change nothing. Of 3,743 tops of `Megaplot.las` with `ws` 3 it has 35 fewer than lasR and no other. Answers OQ-350 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D361 | The number of a tree | Its place among the features of the run, from 0, given at the end; the files of crowns get their names then (ST-30). Answers OQ-351 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D362 | The type of the cells of `region_growing` | `f32`, as every raster, and an error beyond 16,777,216 trees (ST-32); `i32` when a run needs it. Answers OQ-352 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -472,6 +472,7 @@ with evidence; the step is named.
 | D444 | A file named `.lax` that is no index, for `write_lax` without `overwrite` | It stays, whatever it is: another file, an empty one, a directory, or a link, also to nothing. The warning of IO-48 names it and `overwrite`, once, in `lasr plan` too; the file of points gets no index, and the run goes on and reads without one. With `embedded` the same holds for a LAZ file: what lies beside it would be read before an index inside, so that none is put there. Before, a file that does not begin as an index does was replaced without a word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
+| D455 | A stage that takes a triangulation without a triangle, or a raster without a value, in the whole run | The run goes on and ends well, and says it once, at its end: the stage that makes the triangulation, or the raster from points, names the later stages that get nothing, its filter, and `npoints_per_class` of `summarise` when the filter asks for a class. Only the first stage of a chain speaks. No warning when one chunk had a triangle or a value, nor when a chunk failed, which could have had one. `rasterize`, `hulls`, `focal`, `pit_fill`, `local_maximum`, `region_growing` and `write_cog` get nothing then; `transform_with` with `=` when there is no point either, whose value it would take. Silent on purpose: `transform_with` with `-` or `+`, which has a warning of its own for the points that it deletes; a stage with an `output` that no other takes, whose file or result shows that nothing is in it; `neighborhood_metrics` without a tree, since a place without trees is no mistake; and what takes a `load_raster`, a file of the user. Before, a filter for a class that no point has gave an empty raster and no word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -6020,16 +6021,23 @@ needs are in their own requirements, and where the table names another.
   for a run of one chunk alone, no shape stays what it is: a place is then sure
   when the whole box of the catalog is covered, and else not. One warning for
   the run counts the cells and the points, each in the chunk that writes or owns
-  it, that are not sure, and names the option `buffer` (D250, D252). Of cells it
-  counts first those with a value, which another could take the place of, and
-  then those without, which could have one: where points are far apart most are
-  of the second kind, and stay without. With a `max_edge` that the buffer does
-  not have it names a `buffer` larger than that (D359). Each raster (ST-12)
-  and each that filters make of one (ST-21, ST-22) that is written, and of which
-  no other that is written is made, has a warning of its own, which names its
-  stage and counts its cells, one that a filter made of any cell that is not
-  sure among them: also when the raster before it has no file. One that a
-  `write_cog` takes counts as written, and its maker gives the warning (IO-60).
+  it, that are not sure, how far each chunk read, and what helps: a `buffer`
+  wider than the gaps in the points (D250, D252). The circle of a triangle has
+  no point in it, so that such a buffer reaches over all of them but at the
+  outer edge of all points, where they have no bound. The warning does not say
+  that a larger buffer leaves fewer: of four tiles of bcts 4,970 cells are not
+  sure with 21 m and 4,911 with 150 m, but those with a value among them are 145
+  and then 234, since others get one. Of cells it counts first those with a
+  value, which another could take the place of, and then those without, which
+  could have one: where points are far apart most are of the second kind, and
+  stay without. With a `max_edge` that the buffer does not have it names a
+  `buffer` wider than that, which settles those without a value (D359). Each
+  raster (ST-12) and each that filters make of one (ST-21, ST-22) that is
+  written, and of which no other that is written is made, has a warning of its
+  own, which names its stage and counts its cells, one that a filter made of any
+  cell that is not sure among them: also when the raster before it has no file.
+  One that a `write_cog` takes counts as written, and its maker gives the
+  warning (IO-60).
 
   A stage that writes triangles says in one warning how many of them are not
   sure, and at how many points triangles can be missing: points that the chunk
@@ -6724,6 +6732,9 @@ vectors (DM-34, IO-61).
     farther than the edge of what the chunk read are counted in a warning;
     behind stages that judge points by their neighbours, than the edge of what
     is sure (D344).
+    The warning names a `buffer` that finds the neighbours of all, the farthest
+    distance to a `k`-th neighbour that was found, rounded up. It names none
+    behind such stages, nor where a chunk had fewer than `k` points.
     What lies beyond the box of the catalog is no edge, and a run with
     `independent_files` has none.
   - The points of the buffer get their values like those of the core. Points
@@ -10534,3 +10545,13 @@ D433 and D438, the memory of runs that read no point (2026-12-25):
   the warning names a `chunk` with which none is too large.
 - EN-12: such a run cuts its chunks into squares itself where the files do not
   depend on it. EN-17 and EN-49 have the side of the squares.
+
+What warnings advise, and stages that get nothing (2026-12-25):
+
+- ST-11: the warnings of cells, triangles and points that are not sure say how
+  far each chunk read, and that a `buffer` wider than the gaps in the points
+  helps. They said that one larger than the buffer that was read makes them
+  fewer, which gave no size that helps. ST-35, and ST-36 with it, name the size
+  that finds all neighbours.
+- New: D455, one warning when a triangulation or a raster has nothing in the
+  whole run for the stages that take it.

@@ -159,6 +159,46 @@ fn neighbours_beyond_the_buffer_of_turned_points_are_told() {
     }
 }
 
+/// The buffer that the warning names shows every neighbour, also around a disc, and a
+/// little less does not. One that no buffer of a known size helps is told so.
+#[test]
+fn the_buffer_that_is_named_finds_them() {
+    let named = |done: &Done| -> f64 {
+        let told = done.told.iter().find(|w| w.contains("may have nearer"));
+        let size = told.unwrap().split("; a `buffer` of ").nth(1).unwrap();
+        size.strip_suffix(" finds them").unwrap().parse().unwrap()
+    };
+    // Over the edge between the tiles.
+    let disc = json!({"algoname": "reader", "xcenter": [1100.0], "ycenter": [2050.0],
+        "radius": [20.0]});
+    let mut cases = 0;
+    for k in [4, 12, 30] {
+        for (chunk, is_disc) in [(0.0, false), (45.0, false), (0.0, true)] {
+            let of = |buffer: f64| {
+                let mut catalog = files(&TILES, chunk);
+                catalog["buffer"] = json!(buffer);
+                let mut all = around(&catalog, &[svd(k, 0.0, "E")]);
+                if is_disc {
+                    all[1] = disc.clone();
+                }
+                try_run(&all, 2, &|| {}, &|| None).unwrap()
+            };
+            let few = of(12.0);
+            if open(&few).is_empty() || few.told[0].contains("fewer points than it looks for") {
+                continue;
+            }
+            cases += 1;
+            let size = named(&few);
+            assert!(size > 12.0, "{size}");
+            assert_eq!(open(&of(size)), [0; 0], "{k} {chunk} {is_disc}: {size}");
+        }
+    }
+    assert!(cases > 3, "{cases}");
+    // No chunk has so many points.
+    let many = run(&files(&TILES, 45.0), &[svd(220, 0.0, "E")], 2);
+    assert!(many.told[0].contains("; a chunk had fewer points than it looks for"));
+}
+
 /// One point is told of too.
 #[test]
 fn one_point_near_an_edge_is_told() {

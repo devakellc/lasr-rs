@@ -321,9 +321,9 @@ fn a_file_alone_is_sure_of_its_nearest_cells() {
                 "{warnings:?}"
             );
             for warning in unsure {
-                assert_eq!(warning.contains("larger than"), !is_alone, "{warning}");
-                let helps = "; a `buffer`, without `independent_files`, makes them fewer";
-                assert_eq!(warning.ends_with(helps), is_alone, "{warning}");
+                assert!(warning.contains(" wider than the gaps in "), "{warning}");
+                let helps = "; without `independent_files`, a `buffer` wider than ";
+                assert_eq!(warning.contains(helps), is_alone, "{warning}");
             }
         }
     }

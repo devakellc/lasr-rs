@@ -9,6 +9,7 @@ use lasr_core::{Cell, Grid, NODATA};
 use rayon::prelude::*;
 
 use super::Triangulation;
+use super::words::wider;
 use crate::plan::{self, Boxes, Core};
 use crate::raster::{Block, ChunkCells, Complete, MergedCells};
 use crate::runner::Error;
@@ -115,32 +116,31 @@ impl Unsure {
     }
 
     /// What the run says of them, once, by the stage that wrote them, with the buffer
-    /// that it had and the `max_edge` of the triangles when a buffer larger than that says
+    /// that it had and the `max_edge` of the triangles when a buffer wider than that says
     /// which cells have no value (D359).
     pub(super) fn warning(self, stage: &str, width: f64, max_edge: Option<f64>) -> Option<String> {
         let Self { valued, empty } = self;
-        let helps = match max_edge.filter(|&max_edge| max_edge >= width) {
-            Some(max_edge) => {
-                format!("a `buffer` larger than the `max_edge` of {max_edge} makes them few")
-            }
-            None => format!("a `buffer` larger than {width} makes them fewer"),
-        };
         let what = match (valued, empty) {
             (0, 0) => return None,
-            (0, _) => format!(
-                "{empty} cells of the raster have no value, and points that their chunks did not \
-                 read could give them one"
-            ),
-            (_, 0) => format!(
-                "{valued} cells of the raster have a value that points that their chunks did not \
-                 read could change"
-            ),
-            _ => format!(
-                "{valued} cells of the raster have a value that points that their chunks did not \
-                 read could change, and {empty} have none and could have one"
-            ),
+            (0, _) => format!("{empty} without a value"),
+            (_, 0) => format!("{valued} with a value"),
+            _ => format!("{valued} with a value, {empty} without one"),
         };
-        Some(format!("{stage}: {what}; {helps}"))
+        let max_edge = max_edge.filter(|&max_edge| max_edge >= width && empty > 0);
+        let settles = max_edge.map(|max_edge| {
+            format!(
+                "a `buffer` wider than the `max_edge` of {max_edge} settles those without a value"
+            )
+        });
+        let helps = match settles {
+            Some(settles) if valued == 0 => settles,
+            Some(settles) => format!("{settles}; {}", wider(width, "the points")),
+            None => wider(width, "the points"),
+        };
+        Some(format!(
+            "{stage}: points that their chunks did not read could change cells of the raster: \
+             {what}; {helps}"
+        ))
     }
 }
 
@@ -493,28 +493,34 @@ mod tests {
             Unsure { valued, empty }.warning("stage 4, 'focal'", 20.0, max_edge)
         };
         assert_eq!(of(0, 0, None), None);
-        let both = of(5, 7, None).unwrap();
-        assert!(
-            both.starts_with("stage 4, 'focal': 5 cells of the raster have a value"),
-            "{both}"
-        );
-        assert!(
-            both.contains("and 7 have none") && both.ends_with("larger than 20 makes them fewer")
-        );
-        let empty = of(0, 7, Some(10.0)).unwrap();
-        assert!(
-            empty.starts_with("stage 4, 'focal': 7 cells of the raster have no value"),
-            "{empty}"
-        );
-        assert!(
-            empty.ends_with("larger than 20 makes them fewer"),
-            "{empty}"
-        );
-        let edge = of(5, 0, Some(20.0)).unwrap();
-        assert!(
-            !edge.contains("none") && edge.contains("the `max_edge` of 20 "),
-            "{edge}"
-        );
+        let change = "stage 4, 'focal': points that their chunks did not read could change cells \
+                      of the raster: ";
+        let wider = "; each chunk read the points up to 20 around it, and a `buffer` wider than \
+                     the gaps in the points helps, but not everywhere at the outer edge of all \
+                     points";
+        let edge = "; a `buffer` wider than the `max_edge` of 20 settles those without a value";
+        for (valued, empty, max_edge, cells, helps) in [
+            (
+                5,
+                7,
+                None,
+                "5 with a value, 7 without one",
+                wider.to_owned(),
+            ),
+            (0, 7, Some(10.0), "7 without a value", wider.to_owned()),
+            (5, 0, Some(20.0), "5 with a value", wider.to_owned()),
+            (0, 7, Some(20.0), "7 without a value", edge.to_owned()),
+            (
+                5,
+                7,
+                Some(20.0),
+                "5 with a value, 7 without one",
+                format!("{edge}{wider}"),
+            ),
+        ] {
+            let warning = of(valued, empty, max_edge).unwrap();
+            assert_eq!(warning, format!("{change}{cells}{helps}"));
+        }
     }
 
     /// Against all blocks, on small patterns.

@@ -72,10 +72,13 @@ pub fn against_lasr(id: &str, file: &str, found: &Image) -> (usize, f64, usize) 
 }
 
 /// The tolerances of the exit of phase 3 (`tests/golden/README.md`), in every way that a
-/// run can go. In one chunk there is no warning.
+/// run can go. In one chunk there is no warning, but that of a run without a triangle.
 fn is_case(id: &str, ways: &[Way]) {
     let made = in_ways(ways, &|dir| document(id, dir));
-    assert_eq!(made.warnings, Vec::<String>::new(), "{id}");
+    let is_of_nothing = |text: &String| text.contains("there is no triangle in the whole run");
+    let of_nothing = made.warnings.iter().filter(|w| is_of_nothing(w)).count();
+    assert_eq!(of_nothing, usize::from(id == "dtm_no_ground"), "{id}");
+    assert_eq!(made.warnings.len(), of_nothing, "{id}: {:?}", made.warnings);
     assert!(!made.files.is_empty());
     for file in made.files.keys() {
         let (found, lasr) = (made.image(file), of_lasr(id, file));

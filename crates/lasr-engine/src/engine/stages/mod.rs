@@ -26,6 +26,7 @@ mod transform;
 mod triangulate;
 #[cfg(test)]
 mod vector_ends;
+mod words;
 mod write_cog;
 mod write_las;
 

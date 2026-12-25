@@ -71,6 +71,9 @@ pub(super) struct Beyond {
     /// coordinates that were read (D344).
     judged: f64,
     buffer: f64,
+    /// The bits of the widest buffer that such a place needs, 0 without one: those of
+    /// numbers from 0 have the order of the numbers.
+    needed: AtomicU64,
 }
 
 impl Beyond {
@@ -85,6 +88,34 @@ impl Beyond {
             moved: setup.moved(),
             judged: plan.judged(setup.index()),
             buffer: plan.chunks().buffer().width(),
+            needed: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether what `known` says of a chunk leaves nearer neighbours of a place possible
+    /// than those within `distance`, the farthest that was found. Notes the buffer that
+    /// would show them all.
+    pub(super) fn is_open(&self, known: &Known, place: [f64; 3], distance: f64) -> bool {
+        let is_open = !known.holds(place, distance);
+        if is_open {
+            let needed = known.needs(place, distance).max(0.0);
+            self.needed.fetch_max(needed.to_bits(), Relaxed);
+        }
+        is_open
+    }
+
+    /// What helps. With a buffer of the farthest distance every place sees that far, and
+    /// its neighbours are no farther then: not behind stages that judge points, which may
+    /// take some of those away.
+    fn helps(&self) -> String {
+        let needed = f64::from_bits(self.needed.load(Relaxed));
+        if self.judged > 0.0 {
+            "a larger `buffer` can find them".to_owned()
+        } else if needed.is_finite() {
+            format!("a `buffer` of {} finds them", rounded_up(needed))
+        } else {
+            "a chunk had fewer points than it looks for, and needs a `buffer` that brings them"
+                .to_owned()
         }
     }
 
@@ -110,12 +141,28 @@ impl Beyond {
             let what = if count == 1 { one } else { several };
             run.warn(format!(
                 "{}: {count} {what} may have nearer neighbours than those that were found, \
-                 beyond the {} around the chunk that are read; a larger `buffer` finds them",
+                 beyond the {} around the chunk that are read; {}",
                 run.name(),
                 self.buffer,
+                self.helps(),
             ));
         }
     }
+}
+
+/// A number above 0 of three digits, or a few more, that is not less than this one.
+fn rounded_up(number: f64) -> f64 {
+    let digits = 2 - number.log10().floor() as i32;
+    let at = |step: f64| match digits {
+        0.. => step / 10_f64.powi(digits),
+        _ => step * 10_f64.powi(-digits),
+    };
+    let steps = match digits {
+        0.. => number * 10_f64.powi(digits),
+        _ => number / 10_f64.powi(-digits),
+    };
+    // One more than needed at most, against the rounding of the coordinates.
+    at(steps.floor() + 1.0)
 }
 
 /// What a chunk knows of the points around it.
@@ -146,6 +193,24 @@ impl Known {
             }
         };
         self.holds_box([x - distance, y - distance, x + distance, y + distance])
+    }
+
+    /// The buffer with which every point within `distance` of a place of the chunk is known.
+    fn needs(&self, place: [f64; 3], distance: f64) -> f64 {
+        let distance = match &self.back {
+            Some(back) if !back.keeps_distances() && distance.is_finite() => {
+                let [low, high] = [-distance, distance].map(|d| place.map(|v| v + d));
+                let ([low, high], at) = (back.bounds(low, high), back.point(place));
+                let axis = |k: usize| (at[k] - low[k]).max(high[k] - at[k]);
+                axis(0).max(axis(1))
+            }
+            _ => distance,
+        };
+        match self.region {
+            Region::Rectangle(_) => distance,
+            // The corners of the square around the place.
+            Region::Circle { .. } => distance * std::f64::consts::SQRT_2,
+        }
     }
 
     fn holds_box(&self, [x0, y0, x1, y1]: [f64; 4]) -> bool {
@@ -197,7 +262,11 @@ impl Shapes<'_> {
                 let point = around.point as usize;
                 if let Some(known) = &known
                     && flags[point] & BUFFERED == 0
-                    && !known.holds(coordinates.at(point), around.kth.unwrap_or(f64::INFINITY))
+                    && self.beyond.is_open(
+                        known,
+                        coordinates.at(point),
+                        around.kth.unwrap_or(f64::INFINITY),
+                    )
                 {
                     open.fetch_add(1, Relaxed);
                 }
@@ -307,6 +376,20 @@ mod tests {
 
     use super::*;
     use crate::platform::Signal;
+
+    #[test]
+    fn a_size_is_rounded_up() {
+        for (number, size) in [
+            (14.21, "14.3"),
+            (14.2, "14.3"),
+            (0.000_123_4, "0.000124"),
+            (1234.0, "1240"),
+            (999.6, "1000"),
+            (1.0, "1.01"),
+        ] {
+            assert_eq!(rounded_up(number).to_string(), size);
+        }
+    }
 
     #[test]
     fn what_a_chunk_knows() {
@@ -437,6 +520,7 @@ mod tests {
                 moved: None,
                 judged: 0.0,
                 buffer: 0.0,
+                needed: AtomicU64::new(0),
             },
         };
         for (k, points) in [(9, 1000), (1_000_000_000, 5000), (300, 20)] {

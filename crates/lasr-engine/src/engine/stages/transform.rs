@@ -17,6 +17,7 @@ use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_core::{AttributeId, PointCloud, ValuesMut};
 use rayon::prelude::*;
 
+use super::words::{helps, wider};
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Operation, Operator};
 use crate::plan;
@@ -40,8 +41,11 @@ pub(super) trait Source: Send + Sync {
         cloud: &PointCloud,
     ) -> Result<Box<dyn Values + 'c>, Error>;
 
-    /// Why points may have a value that is not sure, and what helps: the end of a sentence
-    /// that begins with their number.
+    /// In what a gap leaves points whose value is not sure.
+    fn gaps(&self) -> &'static str;
+
+    /// Why points may have a value that is not sure: the end of a sentence that begins with
+    /// their number.
     fn why_not_sure(&self) -> String;
 
     /// What a chunk lacks that has no value for any point, such as "no cell with a value".
@@ -78,6 +82,10 @@ impl Source for OfRaster {
         // Asked for with the points: it has their cells beside the window (D346).
         let raster = chunk.connected_raster(crate::pipeline::ConnectKey::Connect)?;
         Ok(Box::new(Lookup::new(raster, self.bilinear)))
+    }
+
+    fn gaps(&self) -> &'static str {
+        "the points and in the raster"
     }
 
     fn why_not_sure(&self) -> String {
@@ -435,15 +443,13 @@ impl Execute for Transform<'_, '_> {
             ));
         }
         if sum.unsure > 0 {
+            let gaps = self.source.gaps();
             let helps = match self.plan.pipeline().catalog().independent_files {
-                true => "a `buffer`, without `independent_files`,".to_owned(),
-                false => {
-                    let width = self.plan.chunks().buffer().width();
-                    format!("a `buffer` larger than {width}")
-                }
+                true => format!("without `independent_files`, {}", helps(gaps)),
+                false => wider(self.plan.chunks().buffer().width(), gaps),
             };
             run.warn(format!(
-                "{name}: the value of {} is not sure: {}; {helps} makes them fewer",
+                "{name}: the value of {} is not sure: {}; {helps}",
                 Points(sum.unsure),
                 self.source.why_not_sure(),
             ));
