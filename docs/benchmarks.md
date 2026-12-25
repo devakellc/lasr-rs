@@ -5008,3 +5008,61 @@ spikes/flatgeobuf/run.sh DIRECTORY 1000000
   build): 27 MiB resident at the peak with the index beside it, and 35 MiB with
   the index inside a new copy. The index has 198 KB. Times were not taken: the
   machine was under load.
+
+## P6c-1: lasR's own tests
+
+`tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
+lasR's engine, in a second image with `testthat` 3.2.1, `terra` 1.7-65, `sf`
+1.0-15, `httpuv` and `pytest`, 539 MB compressed where the reference image has
+510, built in 57 s on top of it. All 406 tests, two files at once with 2
+processors, on a machine that did much else (a load of 150 on 36 processors):
+308 s through lasR, 214 and 228 s through `lasr run`. On a runner of GitHub the
+step that builds the program and the image and runs them takes 3.8 minutes.
+Three runs of the program gave every test the same class and, but for the names
+of temporary files and ports, the same text.
+
+The list is that of lasr-rs at 97d00267, which has trees, outlines, `svd` and
+`write_cog`. At 0b81a458, without them, 105 tests passed with a run and 56
+waited for a stage; none waits now.
+
+| Class | Tests |
+|---|---|
+| Pass, with a run of lasr-rs | 127 |
+| Pass without one: the test only makes pipelines | 96 |
+| Pass, but lasR alone ran, for `callback` | 20 |
+| Pass behind GeoPackage | 17 |
+| Another result behind GeoPackage | 12 |
+| Not supported by decision: data of R and its code, PCD, `write_vpc` | 54 |
+| Another text of an error (D402) | 23 |
+| Another result, or another refusal | 35 |
+| Skipped, for a gap of the front end | 1 |
+| Do not pass through lasR in this image | 21 |
+
+lasr-rs refuses GeoPackage by decision (IO-61), and 28 of the tests that waited
+ask for it. So that their values are seen, such a run is made again with
+GeoJSON, of which `sf` makes the file that the test reads. Of the 12 that
+differ then, 10 are by the rule for equal tops (V380), among them the crowns of
+two trees; one is by `-keep_every_nth` (V42), and one is `hulls` before the
+reader (V474).
+
+An error with other words than the test wants does not end a test any more, so
+that the errors after it are seen as well. That showed V474, and V63 in
+`sampling_pixel` with cells of 0.001.
+
+Of the three tests that make an index with `write_lax` two pass, one of which
+has lasR read with it. The third stops at `write_vpc`. Its first part, run alone
+on four files of `bcts`: lasR finds the index in each, the same points as before
+in each file, and 6,368 in a circle with its buffer, as with its own indexes.
+
+The reasons of
+all that differ are in `known.tsv`. In three of them a raster of `spikefree` on
+`Megaplot.las` has 8 cells without data that lasR fills. The outline of the
+points runs through the centres of 401 cells, of which lasR leaves 393 empty and
+fills these 8, by the triangle that its index names first; here none has a value
+(V341, D421). Beside these, 297, 178 and 202 cells of the three tests have
+another value, by up to 16 m, since the surface of lasR depends on the order of
+the points (V323): 219 change in lasR itself when the points are sorted.
+
+`pit_fill` on a triangulation of the first returns of two tiles gives 88,554
+cells without data where the test wants 88,555, and 2,740 of 1.7 million cells
+have another value than in lasR. Two runs of lasR differ in 2,446 (V296).
