@@ -804,22 +804,23 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
 /// no chunk is.
 #[test]
 fn cells_count_where_no_point_is_read() {
-    cells_without_points(1250, "10M", None);
+    cells_without_points(1250, "10M", false);
 }
 
 /// The same with a raster that shows in the memory of the program: what a chunk takes is
-/// about what the plan says, and with the `chunk` of the warning the run stays within its
-/// budget and what the program takes besides.
+/// about what the plan says, and with the `chunk` of the warning the chunks and the end of
+/// the run stay within their estimates. What the program takes for the same run over a small
+/// raster is not counted, and glibc gives back what is freed: what it keeps otherwise is no
+/// part of the estimates (D223, D326).
 #[test]
 #[ignore = "takes long unoptimised"]
 fn large_fixtures_cells_without_points_take_what_the_plan_says() {
-    cells_without_points(2500, "60M", Some(75));
+    cells_without_points(2500, "60M", true);
 }
 
-/// `side` is that of the raster in cells, and `most` the MiB that a run in the chunks of
-/// the warning takes.
-fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
-    const MIB: u64 = 1 << 20;
+/// `side` is that of the raster in cells; `is_measured` holds what the runs take against the
+/// estimates.
+fn cells_without_points(side: u32, budget: &str, is_measured: bool) {
     let res = 100.0 / f64::from(side);
     let window = u64::from(side) * u64::from(side) * 4;
     let scratch = Scratch::new();
@@ -833,23 +834,40 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
     let file = scratch.write("made.json", pipeline(WEST, &made));
     let (status, _, error) = run(&["run", &file, "--no-progress", "--memory", "1G"]);
     assert_eq!(status, Some(0), "{error}");
-    let load = format!(
-        r#", {{"algoname": "load_raster", "uid": "r", "file": "{}"}}"#,
-        at("made.tif")
-    );
-    let focal = format!(
-        r#"{load}, {{"algoname": "focal", "connect": "r", "size": {}, "fun": "mean",
-            "output": "{}"}}"#,
-        3.0 * res,
-        at("focal.tif")
-    );
-    let cog = format!(
-        r#"{load}, {{"algoname": "write_cog", "connect": "r", "output": "{}"}}"#,
-        at("cog.tif")
-    );
+    // The same extent in cells of 5 m.
+    let small = made.replace("made.tif", "small.tif");
+    let small = small.replace(&format!(": {res},"), ": 5,");
+    let file = scratch.write("small.json", pipeline(WEST, &small));
+    let (status, _, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    let load = |name: &str| {
+        format!(
+            r#", {{"algoname": "load_raster", "uid": "r", "file": "{}"}}"#,
+            at(name)
+        )
+    };
+    let focal = |name: &str, res: f64| {
+        format!(
+            r#"{}, {{"algoname": "focal", "connect": "r", "size": {}, "fun": "mean",
+                "output": "{}"}}"#,
+            load(name),
+            3.0 * res,
+            at("focal.tif")
+        )
+    };
+    let cog = |name: &str| {
+        format!(
+            r#"{}, {{"algoname": "write_cog", "connect": "r", "output": "{}"}}"#,
+            load(name),
+            at("cog.tif")
+        )
+    };
     let budget = ["--memory", budget, "--threads", "1"];
-    for stages in [&focal, &cog] {
-        let with = |chunk: Option<f64>| {
+    for (stages, small) in [
+        (focal("made.tif", res), focal("small.tif", 5.0)),
+        (cog("made.tif"), cog("small.tif")),
+    ] {
+        let with = |stages: &str, chunk: Option<f64>| {
             let mut document = json(&pipeline(WEST, stages));
             if let Some(chunk) = chunk {
                 document["pipeline"][0]["chunk"] = chunk.into();
@@ -859,12 +877,16 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
             assert_eq!(status, Some(0), "{told}");
             let report = at("report.json");
             let options = ["--no-progress", "--report", &report];
-            let (status, _, error) = run(&[&["run", &file], &options[..], &budget].concat());
-            assert_eq!(status, Some(0), "{error}");
+            let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+            command.args(["run", &file]).args(options).args(budget);
+            command.env("MALLOC_MMAP_THRESHOLD_", "131072");
+            let output = piped(command.current_dir(data()));
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(0), "{error}");
             let report = json(&fs::read_to_string(&report).unwrap());
             (json(&plan), told, report, error)
         };
-        let (plan, told, report, error) = with(None);
+        let (plan, told, report, error) = with(&stages, None);
         let largest = plan["estimate"]["largest_memory"].as_u64().unwrap();
         assert_eq!(plan["mode"], "no_points");
         assert_eq!(plan["estimate"]["chunks_over_memory"], 1);
@@ -880,13 +902,21 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
         assert_eq!(status, Some(0));
         assert!(!shown.contains("does not depend"), "{shown}");
         assert!(shown.contains("whatever their cells take"), "{shown}");
-        let peak = |report: &serde_json::Value| {
-            report["memory"]["peak"].as_u64().filter(|_| most.is_some())
+        let peak = |report: &serde_json::Value| report["memory"]["peak"].as_u64();
+        let of_program = is_measured.then(|| peak(&with(&small, None).2)).flatten();
+        // What the run took, and what the plan says of it: the rasters of the run, and with
+        // them a chunk or the end of the run.
+        let taken = |plan: &serde_json::Value, report: &serde_json::Value| {
+            let taken = peak(report)?.saturating_sub(of_program?);
+            let of = |key: &str| plan["memory"][key].as_u64().unwrap();
+            let largest = plan["estimate"]["largest_memory"].as_u64().unwrap();
+            let of_run = of("budget") - of("chunks");
+            Some((taken, of_run + largest.max(of("ending"))))
         };
-        if let Some(peak) = peak(&report) {
+        if let Some((taken, estimated)) = taken(&plan, &report) {
             assert!(
-                largest / 3 < peak && peak < largest + 50 * MIB,
-                "{peak} {largest}"
+                largest / 3 < taken && taken < estimated,
+                "{taken} of {estimated}, {largest}"
             );
         }
         let advice = "; the `chunk` option makes smaller chunks, such as ";
@@ -896,13 +926,14 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
             after.lines().next().unwrap().parse::<f64>().unwrap()
         });
         assert_eq!(chunk[0], chunk[1]);
-        let (plan, told, report, error) = with(Some(chunk[0]));
+        let (plan, told, report, error) = with(&stages, Some(chunk[0]));
         // The end of the run may need more than so small a budget has, and say so.
         assert!(!told.contains("for chunks") && !error.contains("for chunks"));
         assert!(plan["chunks"].as_array().unwrap().len() > 1);
         assert_eq!(plan["estimate"]["chunks_over_memory"], 0);
-        if let Some((peak, most)) = peak(&report).zip(most) {
-            assert!(peak < most * MIB, "{peak}");
+        if let Some((taken, estimated)) = taken(&plan, &report) {
+            assert!(taken < estimated, "{taken} of {estimated}");
+            eprintln!("{taken} of {estimated} bytes, beside {of_program:?} of the program");
         }
     }
 }
