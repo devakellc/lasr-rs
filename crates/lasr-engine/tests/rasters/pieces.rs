@@ -107,7 +107,8 @@ struct Given {
 
 fn given(made: &Made) -> Given {
     let mut all = Given::default();
-    let places: BTreeMap<_, _> = features(&made.files["t.geojson"]).into_iter().collect();
+    let tops = made.files.get("t.geojson");
+    let places: BTreeMap<_, _> = tops.map(|of| features(of)).into_iter().flatten().collect();
     for (name, bytes) in &made.files {
         if name.ends_with(".tif") {
             let cells = made.image(name).bands.remove(0).1.into_iter();
@@ -190,20 +191,21 @@ fn unsure(made: &Made) -> Vec<String> {
 
 /// Cut and uncut, and each file cut in a run of its own that is not told to be alone. Gives
 /// how many runs were like the uncut one, and how many said that they were not sure.
-fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
+/// The files that are not sparse have `dense` points each.
+fn check(seeds: impl IntoIterator<Item = u64>, dense: usize) -> [usize; 2] {
     let mut seen = [0; 2];
     for seed in seeds {
         let mut r = Rng(seed);
         let boxes = boxes(&mut r);
         // Of few points the nearest lie, and the triangles reach, beyond the buffer.
         let is_sparse = r.below(3) == 0;
-        let count = if is_sparse { 40 } else { 700 };
+        let count = if is_sparse { 40 } else { dense };
         let points = boxes.iter().map(|&b| tile(&mut r, b, count));
         let points: Vec<_> = points.collect();
         let stages = stages(&mut r, seed as usize % MAKERS);
         let target = match is_sparse {
             true => 12,
-            false => r.pick(&[60, 150, 400]),
+            false => r.pick(&[60, 150, 400]).min(dense as u64 / 2),
         };
         let dir = Dir::new();
         let files = copc(&dir, &points);
@@ -225,6 +227,11 @@ fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
             let unlike = unlike(&given(&a), &given(&b));
             assert!(unlike.is_empty(), "{}", told(&format!("plain: {unlike:?}")));
             assert_eq!(unsure(&a), unsure(&b), "{}", told("warnings"));
+            // The report has the buffer of the pieces, which is that of the plain run.
+            let of =
+                [&a, &b].map(|run| (run.ended.report.buffer, run.ended.report.buffer_of_pieces));
+            assert_eq!(of[0], (0.0, Some(of[1].0)));
+            assert!(of[1].0 > 0.0 && of[1].1.is_none(), "{of:?}");
             for warning in &a.warnings {
                 let is_told =
                     !warning.contains("`buffer`") || warning.contains("independent_files");
@@ -237,6 +244,7 @@ fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
         }
         let (whole, none) = cut(&files, &alone, &stages, None);
         assert_eq!(none, 0);
+        assert_eq!(whole.ended.report.buffer_of_pieces, None);
         let unlike = unlike(&given(&made), &given(&whole));
         assert!(unlike.is_empty(), "{}", told(&format!("whole: {unlike:?}")));
         seen[0] += 1;
@@ -280,18 +288,50 @@ fn the_estimates_of_pieces_count_their_buffers() {
     assert!(kept > 1.2 * 704.0, "{kept}");
 }
 
+/// A triangle that reaches beyond the buffer of a piece may not be one of the file, and the
+/// run says so. No stage here needs much of a buffer, which would hold the whole file.
+#[test]
+fn pieces_say_which_triangles_they_do_not_know() {
+    let mut differ = 0;
+    for seed in 0..4 {
+        let dir = Dir::new();
+        let files = copc(&dir, &[tile(&mut Rng(seed), [0.0, 0.0, 30.0, 30.0], 60)]);
+        let max_edge = [0, 6][seed as usize % 2];
+        let stages = |dir: &Dir| {
+            json!([
+                {"algoname": "triangulate", "uid": "m", "max_edge": max_edge,
+                    "use_attribute": "Z"},
+                {"algoname": "rasterize", "connect": "m", "uid": "r", "res": 1,
+                    "output": dir.text("r.tif")},
+                {"algoname": "transform_with", "connect": "r", "operator": "-"},
+                {"algoname": "write_las", "output": dir.text("p.las")},
+            ])
+        };
+        let alone = json!({"independent_files": true});
+        let (made, pieces) = cut(&files, &alone, &stages, Some(12));
+        assert!(pieces > 1);
+        let (whole, _) = cut(&files, &alone, &stages, None);
+        let unlike = unlike(&given(&made), &given(&whole));
+        if !unlike.is_empty() {
+            differ += 1;
+            assert!(!unsure(&made).is_empty(), "seed {seed}: {unlike:?}");
+        }
+    }
+    assert!(differ > 1, "{differ}");
+}
+
 #[test]
 fn pieces_give_what_their_file_gives() {
     // Each maker, and one that is not sure of all.
-    let seen = check([0, 3, 4, 8]);
-    assert!(seen == [3, 1], "{seen:?}");
+    let seen = check([9, 4, 14], 120);
+    assert!(seen == [2, 1], "{seen:?}");
 }
 
 /// More of them. The name is that of the tests that the nightly run takes.
 #[test]
 #[ignore = "takes minutes without optimizations"]
 fn large_fixtures_many_pieces_give_what_their_file_gives() {
-    let of = |seed: u64| std::panic::catch_unwind(|| check([seed])).map_err(|_| seed);
+    let of = |seed: u64| std::panic::catch_unwind(|| check([seed], 700)).map_err(|_| seed);
     let seen: Vec<_> = std::thread::scope(|scope| {
         let part = |from: u64| scope.spawn(move || (from..240).step_by(4).map(of).collect());
         let parts = [0, 1, 2, 3].map(part);
