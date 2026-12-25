@@ -1813,16 +1813,14 @@ impl<'c> ReadPlan<'c> {
         if !self.cells_decide() {
             return Smaller::Unknown;
         }
-        let mut rasters = None;
         for size in self.sizes() {
-            let of_run = rasters.take();
-            let opened = of_run.map_or_else(|| open_rasters(self.pipeline, self.sources), Ok);
-            let Ok(opened) = opened else {
-                return Smaller::Unknown;
-            };
             let pipeline = self.pipeline.with_chunk(size);
-            let cell_of = |stage: usize| Some(opened[stage].as_ref()?.cell());
-            let described = (describe_with(&pipeline, cell_of), opened);
+            let rasters = self.rasters.iter();
+            let rasters: Vec<_> = rasters
+                .map(|r| r.as_ref().map(RasterFile::to_plan))
+                .collect();
+            let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
+            let described = (describe_with(&pipeline, cell_of), rasters);
             let (catalog, sources) = (self.catalog, self.sources);
             let plan = ReadPlan::of(&pipeline, catalog, sources, self.settings, &[], described);
             // A run may be refused with such chunks, as one with more files than it may have.
@@ -1830,7 +1828,6 @@ impl<'c> ReadPlan<'c> {
             if fits(&plan) {
                 return Smaller::Such(size);
             }
-            rasters = Some(plan.rasters);
         }
         Smaller::None
     }
