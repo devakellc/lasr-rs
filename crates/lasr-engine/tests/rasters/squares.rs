@@ -1,7 +1,7 @@
 //! Runs that read no point and are split by what their cells take (EN-12, D438): the files
 //! are those of the run whose chunks are whole.
 
-use lasr_engine::engine::{Engine, RunKind, split_to_fit};
+use lasr_engine::engine::{Engine, Outlook, RunKind, split_to_fit};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings, Squares, WindowLimits};
 use serde_json::{Value, json};
@@ -222,6 +222,59 @@ fn chunks_are_split_by_the_largest_side_that_fits() {
             "{what}: {chunks}"
         );
     }
+}
+
+/// The least budget that leaves the chunks of a plan what the largest of them needs.
+fn least_budget(plan: &ReadPlan<'_>) -> u64 {
+    let outlook = |budget| {
+        let run = RunKind {
+            budget,
+            keep_going: false,
+        };
+        Outlook::new(plan, run, 1).unwrap()
+    };
+    let window = plan.window(0, WindowLimits::default()).unwrap();
+    let each = window.chunks.into_iter().map(|c| c.unwrap().1.memory);
+    let need = each.max().unwrap() + outlook(1 << 30).beside.of(0);
+    // What a run keeps may go by its budget.
+    let (mut low, mut high) = (0, 1 << 30);
+    while low < high {
+        let middle = (low + high) / 2;
+        match outlook(middle).chunk_memory < need {
+            true => low = middle + 1,
+            false => high = middle,
+        }
+    }
+    low
+}
+
+/// A side is taken when its largest chunk needs all that there is, and not with a byte less.
+#[test]
+fn a_chunk_may_take_all_that_there_is() {
+    let from = Dir::new();
+    let sources = written(&from, &[tile(&mut Rng(5), [0.0, 0.0, 100.0, 100.0], 100)]);
+    let raster = json!([{"algoname": "rasterize", "res": 0.1, "method": ["max"],
+        "output": from.text("r.tif")}]);
+    let document = String::from_utf8(text(&sources, &json!({}), &raster)).unwrap();
+    made(&document, &from, WAYS[0], &|| false).well();
+    let stages = json!([
+        {"algoname": "load_raster", "uid": "r", "file": from.text("r.tif")},
+        {"algoname": "focal", "connect": "r", "size": 0.3, "fun": "mean",
+            "output": from.text("a.tif")},
+    ]);
+    let input = Input::new(&sources, &json!({}), &stages);
+    let side = |budget| {
+        let run = RunKind {
+            budget,
+            keep_going: false,
+        };
+        let plan = split_to_fit(planned(&input, None), run, 1, &[]).unwrap();
+        plan.squares()
+    };
+    let whole = least_budget(&planned(&input, None));
+    assert_eq!([whole, whole - 1].map(side), [None, Some(50.0)]);
+    let squares = least_budget(&planned(&input, all(50.0)));
+    assert_eq!([squares, squares - 1].map(side), [Some(50.0), Some(20.0)]);
 }
 
 /// A filter lets go the raster that it writes for a chunk before the next one works, so its
