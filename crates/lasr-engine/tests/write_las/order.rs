@@ -148,8 +148,8 @@ fn one(file: &str, out: &str, threads: usize, budget: u64) {
         let most = budget as f64 * (1.0 + BEYOND);
         assert!(memory.peak as f64 <= most, "{} of {budget}", memory.peak);
     }
-    // With enough (IO-66) no run says that it had too little. With less it says so where the
-    // threads encode at the same moment, and not where they take turns, as on a busy machine:
+    // With enough (IO-66) no run says that it had too little. With less it may: that goes by
+    // what the process still holds when the nodes begin, which is not the same in every run.
     // `memory.rs` holds that the words come.
     let little = |warning: &String| warning.contains("more than there was");
     let is_enough = budget >= 1 << 30;
