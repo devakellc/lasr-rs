@@ -28,6 +28,14 @@ pub(super) fn helps(gaps: &str) -> String {
     )
 }
 
+/// The texts of a filter.
+fn quoted(texts: &[String]) -> String {
+    let quoted = texts
+        .iter()
+        .map(|text| format!("'{}'", lasr_algo::quote(text)));
+    quoted.collect::<Vec<_>>().join(" and ")
+}
+
 /// Tells when a stage makes nothing in the whole run for the stages that take it.
 #[derive(Debug)]
 pub(super) struct Nothing<'p> {
@@ -131,17 +139,31 @@ impl<'p> Nothing<'p> {
             false => "there is no cell with a value in the whole run",
         };
         let texts = stage.filter().texts();
-        let quoted: Vec<_> = (texts.iter())
-            .map(|text| format!("'{}'", lasr_algo::quote(text)))
-            .collect();
-        let quoted = quoted.join(" and ");
+        let quoted = quoted(texts);
+        // It leaves out points of every stage.
+        let is_reader = |stage: &Stage| matches!(stage.operation(), Operation::Reader(_));
+        let reader = stages.iter().position(is_reader);
+        let texts_of_reader = reader.map_or(&[][..], |at| stages[at].filter().texts());
+        let of_reader = match reader.and_then(|at| self.pipeline.stage_name(at)) {
+            Some(name) if !texts_of_reader.is_empty() => {
+                format!(
+                    ", and the `filter` of {name}, is {}",
+                    self::quoted(texts_of_reader)
+                )
+            }
+            _ => String::new(),
+        };
         let of_filter = match texts.is_empty() {
             true => String::new(),
             false => format!(" and meet its `filter`, {quoted}"),
         };
         let why = match stage.operation() {
-            _ if !is(&self.has_points) && texts.is_empty() => "no point came to it".to_owned(),
-            _ if !is(&self.has_points) => format!("no point meets its `filter`, {quoted}"),
+            _ if !is(&self.has_points) && texts.is_empty() => {
+                format!("no point came to it{of_reader}")
+            }
+            _ if !is(&self.has_points) => {
+                format!("no point meets its `filter`, {quoted}{of_reader}")
+            }
             Operation::Triangulate { max_edge, .. } if is(&self.has_triangles) => {
                 format!("its `max_edge` of {max_edge} leaves out every triangle")
             }
@@ -150,7 +172,11 @@ impl<'p> Nothing<'p> {
             }
             _ => "its points make no triangle over the centre of a cell".to_owned(),
         };
-        let is_of_class = texts.iter().any(|text| text.contains("Classification"));
+        let all = texts.iter().chain(texts_of_reader);
+        // As a condition, and as a flag of lasR such as `-keep_class 2`.
+        let is_of_class =
+            |text: &String| text.contains("Classification") || text.contains("_class");
+        let is_of_class = all.clone().any(is_of_class);
         let look = match is_of_class && !is(&self.has_points) {
             true => "; `npoints_per_class` of `summarise` says which classes the points have",
             false => "",

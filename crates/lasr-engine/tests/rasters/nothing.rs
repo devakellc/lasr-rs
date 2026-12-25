@@ -190,6 +190,31 @@ fn the_reason_is_told() {
     );
 }
 
+/// The filter of the reader leaves out points of every stage, and is named with the class
+/// that it asks for, also as a flag.
+#[test]
+fn the_filter_of_the_reader_is_told() {
+    let of = |of_reader: &str, own: &str| {
+        let dir = Dir::new();
+        let files = files(&dir);
+        let all = json!({"pipeline": [{"algoname": "build_catalog", "files": files},
+            {"algoname": "reader", "filter": of_reader}, triangles(own), heights(&dir)]});
+        let mut warnings = made(&all.to_string(), &dir, WAYS[1], &|| false)
+            .well()
+            .warnings;
+        warnings.retain(|w| w.contains("in the whole run"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        warnings[0].split_once(" nothing: ").unwrap().1.to_owned()
+    };
+    let look = "; `npoints_per_class` of `summarise` says which classes the points have";
+    for text in [NOBODY, "-keep_class 9"] {
+        let reader = format!(", and the `filter` of stage 2, 'reader', is '{text}'");
+        assert_eq!(of(text, ""), format!("no point came to it{reader}{look}"));
+        let own = "no point meets its `filter`, 'Z < 5'";
+        assert_eq!(of(text, "Z < 5"), format!("{own}{reader}{look}"));
+    }
+}
+
 /// Triangles that `max_edge` leaves out, all of them, and a surface of one point: there are
 /// points, and nothing is made of them.
 #[test]
