@@ -105,7 +105,8 @@ pub fn split_to_fit<'c>(
         plan = plan.split_again(Some(Squares { side, within }), inputs)?;
         match room(&plan, run, threads) {
             Ok((_, true)) => return Ok(plan),
-            // Smaller chunks leave less, by the strips of raster files that are kept.
+            // Never more than there is. Smaller chunks leave no less today: a run without
+            // points keeps no strips of its raster files (D461).
             Ok((left, false)) => within = within.min(left),
             Err(_) => break,
         }

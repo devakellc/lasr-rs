@@ -488,6 +488,7 @@ with evidence; the step is named.
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
 | D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. Its trees are the same too, but their numbers may be others than in that run; the outputs of one run agree on them. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D461 | The strips and tiles of raster files in a run that reads no point (EN-23) | None are kept unpacked for a local file, although squares side by side (D438) unpack some again: to keep them gained little or no time. Measured with a `focal` over a local file of 8,000 × 8,000 cells, with 4 threads on a busy machine, without and with strips that are kept: in 25 squares at 150 MiB, 3.5 to 3.9 s and 3.7 s for a file in tiles, 6.7 to 7.6 s and 6.3 to 6.6 s for one in strips of a row; in 4 squares at 1 GiB, 3.1 to 3.2 s and 3.3 to 3.8 s, and 4.9 to 5.3 s and 4.1 to 4.8 s. The peak was some 20 to 95 MiB higher with them. For remote files they are to be kept, since each square fetches the strips that it meets again: a piece of work of its own, with a measurement of the bytes fetched. Until then none are kept there either | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4611,6 +4612,9 @@ Before reading any point the planner decides what to read and how.
   tiles, they are not looked at one by one, and a row stands for what they need,
   as high as the highest chunk and as broad as all. Where an eighth of the
   budget has no room for that, the plan warns, with the budget that has (D350).
+  A run whose chunks read no point (EN-12) keeps none, whatever its chunks: each
+  reads and unpacks what it meets. Keeping them for remote files alone is to
+  follow (D461).
   A run with a remote raster takes the settings of the I/O layer off like one
   with a remote point cloud.
   The table of the numbers of trees (ST-30) grows with the trees that are found.
