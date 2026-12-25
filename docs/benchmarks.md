@@ -4985,6 +4985,40 @@ above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
 characters. A chunk that was planned at 304 MB so took 686 MB at its peak.
 
+## P4-2: a remote query up to the tops of trees
+
+The remote benchmark query (section 2.3 of the plan), from its recording on the
+local test server over HTTP: `triangulate` of the ground, `transform_with`,
+`rasterize` with `max` at 1 m, and `local_maximum` with `ws` 5 and `min_height`
+2, to GeoJSON. The needs of the stages add up to a buffer of 24.5 m, for which the
+query asks for no more tiles than without one.
+
+One run each of `lasr run` with `--threads 8` and `--memory 8G`, release build,
+on 2026-12-25. **The machine was busy**: 36 logical CPUs with a load average of
+250 to 290. The seconds are recorded and say nothing about the speed: a second
+run of the rectangle, at a load average of about 170, took 94 s, with a peak of
+2,162 MiB. Its requests, bytes and tops were the same.
+
+| Query | Chunks | Requests | Bytes | Tiles asked for again | Peak memory, MiB | Seconds | Tops |
+|---|---|---|---|---|---|---|---|
+| The rectangle, 58.6 million points | 22 | 1,602 | 390,949,569 | 0 | 2,111 | 217 | 108,531 |
+| A circle of 300 m in it | 1 | 249 | 62,605,699 | 0 | 285 | 4.7 | 3,825 |
+
+- Of the requests for the rectangle 1,592 are for tiles, each once: 390,893,192
+  bytes, 1.00 times what the query needs, where QR-4 allows 1.05. The other 10,
+  56,377 bytes, are for `ept.json` and the hierarchy.
+- The tops of the circle are those of the same run on the files of the recording
+  without a server. For the rectangle this was not compared.
+- lasR was not run beside it.
+
+```sh
+cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
+    --test-threads=1 replay
+```
+
+A test that always runs does the same with a circle in a small COPC file, and
+holds its requests and bytes to a bound.
+
 ## P5b-1: FlatGeobuf
 
 2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
