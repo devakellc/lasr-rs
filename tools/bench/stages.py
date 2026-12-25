@@ -28,6 +28,8 @@ Of the processor time `tables` takes off what the same pipeline takes without th
 (`nothing`, or the stage that it takes from). The exponent is that of the points between two
 clouds: 1 is in proportion, and n log n is 1.07 here. "Threads" is the processor time of
 the process by that of its busiest thread: no number of threads makes it faster by more.
+"Runs" is how often the largest cloud was run on one thread, of which the median counts,
+and "load" the median of what the machine had to do at the end of the runs of the row.
 It builds nothing: `cargo build --release -p lasr-cli` comes before, and
 CARGO_TARGET_DIR is heeded.
 """
@@ -432,7 +434,7 @@ def tables(arguments):
 
     small, middle, large = TILE_CLOUDS
     print("| Stage | 0.5 | 2 | 8 | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads "
-          "| GB at 8 | plan | GB at 8, 8 threads |\n" + "|---" * 11 + "|")
+          "| GB at 8 | plan | GB at 8, 8 threads | runs | load |\n" + "|---" * 13 + "|")
     for name in STAGES:
         if not any((name, cloud, 1) in runs for cloud in TILE_CLOUDS):
             continue
@@ -448,7 +450,9 @@ def tables(arguments):
             *cells, text(grows[0], 2), text(grows[1], 2), text(many, 2),
             text(whole / busiest if whole and busiest else None),
             gigabytes(of(name, large, 1, "peak")), gigabytes(of(name, large, 1, "planned")),
-            gigabytes(of(name, large, 8, "peak"))]), "|")
+            gigabytes(of(name, large, 8, "peak")), str(len(runs.get((name, large, 1), []))),
+            text(median(line["load"] for cloud in TILE_CLOUDS for threads in (1, 8)
+                        for line in runs.get((name, cloud, threads), [])), 0)]), "|")
     print("\nOwn processor time on 1 million points and its exponent from 0.25 million; "
           "and the most memory by the plan, where it is more.\n")
     print("| Stage |", " | ".join(f"`{kind}`" for kind in HARD), "|\n" + "|---" * (len(HARD) + 1)

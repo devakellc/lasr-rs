@@ -4867,70 +4867,71 @@ Whether the time or the memory of a stage grows faster than its points, and
 whether it stands on one thread: every stage alone, behind the reader and before
 `summarise`, with its defaults and with a hard setting (`tools/bench/stages.py`
 has them). Our own program only, release builds of 8366da33, and of 3ea945e4 for
-the stages of trees. The machine was very busy (a load of 85 to 490 on 36 CPUs),
-so what is given is processor time, not the time of the clock. Most was run once;
-what stood out was run three times, median given, and those runs are within 15 %
-of each other, but for `classify_with_csf` on 8 threads (up to 2.5 times).
+the stages of trees. The machine was very busy (a load of 83 to 542 on 36 CPUs),
+so what is given is processor time, not the time of the clock. Most was run once,
+and so most exponents are of one run each; what stood out was run two to four
+times, median given ("runs"), and those runs are within 15 % of each other, but
+for `classify_with_csf` on 8 threads (up to 2.5 times).
 
 Squares of a benchmark tile with 0.5, 2 and 8.1 million points, each one chunk.
 Seconds without what the same pipeline takes without the stage; the exponents of
 the points on one thread, where the times are long enough (n log n is 1.07);
 then on 8 threads, and by how much more than its busiest thread all threads
 together worked: the most that threads can bring. The memory is the most that was
-resident, beside that of `lasr plan`. Stages below half a second at 8 million
-points are left out.
+resident, beside that of `lasr plan`. The load is the median over the
+runs of a row. Stages below half a second at 8 million points are left out.
 
-| Stage | 0.5 | 2 | 8 | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads | GB at 8 | plan | GB at 8, 8 threads |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `nothing` | 0.07 | 0.28 | 1.10 | 0.99 | 0.97 | 1.20 | 5.7 | 0.32 | 0.24 | 0.32 |
-| `nothing`, streaming | 0.07 | 0.25 | 0.90 | 0.90 | 0.91 | 1.05 | 5.5 | 0.12 | 0.07 | 0.22 |
-| `summarise` | 0.03 | 0.15 | 0.52 |  | 0.88 | 0.49 | 5.1 | 0.38 | 0.32 | 0.38 |
-| `summarise`, hard | 0.13 | 0.51 | 1.92 | 0.95 | 0.96 | 1.93 | 3.6 | 0.45 | 0.32 | 0.48 |
-| `sort` | 0.06 | 0.21 | 0.89 | 0.93 | 1.05 | 0.85 | 7.1 | 0.45 | 0.57 | 0.45 |
-| `write_las` | 0.06 | 0.23 | 0.87 | 0.99 | 0.95 | 0.87 | 5.6 | 0.11 | 0.11 | 0.29 |
-| `write_las`, laz | 0.32 | 1.24 | 4.91 | 0.95 | 0.99 | 4.88 | 6.9 | 0.11 | 0.11 | 0.40 |
-| `rasterize` | 0.06 | 0.22 | 0.80 | 0.91 | 0.93 | 0.79 | 5.0 | 0.12 | 0.09 | 0.28 |
-| `rasterize`, mean | 0.18 | 0.67 | 2.89 | 0.93 | 1.05 | 2.72 | 5.3 | 0.45 | 0.49 | 0.45 |
-| `rasterize`, hard | 6.68 | 27.51 | 111.21 | 1.01 | 1.00 | 109.99 | 7.7 | 0.45 | 0.50 | 0.46 |
-| `rasterize`, fine | 0.09 | 0.40 | 1.52 | 1.05 | 0.95 | 1.48 | 5.0 | 0.13 | 0.09 | 0.28 |
-| `triangulate` | 0.15 | 0.67 | 3.90 | 1.08 | 1.27 | 3.84 | 1.5 | 0.46 | 0.81 | 0.50 |
-| `triangulate`, all | 0.60 | 2.94 | 15.43 | 1.13 | 1.19 | 15.80 | 1.2 | 0.89 | 0.81 | 0.89 |
-| `rasterize a mesh` | 0.02 | 0.17 | 1.54 |  | 1.57 | -0.58 | 1.3 | 0.89 | 0.81 | 0.90 |
-| `rasterize a mesh`, hard | 0.83 | 3.70 | 20.35 | 1.06 | 1.22 | 18.71 | 2.4 | 0.92 | 0.88 | 0.93 |
-| `focal` | 0.05 | 0.22 | 1.02 | 1.02 | 1.08 | 1.01 | 6.3 | 0.33 | 0.39 | 0.33 |
-| `focal`, hard | 0.35 | 1.46 | 6.42 | 1.01 | 1.06 | 6.33 | 5.9 | 0.32 | 0.46 | 0.35 |
-| `pit_fill` | 0.05 | 0.23 | 1.04 | 1.04 | 1.07 | 1.01 | 5.5 | 0.33 | 0.39 | 0.31 |
-| `pit_fill`, hard | 1.27 | 4.62 | 18.03 | 0.92 | 0.98 | 18.65 | 6.7 | 0.33 | 0.46 | 0.37 |
-| `spikefree` | 0.87 | 3.99 | 19.71 | 1.09 | 1.15 | 19.84 | 1.1 | 0.85 | 2.60 | 0.86 |
-| `spikefree`, hard | 0.95 | 4.08 | 20.68 | 1.03 | 1.16 | 19.38 | 1.9 | 0.57 | 2.73 | 0.56 |
-| `classify_with_csf` | 0.23 | 0.73 | 3.43 | 0.81 | 1.11 | 15.63 | 5.0 | 0.51 | 0.42 | 0.50 |
-| `classify_with_csf`, hard | 0.63 | 2.85 | 15.62 | 1.08 | 1.22 | 74.64 | 6.8 | 0.60 | 0.51 | 0.60 |
-| `classify_with_ptd` | 1.01 | 4.06 | 18.19 | 0.99 | 1.08 | 18.44 | 2.3 | 0.63 | 1.20 | 0.66 |
-| `classify_with_ptd`, hard | 2.74 | 11.69 | 54.44 | 1.03 | 1.10 | 51.52 | 1.6 | 1.03 | 2.70 | 1.11 |
-| `classify_with_ivf` | 0.06 | 0.24 | 0.95 | 0.99 | 0.98 | 0.92 | 6.1 | 0.45 | 1.00 | 0.44 |
-| `classify_with_ivf`, hard | 0.19 | 0.78 | 3.22 | 1.01 | 1.02 | 3.22 | 5.1 | 0.78 | 1.00 | 0.78 |
-| `classify_with_ipf` | 0.25 | 1.11 | 4.99 | 1.07 | 1.08 | 5.10 | 5.9 | 0.45 | 0.36 | 0.45 |
-| `classify_with_ipf`, hard | 3.12 | 13.16 | 55.60 | 1.02 | 1.03 | 54.90 | 7.1 | 0.45 | 0.36 | 0.46 |
-| `classify_with_sor` | 1.08 | 4.57 | 19.13 | 1.03 | 1.03 | 18.92 | 6.6 | 0.51 | 0.47 | 0.53 |
-| `classify_with_sor`, hard | 7.02 | 29.00 | 118.64 | 1.01 | 1.01 | 118.69 | 7.3 | 0.51 | 0.47 | 0.50 |
-| `filter_grid`, hard | 0.09 | 0.36 | 1.55 | 0.99 | 1.04 | 1.57 | 4.8 | 0.45 | 0.57 | 0.44 |
-| `sampling_pixel` | 0.08 | 0.32 | 1.39 | 1.00 | 1.04 | 1.37 | 7.4 | 0.45 | 0.57 | 0.45 |
-| `sampling_pixel`, hard | 0.09 | 0.35 | 1.53 | 1.01 | 1.05 | 1.54 | 6.5 | 0.51 | 0.63 | 0.51 |
-| `sampling_voxel` | 0.11 | 0.48 | 1.96 | 1.03 | 1.01 | 1.89 | 7.7 | 0.45 | 0.57 | 0.44 |
-| `sampling_voxel`, hard | 0.16 | 0.74 | 3.23 | 1.09 | 1.06 | 3.06 | 6.5 | 0.45 | 0.57 | 0.44 |
-| `sampling_poisson` | 0.37 | 1.69 | 7.05 | 1.08 | 1.02 | 6.95 | 6.5 | 0.61 | 1.05 | 0.61 |
-| `sampling_poisson`, hard | 0.38 | 1.57 | 6.75 | 1.02 | 1.04 | 6.70 | 5.5 | 1.06 | 1.05 | 1.07 |
-| `svd` | 2.23 | 9.83 | 39.90 | 1.06 | 1.00 | 41.96 | 6.6 | 0.53 | 0.70 | 0.58 |
-| `svd`, hard | 9.26 | 38.69 | 156.70 | 1.02 | 1.00 | 158.52 | 6.7 | 2.05 | 3.16 | 2.17 |
-| `local_maximum` | 0.13 | 0.52 | 1.94 | 0.97 | 0.94 | 1.97 | 6.8 | 0.53 | 0.54 | 0.56 |
-| `local_maximum`, hard | 0.11 | 0.49 | 1.84 | 1.09 | 0.94 | 1.86 | 5.9 | 0.53 | 0.54 | 0.55 |
-| `local_maximum`, raster | 0.06 | 0.23 | 1.00 | 0.97 | 1.05 | 1.01 | 6.0 | 0.27 | 0.40 | 0.32 |
-| `local_maximum`, raster, hard | 0.13 | 0.56 | 2.34 | 1.03 | 1.03 | 2.28 | 5.0 | 0.34 | 0.54 | 0.43 |
-| `region_growing`, hard | 0.10 | 0.32 | 1.72 | 0.79 | 1.21 | 1.75 | 6.1 | 0.34 | 0.66 | 0.47 |
-| `neighborhood_metrics` | 0.13 | 0.57 | 2.47 | 1.06 | 1.05 | 2.61 | 6.7 | 0.40 | 0.41 | 0.45 |
-| `neighborhood_metrics`, hard | 1.09 | 4.56 | 18.61 | 1.02 | 1.01 | 18.34 | 5.3 | 0.40 | 0.41 | 0.45 |
-| `hulls`, mesh | 0.13 | 0.37 | 2.46 | 0.76 | 1.36 | 0.64 | 1.3 | 0.85 | 0.82 | 0.87 |
-| `hulls`, hard | 0.33 | 1.35 | 6.99 | 1.00 | 1.18 | 5.95 | 1.6 | 1.03 | 0.82 | 1.10 |
+| Stage | 0.5 | 2 | 8 | exp. 0.5-2 | exp. 2-8 | 8 threads: cpu | threads | GB at 8 | plan | GB at 8, 8 threads | runs | load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `nothing` | 0.07 | 0.28 | 1.10 | 0.99 | 0.97 | 1.20 | 5.7 | 0.32 | 0.24 | 0.32 | 4 | 367 |
+| `nothing`, streaming | 0.07 | 0.25 | 0.90 | 0.90 | 0.91 | 1.05 | 5.5 | 0.12 | 0.07 | 0.22 | 3 | 259 |
+| `summarise` | 0.03 | 0.15 | 0.52 |  | 0.88 | 0.49 | 5.1 | 0.38 | 0.32 | 0.38 | 1 | 417 |
+| `summarise`, hard | 0.13 | 0.51 | 1.92 | 0.95 | 0.96 | 1.93 | 3.6 | 0.45 | 0.32 | 0.48 | 1 | 417 |
+| `sort` | 0.06 | 0.21 | 0.89 | 0.93 | 1.05 | 0.85 | 7.1 | 0.45 | 0.57 | 0.45 | 1 | 415 |
+| `write_las` | 0.06 | 0.23 | 0.87 | 0.99 | 0.95 | 0.87 | 5.6 | 0.11 | 0.11 | 0.29 | 1 | 415 |
+| `write_las`, laz | 0.32 | 1.24 | 4.91 | 0.95 | 0.99 | 4.88 | 6.9 | 0.11 | 0.11 | 0.40 | 1 | 426 |
+| `rasterize` | 0.06 | 0.22 | 0.80 | 0.91 | 0.93 | 0.79 | 5.0 | 0.12 | 0.09 | 0.28 | 1 | 412 |
+| `rasterize`, mean | 0.18 | 0.67 | 2.89 | 0.93 | 1.05 | 2.72 | 5.3 | 0.45 | 0.49 | 0.45 | 1 | 426 |
+| `rasterize`, hard | 6.68 | 27.51 | 111.21 | 1.01 | 1.00 | 109.99 | 7.7 | 0.45 | 0.50 | 0.46 | 1 | 402 |
+| `rasterize`, fine | 0.09 | 0.40 | 1.52 | 1.05 | 0.95 | 1.48 | 5.0 | 0.13 | 0.09 | 0.28 | 1 | 417 |
+| `triangulate` | 0.15 | 0.67 | 3.90 | 1.08 | 1.27 | 3.84 | 1.5 | 0.46 | 0.81 | 0.50 | 1 | 415 |
+| `triangulate`, all | 0.60 | 2.94 | 15.43 | 1.13 | 1.19 | 15.80 | 1.2 | 0.89 | 0.81 | 0.89 | 3 | 253 |
+| `rasterize a mesh` | 0.02 | 0.17 | 1.54 |  | 1.57 | -0.58 | 1.3 | 0.89 | 0.81 | 0.90 | 1 | 413 |
+| `rasterize a mesh`, hard | 0.83 | 3.70 | 20.35 | 1.06 | 1.22 | 18.71 | 2.4 | 0.92 | 0.88 | 0.93 | 3 | 270 |
+| `focal` | 0.05 | 0.22 | 1.02 | 1.02 | 1.08 | 1.01 | 6.3 | 0.33 | 0.39 | 0.33 | 1 | 409 |
+| `focal`, hard | 0.35 | 1.46 | 6.42 | 1.01 | 1.06 | 6.33 | 5.9 | 0.32 | 0.46 | 0.35 | 1 | 413 |
+| `pit_fill` | 0.05 | 0.23 | 1.04 | 1.04 | 1.07 | 1.01 | 5.5 | 0.33 | 0.39 | 0.31 | 1 | 407 |
+| `pit_fill`, hard | 1.27 | 4.62 | 18.03 | 0.92 | 0.98 | 18.65 | 6.7 | 0.33 | 0.46 | 0.37 | 1 | 407 |
+| `spikefree` | 0.87 | 3.99 | 19.71 | 1.09 | 1.15 | 19.84 | 1.1 | 0.85 | 2.60 | 0.86 | 3 | 252 |
+| `spikefree`, hard | 0.95 | 4.08 | 20.68 | 1.03 | 1.16 | 19.38 | 1.9 | 0.57 | 2.73 | 0.56 | 3 | 235 |
+| `classify_with_csf` | 0.23 | 0.73 | 3.43 | 0.81 | 1.11 | 15.63 | 5.0 | 0.51 | 0.42 | 0.50 | 3 | 235 |
+| `classify_with_csf`, hard | 0.63 | 2.85 | 15.62 | 1.08 | 1.22 | 74.64 | 6.8 | 0.60 | 0.51 | 0.60 | 3 | 235 |
+| `classify_with_ptd` | 1.01 | 4.06 | 18.19 | 0.99 | 1.08 | 18.44 | 2.3 | 0.63 | 1.20 | 0.66 | 3 | 230 |
+| `classify_with_ptd`, hard | 2.74 | 11.69 | 54.44 | 1.03 | 1.10 | 51.52 | 1.6 | 1.03 | 2.70 | 1.11 | 1 | 410 |
+| `classify_with_ivf` | 0.06 | 0.24 | 0.95 | 0.99 | 0.98 | 0.92 | 6.1 | 0.45 | 1.00 | 0.44 | 1 | 414 |
+| `classify_with_ivf`, hard | 0.19 | 0.78 | 3.22 | 1.01 | 1.02 | 3.22 | 5.1 | 0.78 | 1.00 | 0.78 | 1 | 411 |
+| `classify_with_ipf` | 0.25 | 1.11 | 4.99 | 1.07 | 1.08 | 5.10 | 5.9 | 0.45 | 0.36 | 0.45 | 3 | 231 |
+| `classify_with_ipf`, hard | 3.12 | 13.16 | 55.60 | 1.02 | 1.03 | 54.90 | 7.1 | 0.45 | 0.36 | 0.46 | 1 | 403 |
+| `classify_with_sor` | 1.08 | 4.57 | 19.13 | 1.03 | 1.03 | 18.92 | 6.6 | 0.51 | 0.47 | 0.53 | 1 | 384 |
+| `classify_with_sor`, hard | 7.02 | 29.00 | 118.64 | 1.01 | 1.01 | 118.69 | 7.3 | 0.51 | 0.47 | 0.50 | 1 | 432 |
+| `filter_grid`, hard | 0.09 | 0.36 | 1.55 | 0.99 | 1.04 | 1.57 | 4.8 | 0.45 | 0.57 | 0.44 | 1 | 399 |
+| `sampling_pixel` | 0.08 | 0.32 | 1.39 | 1.00 | 1.04 | 1.37 | 7.4 | 0.45 | 0.57 | 0.45 | 1 | 399 |
+| `sampling_pixel`, hard | 0.09 | 0.35 | 1.53 | 1.01 | 1.05 | 1.54 | 6.5 | 0.51 | 0.63 | 0.51 | 1 | 399 |
+| `sampling_voxel` | 0.11 | 0.48 | 1.96 | 1.03 | 1.01 | 1.89 | 7.7 | 0.45 | 0.57 | 0.44 | 1 | 399 |
+| `sampling_voxel`, hard | 0.16 | 0.74 | 3.23 | 1.09 | 1.06 | 3.06 | 6.5 | 0.45 | 0.57 | 0.44 | 1 | 384 |
+| `sampling_poisson` | 0.37 | 1.69 | 7.05 | 1.08 | 1.02 | 6.95 | 6.5 | 0.61 | 1.05 | 0.61 | 1 | 368 |
+| `sampling_poisson`, hard | 0.38 | 1.57 | 6.75 | 1.02 | 1.04 | 6.70 | 5.5 | 1.06 | 1.05 | 1.07 | 1 | 368 |
+| `svd` | 2.23 | 9.83 | 39.90 | 1.06 | 1.00 | 41.96 | 6.6 | 0.53 | 0.70 | 0.58 | 1 | 329 |
+| `svd`, hard | 9.26 | 38.69 | 156.70 | 1.02 | 1.00 | 158.52 | 6.7 | 2.05 | 3.16 | 2.17 | 1 | 224 |
+| `local_maximum` | 0.13 | 0.52 | 1.94 | 0.97 | 0.94 | 1.97 | 6.8 | 0.53 | 0.54 | 0.56 | 1 | 216 |
+| `local_maximum`, hard | 0.11 | 0.49 | 1.84 | 1.09 | 0.94 | 1.86 | 5.9 | 0.53 | 0.54 | 0.55 | 1 | 211 |
+| `local_maximum`, raster | 0.06 | 0.23 | 1.00 | 0.97 | 1.05 | 1.01 | 6.0 | 0.27 | 0.40 | 0.32 | 1 | 206 |
+| `local_maximum`, raster, hard | 0.13 | 0.56 | 2.34 | 1.03 | 1.03 | 2.28 | 5.0 | 0.34 | 0.54 | 0.43 | 3 | 159 |
+| `region_growing`, hard | 0.10 | 0.32 | 1.72 | 0.79 | 1.21 | 1.75 | 6.1 | 0.34 | 0.66 | 0.47 | 3 | 156 |
+| `neighborhood_metrics` | 0.13 | 0.57 | 2.47 | 1.06 | 1.05 | 2.61 | 6.7 | 0.40 | 0.41 | 0.45 | 1 | 210 |
+| `neighborhood_metrics`, hard | 1.09 | 4.56 | 18.61 | 1.02 | 1.01 | 18.34 | 5.3 | 0.40 | 0.41 | 0.45 | 1 | 245 |
+| `hulls`, mesh | 0.13 | 0.37 | 2.46 | 0.76 | 1.36 | 0.64 | 1.3 | 0.85 | 0.82 | 0.87 | 3 | 160 |
+| `hulls`, hard | 0.33 | 1.35 | 6.99 | 1.00 | 1.18 | 5.95 | 1.6 | 1.03 | 0.82 | 1.10 | 3 | 164 |
 
 - `triangulate` stands out: its walk along the hull grew with the cloud. It is
   mended since ("The triangulation (P3b-1)").
@@ -4950,7 +4951,8 @@ points are left out.
   `triangulate` are below their plans. `write_las`, `classify_with_csf`,
   `classify_with_ipf` and `classify_with_sor` were not run so.
 - The hard `hulls`, with a limit on edges of 0.3 m that leaves a great many
-  holes, holds 26 % more than its plan, and 11 % with that setting: the outline
+  holes, holds 26 % more than its plan, 33 % on 8 threads, and 11 % with that
+  setting on one thread: the outline
   is known only when it is there, and no plan has it (P4c-3).
 - What is added to a mesh (`rasterize a mesh`, `hulls`, mesh) is a small part of
   a run of 15 s and more. Its exponents and its times on 8 threads say little;
@@ -4962,7 +4964,8 @@ half of them at one place; `strip`, 10 km by 1 m; `spots`, two of 5 m that lie
 10 km apart. Where the smaller cloud took under 0.05 s there is no exponent, and
 where a run was ended after its limit of processor time, or for memory, it says
 so, and in brackets how the smaller one went. Only stages that took a second or
-more on one of the clouds:
+more on one of the clouds; most run once, at a load of 83 to 416, 266 in the
+middle:
 
 | Stage | `even` | `cell` | `lattice` | `same` | `strip` | `spots` |
 |---|---|---|---|---|---|---|
