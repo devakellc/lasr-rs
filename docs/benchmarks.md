@@ -3826,8 +3826,9 @@ compared. The memory is what the resident set grew by, without the input.
   the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
   not count for the grid, beside 1.4 without that point. The cells of a raster
   row by row took 0.6 to 1.0 µs in all of these.
-- Not remedied: points on two lines far apart, where nearly all cells of the grid
-  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+- Not remedied then, and since in part ("Rasters across gaps between the
+  points"): points on two lines far apart, where nearly all cells of the grid are
+  empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
   that jumps from one line to the other. A tree over the triangles in place of the
   grid took more there, 1.6 ms, and 1.7 times as long for usual points.
 
@@ -5069,3 +5070,48 @@ the points (V323): 219 change in lasR itself when the points are sorted.
 `pit_fill` on a triangulation of the first returns of two tiles gives 88,554
 cells without data where the test wants 88,555, and 2,740 of 1.7 million cells
 have another value than in lasR. Two runs of lasR differ in 2,446 (V296).
+
+## Rasters across gaps between the points
+
+`lasr run` before and after the mend, on 2026-12-24, on 8 threads, one run each.
+The machine was very busy (a load of 90 to 290 on 36 CPUs): the CPU times are
+rough. The file is a COPC of four tiles cut to 1,000,000 points each, about 800
+m apart, in one chunk; most of the 1,908 by 1,028 cells of 1 m lie in the gaps.
+Each pair of rasters has the same bytes.
+
+| Pipeline | CPU before, s | CPU after, s |
+|---|---|---|
+| `triangulate` of the ground and `rasterize`, 1 m | 117 | 5.1 |
+| `spikefree`, 1 m | 26.2 | 8.4 |
+| `spikefree`, 0.5 m | 77.9 | 11.2 |
+
+The time went into the walks to the triangle of each cell. In a gap no triangle
+has a corner, and a walk began at the last cell before it that had one, or for
+`spikefree` at a vertex beyond the gap, and crossed the long triangles between.
+Triangles that a walk goes through for each of 1,000,000 cells, row by row, of
+points in four squares, 2.7 of their sides apart:
+
+| Points | Before | After |
+|---|---|---|
+| 40,000 | 12.6 | 1.4 |
+| 640,000 | 123 | 1.9 |
+| 2,560,000 | 355 | 2.0 |
+
+- A cell of the grid without a corner of a triangle now has the triangle at its
+  middle. Finding them made the grid of 5,119,668 triangles in 0.15 s in place of
+  0.09.
+- Not remedied: when nearly all points lie on the borders of gaps, as on two
+  slanted lines far apart, 179 triangles for each cell among 100,000 points, 263
+  before.
+- `transform_with` over a triangulation, on 2026-12-25: 1,000,000 points in no
+  order all over a square of 3.2 km, whose ground, 1,000,000 points more, lies in
+  its four corners. The run took 6.2 and 6.3 s of CPU, and 20.5 and 20.7 before.
+- 210 clouds at random, most with gaps, points on sides of triangles, a
+  `max_edge` or chunks, for each of the two pipelines and for `transform_with`,
+  and the corpus cases with these stages: every file had the same bytes before
+  and after.
+
+```sh
+cargo build --release -p lasr-algo --example delaunay
+target/release/examples/delaunay squares 2560000
+```
