@@ -1066,6 +1066,147 @@ fn a_signal_ends_a_run_that_triangulates() {
     }
 }
 
+/// A disk that is full in the middle of the file of a chunk, which a limit on the size of
+/// a file plays: the run ends with its error, not by the signal of the limit (D434), says
+/// which file it was and leaves nothing of it, but what had that name before. The files of
+/// other chunks are whole or not there: how far these are when the run ends is up to the
+/// machine.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_during_a_run() {
+    for (name, stage) in [
+        (
+            "*_x.las",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.copc.laz",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.tif",
+            r#", {"algoname": "rasterize", "res": 1, "method": "max", "output": OUTPUT}"#,
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let sources = ["a.las", "b.las", "c.las"].map(|name| scratch.0.join(name));
+        for (source, count) in sources.iter().zip([40, 20_000, 40]) {
+            fs::write(source, many_points(count)).unwrap();
+        }
+        let files: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let output = in_json(&scratch.0.join(name));
+        let file = scratch.pipeline(&files, &stage.replace("OUTPUT", &output));
+        let arguments = ["run", &file, "--threads=1"];
+        let [first, refused, last] = ["a", "b", "c"].map(|chunk| name.replace('*', chunk));
+        let (status, _, error) = ran(&mut lasr(&arguments));
+        assert_eq!(status, Some(0), "{error}");
+        let whole = [&first, &last].map(|name| (name, fs::read(scratch.0.join(name)).unwrap()));
+        for (name, _) in &whole {
+            fs::remove_file(scratch.0.join(name)).unwrap();
+        }
+        fs::write(scratch.0.join(&refused), "of before").unwrap();
+        // 64 blocks of 512 or 1,024 bytes: more than the files of the first and the last
+        // chunk need, and less than that of the one between them.
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let mut shell = Command::new("sh");
+        set(
+            &mut shell,
+            &[&["-c", script, program], &arguments[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        for part in ["chunk 1, b: ", &refused, "os error"] {
+            assert!(told.contains(part), "{part}: {told}");
+        }
+        let left = fs::read(scratch.0.join(&refused)).unwrap();
+        assert_eq!(left, b"of before", "{told}");
+        let mut names = scratch.names();
+        for (name, whole) in &whole {
+            if names.remove(*name) {
+                assert!(
+                    fs::read(scratch.0.join(name)).unwrap() == *whole,
+                    "{name}: {told}"
+                );
+            }
+        }
+        let others = ["a.las", "b.las", "c.las", "p.json", &refused].map(String::from);
+        assert_eq!(names, BTreeSet::from(others), "{told}");
+    }
+}
+
+/// The same limit in the files of a run, a COPC file and a COG, and in the scratch files
+/// that they need: nothing is left, but what had the name before (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_at_the_end_of_a_run() {
+    let copc = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let cog = r#", {"algoname": "rasterize", "res": 1, "method": "max", "uid": "r"},
+        {"algoname": "write_cog", "connect": "r", "output": OUTPUT}"#;
+    // With the smaller budget the points wait on the disk.
+    for (name, stages, points, memory, refused) in [
+        ("x.copc.laz", copc, 20_000, "4G", "x.copc.laz: "),
+        ("x.copc.laz", copc, 600_000, "1M", "a scratch file in "),
+        ("x.tif", cog, 20_000, "4G", "x.tif: "),
+    ] {
+        let scratch = Scratch::new();
+        let (source, output) = (scratch.0.join("a.las"), scratch.0.join(name));
+        let waiting = scratch.0.join("waiting");
+        fs::create_dir(&waiting).unwrap();
+        fs::write(&source, many_points(points)).unwrap();
+        fs::write(&output, "of before").unwrap();
+        let file = scratch.pipeline(&[&source], &stages.replace("OUTPUT", &in_json(&output)));
+        let script = r#"ulimit -f 64; exec "$0" "$@""#;
+        let (memory, directory) = (format!("--memory={memory}"), waiting.to_str().unwrap());
+        let mut shell = Command::new("sh");
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let options = [
+            "run",
+            &file,
+            "--threads=1",
+            &memory,
+            "--temp-dir",
+            directory,
+        ];
+        set(
+            &mut shell,
+            &[&["-c", script, program], &options[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        assert!(
+            told.contains(refused) && told.contains("os error"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");
+        assert_eq!(fs::read_dir(&waiting).unwrap().count(), 0, "{error}");
+        let names = ["a.las", "p.json", "waiting", name].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{error}");
+    }
+}
+
+/// The same limit where standard output is the file: an error, and no end by a signal
+/// (D434).
+#[cfg(unix)]
+#[test]
+fn a_standard_output_that_is_too_large() {
+    let scratch = Scratch::new();
+    let script = r#"ulimit -f 1; exec "$0" version --licenses > "$1""#;
+    let mut shell = Command::new("sh");
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(&mut shell, &["-c", script, program, &scratch.at("out")]);
+    let (status, _, error) = ran(&mut shell);
+    assert_eq!(status, Some(1), "{error}");
+    assert!(
+        error.starts_with("error: ") && error.contains("os error"),
+        "{error}"
+    );
+}
+
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when
 /// what it waits for comes (EN-45).
 #[cfg(unix)]

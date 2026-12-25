@@ -1852,7 +1852,9 @@ of `info` go to standard error.
 | 130, 143, 129 | Ctrl-C, `SIGTERM` or `SIGHUP` stopped it |
 
 Ctrl-C ends a run and leaves no incomplete file, unless `--keep-partial` asks
-for them; a second one, half a second later or more, ends the program at once.
+for them; a second one, half a second later or more, ends the program at once. A
+file that grows beyond a limit of the system (`ulimit -f`, which batch systems
+set) is an error like a full disk: status 1, and no incomplete file.
 
 ## Stages of lasR that are not here
 
