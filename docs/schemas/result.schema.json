@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Result of lasr run",
+  "description": "One element for each stage that returns something, in the order of the pipeline (EN-9). docs/results.md describes it. New stages and new keys may come: a reader passes over those that it does not know.",
+  "type": "array",
+  "items": {
+    "anyOf": [
+      {
+        "description": "Of a stage, by lasR's name of it.",
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "properties": {
+          "summary": {
+            "$ref": "#/$defs/summary"
+          },
+          "write_las": {
+            "$ref": "#/$defs/files"
+          },
+          "rasterize": {
+            "$ref": "#/$defs/files"
+          },
+          "spikefree": {
+            "$ref": "#/$defs/files"
+          },
+          "focal": {
+            "$ref": "#/$defs/files"
+          },
+          "pit_fill": {
+            "$ref": "#/$defs/files"
+          },
+          "triangulate": {
+            "$ref": "#/$defs/files"
+          },
+          "hulls": {
+            "$ref": "#/$defs/files"
+          },
+          "local_maximum": {
+            "$ref": "#/$defs/files"
+          },
+          "neighborhood_metrics": {
+            "$ref": "#/$defs/files"
+          },
+          "region_growing": {
+            "$ref": "#/$defs/files"
+          },
+          "write_cog": {
+            "$ref": "#/$defs/files"
+          }
+        }
+      },
+      {
+        "description": "Of load_matrix: its four rows.",
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "minItems": 4,
+        "maxItems": 4
+      }
+    ]
+  },
+  "$defs": {
+    "files": {
+      "description": "The files written, in the order of the chunks; for a VRT the VRT alone.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1
+    },
+    "pairs": {
+      "description": "A key, as a return number or a class, and its number of points.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [{ "type": "integer" }, { "type": "integer", "minimum": 0 }],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "bins": {
+      "description": "The bins that hold points. The lower edge of a bin is its index times the width that the stage was given.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "bin",
+          "count"
+        ],
+        "properties": {
+          "bin": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "area",
+        "crs",
+        "density",
+        "i_histogram",
+        "npoints",
+        "npoints_per_class",
+        "npoints_per_return",
+        "nsingle",
+        "nsynthetic",
+        "nwithheld",
+        "pulse_density",
+        "z_histogram"
+      ],
+      "properties": {
+        "npoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nsingle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nwithheld": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nsynthetic": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "npoints_per_return": {
+          "$ref": "#/$defs/pairs"
+        },
+        "npoints_per_class": {
+          "$ref": "#/$defs/pairs"
+        },
+        "z_histogram": {
+          "$ref": "#/$defs/bins"
+        },
+        "i_histogram": {
+          "$ref": "#/$defs/bins"
+        },
+        "crs": {
+          "type": "object",
+          "required": [
+            "epsg",
+            "wkt"
+          ],
+          "properties": {
+            "wkt": {
+              "type": "string"
+            },
+            "epsg": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "area": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "density": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "pulse_density": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "metrics": {
+          "description": "Of each metric one value for each chunk, null where it has none. Only with metrics.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

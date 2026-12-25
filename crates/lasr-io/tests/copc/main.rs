@@ -96,7 +96,7 @@ fn open(path: &str) -> CopcFile {
 
 /// A COPC file made of `bytes`.
 fn open_bytes(bytes: Vec<u8>) -> Result<CopcFile, Error> {
-    let location = Location::Local("made.copc.laz".into());
+    let location = Location::local("made.copc.laz");
     CopcFile::open(Arc::new(MemorySource::new(location, bytes)))
 }
 

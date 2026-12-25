@@ -118,7 +118,6 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, Weak};
-use std::thread;
 use std::time::Instant;
 
 use self::arrivals::{Arrival, Arrivals};
@@ -141,6 +140,7 @@ use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::{ByteSource, LastRequest, Reached};
+use crate::threads::Threads;
 use crate::warning::{Gathered, Warning, WarningKind};
 
 /// A remote object: its URL, the host its requests are counted for, and its
@@ -537,6 +537,8 @@ struct Shared {
     settings: SchedulerSettings,
     state: Guarded<State>,
     wake: Condvar,
+    /// The workers.
+    threads: Threads,
     /// The point data held and in flight (IO-14).
     arrivals: Arrivals,
     /// The bytes of read units kept, of all stores (IO-12).
@@ -679,6 +681,7 @@ impl Scheduler {
                 closing: false,
             }),
             wake: Condvar::new(),
+            threads: Threads::default(),
             arrivals: Arrivals::new(settings.max_held_bytes),
             kept_units: Arc::default(),
             rewritten: Mutex::default(),
@@ -836,6 +839,12 @@ impl Scheduler {
         if self.shared.locked(|state| self.shared.stop(state, None)) == Some(true) {
             self.shared.halt();
         }
+    }
+
+    /// Waits until the workers are gone, up to `until`. To be called once it was
+    /// cancelled.
+    pub(crate) fn join(&self, until: Instant) {
+        self.shared.threads.join(until);
     }
 
     /// The warnings of the objects read so far that may have been written again
@@ -1369,11 +1378,9 @@ impl Shared {
             let Some(shared) = self.this.upgrade() else {
                 break;
             };
-            let spawned = thread::Builder::new()
-                .name("lasr-io".into())
-                .spawn(move || work(&shared));
+            let spawned = self.threads.spawn("lasr-io", move || work(&shared));
             match spawned {
-                Ok(_) => {
+                Ok(()) => {
                     state.workers += 1;
                     state.idle += 1;
                 }

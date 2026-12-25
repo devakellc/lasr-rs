@@ -138,7 +138,7 @@ fn open(plan: &ReadPlan<'_>, of: &IndexOf) -> Result<Opened, Error> {
         return Err(Error::Misused("a remote file is indexed"));
     };
     // Before it is opened: a change in between is found at the end.
-    let seen = Seen::of(path).ok_or_else(|| changed(of))?;
+    let seen = Seen::of(&path.on_disk()).ok_or_else(|| changed(of))?;
     let file = plan.catalog().open(of.source, plan.sources());
     let file = Arc::new(file.map_err(Error::Io)?);
     let pieces = pieces_of(&file).map_err(Error::Io)?;
@@ -323,7 +323,7 @@ fn write(
     let lasr_io::Location::Local(path) = file.location() else {
         return Err(Error::Misused("a remote file is indexed"));
     };
-    let is_same = || Seen::of(path).as_ref() == Some(&opened.seen);
+    let is_same = || Seen::of(&path.on_disk()).as_ref() == Some(&opened.seen);
     if !out.commit_if(is_same).map_err(of_output)? {
         return Err(changed(of));
     }

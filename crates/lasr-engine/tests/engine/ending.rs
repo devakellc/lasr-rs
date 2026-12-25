@@ -22,6 +22,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::made::{Call, Dir, Hooked, Input, data, hooked, pool, run, tiles};
+use super::schema;
 
 /// How a call goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -306,7 +307,9 @@ fn outputs(dir: &Dir) -> Vec<String> {
 }
 
 fn report(dir: &Dir) -> Value {
-    serde_json::from_str(&dir.read("report.json")).unwrap()
+    let report = serde_json::from_str(&dir.read("report.json")).unwrap();
+    schema::assert_valid("report", &report);
+    report
 }
 
 #[test]
@@ -572,6 +575,7 @@ fn files_of_failed(call: Call<'_>, failed: &[&str], whole: &[&str]) {
 /// is whole.
 #[test]
 fn an_interrupted_run_leaves_whole_files_alone() {
+    let mut interrupted_with_files = 0;
     for merged in [false, true] {
         for call in OF_CHUNK.into_iter().chain(OF_RUN) {
             let is_once = ["prepare", "finish", "result"].contains(&call);
@@ -596,12 +600,130 @@ fn an_interrupted_run_leaves_whole_files_alone() {
                 // Without the call there is no signal, and no error.
                 let error = ended.error.expect(&what).error;
                 assert!(matches!(error, Error::Interrupted(_)), "{what}: {error:?}");
-                assert_eq!(report(&dir)["outcome"], "interrupted", "{what}");
+                let report = report(&dir);
+                assert_eq!(report["outcome"], "interrupted", "{what}");
+                // D454: what is there, and nothing else.
+                let there = left.iter().filter(|name| name.ends_with(".las"));
+                let mut there: Vec<String> = there.map(|name| dir.text(name)).collect();
+                // Those of `west` come first.
+                there.reverse();
+                let new = json!({"listed": there, "others": 0});
+                assert_eq!(report["new_files"], new, "{what}");
+                interrupted_with_files += usize::from(!there.is_empty());
                 assert_ne!(dir.read("progress"), "100", "{what}");
                 assert!(!merged || left.is_empty(), "{what}");
             }
         }
     }
+    assert!(interrupted_with_files > 0);
+}
+
+/// D454: a file that is written in the turn of its chunk, which here waits for the one
+/// before, is named like the others, and all of them in the order of the chunks.
+#[test]
+fn files_written_in_turn_are_told() {
+    let stages = json!([
+        {"algoname": "write_las", "output": "@/*.las"},
+        {"algoname": "local_maximum", "ws": 15, "output": "@/*.geojson"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"}
+    ]);
+    let dir = Dir::new();
+    let taken = dir.0.join("b.tif").join("in");
+    let east_is_written = AtomicU64::new(0);
+    let disk = move |path: &std::path::Path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.contains(".las") && name.contains("east") {
+            east_is_written.store(1, Ordering::Relaxed);
+        } else if name.contains(".las") {
+            // The first chunk ends after the second. Whichever does, the report is the same.
+            let start = std::time::Instant::now();
+            while east_is_written.load(Ordering::Relaxed) == 0 && start.elapsed().as_secs() < 5 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::fs::create_dir_all(&taken)
+    };
+    let (ended, _, report) = on_a_disk((&json!({}), &stages), &dir, false, disk);
+    let message = ended.message.unwrap();
+    assert!(message.contains("cannot give its name to"), "{message}");
+    let names = ["west.las", "west.geojson", "east.las", "east.geojson"];
+    let listed = report["new_files"]["listed"].as_array().unwrap();
+    let listed = listed.iter().map(|name| name.as_str().unwrap());
+    let listed = listed.map(|name| name.rsplit(['/', '\\']).next().unwrap());
+    assert!(listed.eq(names), "{report}");
+}
+
+/// D454: a file that is written in its turn and cannot get its name ends the run once its
+/// chunk has written others. The report names every file that is there, once.
+#[test]
+fn the_other_files_of_a_chunk_that_fails_in_its_turn_are_told() {
+    let stages = json!([
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/*.tif"},
+        {"algoname": "local_maximum", "ws": 15, "output": "@/*.geojson"},
+        {"algoname": "write_las", "output": "@/*.las"}
+    ]);
+    for blocked in ["west", "east"] {
+        for keep_going in [false, true] {
+            let dir = Dir::new();
+            let taken = dir.0.join(format!("{blocked}.geojson"));
+            let within = taken.join("in");
+            let disk = move |_: &std::path::Path| std::fs::create_dir_all(&within);
+            let (ended, _, report) = on_a_disk((&json!({}), &stages), &dir, keep_going, disk);
+            let what = format!("{blocked} {keep_going}: {:?}", ended.message);
+            assert!(ended.error.is_some(), "{what}");
+            std::fs::remove_dir_all(&taken).unwrap();
+            // Names within the directory: the report writes `/` on Windows too.
+            let place = dir.text("").replace('\\', "/");
+            let texts = |files: &Value| -> Vec<String> {
+                let files = files.as_array().unwrap().iter();
+                let files = files.map(|file| file.as_str().unwrap().replace('\\', "/"));
+                files
+                    .map(|file| file.strip_prefix(&place).unwrap().to_owned())
+                    .collect()
+            };
+            let mut told = texts(&report["new_files"]["listed"]);
+            assert!(!told.iter().any(|name| name.contains(blocked)), "{what}");
+            let chunks = report["failed_chunks"]["listed"].as_array().unwrap();
+            assert_eq!(chunks.len(), 1, "{what}");
+            assert_eq!(chunks[0]["name"], blocked, "{what}");
+            let of_failed = texts(&chunks[0]["files"]);
+            assert_eq!(of_failed, [".tif", ".las"].map(|e| format!("{blocked}{e}")));
+            told.extend(of_failed);
+            told.sort();
+            assert_eq!(told, dir.names(), "{what}");
+        }
+    }
+}
+
+/// D454: of a run that failed the report names the files of the chunks that were done,
+/// 1,000 at most, those of the first chunks whatever thread was the first to end one,
+/// and counts the others.
+#[test]
+fn the_first_of_many_new_files_are_told() {
+    let stages = json!([
+        {"algoname": "hulls", "output": "@/a/*.geojson"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"}
+    ]);
+    let dir = Dir::new();
+    let taken = dir.0.join("b.tif").join("in");
+    let disk = move |_: &std::path::Path| std::fs::create_dir_all(&taken);
+    let small = json!({"chunk": 4.5});
+    let (ended, _, report) = on_a_disk((&small, &stages), &dir, false, disk);
+    let message = ended.message.unwrap();
+    assert!(message.contains("cannot give its name to"), "{message}");
+    let there = std::fs::read_dir(dir.0.join("a")).unwrap().count();
+    assert!(there > 1000, "{there}");
+    let new = &report["new_files"];
+    assert_eq!(new["others"], there - 1000);
+    let listed = new["listed"].as_array().unwrap();
+    assert_eq!(listed.len(), 1000);
+    // The number of the chunk is the last thing in the name.
+    let numbers = listed.iter().map(|name| {
+        let name = name.as_str().unwrap().strip_suffix(".geojson").unwrap();
+        name.rsplit_once('_').unwrap().1.parse::<usize>().unwrap()
+    });
+    assert!(numbers.eq(0..1000), "{listed:?}");
 }
 
 /// EN-45: a chunk beside another, which run at once on one thread too, gives no file its name
@@ -883,6 +1005,8 @@ fn files_that_are_new_when_a_later_name_cannot_be_given_are_told() {
                 assert_eq!(chunks.len(), 1, "{report}");
                 assert_eq!(chunks[0]["name"], "west_0");
                 assert!(listed(&chunks[0]["files"]), "{report}");
+                // In one place alone (D454).
+                assert_eq!(report["new_files"], json!({"listed": [], "others": 0}));
             } else {
                 assert!(
                     chunks.is_empty() && listed(&report["new_files"]["listed"]),

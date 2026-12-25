@@ -71,7 +71,7 @@ fn sources() -> ByteSources {
 
 /// The `ept.json` of the dataset in a directory of the repository.
 fn dataset(relative: &str) -> Location {
-    Location::Local(golden::path(relative).join("ept.json"))
+    Location::local(golden::path(relative).join("ept.json"))
 }
 
 fn open(location: &Location) -> EptDataset {
@@ -201,7 +201,7 @@ impl Copy {
     }
 
     fn location(&self) -> Location {
-        Location::Local(self.0.join("ept.json"))
+        Location::local(self.0.join("ept.json"))
     }
 
     fn path(&self) -> &Path {

@@ -1789,19 +1789,66 @@ against lasR's baselines are left to the comparison with lasR.
 
 ## 11. Phase 6: ready for bindings
 
-**Goal.** Make it cheap to put R and Python front ends on the engine.
+**Goal.** Make it cheap to put R and Python front ends on the engine. No front
+end is written, and nothing is published or proposed to lasR (OQ-409).
 
-Work: a stable library interface; the C function of BN-1; documented schemas
-of the result and report JSON. A trial in the lasR repository runs its R and
-Python test suites through this engine for the supported stages. Work of this
-phase may be merged (User, 2026-12-25).
+**Start.** P6a-3 and P6c-1 need only the program and can start at once. The
+others work on what `lasr run` does around the engine, and start when no other
+package changes `lasr-cli/src/run.rs`. The questions are answered (D395 to
+D402), but for OQ-401, on the C interface, which changes QR-15 and is answered
+with P6b-1; P6c-2 waits for that. What a stop leaves behind on Windows (OQ-121)
+stays as D177 has it, so that P6a-4 is a page. Phase 6 may go into `main` as
+phases 1 to 5 did (User, 2026-12-25): after an independent review, a full check,
+and continuous integration on the three systems.
 
-P6c-1 is that trial, built for good (D401, D402): `tools/bindings` runs lasR's
-own tests through `lasr run`, and the nightly workflow holds each to a list of
-what it gives and why (`docs/benchmarks.md`, P6c-1).
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P6-0 | This section, section 13 of the specification, a first trial | BN-1 to BN-9 | lasR's own tests were run through lasR and through `lasr run`, and each that fails is explained (`docs/benchmarks.md`, P6-0) |
+| P6a-1 | The library interface: `lasr_engine::api` | BN-1, BN-3, BN-4 | `lasr-cli` names nothing of `lasr-engine` but this module and `process` (D406), which a test of the workspace checks, and all of its tests pass unchanged. A pipeline comes from text too. What a run needs and what a stage makes can be asked without a run. A list of the public items is in the repository, and a test fails when it changes. *Built*, with the trees and outlines of phase 4: a stage that makes something else gets a line in `Makes` (`api/pipeline.rs`), where a new `Product` does not compile without one, in `api.txt` and in the schema of the pipeline |
+| P6a-2 | A run inside another program | BN-4, BN-5 | In one process: two runs at once, with other numbers of threads and other budgets, give the results of each alone; runs at once with the default budget have 60 % of what the others were not given, and what one had is free when it ends (D432); ten one after the other leave no thread, no open file and no scratch file; the same after a stop, but on Windows while a server hangs (P6a-4); a run is stopped while a server does not answer the first request of the catalog, and at every later moment that the tests of EN-45 know; a run works after one was dropped, after a panic in a stage, and in a process made by `fork` after a run; the limit of open files, the handlers of signals and the hook of panics of the program are what they were, a write that fails ends no process, whatever it does with `SIGPIPE` and `SIGXFSZ` (D441); and nothing is printed. *Built*: all of it but for `fork`, which a test in Rust cannot call without `unsafe`: tried by hand, 50 times, and a test of P6b-1. [c-interface.md](c-interface.md) has the C interface on paper, with its tests |
+| P6a-3 | The JSON as an interface | BN-8, BN-9 | `docs/results.md` and four schemas: result, report, the options as JSON (BN-1) and the events (BN-4), of which P6a-1 and P6b-1 take the last two. Every `result.json` of the golden files that lasr-rs gives, and a report of each way that a run can end, are valid; a key that is taken away, renamed or of another type fails a test. The report has `format` |
+| P6a-4 | A stop on Windows while a server hangs (D177, OQ-121) | BN-5, EN-43 | `docs/results.md` says what stays behind, and for how long. *Done*: option (a) of OQ-121 stands, and nothing is built |
+| P6b-1 | The C interface: `lasr-capi` | BN-7, QR-15 | A program in C, built by the compiler of each platform, runs a pipeline, shows its events, which are valid by their schema, stops one, and gets every kind of outcome. Null, text that is not UTF-8, calls in the wrong order and a panic give errors. Its tests run under Miri where no file is read, and under the address sanitizer of the C compiler. The header is checked against the functions. *There already*, since they need no `unsafe`: `Pipeline::to_json` with its schema, and `Run::has_ended`; and on paper the header, its rules and these tests ([c-interface.md](c-interface.md)) |
+| P6c-1 | lasR's own tests, for good | VF-2, VF-5 | A script runs them in a second image, with `testthat`, `terra` and `sf`, through lasR and through `lasr run`. A list in the repository names each test that fails and why: a stage that is not there, a deviation by its number, another text. The nightly run fails when a test does not give what the list says; one that passes now is named and is no failure. Built: `tools/bindings`, `docs/benchmarks.md`, P6c-1 |
+| P6c-2 | The same through the C interface | BN-4, BN-7 | The shims call `lasr-capi`, from Python by `ctypes` and from R by a small file in C, and the list is that of P6c-1. An interrupt in R and in Python stops a run, and progress shows in both |
+| P6-1 | Exit: documentation, traceability | | The exit below is met and recorded |
 
-**Exit.** The trial runs, and the list of failing tests is the list of
-unsupported stages and listed deviations, nothing else.
+What each waits for, and where it works:
+
+| ID | Waits for | Files | Shared files |
+|---|---|---|---|
+| P6a-1 | The stages of phase 4, whose results the interface names | `lasr-engine/src/api`, `lasr-cli/src` | `lib.rs`, the words of `pub` in `lasr-engine` |
+| P6a-2 | P6a-1 | `api`, `runner/pool`, a new test program | `runner/error`, `prepare` |
+| P6a-3 | Nothing | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
+| P6a-4 | Nothing | `docs/results.md` | |
+| P6b-1 | P6a-2, OQ-401 (the owner) | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
+| P6c-1 | Nothing | `tools/bindings` | the nightly workflow |
+| P6c-2 | P6b-1, P6c-1 | `tools/bindings` | |
+| P6-1 | all | | |
+
+The longest way is P6a-1, P6a-2, P6b-1, P6c-2. A stage that comes later
+adds its kind of result to `StageResult`, to the schema (P6a-3) and to the list
+of P6c-1.
+
+What P6a-1 finds in place, and what is missing:
+
+- `Prepared`, `Planned`, `Engine`, `Settings` and `Ended` are the parts, and
+  `lasr-cli/src/run.rs` puts them together in ten steps: signals, limits,
+  checks, pool, probes, run, and the files of result and report. A second caller
+  would write the same 150 lines.
+- `Prepared::read` takes the path of a file alone.
+- While a run is planned, `lasr` answers a signal by ending the process. A
+  library has to cancel the sources instead (`ByteSources::cancel`), and to come
+  back.
+- `tell` is called from the threads of the chunks, one at a time.
+- The hook of panics is set by the engine and calls the one before it; nothing
+  takes it away again.
+
+**Exit.** The nightly run of lasR's tests through the C interface passes with
+its list, and the list holds nothing but stages that are not supported,
+deviations of section 12 of the specification, other texts of errors, and gaps
+of the front end itself: what lasR's R code makes of a result, which the shim
+does not, such as the bin 0 of a histogram without points.
 
 ## 12. Traceability
 
@@ -1911,8 +1958,12 @@ exits.
 | VF-5 | P2b-4b |
 | VF-6 | P1-5; the replay of recorded traffic: P2a-4 |
 | VF-7 | P0-3 |
-| BN-1 | Phase 6 |
+| BN-1, BN-3 | P6a-1 |
 | BN-2 | P1-1 |
+| BN-4, BN-5 | P6a-2; a stop on Windows: P6a-4 |
+| BN-6 | None in version 1 (D398) |
+| BN-7 | P6b-1 |
+| BN-8, BN-9 | P6a-3 |
 
 ## 13. Risks
 
@@ -1927,6 +1978,7 @@ exits.
 | Platform differences | A test passes on Linux only; rasters of `sd`, `skew`, `kurt` differ in their last bits between systems | Three platforms in continuous integration from P0-1; EN-40 limits byte equality to one platform |
 | A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
 | A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
+| macOS loses the end of a named pipe | A reader of the progress, the log or the timings through a named pipe stands still on macOS though the run has closed it; `one_pipe_read_after_the_other` in `crates/lasr-cli/tests/run.rs` prints that the reader still waits | Not a fault of lasr-rs: a shell that writes and closes the pipe has it too (2026-12-25; stacks and open files of 14 cases). The reader had all bytes and waited in `read`; the writer had closed the pipe. It came with and without `F_SETNOSIGPIPE`, and with the pipe opened once and twice. Opening it to write and closing it once more woke the reader in 6 of 6 cases, which the test does on macOS; any other stop fails it. Said to users in `docs/pipelines.md` |
 | Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
 | Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; keys that the AWS command line gives (D415) for the rest |
 | The triangulation is hard to get right | The triangles of P3b-1 depend on the order of the points, or those of P3b-2 differ from them | P3-0 chose the port after comparing it with `spade` on whole sets (OQ-8). It made no prototype of PTD, and the loop of QR-13 was not found again (V303): P3b-1 shows that the triangulation ends, and P3b-2 is tested against P3b-1 |

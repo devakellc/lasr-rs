@@ -109,6 +109,8 @@ error and does not hide the others; the exit status is then 1.
 ## Documents
 
 - [Pipelines](docs/pipelines.md): the reference of the JSON of a pipeline.
+- [Results](docs/results.md): the result and the report of a run, for programs
+  that read them.
 - [Changelog](CHANGELOG.md): what a release has, and what differs from lasR.
 - [Specification](docs/spec.md): what is built, as numbered requirements.
 - [Implementation plan](docs/plan.md): in which order, and how each step is

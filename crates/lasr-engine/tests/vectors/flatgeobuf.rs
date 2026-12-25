@@ -40,7 +40,7 @@ impl End {
 /// The features that a GeoJSON file holds, written to a FlatGeobuf file without the engine.
 /// One without a feature has the attribute for numbers when its siblings have it.
 fn as_flatgeobuf(features: &[Value], numbers: Numbers) -> Vec<u8> {
-    let location = Location::Local("a.fgb".into());
+    let location = Location::local("a.fgb");
     let mut plan = FlatGeobufPlan::new(&location, layer(true)).unwrap();
     if numbers == Numbers::OfRun {
         plan = plan.with_numbers();

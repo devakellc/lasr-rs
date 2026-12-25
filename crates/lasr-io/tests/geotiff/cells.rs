@@ -307,7 +307,7 @@ fn an_error_ends_the_write_and_names_the_file() {
 
 #[test]
 fn a_raster_that_gdal_cannot_open_is_refused_before_it_is_made() {
-    let location = Location::Local("a.tif".into());
+    let location = Location::local("a.tif");
     let new = |grid: &Grid, bands: usize| {
         GeoTiffPlan::new(&location, grid, vec!["a"; bands], None).map_err(|e| e.to_string())
     };
@@ -337,7 +337,7 @@ fn a_file_that_may_pass_4_gib_is_a_bigtiff() {
         (37, 100, false),
         (38, 100, true),
     ] {
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let plan = GeoTiffPlan::new(&location, &wide(tiles), vec!["a"; bands], None).unwrap();
         assert_eq!(plan.is_big(), big, "{tiles} tiles, {bands} bands");
         let tables = 12 * u64::from(tiles) * bands as u64;

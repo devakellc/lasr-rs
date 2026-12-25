@@ -12,6 +12,7 @@
 //! removed. Parsing does not depend on the feature `remote`: a build without
 //! network access still recognises a remote location and refuses to open it.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use crate::error::Error;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Location {
     /// A path of the local file system.
-    Local(PathBuf),
+    Local(LocalPath),
     /// An `http://` or `https://` URL, also written `/vsicurl/` followed by
     /// the URL.
     Http(Url),
@@ -37,7 +38,75 @@ pub enum Location {
     },
 }
 
+/// A path of the local file system: how it was given, which is what every message and
+/// every result shows, and where it is.
+///
+/// A program that has lasr-rs inside may change its current directory while a run goes
+/// on (BN-5). So the names of a run are bound to the directory in which it was started,
+/// and neither way of taking the path is the one that comes by itself.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct LocalPath {
+    given: PathBuf,
+    /// Of a relative one: the directory that it starts in, instead of the current one.
+    from: Option<Arc<Path>>,
+}
+
+impl LocalPath {
+    /// The path as it was given.
+    pub fn given(&self) -> &Path {
+        &self.given
+    }
+
+    /// The path for the system: absolute, once it is known where it starts.
+    pub fn on_disk(&self) -> Cow<'_, Path> {
+        match &self.from {
+            Some(from) => from.join(&self.given).into(),
+            None => (&*self.given).into(),
+        }
+    }
+
+    /// A relative one that has no directory yet starts in this one.
+    #[must_use]
+    pub fn starting_in(self, directory: &Arc<Path>) -> Self {
+        let from = self.from.clone();
+        let from = from.or_else(|| self.given.is_relative().then(|| Arc::clone(directory)));
+        Self { from, ..self }
+    }
+
+    /// The path that `name` makes of this one, which starts where this one does.
+    #[must_use]
+    pub fn renamed(&self, name: impl FnOnce(&Path) -> PathBuf) -> Self {
+        Self {
+            given: name(&self.given),
+            from: self.from.clone(),
+        }
+    }
+}
+
+impl<P: Into<PathBuf>> From<P> for LocalPath {
+    fn from(path: P) -> Self {
+        Self {
+            given: path.into(),
+            from: None,
+        }
+    }
+}
+
 impl Location {
+    /// A path of the local file system.
+    pub fn local(path: impl Into<LocalPath>) -> Self {
+        Self::Local(path.into())
+    }
+
+    /// A relative path starts in this directory ([`LocalPath::starting_in`]).
+    #[must_use]
+    pub fn starting_in(self, directory: &Arc<Path>) -> Self {
+        match self {
+            Self::Local(path) => Self::Local(path.starting_in(directory)),
+            remote => remote,
+        }
+    }
+
     /// Parses a location as lasR pipelines give it (IO-2). A string is a URL
     /// when it starts with a scheme of two letters or more followed by
     /// `://`, so that Windows paths such as `C:\data` stay local paths. The
@@ -92,7 +161,7 @@ impl Location {
                 location: redact(text),
                 reason: "a URL starts with http://, https:// or s3://, with nothing before it",
             }),
-            None => Ok(Self::Local(PathBuf::from(text))),
+            None => Ok(Self::local(text)),
         }
     }
 
@@ -107,7 +176,7 @@ impl Location {
     pub fn shown_if_absent(&self) -> String {
         match self {
             Self::Local(path) => {
-                let text = path.to_string_lossy();
+                let text = path.given().to_string_lossy();
                 // The `?` with which Windows starts a full path starts no query.
                 match text.strip_prefix(VERBATIM) {
                     Some(rest) => format!("{VERBATIM}{}", redact(rest)),
@@ -194,9 +263,10 @@ impl Location {
             }
             Self::Local(path) => {
                 if Path::new(reference).has_root() {
-                    return Ok(Self::Local(PathBuf::from(reference)));
+                    return Ok(Self::local(reference));
                 }
-                let mut resolved = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                let parent = path.given().parent();
+                let mut resolved = parent.map(Path::to_path_buf).unwrap_or_default();
                 let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
                 for part in reference.split(separators) {
                     if !matches!(part, "" | ".") {
@@ -205,7 +275,7 @@ impl Location {
                 }
                 // A catalog keeps one per source: no spare capacity.
                 resolved.shrink_to_fit();
-                Ok(Self::Local(resolved))
+                Ok(Self::Local(path.renamed(|_| resolved)))
             }
         }
     }
@@ -216,7 +286,7 @@ impl Location {
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Local(path) => write!(f, "{}", path.display()),
+            Self::Local(path) => write!(f, "{}", path.given().display()),
             Self::Http(url) => write!(f, "{url}"),
             Self::S3 { bucket, key } => write!(f, "s3://{bucket}/{key}"),
         }
@@ -846,7 +916,7 @@ mod tests {
             (r"\\?\C:\tiles\a.las", r"\\?\C:\tiles\a.las"),
             (r"\\?\C:\a.las?X-Amz-Signature=SECRET", r"\\?\C:\a.las"),
         ] {
-            let location = Location::Local(PathBuf::from(path));
+            let location = Location::local(path);
             assert_eq!(location.shown_if_absent(), shown);
         }
         let remote = Location::parse("https://host/a.las?SECRET").unwrap();

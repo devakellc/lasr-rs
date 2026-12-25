@@ -19,7 +19,7 @@ mod name;
 
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lasr_io::Location;
 
@@ -125,7 +125,7 @@ fn usual(path: &str) -> String {
 /// that lost its scheme, whose signature is not shown (IO-4).
 pub(crate) fn shown(path: &Path) -> String {
     let whole = usual(&path.to_string_lossy());
-    let shown = Location::Local(PathBuf::from(&whole)).shown_if_absent();
+    let shown = Location::local(&whole).shown_if_absent();
     let shown = if shown == whole {
         shown
     } else {

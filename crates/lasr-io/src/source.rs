@@ -8,9 +8,10 @@ use std::fmt;
 use std::fs::File;
 use std::io;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::batch::Asked;
 #[cfg(feature = "remote")]
@@ -19,9 +20,10 @@ use crate::counters::IoCounts;
 use crate::cutoff::Cutoff;
 use crate::env::Environment;
 use crate::error::Error;
-use crate::location::Location;
+use crate::location::{LocalPath, Location};
 use crate::open_files::{OPEN_FILES, OpenFiles, SharedFile};
 use crate::settings::{HttpSettings, SchedulerSettings};
+use crate::threads::Threads;
 
 /// An object that answers "read this range" (IO-1). Readers work on byte
 /// sources only and never assume a file system. A source is shared by the
@@ -97,7 +99,7 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
 /// read to its end.
 pub struct LocalFile {
     location: Location,
-    path: PathBuf,
+    path: LocalPath,
     file: SharedFile,
     max_unit_bytes: u64,
 }
@@ -113,21 +115,26 @@ impl LocalFile {
     /// made a named pipe between that check and the opening still waits for
     /// ever.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_among(&OPEN_FILES, path)
+        Self::open_among(&OPEN_FILES, path.as_ref())
+    }
+
+    /// [`LocalFile::open`], of a path that may start in another directory.
+    pub(crate) fn open_local(path: &LocalPath) -> Result<Self, Error> {
+        Self::open_among(&OPEN_FILES, path.clone())
     }
 
     /// [`LocalFile::open`], with the descriptors of `files`.
     pub(crate) fn open_among(
         files: &'static OpenFiles,
-        path: impl AsRef<Path>,
+        path: impl Into<LocalPath>,
     ) -> Result<Self, Error> {
-        let path = path.as_ref().to_path_buf();
+        let path = path.into();
         let error = |error| Error::File {
-            path: path.clone(),
+            path: path.given().to_owned(),
             range: None,
             error,
         };
-        let kind = std::fs::metadata(&path).map_err(error)?;
+        let kind = std::fs::metadata(path.on_disk()).map_err(error)?;
         if kind.is_dir() {
             return Err(error(io::Error::new(
                 io::ErrorKind::IsADirectory,
@@ -142,7 +149,7 @@ impl LocalFile {
         }
         let file = SharedFile::open(files, &path).map_err(error)?;
         Ok(Self {
-            location: Location::Local(path.clone()),
+            location: Location::local(path.clone()),
             path,
             file,
             max_unit_bytes: SchedulerSettings::default().max_unit_bytes,
@@ -150,8 +157,8 @@ impl LocalFile {
     }
 
     /// [`LocalFile::open`], with the bound of a unit that `settings` give.
-    fn open_with(path: &Path, settings: &HttpSettings) -> Result<Arc<dyn ByteSource>, Error> {
-        let mut file = Self::open(path)?;
+    fn open_with(path: &LocalPath, settings: &HttpSettings) -> Result<Arc<dyn ByteSource>, Error> {
+        let mut file = Self::open_local(path)?;
         file.max_unit_bytes = settings.scheduler.max_unit_bytes;
         Ok(Arc::new(file))
     }
@@ -234,7 +241,7 @@ impl ByteSource for LocalFile {
         let start = range.start.min(length);
         let end = range.end.clamp(start, length);
         let error = |error| Error::File {
-            path: self.path.clone(),
+            path: self.path.given().to_owned(),
             range: Some(range.clone()),
             error,
         };
@@ -263,7 +270,7 @@ impl ByteSource for LocalFile {
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         let length = self.file.length();
-        check_length(&self.path, length, most)?;
+        check_length(self.path.given(), length, most)?;
         self.read(0..length)
     }
 
@@ -275,7 +282,7 @@ impl ByteSource for LocalFile {
 impl fmt::Debug for LocalFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LocalFile")
-            .field("path", &self.path)
+            .field("path", &self.path.given())
             .field("length", &self.file.length())
             .finish()
     }
@@ -309,6 +316,8 @@ pub struct ByteSources {
     #[cfg(feature = "remote")]
     scheduler: std::sync::Mutex<Option<Arc<crate::scheduler::Scheduler>>>,
     cancelled: AtomicBool,
+    /// Those that read the headers of a catalog.
+    threads: Threads,
 }
 
 impl ByteSources {
@@ -323,6 +332,7 @@ impl ByteSources {
             Self {
                 settings,
                 cancelled: AtomicBool::new(false),
+                threads: Threads::default(),
             }
         }
     }
@@ -340,6 +350,7 @@ impl ByteSources {
             client: std::sync::Mutex::new(None),
             scheduler: std::sync::Mutex::new(None),
             cancelled: AtomicBool::new(false),
+            threads: Threads::default(),
         }
     }
 
@@ -521,6 +532,28 @@ impl ByteSources {
         {
             scheduler.cancel();
         }
+    }
+
+    /// [Cancels](Self::cancel) them, and waits until their threads are gone, up to so
+    /// long: for a program that goes on after a run (BN-5). What can take longer is
+    /// what a cancel does not interrupt, the lookup of a name and the opening of a
+    /// connection, and on Windows a request whose server is silent (D177); such a thread
+    /// ends by its timeout.
+    pub fn end(&self, wait: Duration) {
+        self.cancel();
+        let until = Instant::now() + wait;
+        self.threads.join(until);
+        #[cfg(feature = "remote")]
+        {
+            use std::sync::PoisonError;
+            let scheduler = self.scheduler.lock();
+            let scheduler = scheduler.unwrap_or_else(PoisonError::into_inner).clone();
+            scheduler.iter().for_each(|scheduler| scheduler.join(until));
+        }
+    }
+
+    pub(crate) fn threads(&self) -> &Threads {
+        &self.threads
     }
 
     /// Lets go of the metadata kept of a remote object, whichever source read

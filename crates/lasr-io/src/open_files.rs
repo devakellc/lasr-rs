@@ -25,6 +25,7 @@ use std::sync::{
 use std::time::SystemTime;
 
 use crate::error::is_of_the_file;
+use crate::location::LocalPath;
 
 /// The most local files that the process holds open for reading at once,
 /// whatever the number of [`LocalFile`](crate::LocalFile)s, and so the most that
@@ -380,7 +381,7 @@ pub(crate) struct SharedFile {
 
 impl SharedFile {
     /// Opens a file, which the caller knows to be a regular one.
-    pub(crate) fn open(files: &'static OpenFiles, path: &Path) -> io::Result<Self> {
+    pub(crate) fn open(files: &'static OpenFiles, path: &LocalPath) -> io::Result<Self> {
         // Also for an opening that fails, which may have lowered the bound.
         let held = Held::new(files);
         let slot = Arc::new(Slot {
@@ -388,14 +389,14 @@ impl SharedFile {
             used: AtomicU64::new(0),
             opening: Mutex::new(()),
         });
-        let reading = files.open_into(&slot, || File::open(path))?;
+        let reading = files.open_into(&slot, || File::open(path.on_disk()))?;
         let metadata = reading.metadata();
         drop(reading);
         // Made before the error is given, so that the file is closed.
         let mut file = Self {
             files,
-            path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-            given: path.is_relative().then(|| path.to_path_buf()),
+            path: std::path::absolute(path.on_disk()).unwrap_or_else(|_| path.on_disk().into()),
+            given: (path.given().is_relative()).then(|| path.given().to_owned()),
             seen: Seen::default(),
             slot,
             _held: held,

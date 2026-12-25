@@ -681,7 +681,7 @@ impl ByteSource for Watched {
 
 fn watched(data: Vec<u8>, fails_at: Option<u64>, ended: Option<Ended>) -> (Arc<Watched>, CopcFile) {
     let source = Arc::new(Watched {
-        memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
+        memory: MemorySource::new(Location::local("made.copc.laz"), data),
         fails_at,
         ended,
         says: None,
@@ -790,7 +790,7 @@ impl Holes {
         data.extend(root);
         data.resize(data.len() + 32 * count as usize, 0);
         let source = Arc::new(Self {
-            memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
+            memory: MemorySource::new(Location::local("made.copc.laz"), data),
             from,
             reads: AtomicUsize::new(0),
         });
@@ -899,7 +899,7 @@ fn a_hierarchy_too_large_is_not_called_damaged() {
     let at = 375 + 54 + 48;
     data[at..at + 8].copy_from_slice(&((256u64 << 20) + 32).to_le_bytes());
     let source = Arc::new(Watched {
-        memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
+        memory: MemorySource::new(Location::local("made.copc.laz"), data),
         fails_at: None,
         ended: None,
         says: Some(1 << 40),

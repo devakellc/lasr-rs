@@ -342,7 +342,7 @@ pub struct Subject {
 impl Subject {
     /// The file at a path, whose bytes are read now when `in_memory`.
     pub fn new(path: &Path, in_memory: bool) -> Result<Self, Error> {
-        let location = Location::Local(path.to_path_buf());
+        let location = Location::local(path.to_path_buf());
         let memory = if in_memory {
             let bytes = LocalFile::open(path)?.read_all(MAX_IN_MEMORY)?;
             let source = MemorySource::new(location.clone(), bytes);
@@ -357,7 +357,7 @@ impl Subject {
         let Location::Local(path) = &self.location else {
             unreachable!("made from a path");
         };
-        LasFile::open(Arc::new(LocalFile::open(path)?))
+        LasFile::open(Arc::new(LocalFile::open(path.on_disk())?))
     }
 
     /// The checksum of what a [`Mode::Stream`] run reads, by the same reads in
