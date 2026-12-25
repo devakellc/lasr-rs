@@ -232,6 +232,9 @@ pub enum WarningKind {
         index: Location,
         /// Why.
         reason: String,
+        /// Whether `write_lax` with `overwrite` cannot put a new one in its place
+        /// either: it is no regular file, or may not be written to (D444).
+        is_in_the_way: bool,
     },
     /// The WKT that is the CRS of the source is longer than
     /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept and
@@ -1029,16 +1032,29 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
-            WarningKind::IndexNotUsed { index, reason } if *index == self.location => write!(
+            WarningKind::IndexNotUsed { index, reason, .. } if *index == self.location => write!(
                 f,
                 "the spatial index inside the file is not used: {reason}; without it a query \
                  decodes the whole file; the stage `write_lax` with `overwrite` makes it anew"
             ),
-            WarningKind::IndexNotUsed { index, reason } => write!(
-                f,
-                "the spatial index {index} is not used: {reason}; without it a query decodes the \
-                 whole file; the stage `write_lax` with `overwrite` makes it anew"
-            ),
+            WarningKind::IndexNotUsed {
+                index,
+                reason,
+                is_in_the_way,
+            } => {
+                let advice = match is_in_the_way {
+                    true => {
+                        "it is in the way of a new one: delete it, and the stage `write_lax` \
+                         makes one"
+                    }
+                    false => "the stage `write_lax` with `overwrite` makes it anew",
+                };
+                write!(
+                    f,
+                    "the spatial index {index} is not used: {reason}; without it a query decodes \
+                     the whole file; {advice}"
+                )
+            }
             WarningKind::WktNotParsed { feature, length } => {
                 match feature {
                     Some(feature) => write!(f, "the proj:wkt2 of feature {feature}")?,

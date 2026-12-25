@@ -2139,7 +2139,8 @@ with `embedded`, since `a.lax` would be read for both; and `embedded` with
 read first: delete it before.
 
 When a run ends with the error that an index is not that of its file, or warns
-that one is not used, `"overwrite": true` puts it right.
+that one is not used, `"overwrite": true` puts it right, or the warning says to
+delete what is in the way.
 
 Unlike lasR: COPC files are refused and not passed over, and a LAZ file is never
 changed in its place.
