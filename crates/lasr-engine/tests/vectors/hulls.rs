@@ -453,73 +453,152 @@ fn a_stopped_query_leaves_its_triangles_to_the_others() {
 }
 
 /// D437: a stop between two stages that write triangles would need two owners of a point,
-/// and is refused where queries share points.
+/// and is refused where a query that goes on reads points of the one that is stopped, for
+/// its buffer too: whatever the stages are, when the later one writes a file of the run.
 #[test]
 fn a_stop_between_two_writers_of_triangles_is_refused() {
-    let error = stopped_run(&rectangles(0.0), "", 2, 1).unwrap_err();
-    for part in [
-        "stops a query between",
-        "triangulate",
-        "hulls",
-        "put it before",
-        "two runs",
-    ] {
-        assert!(error.contains(part), "{part}: {error}");
+    let overlap = rectangles([20, 20, 60, 70], [40, 30, 90, 80]);
+    for kinds in WRITERS {
+        for endings in [["", ""], ["*", ""]] {
+            let error = Stopped::new(kinds, endings)
+                .run(&overlap, 2, 1)
+                .unwrap_err();
+            for part in [
+                "stops a query between",
+                kinds[1],
+                "Put it before",
+                "two runs",
+            ] {
+                assert!(error.contains(part), "{part}: {error}");
+            }
+        }
+        // It stops no query.
+        Stopped::new(kinds, ["", ""]).run(&overlap, 1, 1).unwrap();
+        // Queries that lie 0.4 m apart share triangles, and as far as the buffer reaches.
+        for east in [60.4, 89.0] {
+            let apart = rectangles([20.0, 20.0, 60.0, 60.0], [east, 20.0, 140.0, 60.0]);
+            Stopped::new(kinds, ["", ""]).run(&apart, 2, 1).unwrap_err();
+        }
     }
-    // It stops no query, and each query has files of its own.
-    stopped_run(&rectangles(0.0), "", 1, 1).unwrap();
-    stopped_run(&rectangles(0.0), "*", 2, 1).unwrap();
+    let run = |reader| Stopped::new(WRITERS[0], ["", ""]).run(&reader, 2, 1);
+    run(discs(48)).unwrap_err();
+    run(disc_and_rectangle(82)).unwrap_err();
 }
 
-/// D437: queries that share no point run, those whose boxes alone overlap among them.
+/// D437: a run whose later file misses no triangle is not refused, and the file is that of a
+/// run whose stop is before both stages: with queries of which none reads points of the
+/// other, though boxes around them touch, and with a file for each query (D423).
 #[test]
-fn a_stop_between_two_writers_runs_where_queries_share_no_point() {
-    let circles = |apart: f64| {
-        json!({"algoname": "reader", "xcenter": [0, apart], "ycenter": [0, apart],
-            "radius": [1000, 1000]})
-    };
-    stopped_run(&rectangles(1.5e7), "", 2, 1).unwrap();
-    stopped_run(&circles(1500.0), "", 2, 1).unwrap();
-    stopped_run(&circles(1400.0), "", 2, 1).unwrap_err();
-}
-
-/// D437: a stop before the first stage that writes triangles, or behind the last, is none
-/// between them.
-#[test]
-fn a_stop_beside_the_writers_of_triangles_runs() {
-    stopped_run(&rectangles(0.0), "", 2, 0).unwrap();
-    stopped_run(&rectangles(0.0), "", 2, 2).unwrap();
-}
-
-/// Two queries, the second from this X on.
-fn rectangles(east: f64) -> Value {
-    json!({"algoname": "reader", "xmin": [-1e7, east], "ymin": [-1e7, -1e7],
-        "xmax": [1e7, 2e7], "ymax": [1e7, 1e7]})
-}
-
-/// Plans a run that writes triangles twice, to files whose names end so, with a stop of the
-/// queries below an index at this place among the stages that write.
-fn stopped_run(reader: &Value, ending: &str, below: i64, at: usize) -> Result<(), String> {
-    let dir = Dir::new();
-    let points = [
-        [0, 0, 0],
-        [100, 0, 0],
-        [0, 100, 0],
-        [1_900_000_000, 200_000, 5],
-    ];
-    let file = write_las(&dir, "few.las", &points);
-    let mut stages = both(&dir, 0.0, "Z").as_array().unwrap().clone();
-    for (stage, name) in stages.iter_mut().zip(["mesh", "hulls"]) {
-        stage["output"] = dir.text(&format!("{name}{ending}.geojson")).into();
+fn a_stop_between_two_writers_that_misses_nothing_runs() {
+    let overlap = rectangles([20, 20, 60, 70], [40, 30, 90, 80]);
+    let apart = rectangles([20, 20, 60, 60], [91, 20, 140, 60]);
+    for kinds in WRITERS {
+        for (reader, endings) in [
+            (&apart, ["", ""]),
+            (&discs(55), ["", ""]),
+            (&disc_and_rectangle(87), ["", ""]),
+            (&overlap, ["", "*"]),
+            (&overlap, ["*", "*"]),
+        ] {
+            let stopped = Stopped::new(kinds, endings);
+            let found = stopped.run(reader, 2, 1).unwrap();
+            assert!(found.len() == 1 && found[0].len() > 500, "{found:?}");
+            assert!(
+                found == stopped.run(reader, 2, 0).unwrap(),
+                "{kinds:?} {reader}"
+            );
+        }
     }
-    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": below});
-    stages.insert(at, stop);
-    let catalog = json!({"algoname": "build_catalog", "files": [file], "buffer": 2000});
-    stages.splice(0..0, [catalog, reader.clone()]);
-    let input = Input::of(json!({ "pipeline": stages }).to_string().as_bytes());
-    let plan = input.try_plan().map_err(|e| e.to_string())?;
-    assert_eq!(plan.chunks().len(), 2);
-    Ok(())
+}
+
+/// D437: a stop behind the last stage that writes triangles is none between them.
+#[test]
+fn a_stop_behind_the_writers_of_triangles_runs() {
+    let overlap = rectangles([20, 20, 60, 70], [40, 30, 90, 80]);
+    for kinds in WRITERS {
+        let stopped = Stopped::new(kinds, ["", ""]);
+        let behind = stopped.run(&overlap, 2, 2).unwrap();
+        assert!(behind == stopped.run(&overlap, 1, 1).unwrap(), "{kinds:?}");
+    }
+}
+
+const WRITERS: [[&str; 2]; 3] = [
+    ["triangulate", "triangulate"],
+    ["triangulate", "hulls"],
+    ["hulls", "triangulate"],
+];
+
+fn rectangles<T: Copy + Into<f64>>(a: [T; 4], b: [T; 4]) -> Value {
+    let of = |k: usize| [a[k].into(), b[k].into()];
+    json!({"algoname": "reader", "xmin": of(0), "ymin": of(1), "xmax": of(2), "ymax": of(3)})
+}
+
+/// Two discs of 20 m whose middles lie so far apart along each axis.
+fn discs(apart: i32) -> Value {
+    let at = [40, 40 + apart];
+    json!({"algoname": "reader", "xcenter": at, "ycenter": at, "radius": [20, 20]})
+}
+
+/// A disc of 20 m, and a rectangle north-east of it from this X and Y on.
+fn disc_and_rectangle(from: i32) -> Value {
+    json!({"algoname": "reader", "xcenter": [40], "ycenter": [40], "radius": [20],
+        "xmin": [from], "ymin": [from], "xmax": [140], "ymax": [140]})
+}
+
+/// Runs with two stages that write triangles, the files of each named with an ending.
+struct Stopped {
+    kinds: [&'static str; 2],
+    endings: [&'static str; 2],
+    dir: Dir,
+    file: String,
+}
+
+impl Stopped {
+    fn new(kinds: [&'static str; 2], endings: [&'static str; 2]) -> Self {
+        let (mut r, dir) = (Random::new(437), Dir::new());
+        let mut some = || [r.below(16_001), r.below(16_001), r.below(500)].map(|v| v as i32);
+        let points: Vec<_> = (0..1500).map(|_| some()).collect();
+        let file = write_las(&dir, "all.las", &points);
+        Self {
+            kinds,
+            endings,
+            dir,
+            file,
+        }
+    }
+
+    /// What the files of the second stage hold when the queries below an index are stopped
+    /// at this place among the two; or why there is no plan.
+    fn run(&self, reader: &Value, below: i64, at: usize) -> Result<Vec<String>, String> {
+        let mesh = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z"});
+        let mut stages = Vec::new();
+        for (number, (kind, ending)) in self.kinds.iter().zip(self.endings).enumerate() {
+            let mut stage = match *kind {
+                "hulls" => json!({"algoname": "hulls", "connect": "of"}),
+                _ => mesh.clone(),
+            };
+            stage["output"] = self.dir.text(&format!("{number}{ending}.geojson")).into();
+            stages.push(stage);
+        }
+        let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": below});
+        stages.insert(at, stop);
+        let catalog = json!({"algoname": "build_catalog", "files": [self.file], "buffer": 30});
+        let mut of_hulls = mesh;
+        of_hulls["uid"] = "of".into();
+        stages.splice(0..0, [catalog, reader.clone(), of_hulls]);
+        let of_second = || {
+            let names = self.dir.names().into_iter();
+            names.filter(|name| name.starts_with('1'))
+        };
+        of_second().for_each(|name| std::fs::remove_file(self.dir.0.join(name)).unwrap());
+        let input = Input::of(json!({ "pipeline": stages }).to_string().as_bytes());
+        let plan = input.try_plan().map_err(|e| e.to_string())?;
+        assert_eq!(plan.chunks().len(), 2);
+        let files = no_files();
+        is_well(&run(Engine::new(&plan).unwrap(), &pool(2), &files, |_| {}));
+        let read = |name| std::fs::read_to_string(self.dir.0.join(name)).unwrap();
+        Ok(of_second().map(read).collect())
+    }
 }
 
 /// A lake at the edge of two files: the triangles across it have corners that a chunk does

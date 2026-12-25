@@ -1575,9 +1575,16 @@ of 2:
 }
 ```
 
+A triangle at the edge of a stopped file or square belongs to one chunk, and when
+that is the stopped one no other writes it. So two runs, of which each stops
+the files that the other does not, have each triangle once together. To have the
+triangles along the edge in one run, leave the file out by `noprocess` instead:
+its neighbour writes them.
+
 Between two stages that write triangles, `triangulate` with an `output` or
-[`hulls`](#hulls), it cannot stop a query that overlaps another one when they write
-one file for the run. Put it before the first of them, or use two runs.
+[`hulls`](#hulls) with `connect`, it cannot stop a query of which another one
+reads points, for its buffer too, when the later stage writes one file for the
+run. Put it before the first of them, or use two runs.
 
 Unlike lasR: it works in every pipeline, also in one that streams.
 
