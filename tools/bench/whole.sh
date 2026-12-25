@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# The measurements that end phase 2b (plan P2b-4, docs/benchmarks.md): `lasr run`
+# beside lasR, for QR-3 and QR-5 to QR-7:
+#
+#   sg docker -c 'tools/bench/whole.sh OUT [TILES]'
+#
+# TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It needs
+# the machine alone, 5 GB in /dev/shm, where the tiles are copied and the outputs
+# written, 15 GB of memory, the network for the parts `remote` and `second`, which fetch
+# about 5 and 2 GB, and docker with two images: that of tools/reference, and that of
+# tools/bench/lasr-ept, which has the lasR that QR-5 is held against.
+#
+# It writes OUT/whole.log, the log of tools/bench/whole.py, and OUT/tables.md. OUT
+# must not exist yet. The parts, what they do, and the rule for a disturbed round are
+# in tools/bench/whole.py; PARTS="cells raster", ROUNDS and CPUS are as for
+# tools/bench/engine.sh, and THREADS="1 16" runs those numbers of threads alone.
+set -euo pipefail
+
+if [ $# -lt 1 ]; then
+    sed -n '2,/^set -/{/^#/p}' "$0" >&2
+    exit 2
+fi
+mkdir "$1"
+OUT=$(cd "$1" && pwd)
+TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
+TILES=$(cd "$TILES" && pwd)
+cd "$(dirname "$0")/../.."
+if [ -n "$(git status --porcelain)" ]; then
+    echo "commit first: a measurement of record names its commit" >&2
+    exit 2
+fi
+read -ra parts <<<"${PARTS:-cells raster memory remote second}"
+for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_EPT_IMAGE:-lasr-rs-ept:67b1cb14}"; do
+    timeout 60 docker image inspect "$image" >/dev/null
+done
+cargo build --release -p lasr-cli
+cargo build --release -p lasr-engine --example compute
+WORK=$(mktemp -d /dev/shm/lasr-rs-whole-XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
+
+python3 tools/bench/whole.py run "$OUT/whole.log" --data "$WORK" --parts "${parts[@]}" \
+    --rounds "${ROUNDS:-7}" --passes "${PASSES:-5}" ${THREADS:+--threads $THREADS} ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean}
+python3 tools/bench/whole.py tables "$OUT/whole.log" >"$OUT/tables.md"
+echo "done: $OUT/tables.md"

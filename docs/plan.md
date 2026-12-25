@@ -1044,6 +1044,22 @@ What P2a-4h leaves to the parts that build on it:
   an error of R. It was tried on tiles of a million points alone: try the check
   on the full ones before the night of the measurement.
 
+What P2b-4b, the scripts of the measurements, leaves to the rest of P2b-4:
+
+- `tools/bench/night.sh` makes every measurement of record that is left, QR-1 to
+  QR-7, those of the exit of phase 3 and the runs of OQ-6 but the first two, in
+  pieces of two hours at most that can each run alone; `docs/benchmarks.md`, "The
+  night of the measurements", says what must be there. Nothing was measured for
+  the record.
+- P3-2 and P4-2. The comparison of the times with lasR runs once, by
+  `tools/bench/terrain_time.py`; that the results are lasR's is what
+  `tools/bench/terrain.py` shows. `normalize`, `heights-tiles`, `tops` and
+  `canopy-tops` have not run beside lasR yet, so try each once before the night.
+- P5a-1. The time of COPC files beside lasR that D370 asks for is in no script.
+- The runs 1 and 2 of the note on P2b-4 below the table of phase 1 are left out
+  of the night. A host that is not S3 is still to be found: D337 names one that
+  is.
+
 What P2a-5b leaves to the parts that build on it (`lasr_engine::engine`; the
 text of `Execute` is for the author of a stage):
 
