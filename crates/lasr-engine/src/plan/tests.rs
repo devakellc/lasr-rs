@@ -703,6 +703,73 @@ fn random_splits_own_what_the_whole_did() {
     assert!(whose.iter().all(|&count| count > 100), "{whose:?}");
 }
 
+/// D452: the pieces of a file that is run alone are those of a run over that file, with a
+/// buffer of its points and of no other file; one that is not cut has none.
+#[test]
+fn the_pieces_of_a_file_alone_are_those_of_a_run_over_it() {
+    let boxes = [
+        [0.0, 0.0, 30.0, 20.0],
+        [25.0, 5.0, 60.0, 33.0],
+        [60.0, 5.0, 61.0, 6.0],
+    ];
+    let split = Split {
+        target: 1,
+        max_depth: 3,
+    };
+    let root = bounds([-1.0, -1.0, 63.0, 63.0]);
+    let count = |b: &BoundingBox| Ok(u64::from(b.xmax() - b.xmin() > 5.0) * 2);
+    let cut = |of: Chunks| {
+        let mut chunks = of;
+        let result = chunks.split::<PlanError>(&split, |_| Some(root), |_, b| count(b));
+        result.unwrap();
+        chunks
+    };
+    let buffer = asked(3.0);
+    let of_run = Chunks::new(sources(&boxes), &Cutting::default()).unwrap();
+    let all = cut(of_run.with_buffer_of_pieces(buffer));
+    let scaling = [Scaling::new(0.01, 0.0).unwrap(); 2];
+    let places = |chunk: &Chunk, source: usize| {
+        let steps = || (-2..64).map(|at| at * 100);
+        let points = steps().flat_map(|x| steps().map(move |y| (x, y)));
+        let (x, y): (Vec<i32>, Vec<i32>) = points.unzip();
+        let mut places = Vec::new();
+        chunk.test(source, scaling).places(&x, &y, &mut places);
+        places
+    };
+    let mut at = 0;
+    for (source, b) in boxes.iter().enumerate() {
+        let cutting = Cutting {
+            buffer,
+            ..Cutting::default()
+        };
+        let alone = cut(Chunks::new(sources(&[*b]), &cutting).unwrap());
+        assert_eq!(alone.len() > 1, source < 2);
+        for other in alone.iter() {
+            let chunk = all.get(at).unwrap();
+            at += 1;
+            assert_eq!(chunk.index(), source);
+            assert_eq!((chunk.core(), chunk.piece()), (other.core(), other.piece()));
+            let own = [ChunkSource {
+                index: source,
+                core: true,
+            }];
+            assert_eq!(chunk.sources(), own);
+            let width = all.buffer_of(&chunk).width();
+            if source == 2 {
+                assert_eq!(width, 0.0);
+                continue;
+            }
+            assert_eq!(width, 3.0);
+            assert_eq!(chunk.kept(), other.kept());
+            assert_eq!(chunk.region(source), other.region(0));
+            let found = places(&chunk, source);
+            assert!(found.contains(&Place::Buffer));
+            assert!(found == places(&other, 0));
+        }
+    }
+    assert_eq!(at, all.len());
+}
+
 /// EN-12: the order of the cells and their names, those of a file whose box
 /// does not fill its octree.
 #[test]

@@ -129,6 +129,8 @@ pub struct Chunks {
     /// The box of the catalog.
     catalog: BoundingBox,
     buffer: Buffer,
+    /// That of the pieces of files that are run alone, in their own file.
+    of_pieces: Option<Buffer>,
     cut: Cut,
     /// The chunks, in the order of DM-17 to DM-19, the pieces of one that was
     /// split in its place.
@@ -293,6 +295,7 @@ impl Chunks {
             boxes,
             catalog,
             buffer: cutting.buffer,
+            of_pieces: None,
             cut,
             entries,
             pieces: Vec::new(),
@@ -351,9 +354,31 @@ impl Chunks {
         self.catalog
     }
 
-    /// The buffer of the run.
+    /// The same for files that are run alone (`independent_files`), made without a buffer:
+    /// the pieces of one that is [split](Self::split) have this, of points of their own
+    /// file and of no other, as in a run over that file (D452).
+    #[must_use]
+    pub fn with_buffer_of_pieces(self, buffer: Buffer) -> Self {
+        Self {
+            of_pieces: Some(buffer),
+            ..self
+        }
+    }
+
+    /// The buffer of the run, which files that are run alone have not, but for their
+    /// pieces ([`buffer_of`](Self::buffer_of)).
     pub fn buffer(&self) -> Buffer {
         self.buffer
+    }
+
+    /// The buffer of a chunk: that of the run, or that of a piece.
+    pub fn buffer_of(&self, chunk: &Chunk) -> Buffer {
+        self.buffer_at(chunk.piece().is_some())
+    }
+
+    fn buffer_at(&self, is_piece: bool) -> Buffer {
+        let of_pieces = self.of_pieces.filter(|_| is_piece);
+        of_pieces.unwrap_or(self.buffer)
     }
 
     /// The queries that meet no source and make no chunk, each a warning of

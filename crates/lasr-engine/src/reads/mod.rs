@@ -568,11 +568,10 @@ impl<'c> ReadPlan<'c> {
             .map(|crs| metres_of_unit(crs.as_ref(), latitude))
             .collect();
         let mut beyond = vec![0; descriptions.len()];
-        let (buffer, judged) = if options.independent_files {
-            (Buffer::NONE, Vec::new())
-        } else {
+        let (buffer, judged) = {
             let (mut needs, judged) = needs(pipeline, catalog.crs(), latitude, &descriptions);
-            if queries.is_empty() {
+            // A file alone has no gap between files.
+            if queries.is_empty() && !options.independent_files {
                 let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
                 let cells: Vec<Option<f64>> = (0..descriptions.len())
                     .map(|stage| describe::cell(pipeline, stage, cell_of))
@@ -589,9 +588,16 @@ impl<'c> ReadPlan<'c> {
             chunk: options.chunk,
             queries,
             noprocess: options.noprocess.as_deref(),
-            buffer,
+            // Of files that are run alone only the pieces have one (D452).
+            buffer: match options.independent_files {
+                true => Buffer::NONE,
+                false => buffer,
+            },
         };
-        let chunks = Chunks::new(catalog.sources().iter().map(Source::of).collect(), &cutting)?;
+        let mut chunks = Chunks::new(catalog.sources().iter().map(Source::of).collect(), &cutting)?;
+        if options.independent_files {
+            chunks = chunks.with_buffer_of_pieces(buffer);
+        }
         warnings.extend(chunks.missed().iter().copied().map(ReadWarning::Missed));
         let mut plan = Self {
             decoded: Decoded::of(pipeline, &descriptions),
@@ -890,9 +896,9 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The part of the plane that a chunk needs of the raster of a `load_raster`: its
-    /// core region and the buffer of the run, for every stage that takes it.
+    /// core region and its buffer, for every stage that takes it.
     fn raster_area(&self, stage: usize, chunk: &Chunk) -> Option<Area> {
-        let areas = self.raster_areas(stage, chunk, self.chunks.buffer().width());
+        let areas = self.raster_areas(stage, chunk, self.chunks.buffer_of(chunk).width());
         areas.reduce(|a, b| {
             [
                 a[0].min(b[0]),
@@ -1287,11 +1293,13 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep which chunk owns them
     /// ([`PointCloud::owners`](lasr_core::PointCloud::owners)): a stage writes the
-    /// triangles that the chunk owns, and it is one of several.
+    /// triangles that the chunk owns, and it is one of several, which files that are run
+    /// alone are not, but for their pieces.
     pub fn keeps_owners(&self, chunk: &Chunk) -> bool {
         let to = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let is_alone = self.pipeline.catalog().independent_files && chunk.piece().is_none();
         self.chunks().len() > 1
-            && !self.pipeline.catalog().independent_files
+            && !is_alone
             && self.writers_of_triangles().any(|writer| writer < to)
     }
 
@@ -1535,7 +1543,7 @@ impl<'c> ReadPlan<'c> {
         let moved = self.pipeline.moved_before(stage);
         let moved = moved.and_then(|_| self.box_at(stage, chunk, 0.0));
         let core = moved.unwrap_or(chunk.frame());
-        let reach = self.chunks.buffer().reach();
+        let reach = self.chunks.buffer_of(chunk).reach();
         let bounds = BoundingBox::new(
             core.xmin() - reach,
             core.ymin() - reach,
@@ -1567,7 +1575,7 @@ impl<'c> ReadPlan<'c> {
         let Some(core) = self.box_at(stage, chunk, 0.0) else {
             return 0;
         };
-        let reach = self.chunks.buffer().reach();
+        let reach = self.chunks.buffer_of(chunk).reach();
         let bounds = BoundingBox::new(
             core.xmin() - reach,
             core.ymin() - reach,
@@ -1596,7 +1604,7 @@ impl<'c> ReadPlan<'c> {
     /// that of the box around the core region and its buffer (DM-30), where a matrix has
     /// moved the points the box that holds it then.
     fn product_area(&self, stage: usize, chunk: &Chunk) -> f64 {
-        let around = self.box_at(stage, chunk, self.chunks.buffer().width());
+        let around = self.box_at(stage, chunk, self.chunks.buffer_of(chunk).width());
         around.map_or(0.0, |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()))
     }
 
