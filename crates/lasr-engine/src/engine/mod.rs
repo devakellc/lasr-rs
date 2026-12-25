@@ -13,7 +13,7 @@ mod dynamic;
 mod ended;
 mod indexing;
 mod join;
-mod outlook;
+pub(crate) mod outlook;
 mod stages;
 mod telling;
 
@@ -27,15 +27,17 @@ pub use contract::{
     StageRun,
 };
 pub use ended::{Ended, FailedChunk};
-pub use outlook::Outlook;
+pub use outlook::{Outlook, split_to_fit};
 pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::ProductKind;
 use crate::platform::Signal;
-use crate::reads::ReadPlan;
+use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
-use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
+use crate::runner::{
+    Error, Failure, Ordered, OrderedSink, Peak, Pool, Runner, Warning, caught, note_places,
+};
 use crate::trees::{Numbers, Owners};
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
@@ -263,7 +265,20 @@ impl<'p, 'c> Engine<'p, 'c> {
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;
         runner.interrupted = settings.interrupted;
-        let warn = |warning: crate::runner::Warning| telling.of_run(warning.to_string());
+        let run_kind = RunKind {
+            budget: settings.budget,
+            keep_going: settings.keep_going,
+        };
+        let warn = |warning: Warning| {
+            // Where no point is read the plan knows which chunks are small enough (D433).
+            let such = match &warning {
+                Warning::ChunkTooLarge { cut: true, .. } => {
+                    outlook::smaller(plan, run_kind, threads)
+                }
+                _ => Smaller::Unknown,
+            };
+            telling.of_run(format!("{warning}{such}"));
+        };
         runner.warn = &warn;
         let ended = |place, result: Result<(), &Error>| telling.ended(place, result);
         runner.ended = &ended;
@@ -319,6 +334,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             products.push(stage.as_ref().and_then(|stage| stage.product()));
         }
         let mut joined = Joined::new(plan, &self.stages, run_of);
+        let peak = Peak::start();
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
             let mut sinks: Vec<&dyn Ordered> = vec![&sink];
@@ -361,6 +377,9 @@ impl<'p, 'c> Engine<'p, 'c> {
                 Err(failed) => error = Some(of_run(failed)),
             }
         }
+        // The end of the run may take more than its chunks did (EN-28).
+        let of_chunks = outcome.outcome.peak_memory;
+        outcome.outcome.peak_memory = of_chunks.max(peak.end());
         closing.ran(outcome, &joined.counted);
         error
     }

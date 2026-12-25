@@ -4,7 +4,7 @@ use lasr_core::BoundingBox;
 
 use super::boxes::{Edges, edges};
 use super::owner::{Cell, boxed};
-use super::{Chunks, Core, Cut, Entry, MAX_CHUNKS, PieceOf, PlanError, chunk};
+use super::{Chunk, Chunks, Core, Cut, Entry, MAX_CHUNKS, PieceOf, PlanError, chunk};
 use crate::pipeline::Query;
 
 /// When a chunk is split.
@@ -95,6 +95,60 @@ impl Chunks {
         Ok(())
     }
 
+    /// Splits the chunks by file that are too large along the lines whose X or Y is a
+    /// multiple of `side`, and puts their pieces in their place: what is done where the
+    /// cells of a chunk count and not its points (D438). Other chunks stay whole.
+    ///
+    /// # Errors
+    ///
+    /// [`PlanError::TooMany`] when the run would have more than [`MAX_CHUNKS`] pieces. The
+    /// chunks are then as they were.
+    pub(crate) fn split_into_squares(
+        &mut self,
+        side: f64,
+        is_too_large: impl Fn(&Chunk) -> bool,
+    ) -> Result<(), PlanError> {
+        if !matches!(self.cut, Cut::File { .. }) {
+            return Ok(());
+        }
+        let mut entries = Vec::with_capacity(self.entries.len());
+        let mut pieces = self.pieces.clone();
+        for (place, entry) in self.entries.iter().enumerate() {
+            let whole = self.may_split(entry);
+            let whole = whole.filter(|_| is_too_large(&self.describe(place, entry)));
+            let Some([west, south, east, north]) = whole.map(|(_, core)| edges(&core)) else {
+                entries.push(*entry);
+                continue;
+            };
+            let most = MAX_CHUNKS - pieces.len();
+            let cols = strips(side, west, east, most)?;
+            let rows = strips(side, south, north, most)?;
+            if rows.len().saturating_mul(cols.len()) > most {
+                return Err(PlanError::TooMany);
+            }
+            if rows.len() * cols.len() < 2 {
+                entries.push(*entry);
+                continue;
+            }
+            // From north to south, then from west to east.
+            let cells = rows.iter().rev().flat_map(|[south, north]| {
+                cols.iter()
+                    .map(|[west, east]| Cell([*west, *south, *east, *north]))
+            });
+            for (number, cell) in (0..).zip(cells) {
+                entries.push(Entry {
+                    index: entry.index,
+                    // Below `MAX_CHUNKS`.
+                    piece: Some(pieces.len() as u32),
+                });
+                pieces.push(PieceOf { number, cell });
+            }
+        }
+        self.entries = entries;
+        self.pieces = pieces;
+        Ok(())
+    }
+
     /// The one source whose points a chunk owns and its core region, when it
     /// may be split.
     fn may_split(&self, entry: &Entry) -> Option<(usize, BoundingBox)> {
@@ -128,6 +182,29 @@ impl Chunks {
         };
         Some((source, core))
     }
+}
+
+/// The parts of a side from `low` to `high` between the multiples of `side` strictly
+/// inside it, without end on the outside; no more than `most`.
+fn strips(side: f64, low: f64, high: f64, most: usize) -> Result<Vec<[Option<f64>; 2]>, PlanError> {
+    // As many as a number of this kind tells apart.
+    let farthest = low.abs().max(high.abs()) / side;
+    if !(farthest < 2_f64.powi(52) && (high - low) / side < most as f64) {
+        return Err(PlanError::TooMany);
+    }
+    let first = (low / side).floor();
+    let lines = (0..).map(|n| (first + f64::from(n)) * side);
+    let inside = lines
+        .skip_while(|line| *line <= low)
+        .take_while(|line| *line < high);
+    let mut strips = Vec::new();
+    let mut before = None;
+    for line in inside {
+        strips.push([before, Some(line)]);
+        before = Some(line);
+    }
+    strips.push([before, None]);
+    Ok(strips)
 }
 
 /// The cells that a core region is cut into along an octree whose root is

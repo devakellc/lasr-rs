@@ -172,7 +172,7 @@ fn files_of_run(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> BTreeMap<String,
 }
 
 /// The number and the place of each feature of a file.
-fn features(file: &[u8]) -> Vec<(usize, [u64; 3])> {
+pub fn features(file: &[u8]) -> Vec<(usize, [u64; 3])> {
     let layer: Value = serde_json::from_slice(file).unwrap();
     let features = layer["features"].as_array().unwrap().iter();
     features

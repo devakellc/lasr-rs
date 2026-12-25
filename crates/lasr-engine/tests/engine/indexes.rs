@@ -245,6 +245,59 @@ fn what_is_refused() {
     assert_eq!(left.len(), names.len() + 4, "{left:?}");
 }
 
+/// What has the name of an index and is none stays without `overwrite`, whatever it is:
+/// a warning names it, the file gets no index, beside or inside, and is read without
+/// one (D444).
+#[test]
+fn a_file_that_is_no_index_stays() {
+    let kinds = ["text", "empty", "directory", "nothing", "file"];
+    let kinds = if cfg!(unix) { &kinds[..] } else { &kinds[..3] };
+    for kind in kinds {
+        for (from, embedded) in [(LAS, false), (LAZ, false), (LAZ, true)] {
+            let dir = Dir::new();
+            let name = if from == LAS { "a.las" } else { "a.laz" };
+            let files = copies(&dir, &[(from, name)]);
+            let lax = dir.0.join("a.lax");
+            std::fs::write(dir.0.join("other"), "mine").unwrap();
+            match *kind {
+                "text" => std::fs::write(&lax, "mine").unwrap(),
+                "empty" => std::fs::write(&lax, "").unwrap(),
+                "directory" => std::fs::create_dir(&lax).unwrap(),
+                #[cfg(unix)]
+                "nothing" => std::os::unix::fs::symlink("not there", &lax).unwrap(),
+                #[cfg(unix)]
+                "file" => std::os::unix::fs::symlink("other", &lax).unwrap(),
+                _ => unreachable!(),
+            }
+            let state = || {
+                let of = std::fs::symlink_metadata(&lax).unwrap();
+                let points = std::fs::read(&files[0]).unwrap();
+                let link = std::fs::read_link(&lax).ok();
+                (dir.names(), of.file_type(), of.len(), link, points)
+            };
+            let before = state();
+            let stages = json!([{"algoname": "summarise"}, stage(embedded, false)]);
+            let input = Input::new(&files, &json!({}), &stages);
+            let plan = input.plan();
+            let told: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
+            let what = format!("{kind}, {name}, {embedded}: {told:?}");
+            assert_eq!(told.len(), 1, "{what}");
+            assert!(told[0].contains("a.lax is not used"), "{what}");
+            assert!(told[0].contains("`overwrite`"), "{what}");
+            let ended = go(&plan);
+            assert!(plan.warnings_of_sources().is_empty(), "{what}");
+            assert!(state() == before, "{what}: {:?}", dir.names());
+            assert_eq!(dir.read("other"), "mine");
+            let plain = Input::new(
+                &[data(from)],
+                &json!({}),
+                &json!([{"algoname": "summarise"}]),
+            );
+            assert_eq!(ended.results, go(&plain.plan()).results, "{what}");
+        }
+    }
+}
+
 /// A file that a link names is replaced where it is, and one that may not be written to
 /// is refused.
 #[cfg(unix)]

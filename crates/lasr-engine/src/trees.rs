@@ -332,15 +332,40 @@ pub struct Numbers(Mutex<Table>);
 
 #[derive(Debug, Default)]
 struct Table {
-    trees: HashMap<TreeKey, Known>,
-    /// The trees in the chunks that own them, by the places of these, in a run whose files
-    /// are run alone; else `None`, and all are in `trees`.
-    by_owner: Option<HashMap<(TreeKey, usize), Known>>,
+    trees: KnownTrees,
     /// Whether a chunk that ended well shows it, by the provisional number.
     shown: Vec<bool>,
     /// How many features there are so far, a tree of several queries being one.
     features: u32,
     owners: Owners,
+}
+
+/// What is known of the trees.
+#[derive(Debug)]
+enum KnownTrees {
+    /// By their keys.
+    OfRun(HashMap<TreeKey, Known>),
+    /// In a run whose files are run alone, by the file too, whose pieces see the same trees.
+    /// The cells of its raster count from its own corner, and another file has the same for
+    /// others. Those of a loaded raster count from the corner of that: there the same key is
+    /// one tree, of which each file has a number of its own.
+    OfFiles(HashMap<(TreeKey, usize), Known>),
+}
+
+impl Default for KnownTrees {
+    fn default() -> Self {
+        Self::OfRun(HashMap::new())
+    }
+}
+
+impl KnownTrees {
+    /// A tree of the chunk with this [index](crate::plan::Chunk::index).
+    fn of(&mut self, key: TreeKey, index: usize) -> &mut Known {
+        match self {
+            Self::OfRun(trees) => trees.entry(key).or_insert(UNKNOWN),
+            Self::OfFiles(trees) => trees.entry((key, index)).or_insert(UNKNOWN),
+        }
+    }
 }
 
 /// The numbers of a tree, [`NONE`] where it has none.
@@ -372,7 +397,10 @@ impl Known {
 impl Numbers {
     pub(crate) fn new(owners: Owners) -> Self {
         Self(Mutex::new(Table {
-            by_owner: (owners == Owners::Files).then(HashMap::new),
+            trees: match owners {
+                Owners::Files => KnownTrees::OfFiles(HashMap::new()),
+                Owners::One | Owners::Queries => KnownTrees::default(),
+            },
             owners,
             ..Table::default()
         }))
@@ -385,34 +413,22 @@ impl Numbers {
 
     /// The provisional numbers of these trees, each below [`MOST_TREES`], the same for a
     /// tree whoever asks. To be asked for those that get a cell, all of a chunk at once.
-    /// `chunk` is the [place](crate::plan::Chunk::place) of the chunk that sees them.
+    /// `index` is [that](crate::plan::Chunk::index) of the chunk that sees them, which the
+    /// pieces of a file share.
     ///
     /// # Errors
     ///
     /// More trees than cells can tell apart, which ends the run.
     pub fn provisional<'t>(
         &self,
-        chunk: usize,
+        index: usize,
         seen: impl IntoIterator<Item = &'t Tree>,
     ) -> Result<Vec<u32>, Error> {
         // Whatever the caller does goes before the lock.
-        let seen: Vec<_> = (seen.into_iter())
-            .map(|tree| (tree.key, tree.is_owned))
-            .collect();
+        let seen: Vec<_> = seen.into_iter().map(|tree| tree.key).collect();
         let mut table = self.table();
-        let Table {
-            trees,
-            by_owner,
-            shown,
-            ..
-        } = &mut *table;
-        let number = |(key, is_owned)| {
-            let known = match by_owner.as_mut().filter(|_| is_owned) {
-                Some(by_owner) => by_owner.entry((key, chunk)).or_insert(UNKNOWN),
-                None => trees.entry(key).or_insert(UNKNOWN),
-            };
-            known.number(shown)
-        };
+        let Table { trees, shown, .. } = &mut *table;
+        let number = |key| trees.of(key, index).number(shown);
         seen.into_iter().map(number).collect()
     }
 
@@ -435,24 +451,26 @@ impl Numbers {
     /// trees.
     pub(crate) fn is_shown(&self, key: &TreeKey) -> bool {
         let table = self.table();
-        let known = table.trees.get(key);
+        let known = match &table.trees {
+            KnownTrees::OfRun(trees) => trees.get(key),
+            KnownTrees::OfFiles(_) => None,
+        };
         let provisional = known.map(|known| known.provisional as usize);
         provisional.is_some_and(|at| table.shown.get(at).is_some_and(|&is_shown| is_shown))
     }
 
     /// The features of the next chunk, in the order of the chunks: the trees that it owns,
-    /// in that of its product.
-    pub(crate) fn join(&self, chunk: usize, owned: &[TreeKey]) -> Result<(), Error> {
+    /// in that of its product. `index` is as in [`provisional`](Self::provisional).
+    pub(crate) fn join(&self, index: usize, owned: &[TreeKey]) -> Result<(), Error> {
         let mut table = self.table();
         let Table {
             trees,
-            by_owner,
             features,
             owners,
             ..
         } = &mut *table;
         for &key in owned {
-            let known = trees.entry(key).or_insert(UNKNOWN);
+            let known = trees.of(key, index);
             if *owners == Owners::Queries && known.feature != NONE {
                 continue;
             }
@@ -462,9 +480,6 @@ impl Numbers {
             // The first, should there be several.
             if known.feature == NONE {
                 known.feature = *features;
-            }
-            if let Some(by_owner) = by_owner {
-                by_owner.entry((key, chunk)).or_insert(UNKNOWN).feature = *features;
             }
             *features += 1;
         }
@@ -483,18 +498,21 @@ impl Numbers {
         let table = self.table();
         let mut finals = vec![NONE; table.shown.len()];
         let mut others = Vec::new();
-        let trees = table.trees.iter().map(|(key, known)| (*key, None, known));
-        let by_owner = table.by_owner.iter().flatten();
-        let by_owner = by_owner.map(|((key, chunk), known)| (*key, Some(*chunk), known));
-        for (key, chunk, known) in trees.chain(by_owner) {
+        let mut add = |key: TreeKey, index: usize, known: &Known| {
             if known.provisional == NONE {
-                continue;
+                return;
             }
             let provisional = known.provisional as usize;
             if known.feature != NONE {
                 finals[provisional] = known.feature;
             } else if table.shown[provisional] {
-                others.push((key, chunk, provisional));
+                others.push((key, index, provisional));
+            }
+        };
+        match &table.trees {
+            KnownTrees::OfRun(trees) => trees.iter().for_each(|(key, known)| add(*key, 0, known)),
+            KnownTrees::OfFiles(trees) => {
+                (trees.iter()).for_each(|((key, index), known)| add(*key, *index, known));
             }
         }
         if others.len() > (MOST_TREES - table.features) as usize {
@@ -511,8 +529,11 @@ impl Numbers {
     /// grows (EN-23).
     pub(crate) fn held(&self) -> u64 {
         let table = self.table();
-        let by_owner = table.by_owner.as_ref().map_or(0, of_map);
-        of_map(&table.trees) + by_owner + table.shown.capacity() as u64
+        let trees = match &table.trees {
+            KnownTrees::OfRun(trees) => of_map(trees),
+            KnownTrees::OfFiles(trees) => of_map(trees),
+        };
+        trees + table.shown.capacity() as u64
     }
 }
 
@@ -652,13 +673,25 @@ mod tests {
             numbers.join(0, &[tree(1, true).key]).unwrap();
             let both = [tree(1, true).key, tree(2, true).key];
             numbers.join(1, &both).unwrap();
-            // One that sees it and does not own it has the first.
+            // One that sees it and does not own it has the first; in a file of its own it is
+            // another tree, without a feature there. The next piece of a file has that of
+            // the piece that owns it.
             let beside = numbers.provisional(2, &[tree(1, false)]).unwrap();
-            numbers.show(&beside);
+            let piece = numbers.provisional(1, &[tree(1, false)]).unwrap();
+            numbers.show(&[beside[0], piece[0]]);
             let finals = numbers.finals().unwrap();
             let all = provisional.map(|n| finals.of(n));
             assert_eq!(all, expected.map(Some), "{owners:?}");
-            assert_eq!(finals.of(beside[0]), Some(0));
+            let found = [finals.of(beside[0]), finals.of(piece[0])];
+            let is_alone = owners == Owners::Files;
+            assert_eq!(
+                found,
+                if is_alone {
+                    [Some(3), Some(1)]
+                } else {
+                    [Some(0); 2]
+                }
+            );
         }
     }
 

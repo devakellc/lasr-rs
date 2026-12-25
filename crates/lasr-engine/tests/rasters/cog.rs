@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 
 use super::corpus::Image;
 use super::gaps;
-use super::golden;
+use super::golden::{self, sha256};
 use super::made::{Dir, Input, data, text, tiles};
 use super::random::Rng;
-use super::runs::{Made, WAYS, image, made, odd_crs, steps, stopped_at};
+use super::runs::{FAR, Made, WAYS, Way, image, made, odd_crs, steps, stopped_at};
 
 fn raster(output: &str, methods: &[&str], res: f64) -> Value {
     json!({"algoname": "rasterize", "res": res, "window": res, "method": methods,
@@ -704,4 +704,107 @@ fn what_stays_beside_a_new_cog_is_told() {
     let told = made.warnings.iter().filter(|w| w.contains("cog.tif.ovr"));
     assert_eq!(told.count(), 1, "{:?}", made.warnings);
     full(&made.files["cog.tif"]);
+}
+
+/// The files that `write_cog` writes in runs, by the names that `cog.py` gives them:
+/// rasters of points over one chunk and several, with overviews and without, of two bands
+/// and with cells that hold nothing, one of a filter and one of a triangulation.
+fn of_runs(way: Way) -> Vec<(String, Vec<u8>)> {
+    let tin = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"});
+    let heights = json!({"algoname": "rasterize", "res": 0.2, "connect": "t", "uid": "r"});
+    let of_points = |methods: &[&str], res, window| {
+        let mut maker = raster("", methods, res);
+        maker["window"] = json!(window);
+        maker
+    };
+    let mean = json!({"algoname": "focal", "connect": "m", "size": 1.0, "uid": "r"});
+    let mut before = of_points(&["max"], 0.2, 0.5);
+    before["uid"] = json!("m");
+    let cases = [
+        (
+            "bands",
+            "bilinear",
+            70,
+            vec![of_points(&["max", "count"], 0.1, 0.25)],
+        ),
+        ("mode", "mode", 40, vec![of_points(&["count"], 0.2, 0.5)]),
+        ("one", "cubic", 0, vec![of_points(&["z_mean"], 0.2, 3.0)]),
+        ("small", "nearest", 70, vec![of_points(&["max"], 5.0, 12.0)]),
+        ("focal", "average", 70, vec![before, mean]),
+        ("tin", "bilinear", 70, vec![tin, heights]),
+    ];
+    let cases = cases
+        .into_iter()
+        .map(|(name, resampling, chunk, mut stages)| {
+            let dir = Dir::new();
+            let name = format!("run_{name}.{resampling}.tif");
+            let mut last = cog(&dir.text(&name));
+            last["resampling"] = json!(resampling);
+            stages.push(last);
+            let text = document(&tiles(), &json!({"chunk": chunk}), &json!(stages));
+            let mut made = made(&text, &dir, way, &|| false).well();
+            let bytes = made.files.remove(&name).unwrap();
+            (name, bytes)
+        });
+    cases.collect()
+}
+
+#[test]
+#[ignore = "writes into target/cog, for tools/reference/cog.py"]
+fn write_the_cog_files_of_runs() {
+    let dir = golden::path("target/cog");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, bytes) in of_runs(WAYS[0]) {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+}
+
+/// The exit of phase 5: GDAL's script for Cloud Optimized GeoTIFF files, and GDAL itself,
+/// found nothing to say of the files that `write_cog` writes in runs (IO-60). The files are
+/// those that it saw, by their digests, however the run goes.
+#[test]
+fn gdal_validated_the_cog_files_of_runs() {
+    let known = golden::json(&golden::path("tests/golden/cog/gdal.json"));
+    let files = known["files"].as_object().unwrap();
+    let count = files.keys().filter(|name| name.starts_with("run_")).count();
+    for way in FAR {
+        let made = of_runs(way);
+        assert_eq!(made.len(), count);
+        for (name, bytes) in made {
+            let found = &files[&name];
+            let digest = sha256::hex(&sha256::sha256(&bytes));
+            assert_eq!(found["sha256"], digest, "{name} {way:?}");
+            assert_eq!(found["messages"], json!([]), "{name}");
+            assert_eq!(found["layout"], "COG", "{name}");
+            let image = full(&bytes);
+            assert_eq!(
+                found["size"],
+                json!([image.size[1], image.size[0]]),
+                "{name}"
+            );
+            for (band, (title, cells)) in
+                found["bands"].as_array().unwrap().iter().zip(&image.bands)
+            {
+                assert_eq!(band["name"], *title, "{name}");
+                let cells: Vec<u8> = cells.iter().flat_map(|v| v.to_le_bytes()).collect();
+                assert_eq!(
+                    band["sha256"],
+                    sha256::hex(&sha256::sha256(&cells)),
+                    "{name}"
+                );
+            }
+            let overviews = found["overviews"].as_array().unwrap();
+            assert_eq!(
+                overviews.is_empty(),
+                name.starts_with("run_small"),
+                "{name}"
+            );
+            for overview in overviews {
+                for band in overview["bands"].as_array().unwrap() {
+                    assert_eq!(band["unequal"], 0, "{name}");
+                    assert!(band["valid"].as_u64().unwrap() > 0, "{name}");
+                }
+            }
+        }
+    }
 }

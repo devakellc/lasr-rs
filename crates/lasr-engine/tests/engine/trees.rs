@@ -190,7 +190,7 @@ impl Execute for Grower<'_> {
         assert!(chunk.connected::<Trees>(ConnectKey::Connect1).is_err());
         assert!(chunk.connected::<Trees>(ConnectKey::Connect).is_err());
         let trees: &Trees = chunk.connected(ConnectKey::Connect2)?;
-        let place = chunk.plan().place();
+        let (place, index) = (chunk.plan().place(), chunk.plan().index());
         let numbers = chunk.numbers(ConnectKey::Connect2)?;
         if place == 0 {
             let more = (0..self.more).map(|i| Tree {
@@ -199,11 +199,11 @@ impl Execute for Grower<'_> {
                 height: 0.0,
                 is_owned: false,
             });
-            numbers.provisional(place, &more.collect::<Vec<_>>())?;
+            numbers.provisional(index, &more.collect::<Vec<_>>())?;
         }
         (self.then)("end", place)?;
         let all = trees.all();
-        let provisional = numbers.provisional(place, all)?;
+        let provisional = numbers.provisional(index, all)?;
         let cells = all.iter().zip(provisional);
         Ok(cells
             .map(|(tree, number)| (tree.key, tree.is_owned, number))

@@ -6,8 +6,9 @@ when something that worked changes.
 
 ## 0.1.0 (unreleased)
 
-The first version: pipelines of lasR, run by one program that needs nothing else
-installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
+The first version of lasr-rs, a rewrite of lasR in Rust: pipelines of lasR, run
+by one program that needs nothing else installed, on Linux (x86-64 and arm64),
+macOS (arm64) and Windows (x86-64).
 
 ### What it has
 
@@ -21,7 +22,9 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   virtual point clouds (`.vpc`), on this machine, over HTTP and HTTPS, and on
   S3. Of a remote source only what is needed is fetched, many requests at once;
   what fails for a moment is tried again.
-- Chunks by file, by squares, or by discs and rectangles, with a buffer.
+- Chunks by file, by squares, or by discs and rectangles, with a buffer. A file
+  that is marked `noprocess` gives its points to the buffers of the others and to
+  the surfaces that later stages take, and has no output of its own.
 - Filters with lasR's conditions and with a subset of the flags of LAStools, and
   `-depth` for COPC and EPT.
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
@@ -29,9 +32,10 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes
   LAS, LAZ and COPC files; `rasterize` with metrics, or with the values of
   `triangulate`, to GeoTIFF files and virtual rasters; `triangulate` and `hulls`,
-  which write triangles and outlines to GeoJSON files; `filter_grid`,
-  `sampling_pixel`, `sampling_poisson` and `sampling_voxel`, which thin points,
-  and `sort`; `classify_with_csf` and `classify_with_ptd` for the ground;
+  which write triangles and outlines to GeoJSON or FlatGeobuf files;
+  `filter_grid`, `sampling_pixel`, `sampling_poisson` and `sampling_voxel`, which
+  thin points, and `sort`; `classify_with_csf` and `classify_with_ptd` for the
+  ground;
   `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
   `spikefree`, which makes a raster of the canopy without pits, and `focal` and
   `pit_fill`, which work on the cells of a raster; `write_cog`, which writes a
@@ -39,10 +43,10 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   neighbours of a point; `load_matrix`, and `load_raster`, which reads GeoTIFF
   files; `transform_with`, which moves points by a matrix or gives them heights
   above a raster or a triangulation; `local_maximum`, which finds the tops of
-  trees among points or in a raster and writes them to a GeoJSON file;
-  `region_growing`, which finds the crowns of trees; `neighborhood_metrics` for
-  the metrics of the points around each tree; and `write_lax`, which makes the
-  spatial indexes of LAS and LAZ files. The
+  trees among points or in a raster and writes them to GeoJSON or FlatGeobuf
+  files; `region_growing`, which finds the crowns of trees;
+  `neighborhood_metrics` for the metrics of the points around each tree; and
+  `write_lax`, which makes the spatial indexes of LAS and LAZ files. The
   [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
@@ -54,9 +58,9 @@ Where it differs, it does so on purpose; section 12 of the
 [specification](docs/spec.md) has the whole list with the reasons. What a user
 notices first:
 
-- The other stages of lasR are not there yet. A pipeline with one is refused, by
-  its name, before anything is read. Stages that run R or Python code are not
-  planned.
+- `write_pcd` and `write_vpc` are not there yet, and stages that run R or Python
+  code are not planned. A pipeline with one of them is refused, by its name,
+  before anything is read.
 - A point on an edge between two chunks or tiles belongs to one of them, where
   lasR counts it in both.
 - What is wrong in a pipeline or missing among the sources is an error before
@@ -66,7 +70,8 @@ notices first:
   leaves no half-written file.
 - One number of threads takes the place of the four parallel strategies. The
   strategies of a pipeline are read and give that number.
-- No `.lax` file is written beside the sources.
+- No `.lax` file is written beside the sources, unless the pipeline has a
+  `write_lax`.
 - `classify_with_ipf` looks as far as its `radius`, and `svd` and
   `neighborhood_metrics` as far as their `r`,
   lasR only as far as the square root of it.
