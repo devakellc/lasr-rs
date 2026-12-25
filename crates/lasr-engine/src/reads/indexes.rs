@@ -2,7 +2,7 @@
 //! catalog that has none, or for each with `overwrite`. What cannot be done is refused
 //! here, before anything is written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lasr_io::{Location, SourceKind, SpatialIndex, Warning, WarningKind};
 
@@ -61,25 +61,29 @@ pub(super) fn is_of_index(warning: &ReadWarning) -> bool {
     )
 }
 
-/// Whether two warnings say the same: of an index that is not used they may differ in
-/// the advice, which `embedded` changes.
-fn is_same(one: &ReadWarning, other: &ReadWarning) -> bool {
-    let of = |warning: &ReadWarning| match warning {
+/// What a warning of an index that is not used says, without the advice, which
+/// `embedded` changes: the file, the index and the reason.
+fn said(warning: &ReadWarning) -> Option<(&Location, &Location, &str)> {
+    match warning {
         ReadWarning::Source(Warning {
             location,
             kind: WarningKind::IndexNotUsed { index, reason, .. },
-        }) => Some((location.clone(), index.clone(), reason.clone())),
+        }) => Some((location, index, reason)),
         _ => None,
-    };
-    one == other || of(one).is_some_and(|one| of(other) == Some(one))
+    }
 }
 
 /// The warnings of the sources that the plan has not given: `write_lax` warns of an
 /// index that stays before the file is read.
 pub(super) fn not_told(late: Vec<(usize, ReadWarning)>, told: &[ReadWarning]) -> Vec<ReadWarning> {
+    let of_indexes: HashSet<_> = told.iter().filter_map(said).collect();
+    let others: Vec<_> = told.iter().filter(|old| said(old).is_none()).collect();
     let late = late.into_iter().map(|(_, warning)| warning);
-    late.filter(|new| !told.iter().any(|old| is_same(old, new)))
-        .collect()
+    late.filter(|new| match said(new) {
+        Some(new) => !of_indexes.contains(&new),
+        None => !others.contains(&new),
+    })
+    .collect()
 }
 
 /// The indexes to make, each file claimed. Warns of those that stay and cannot be used.
@@ -162,8 +166,12 @@ pub(super) fn planned(
             if let Some(unused) = unused.map(ReadWarning::Source) {
                 // Reading the file has said it, or will, without `embedded` in mind.
                 let mut late = super::lock(&plan.late);
-                match late.iter_mut().find(|(_, old)| is_same(old, &unused)) {
-                    Some((_, old)) => *old = unused,
+                let of_file = late.iter_mut().filter(|(of, _)| *of == index);
+                match of_file
+                    .map(|(_, old)| old)
+                    .find(|old| said(old) == said(&unused))
+                {
+                    Some(old) => *old = unused,
                     None => warnings.push(unused),
                 }
             }
