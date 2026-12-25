@@ -72,8 +72,13 @@ fn a_point_on_the_edge_of_a_file_is_in_one() {
     };
     let each: Vec<&[[i32; 3]]> = of_squares.iter().map(Vec::as_slice).collect();
     let whole = of_squares.concat();
-    for points in [&each[..], &[&whole], &each[..1]] {
-        let expected: Vec<i64> = points.concat().iter().map(|p| i64::from(p[2])).collect();
+    // The box of the north-west ends at the corner where that of the north-east begins, and
+    // no file has the cell to the south-east: the point there is of the north-east alone.
+    let north_west = [&of_squares[1][..], &[[2000, 3000, 99]]].concat();
+    let corner = [each[0], &north_west, each[2]];
+    for points in [&each[..], &[&whole], &each[..1], &corner] {
+        let mut expected: Vec<i64> = points.concat().iter().map(|p| i64::from(p[2])).collect();
+        expected.sort_unstable();
         for catalog in [
             json!({}),
             json!({"independent_files": true}),

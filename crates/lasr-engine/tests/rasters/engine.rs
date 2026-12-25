@@ -13,6 +13,7 @@ use lasr_core::{
     TILE_SIZE, Tile,
 };
 use lasr_engine::output::{Claims, OutputFiles, OutputName, ScratchFile};
+use lasr_engine::pipeline::Query;
 use lasr_engine::plan::{Buffer, Chunk, Chunks, Need, Place};
 use lasr_engine::raster::{
     ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Patch, Store,
@@ -157,10 +158,45 @@ fn read<'a>(chunk: &Chunk, sources: &'a [Source]) -> Vec<Kept<'a>> {
     kept
 }
 
+/// Whether a point lies in a query.
+fn holds(query: &Query, x: f64, y: f64) -> bool {
+    match *query {
+        Query::Circle {
+            x: cx,
+            y: cy,
+            radius,
+        } => (cx - x).powi(2) + (cy - y).powi(2) <= radius * radius,
+        Query::Rectangle(b) => {
+            (b.xmin()..=b.xmax()).contains(&x) && (b.ymin()..=b.ymax()).contains(&y)
+        }
+    }
+}
+
+/// Whether a metric that streams takes a point of the buffer (DM-32): with queries, and of
+/// those around the pieces of one, the piece in which the nearest place of the query lies.
+fn takes(chunk: &Chunk, chunks: &Chunks, point: &Kept<'_>) -> bool {
+    if chunk.query().is_none() || chunks.buffer().width() == 0.0 {
+        return false;
+    }
+    let (Some(piece), Some(core)) = (chunk.piece(), chunk.core().bounds()) else {
+        return true;
+    };
+    let whole = piece.whole;
+    let x = point.x.clamp(whole.xmin(), whole.xmax());
+    let y = point.y.clamp(whole.ymin(), whole.ymax());
+    let is_beyond = (x, y) != (point.x, point.y);
+    is_beyond
+        && x >= core.xmin()
+        && (x < core.xmax() || core.xmax() == whole.xmax())
+        && y <= core.ymax()
+        && (y > core.ymin() || core.ymin() == whole.ymin())
+}
+
 /// The merged raster of a run.
 pub fn merged(chunks: &Chunks, sources: &[Source], raster: &Raster, how: &How) -> Store {
     let cells = MergedCells::new(chunks, raster.res, raster.window, how.independent).unwrap();
     let layout = raster.layout(*cells.grid());
+    let layout = layout.of_queries(cells.tells_queries());
     let store = match how.limit {
         Some(limit) => Store::with_scratch(layout, limit, scratch()),
         None => Store::in_memory(layout),
@@ -176,9 +212,16 @@ pub fn merged(chunks: &Chunks, sources: &[Source], raster: &Raster, how: &How) -
                         break;
                     };
                     let mut points = read(&chunk, sources);
-                    let cells = cells.of(&chunk).unwrap();
-                    if raster.streams() {
-                        points.retain(|point| point.core);
+                    let mut cells = cells.of(&chunk).unwrap();
+                    if raster.streams() && how.product {
+                        cells = cells.counted_once(chunks, &chunk, |_| true);
+                    } else if raster.streams() && chunks.buffer().width() == 0.0 {
+                        let mut before = chunks.iter().filter(|c| c.index() < chunk.index());
+                        let earlier: Vec<Query> =
+                            before.by_ref().filter_map(|c| c.query()).collect();
+                        points.retain(|p| p.core && !earlier.iter().any(|q| holds(q, p.x, p.y)));
+                    } else if raster.streams() {
+                        points.retain(|point| point.core || takes(&chunk, chunks, point));
                     }
                     if how.product {
                         give_by_product(&store, &cells, &points, raster, how.batch);
@@ -314,7 +357,7 @@ fn give_by_product(
             layout: store.layout(),
         };
         let patches = if raster.streams() {
-            cloud.streamed(true)
+            cloud.streamed()
         } else {
             vec![cloud.whole(0, || Ok::<_, ()>(())).unwrap()]
         };

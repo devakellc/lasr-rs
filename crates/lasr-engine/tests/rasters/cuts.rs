@@ -9,6 +9,7 @@ use lasr_engine::plan::{self, Buffer, Chunks, Cutting};
 use lasr_engine::raster::{FileCells, MergedCells, Rank};
 
 use super::engine::{How, Points, Raster, Source, cells_of, merged, of_file};
+use super::random::Rng;
 
 /// Points of these X, Y and Z in steps of 0.01.
 fn source(points: &[[f64; 3]]) -> Source {
@@ -50,8 +51,10 @@ fn a_circle_is_masked_whatever_the_metric() {
         .collect();
     let sources = [source(&points)];
     let declared = declared(&[[0.0, 0.0, 40.0, 40.0]]);
-    // The second crosses the box of the file.
-    for (x, y) in [(20.0, 20.0), (38.0, 20.0)] {
+    let mut differ = false;
+    // The second crosses the box of the file, and the third has a rim that few points of
+    // its own reach.
+    for (x, y) in [(20.0, 20.0), (38.0, 20.0), (20.0, 20.8)] {
         let queries = [Query::Circle { x, y, radius: 10.0 }];
         let valid = |method: &str, buffer: f64| {
             let raster = Raster::new(1.0, 1.0, &[method]);
@@ -71,17 +74,21 @@ fn a_circle_is_masked_whatever_the_metric() {
                 .map(|&v| v != NODATA)
                 .collect::<Vec<bool>>()
         };
-        // The buffer gives a point to every cell that is not blank and not
-        // outside the file; a metric that streams has those with a core point.
+        // The buffer gives a point to every cell that is not blank and not outside the
+        // file, also for a metric that streams (D394). A smaller one gives it to some.
         let not_blank = valid("z_mean", 5.0);
         assert!(not_blank.iter().filter(|&&v| v).count() > 100);
+        assert_eq!(valid("count", 5.0), not_blank);
         let with_a_point = valid("count", 0.0);
         let both = with_a_point.iter().zip(&not_blank);
-        let expected: Vec<bool> = both.map(|(a, b)| *a && *b).collect();
-        assert_ne!(expected, with_a_point);
-        assert_eq!(valid("count", 5.0), expected);
-        assert_eq!(valid("max", 0.3), expected);
+        let of_core: Vec<bool> = both.map(|(a, b)| *a && *b).collect();
+        assert_ne!(of_core, with_a_point);
+        differ |= of_core != not_blank;
+        let with_little = valid("max", 0.3);
+        let all = of_core.iter().zip(&with_little).zip(&not_blank);
+        assert!(all.into_iter().all(|((a, b), c)| a <= b && b <= c));
     }
+    assert!(differ);
     // One that holds the box of the file is that box, without a mask
     // (DM-19), which would blank a cell at a corner.
     let queries = [Query::Circle {
@@ -338,6 +345,67 @@ fn the_southmost_point_of_a_circle() {
         let raster = Raster::new(1.0, 1.0, &[method]);
         let store = merged(&chunks, &sources, &raster, &How::default());
         assert_eq!(at(&store, 0, 20.0, 15.0), value, "{method}");
+    }
+}
+
+/// A point that several queries own counts once (DM-32, D403), whether few or many of
+/// them meet, in any order of the chunks; `max` is that of all points of the queries.
+#[test]
+fn a_point_of_several_queries_counts_once() {
+    let mut r = Rng(403);
+    let points: Vec<[f64; 3]> = (0..1600)
+        .map(|i| {
+            let [x, y] = [i % 40, i / 40].map(|v| f64::from(v) + 0.25 * r.below(4) as f64);
+            [x, y, r.below(100) as f64]
+        })
+        .collect();
+    let sources = [source(&points)];
+    let declared = declared(&[[0.0, 0.0, 40.0, 40.0]]);
+    for count in [2, 5, 40] {
+        let queries: Vec<Query> = (0..count)
+            .map(|i| {
+                let [x, y] = [0, 1].map(|_| r.below(120) as f64 / 4.0);
+                if i % 2 == 0 {
+                    let radius = 2.0 + r.below(20) as f64 / 4.0;
+                    return Query::Circle { x, y, radius };
+                }
+                let [w, h] = [0, 1].map(|_| 1.0 + r.below(60) as f64 / 4.0);
+                Query::Rectangle(BoundingBox::new(x, y, x + w, y + h).unwrap())
+            })
+            .collect();
+        let cutting = Cutting {
+            queries: &queries,
+            ..Cutting::default()
+        };
+        let chunks = Chunks::new(declared.clone(), &cutting).unwrap();
+        let is_in = |p: &[f64; 3]| {
+            queries.iter().any(|query| match *query {
+                Query::Circle { x, y, radius } => {
+                    (p[0] - x).powi(2) + (p[1] - y).powi(2) <= radius * radius
+                }
+                Query::Rectangle(b) => {
+                    b.xmin() <= p[0] && p[0] <= b.xmax() && b.ymin() <= p[1] && p[1] <= b.ymax()
+                }
+            })
+        };
+        let raster = Raster::new(4.0, 4.0, &["count", "max"]);
+        for (product, batch) in [(false, 0), (true, 0), (true, 7)] {
+            let how = How {
+                order: r.shuffled(chunks.len()),
+                threads: 3,
+                batch,
+                product,
+                ..How::default()
+            };
+            let store = merged(&chunks, &sources, &raster, &how);
+            let counted = cells_of(&store, 0);
+            let counted: f32 = counted.iter().filter(|&&v| v != NODATA).sum();
+            let own = points.iter().filter(|p| is_in(p));
+            assert_eq!(counted, own.clone().count() as f32, "{count} {how:?}");
+            let highest = cells_of(&store, 1).into_iter().fold(NODATA, f32::max);
+            let expected = own.map(|p| p[2] as f32).fold(NODATA, f32::max);
+            assert_eq!(highest, expected, "{count} {how:?}");
+        }
     }
 }
 

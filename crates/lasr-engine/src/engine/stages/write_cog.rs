@@ -312,7 +312,7 @@ mod tests {
 
     /// The needs of the stages of a plan, by their places.
     fn needs(plan: &ReadPlan<'_>, budget: u64) -> Vec<Needs> {
-        let mut making = Making::to_look();
+        let mut making = Making::default();
         let stages = 0..plan.pipeline().stages().len();
         let needs = stages.map(|index| {
             let stage = made(&Setup::of(plan, index), &mut making).unwrap();
@@ -412,7 +412,13 @@ mod tests {
                 let tiles = u64::from(grid.tile_rows()) * u64::from(grid.tile_cols());
                 // Of a file each cell has its writer beside it.
                 assert_eq!(most, tiles * place as u64 * MIB);
-                let look = |budget| Outlook::new(plan, budget, 16).unwrap();
+                let look = |budget| {
+                    let run = RunKind {
+                        budget,
+                        keep_going: false,
+                    };
+                    Outlook::new(plan, run, 16).unwrap()
+                };
                 let [small, large] = [100 * MIB, 1 << 40].map(look);
                 for look in [&small, &large] {
                     assert!(look.ending.memory <= look.chunk_memory);

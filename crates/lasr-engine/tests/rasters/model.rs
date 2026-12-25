@@ -377,9 +377,19 @@ fn queries(
     let lines = Lines::around(around.unwrap_or(bounds), res);
     let mut cells = Cells::new();
     for chunk in chunks.iter() {
-        for (at, z) in of_query(&chunk, &chunks, raster, &lines, all) {
+        // A point that several queries own counts for the first of them (D403).
+        let earlier = chunks.iter().filter(|c| c.index() < chunk.index());
+        let earlier: Vec<Query> = earlier.filter_map(|c| c.query()).collect();
+        let is_new = |p: &[f64; 3]| !earlier.iter().any(|q| within(q, p[0], p[1], 0.0));
+        let adds_up = raster.streams() && chunks.buffer().width() == 0.0;
+        let of_chunk: Vec<[f64; 3]> = all
+            .iter()
+            .copied()
+            .filter(|p| !adds_up || is_new(p))
+            .collect();
+        for (at, z) in of_query(&chunk, &chunks, raster, &lines, &of_chunk) {
             let cell = cells.entry(at).or_default();
-            if raster.streams() || cell.is_empty() {
+            if adds_up || cell.is_empty() {
                 cell.extend(z);
             }
         }
@@ -437,7 +447,7 @@ fn of_query(
         } else {
             lines.cell(x, y)
         };
-        let counts = match raster.streams() {
+        let counts = match raster.streams() && chunks.buffer().width() == 0.0 {
             true => inside,
             false => within(&grown, x, y, reach) && lines.holds(at) && writes(at),
         };

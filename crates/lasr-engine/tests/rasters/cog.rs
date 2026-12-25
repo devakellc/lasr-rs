@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lasr_engine::engine::{Engine, Outlook};
+use lasr_engine::engine::{Engine, Outlook, RunKind};
 use lasr_engine::reads::Mode;
 use lasr_engine::result::{StageResult, to_json};
 use lasr_io::LocalFile;
@@ -183,7 +183,11 @@ fn a_cog_does_not_have_the_chunks_loaded() {
         let plan = input.plan();
         assert_eq!(plan.mode(), Mode::Streaming, "{output}");
         assert_eq!(plan.chunks().buffer().width(), 0.0);
-        Outlook::new(&plan, 1 << 30, 2).unwrap();
+        let run = RunKind {
+            budget: 1 << 30,
+            keep_going: false,
+        };
+        Outlook::new(&plan, run, 2).unwrap();
     }
 }
 

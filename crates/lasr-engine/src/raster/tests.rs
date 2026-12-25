@@ -5,7 +5,8 @@ use lasr_core::{BoundingBox, Cell, Grid, NODATA, ReadTiles, TILE_CELLS, TILE_SIZ
 
 use super::*;
 use crate::output::{Claims, OutputFiles, OutputName, ScratchFile};
-use crate::plan::{Chunks, Cutting, Source};
+use crate::pipeline::Query;
+use crate::plan::{Buffer, Chunks, Cutting, Source};
 use crate::runner::seed;
 
 /// An empty directory, removed with its value.
@@ -75,6 +76,53 @@ fn expected(rule: Merge, given: &[f32]) -> f32 {
 /// order, 1, 2 and 8 threads, in memory and with the least memory.
 #[test]
 fn any_order_gives_the_raster_of_the_rules() {
+    in_any_order(false);
+}
+
+/// The same for queries with a buffer, where each cell is that of the first query with a
+/// value for it.
+#[test]
+fn any_order_gives_the_cells_of_the_first_query() {
+    in_any_order(true);
+}
+
+/// DM-30: behind a matrix the metrics that stream keep to the points of the core, whatever
+/// the buffer of the queries, and their values are put together.
+#[test]
+fn behind_a_matrix_no_buffer_is_taken() {
+    let queries = [[0.0, 0.0, 9.0, 9.0], [5.0, 5.0, 20.0, 20.0]]
+        .map(|[a, b, c, d]| Query::Rectangle(BoundingBox::new(a, b, c, d).unwrap()));
+    let all = Source {
+        stem: "f".into(),
+        bounds: BoundingBox::new(0.0, 0.0, 30.0, 30.0).unwrap(),
+    };
+    let cutting = Cutting {
+        queries: &queries,
+        buffer: Buffer::new(3.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(vec![all], &cutting).unwrap();
+    let same = [
+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ];
+    let matrix = crate::pipeline::Matrix::new(same).unwrap();
+    for is_moved in [false, true] {
+        let moved = is_moved.then(|| Moved::new(matrix, [0.0; 2], 0.0));
+        let merged = MergedCells::behind(&chunks, moved, 1.0, 1.0, false).unwrap();
+        assert_eq!(merged.tells_queries(), !is_moved);
+        for (index, chunk) in chunks.iter().enumerate() {
+            let cells = merged.of(&chunk).unwrap();
+            assert_eq!(cells.takes_buffer(), !is_moved);
+            // The cell of a point of the buffer that is no cell of the query.
+            let beside = cells.cell(11.5, 11.5).filter(|_| index == 0);
+            if let Some(cell) = beside {
+                assert_eq!(cells.query_of(cell), is_moved.then_some(0));
+            }
+        }
+    }
+}
+
+fn in_any_order(of_queries: bool) {
     let boxes: Vec<[f64; 4]> = (0..6)
         .map(|i| {
             let from = |k| 500.5 + (seed(3, i, 0, k) % 20) as f64;
@@ -82,7 +130,26 @@ fn any_order_gives_the_raster_of_the_rules() {
         })
         .chain([[0.5, 599.5, 1.5, 600.5], [599.5, 0.5, 600.5, 1.5]])
         .collect();
-    let chunks = chunks(&boxes);
+    let chunks = match of_queries {
+        false => chunks(&boxes),
+        true => {
+            let of =
+                |b: &[f64; 4]| Query::Rectangle(BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap());
+            let queries: Vec<Query> = boxes.iter().map(of).collect();
+            let cutting = Cutting {
+                queries: &queries,
+                buffer: Buffer::new(1.0, []).unwrap(),
+                ..Cutting::default()
+            };
+            let all = Source {
+                stem: "f".into(),
+                bounds: BoundingBox::new(0.0, 0.0, 700.0, 700.0).unwrap(),
+            };
+            Chunks::new(vec![all], &cutting).unwrap()
+        }
+    };
+    let merged = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+    assert_eq!(merged.tells_queries(), of_queries);
     let (grid, cells) = cells(&chunks);
     assert_eq!((grid.tile_rows(), grid.tile_cols()), (2, 2));
     // What a chunk gives to a cell: a value, no-data, or nothing.
@@ -96,8 +163,9 @@ fn any_order_gives_the_raster_of_the_rules() {
             _ => Some((draw / 5 % 100) as f32 - 50.0),
         }
     };
-    let layout = || Layout::new(grid, RULES).unwrap();
-    assert_eq!(layout().bytes(), 4 * 5 * (TILE_CELLS as u64) * 4);
+    let layout = || Layout::new(grid, RULES).unwrap().of_queries(of_queries);
+    let columns = if of_queries { 8 } else { 5 };
+    assert_eq!(layout().bytes(), 4 * columns * (TILE_CELLS as u64) * 4);
     let run = |store: &Store, order: &[usize], threads: usize| {
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| {
@@ -144,14 +212,20 @@ fn any_order_gives_the_raster_of_the_rules() {
                         several += usize::from(given.len() > 1);
                         let at = (row % TILE_SIZE * TILE_SIZE + col % TILE_SIZE) as usize;
                         let found = if any { tile_cells[at] } else { NODATA };
-                        assert_eq!(found, expected(rule, &given), "{name} {cell:?}");
+                        // Alone, a value that is none still counts as a point.
+                        let mut alone = given.iter().map(|&v| expected(rule, &[v]));
+                        let expected = match of_queries {
+                            true => alone.find(|&v| v != NODATA).unwrap_or(NODATA),
+                            false => expected(rule, &given),
+                        };
+                        assert_eq!(found, expected, "{name} {cell:?}");
                     }
                 }
             }
         }
         assert!(several > 100, "{several}");
     };
-    let directory = Directory::new("raster-store");
+    let directory = Directory::new(&format!("raster-store-{of_queries}"));
     for (round, threads) in [1, 2, 8].into_iter().enumerate() {
         let mut order: Vec<usize> = (0..cells.len()).collect();
         order.sort_by_key(|&i| seed(round as u64, i as u64, 0, 0));

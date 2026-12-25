@@ -1,9 +1,6 @@
 //! `lasr run` as a user runs it (section 9, EN-9, EN-39, EN-44, EN-45): the corpus
 //! against what lasR returned, the exit statuses, what goes to which stream, and
 //! what is left on the disk.
-//!
-//! A case with a stage that this version does not have yet is refused with a
-//! message that says so, and is left out here; it joins once the stage is there.
 
 mod cases;
 mod features;
@@ -24,16 +21,10 @@ use std::time::Instant;
 use running::Running;
 use serde_json::Value;
 
-/// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 3] = [
-    "does not run this stage yet",
-    "is planned for phase 3",
-    "is planned for phase 4",
-];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (157, 23);
-const LEAST_LARGE: (usize, usize) = (124, 25);
+const LEAST: (usize, usize) = (162, 39);
+const LEAST_LARGE: (usize, usize) = (135, 28);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -312,9 +303,8 @@ impl Case<'_> {
         compared.unwrap_or_else(|difference| panic!("{id}: {name}: {difference}"));
     }
 
-    /// Runs the case, and says whether this version has its stages, and of how many
-    /// files it compared the points.
-    fn runs(&self, text: &str) -> Option<usize> {
+    /// Runs the case, and says of how many files it compared the points.
+    fn runs(&self, text: &str) -> usize {
         let id = self.id;
         let mut compared = 0;
         let scratch = Scratch::new();
@@ -328,10 +318,6 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if NOT_YET.iter().any(|text| error.contains(text)) {
-            assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
-            return None;
-        }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
         assert_eq!(once.len(), lines.len(), "{id}: told twice: {error}");
@@ -377,13 +363,13 @@ impl Case<'_> {
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
         assert!(part.is_empty(), "{id}: {part:?}");
-        Some(compared)
+        compared
     }
 }
 
 /// Runs the cases of the corpus, those on the data directory or the others,
-/// several at a time, and gives how many this version has the stages for, and of how
-/// many files the points were compared.
+/// several at a time, and gives how many, and of how many files the points were
+/// compared.
 fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
@@ -407,10 +393,8 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
         // Of a run that does not end only the first line is there.
         println!("{id} starts");
         let start = Instant::now();
-        if let Some(files) = case.runs(&text) {
-            done.fetch_add(1, Ordering::Relaxed);
-            compared.fetch_add(files, Ordering::Relaxed);
-        }
+        compared.fetch_add(case.runs(&text), Ordering::Relaxed);
+        done.fetch_add(1, Ordering::Relaxed);
         println!("{id} took {:.1?}", start.elapsed());
     });
     (done.into_inner(), compared.into_inner())

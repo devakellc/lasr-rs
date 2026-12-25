@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/circle_rim.tif"
+    ]
+  }
+]

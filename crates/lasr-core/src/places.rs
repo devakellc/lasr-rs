@@ -62,15 +62,31 @@ impl SourcePlaces {
             y: Vec::with_capacity(count),
             runs: Vec::new(),
         };
-        for part in parts {
-            let before = all.len();
-            all.x.extend_from_slice(&part.x);
-            all.y.extend_from_slice(&part.y);
-            for &(end, scaling) in &part.runs {
-                all.run_to(before + end, scaling);
-            }
-        }
+        parts.iter().for_each(|part| all.append(part));
         all
+    }
+
+    /// Puts those of other points behind these.
+    pub fn append(&mut self, other: &Self) {
+        let before = self.len();
+        self.x.extend_from_slice(&other.x);
+        self.y.extend_from_slice(&other.y);
+        for &(end, scaling) in &other.runs {
+            self.run_to(before + end, scaling);
+        }
+    }
+
+    /// Asks for room for so many more points, as [`Column::reserve`](crate::Column::reserve).
+    pub fn reserve(&mut self, more: usize) {
+        for column in [&mut self.x, &mut self.y] {
+            let _ = column.try_reserve_exact(more);
+        }
+    }
+
+    /// Gives back the room that no point takes.
+    pub fn shrink_to_fit(&mut self) {
+        self.x.shrink_to_fit();
+        self.y.shrink_to_fit();
     }
 
     /// Takes out the points that these flags mark as removed.

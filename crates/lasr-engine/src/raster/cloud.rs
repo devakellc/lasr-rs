@@ -195,12 +195,14 @@ impl Cloud<'_> {
     }
 
     /// The patches of a raster that streams, one for each part of the points, on the
-    /// pool of rayon. `of_core` leaves the points of the buffer out: those of a merged
-    /// raster (DM-32), not those of a file of the chunk (DM-33). No patch is larger
-    /// than one of the single cells of its points.
-    pub fn streamed(&self, of_core: bool) -> Vec<Patch> {
-        let of_core = of_core || self.cells.of_core();
-        let gone = if of_core { BUFFERED | REMOVED } else { REMOVED };
+    /// pool of rayon. The cells say whether those of the buffer count: not in a merged
+    /// raster, but for that of queries (DM-32), and in a file of the chunk (DM-33). No
+    /// patch is larger than one of the single cells of its points.
+    pub fn streamed(&self) -> Vec<Patch> {
+        let gone = match self.cells.takes_buffer() {
+            true => REMOVED,
+            false => BUFFERED | REMOVED,
+        };
         let passing = self.passing();
         let flags = self.points.flags();
         let part = |part: usize| {
@@ -268,7 +270,11 @@ impl Cloud<'_> {
             if !counts(i) {
                 return;
             }
-            if let Some(cell) = self.cells.cell(x, y) {
+            if !self.cells.takes(self.points.is_buffered(i), x, y) {
+                return;
+            }
+            let cell = self.cells.cell(x, y);
+            if let Some(cell) = cell.filter(|&cell| self.cells.query_of(cell).is_some()) {
                 placed.push((cell, values.point(i) as f32));
                 let Cell { row, col } = cell;
                 let [top, bottom, left, right] = hull.unwrap_or([row, row, col, col]);

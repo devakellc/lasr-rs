@@ -198,7 +198,7 @@ impl<'r> RunningChunk<'r> {
     }
 
     /// The bytes that its estimate has for what one stage lays over its points, a cloth
-    /// or a triangulation (ST-18, ST-19).
+    /// or a triangulation of its own (ST-18, ST-19, AL-9).
     pub(crate) fn laid(&self) -> u64 {
         self.laid
     }

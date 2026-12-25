@@ -856,14 +856,11 @@ What P2a-8b leaves to the parts after it. `run` in `crates/lasr-cli/src/run.rs`
 gives the order of a run and why:
 
 - P2b-1. `crates/lasr-cli/tests/run.rs` runs the corpus through the program, and
-  leaves out a case that is refused with `does not run this stage yet`. A new
+  leaves out a case that is refused with `is planned for phase 3`. A new
   stage brings its cases in: raise `LEAST` and `LEAST_LARGE` there, and name the
   stage in the README. It compares the result, and the point records of the
   files, but for those whose points a deviation names, which are for the tests of
   the engine: `lasr-cli` may not use `lasr-io` (AR-1).
-- The last stage that is refused. `lasr plan` makes the stages through
-  `Outlook`, where one that is not built is a warning, with its memory not
-  counted. Once every stage is built, `Making::looks` goes.
 - Later, small and rare. A log, a timings or a progress file that is a pipe holds
   the run once the pipe is full and its reader, still there, reads no more, also
   against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C
@@ -1038,10 +1035,10 @@ What P2a-4h leaves to the parts that build on it:
   checks that both give the same points, and prints the tables. A pipeline with
   other stages is a case more: `STAGES`, and its counterpart in `engine.R`.
 - Who works on the memory of loaded chunks. The peak of a loaded chunk of 45
-  million points was 2,800 MiB, a third more than its estimate of 2,100, within
-  its budget and beyond it. glibc keeps the pieces of columns that were freed as
-  the chunk was joined: with `MALLOC_MMAP_THRESHOLD_=65536` the peak was
-  2,066 MiB (OQ-159, D223).
+  million points was 2,800 MiB, a third more than its estimate of 2,100: glibc
+  kept the pieces of columns that were freed as the chunk was joined (OQ-159,
+  D223). Since the join of P3c-4 the pieces are joined as they come, and the
+  peak is some 60 MiB above the estimate.
 - Who starts the measurement of record. `engine.py` gives lasR a heap of 12 GB
   for its check of the points of the four tiles, since a smaller one ended with
   an error of R. It was tried on tiles of a million points alone: try the check
@@ -1173,7 +1170,7 @@ only when the input heights are already normalised, which needs phase 3.
 | P2b-1a | Raster model and store, before `rasterize` is a stage: grid of a run, windows, masks, merging of shared cells, the grids of the files of a VRT, and the coordinates of the sources that decide on a cell | DM-27, DM-30 to DM-33, IO-57 | The grid of a raster window (DM-30) follows lasR's `Raster::set_chunk`: it is not `Grid::aligned` (P1-1) of an aligned box, which aligning again grows by a cell. At a resolution of 7 m, which does not divide the tile edges, the raster of the `bcts` tiles and of the benchmark tiles equals the raster of the same points in one chunk, for `max`, `min`, `count` and `mean`. The circular cases give lasR's cells at buffer 0 and at buffer 10. A chunk writes the cells of DM-30: with a window of 3 cells the rasters of the L-shape by file and by grid are that of one chunk (D142), a rectangle query that is split gives the raster of the same query unsplit and nothing outside its region, a point exactly at the end of the need counts at a resolution of 0.2 (EN-15), a circle is masked for `count` as for `z_mean`, and `independent_files` writes no cell that only a window reaches and keeps the value of an aligned core region over one of a closed box, whatever the order (DM-32). The store works from a scratch file within its memory limit. Done 2026-12-24, in `lasr_engine::raster`, with an engine of the tests (`crates/lasr-engine/tests/rasters`). Corpus cases: `rasterize_circles_buffer` and `rasterize_circles_buffer0`, `rasterize_circle_edge` and `rasterize_circle_covering` (DM-27, DM-31, D23: the grid of the whole circle; no mask for a circle that holds its clipped box), `rasterize_l_shape` and `rasterize_l_shape_negative` (V21: the cell of a point on the edge of a box, beside no other tile, DM-30), `rasterize_l_shape_query_edge` (DM-29: a buffer point on the outer line of a query's raster is not in its last row: 36.5, not 48.4), `rasterize_scales_chunks` (V8, V160, D136: the cell of the source's coordinate; the raster in chunks equals the one in one chunk), `rasterize_grid_chunks_streaming` (V1, V8, V21), `rasterize_cell_lines_*`, `rasterize_negative`, `rasterize_bcts_max_1m` (V21: 16 cells) |
 | P2b-1b | Rasters in the engine, with P2b-3 or before it: `Chunks`, `Needs` and the scratch file of a store in `prepare`; the places of the sources (`SourcePlaces`) in the reading of a chunk, and their bytes in the estimates; merging from the thread of a chunk; the tiles of a raster to the writer of P2b-2 | IO-57, EN-13, EN-23, DM-29 | Needs P2a-4f and P2a-5b. The corpus cases of P2b-1a give the same rasters through `lasr run`, for every number of threads and with a budget that makes the store use its scratch file; `rasterize_scales_chunks` does so for sources of two scales; a full disk ends the run with status 1 and leaves no file. Done 2026-12-24 for GeoTIFF files, of the run and of each chunk, with every metric, windows, filters and `default_value` (ST-8, FX-13 to FX-15), so that P2b-3 is left with the VRT |
 | P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL, with `GTIFF_REPORT_COMPD_CS=YES` (without it GDAL 3.8 reports keys 3072 and 4096 of revision 1.0 as a projected CRS alone), reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count Corpus cases: `rasterize_vrt`, `rasterize_vrt_empty` and `rasterize_per_chunk_empty` (V34), `rasterize_per_chunk`, `rasterize_tags`, `stop_if_streaming_rasterize` (V18, EN-47), the `crs_*` cases for the CRS of rasters, among them `crs_wkt2_compound_root_code`, whose keys are those of the part codes of D29, 28992 and 5709 (D31, V65). Done 2026-12-24 at the level of the writer: see the note below the table |
-| P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run. The buffer of a window is that of D138 and D142: with cells of 1 m, a window of 3 m and an edge between chunks at 1.25, a `z_mean` whose cell from 1 to 2 is 30 in one chunk is 30 in two, not the 10 that a buffer counted from the core region gives when a point at 2.5 is missed; the same with the edge on each of the four sides, on a cell line, at negative coordinates, and in the files written per chunk Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_window_whole`, `rasterize_window_chunks` (V161: the three chunks agree with `rasterize_window_whole`), `rasterize_l_shape_window`, `rasterize_l_shape_negative_window` and `rasterize_l_shape_window_whole` (V21, V161, V162: by file, `rasterize_l_shape_window` equals `rasterize_l_shape_window_whole` in every cell, the five that only a window reaches and lasR leaves empty included, which a planner without D142 leaves empty too), `rasterize_l_shape_window_chunks` (the same by grid, two such cells), `rasterize_l_shape_negative_window_whole` (what `rasterize_l_shape_negative_window` must equal), `rasterize_l_shape_window_queries` (lasR's cells, none outside the rectangles), `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter`. Done 2026-12-24: all but the VRT with P2b-1b, then the `.vrt` output (IO-58), with `rasterize_vrt` and `rasterize_vrt_empty` through `lasr run` |
+| P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run. The buffer of a window is that of D138 and D142: with cells of 1 m, a window of 3 m and an edge between chunks at 1.25, a `z_mean` whose cell from 1 to 2 is 30 in one chunk is 30 in two, not the 10 that a buffer counted from the core region gives when a point at 2.5 is missed; the same with the edge on each of the four sides, on a cell line, at negative coordinates, and in the files written per chunk Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_window_whole`, `rasterize_window_chunks` (V161: the three chunks agree with `rasterize_window_whole`), `rasterize_l_shape_window`, `rasterize_l_shape_negative_window` and `rasterize_l_shape_window_whole` (V21, V161, V162: by file, `rasterize_l_shape_window` equals `rasterize_l_shape_window_whole` in every cell, the five that only a window reaches and lasR leaves empty included, which a planner without D142 leaves empty too), `rasterize_l_shape_window_chunks` (the same by grid, two such cells), `rasterize_l_shape_negative_window_whole` (what `rasterize_l_shape_negative_window` must equal), `rasterize_l_shape_window_queries` (lasR's cells, none outside the rectangles), `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter`; `rasterize_circle_rim`, `rasterize_circle_rim_streaming`, `rasterize_rectangles_rim` and `rasterize_rectangles_rim_streaming` (D394: with a buffer all metrics of a query are of the same points, lasR's cell for cell). Done 2026-12-24: all but the VRT with P2b-1b, then the `.vrt` output (IO-58), with `rasterize_vrt` and `rasterize_vrt_empty` through `lasr run` |
 | P2b-4a | What a release needs besides the measurements: the reference of the JSON of a pipeline, installation, licenses, the workflow of the releases | QR-9, D13 | `docs/pipelines.md` describes the JSON for pipelines written by hand and each stage that runs, and the README installation and a first pipeline; a test runs every example of both and fails when a stage has no section. `lasr version --licenses` prints the third-party notices of the binary, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13), and continuous integration fails when they are stale. A workflow builds, starts and packs the binaries of the four platforms with the `remote` feature, Linux arm64 among them (QR-9), with licenses, a changelog and checksums, and ends in a draft release. Done 2026-12-24 |
 | P2b-4b | Benchmarks and the release itself | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6) and settles what D80 and D81 left open on the limit of IO-6, by the six runs and the two refinements of the note on P2b-4b below the table of phase 1, before version 0.1.0. The version is set to 0.1.0, the changelog names `rasterize` and the date, and version 0.1.0 is tagged; the owner publishes the draft that the workflow makes |
 
@@ -1277,7 +1274,7 @@ first stage starts (2.2).
 | P3b-3b | The kernel of `spikefree` | ST-16 | The tolerance of the exit for `spikefree`, on the cloud with distinct heights and on the three of P3-0; the points that go in first are those of ST-16; the same for every thread count |
 | P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. The rules for ties are tested on the raster of a chunk by values worked out by hand, both the diagonal of four points on one circle (QR-13) and the point that counts of several at one place (D249): the corpus does not catch a wrong one. In `dtm_lattice` either diagonal passes, and in `chm_tin_first` the lowest return of each place as well as the highest. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `dtm_lattice` (four points on one circle everywhere), `chm_tin_first` |
 | P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_raster_chunks` (V330), `normalize_bcts_chunks`, `normalize_add`, and `normalize_one_point`, `normalize_two_points`, `normalize_collinear` (V336). The case `normalize_raster_chunks` sets a buffer of 5, with which lasR is right: the same run without it must give the same heights here, since the stage asks for its own (V330) |
-| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_topography`, `pit_fill_chunks` (V311), `pit_fill_parameters` (no default, `dil_radius` 1), `spikefree_mixed`, `spikefree_adaptive`, `spikefree_filter`, `spikefree_height_buffer`, `spikefree_distinct`, the cloud with distinct heights of the exit |
+| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_topography`, `pit_fill_chunks` (V311), `pit_fill_parameters` (no default, `dil_radius` 1), `spikefree_mixed`, `spikefree_adaptive`, `spikefree_filter`, `spikefree_height_buffer`, `spikefree_distinct`, the cloud with distinct heights of the exit, and `spikefree_megaplot`, centres of cells on the outline |
 | P3c-1a | The kernels on voxels and cells: `filter_grid`, the three `sampling_*`, `classify_with_ivf`, `sort` | EN-29, EN-41 | Counts of voxels and cells are lasR's; the properties of each sample hold on random and nasty points |
 | P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `filter_grid_filter` (V304), `sampling_voxel`, `sampling_voxel_filter`, `sampling_voxel_random` (their number alone), `sampling_pixel_max`, `sampling_pixel_min`, `sampling_poisson`, `sampling_poisson_random` (their number within 1 in 100), `classify_ivf`, `classify_ivf_filter`, `sort_spatial`, `hw_sort_not_spatial` |
 | P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_sor_filter` and `hw_classify_ipf_filter` (V301) |
@@ -1362,7 +1359,9 @@ higher than the lines below: there each cell is judged by its cause (D418).
   place (D249) and the triangulation of QR-13 it holds: at most 8 of 159,995
   cells, by 5 mm, and 5 of 40,000, by 18 mm (P3-1).
 - Normalised heights: at most 1 point in 10,000 differs by more than a step of
-  the file, and none by more than 0.1 m.
+  the file, and none by more than 0.1 m but those whose cause is shown: outside
+  the hull of the ground points by no more than lasR takes for inside, at most
+  10 in 1,000,000 (D429).
 - Pit-free CHM from `rasterize` with `max` and `pit_fill`, of 0.5 m on
   `MixedConifer.las` and the square and of 2 m on `Topography.las`, where
   `pit_fill` leaves 15,717 of 20,736 cells with data and at 0.5 m 89 of 327,184:
@@ -1402,19 +1401,21 @@ higher than the lines below: there each cell is judged by its cause (D418).
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.
 
-What holds each line, prepared on 2026-12-24 when every stage of the phase but
-`transform_with` a raster or a triangulation was in. The phase is not met yet:
-P3-2 goes through this list again when P3b-5 is merged. `tools/bench/terrain.sh`
-measures every line but the time beside lasR, on the three clouds, and says
-which hold; its numbers are in `docs/benchmarks.md`, P3-2. "Square" is the 200
-by 200 m of the tile, "the script" is that one, and "the corpus"
+What holds each line, prepared on 2026-12-24 and gone through again that day
+with every stage of the phase in. `tools/bench/terrain.sh` measures every line
+but the time beside lasR, on the three clouds, and says which hold; its numbers
+are in `docs/benchmarks.md`, P3-2. Every line but the time holds, that of
+normalised heights with one point explained: 1 of 1,601,917 on the square, 0.07
+mm outside the hull of the ground points, is 0.16 m from lasR's (D429). The time
+waits for a quiet machine. "Square" is the 200 by 200 m of the tile, "the
+script" is that one, and "the corpus"
 `the_rasters_of_the_corpus_are_those_of_lasr` in `rasters.rs` of `lasr-cli`,
 with its large fixtures.
 
 | Line | Tests | Not held by a test |
 |---|---|---|
 | DTM | `the_cells_are_those_of_lasr` and its large fixtures in `rasters/dtm.rs` of `lasr-engine`: 2 m on `Topography.las`, whole and in chunks, 0.5 m on `MixedConifer.las`. `rasters/users.rs`: 1 m on two small tiles | `Topography.las` at 0.5 and 1 m and the square: the script |
-| Normalised heights | None yet. For P3b-5 there are the cases `normalize_*`, `user_normalize_chm`, `user_normalize_write`, `user_csf_normalize`, `user_plots` and `user_products` | All, until P3b-5; then the square: the script |
+| Normalised heights | `normalised_heights_meet_the_exit` and its large fixtures: the line itself. `points_as_lasr_wrote_them` and its large fixtures, all beside it in `write_las/transform.rs`, the cases `normalize_*`. `rasters/users.rs` and `run.rs` of `lasr-cli`: `user_normalize_chm`, `user_normalize_write`, `user_csf_normalize`, `user_plots` and `user_products` | The square: the script |
 | Pit-free CHM | `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`, the kernels on rasters of lasR. The corpus: `pit_fill_topography`, of 2 m, and `pit_fill_chm`, of 1 m on `MixedConifer.las` | 0.5 m, on `MixedConifer.las` and on the square: the script |
 | `spikefree` | `every_cell_is_that_of_lasr` in `spikefree_golden.rs`, the kernel. The corpus: `spikefree_distinct` and `spikefree_mixed` | `Topography.las` and the square whole: the script |
 | CHM of first returns | `chm_tin_first` in `rasters/dtm.rs`, 0.5 m on 60 by 60 m of `MixedConifer.las` against the range of ten runs, before and after `pit_fill`: it decides (D413) | The three clouds whole, as evidence: the script |
@@ -1434,17 +1435,16 @@ Of VF-4, for the stages of this phase that run:
 - Determinism: those rasters are the same bytes with 1, 2, 3 and 8 threads.
 
 Whole pipelines as users of lasR write them, after its README, tutorials and
-command line, are the cases `user_*` of the corpus. Of ten, `user_chm_smooth`,
-`user_dsm_dtm`, `user_dtm_ground_only` and `user_ground_dtm` run, and every cell
-of their rasters is that of lasR, and `user_denoise`, whose files are.
-`rasters/users.rs` names the five that wait for P3b-5, and fails when one of them
-runs and is not held against lasR. Four cases give a buffer: without one lasR
-reads the largest that a stage needs and lasr-rs the sum (D339, V370), so that the
-threshold of noise is another, or the first points of the ground are.
-`user_ground_dtm` needs 51 m and had 50 at first: 1,586 of 12,714 cells differed,
-by up to 1.87 m, and none with 60.
+command line, are the ten cases `user_*` of the corpus. All run, and every cell
+of their rasters and every point of their files is that of lasR, but for
+`dtm.tif` of `user_products`: lasR makes it of heights that are already
+normalised, 0 everywhere, and lasr-rs of the ground (D422, V403). Four cases
+give a buffer: without one lasR reads the largest that a stage needs and lasr-rs
+the sum (D339, V370), so that the threshold of noise is another, or the first
+points of the ground are. `user_ground_dtm` needs 51 m and had 50 at first:
+1,586 of 12,714 cells differed, by up to 1.87 m, and none with 60.
 
-The gaps, beside the stages that are not there yet:
+The gaps:
 
 - `night.sh` measures `dtm` over one tile in one chunk. No piece has a terrain
   pipeline over the four tiles, whose chunks read a buffer of their neighbours,
@@ -1452,8 +1452,9 @@ The gaps, beside the stages that are not there yet:
   verdict, though QR-3 asks for one.
 - QR-1 and QR-2 have nothing of their own in this phase; the piece `engine`
   measures them.
-- `docs/pipelines.md` has a tested pipeline from points to a terrain and a surface
-  model. Normalised points join it with P3b-5.
+
+`docs/pipelines.md` has tested pipelines from points to a terrain, a surface model
+and heights above the ground.
 
 ## 9. Phase 4: trees and vectors
 
@@ -1594,6 +1595,7 @@ Left for later, when it is asked for:
 | Work | Needs | Specification |
 |---|---|---|
 | `write_cog` of the crowns of `region_growing` (D435): the final numbers of the trees in the raster that it takes when the run ends, and overviews by `nearest` or `mode` alone | P4c-2, P5a-2 | IO-60, ST-32 |
+| A `stop_if` that stops a query between two stages that write triangles, where queries share points (D437): an owner of each point for each such stage | P4a-1 | ST-33, V472 |
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
