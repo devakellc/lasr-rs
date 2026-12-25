@@ -243,8 +243,8 @@ its number:
   texts for the others (V34).
 - **An `output` of a stage that writes nothing**, such as `filter`, gives a
   warning and no element. lasR lists a file that it never wrote (V144).
-- **Vector files** are `.geojson`, `.json` or `.fgb`, never the `.gpkg` or `.shp`
-  of lasR, which are refused before the run (IO-61).
+- **Vector files** are `.geojson` or `.fgb`, never the `.gpkg` or `.shp` of lasR.
+  Any other extension is refused before the run (IO-61).
 - **`metrics` when no chunk counts** has an empty array for each metric, and is
   `null` in lasR (V148). A metric that is asked for twice has its values once, and
   is `null` in lasR (V145).
