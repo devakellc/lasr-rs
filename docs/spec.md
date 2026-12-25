@@ -4675,9 +4675,10 @@ Before reading any point the planner decides what to read and how.
   (D269). A LAZ file without a usable chunk
   table is read through a sequential cursor to be so (D44, IO-29).
 - **EN-28.** The engine measures the resident memory of the process during
-  the run and reports the peak: the one that the system keeps, when it rose
-  during the run, and otherwise, when the process held more before the run, the
-  highest of what was seen every 50 ms.
+  the run, from the first chunk to the end of its stages, and reports the peak:
+  the one that the system keeps, when it rose during the run, and otherwise,
+  when the process held more before the run, the highest of what was seen every
+  50 ms while chunks ran and at the end.
 
 ### 6.5 Stage contract
 

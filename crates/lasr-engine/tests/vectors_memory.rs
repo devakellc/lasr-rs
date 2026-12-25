@@ -25,6 +25,9 @@ use serde_json::json;
 
 use made::{Dir, Input, data, no_files, pool, run};
 
+/// The most that the process held at the end of the run, in MiB (EN-28).
+static AT_THE_END: AtomicU64 = AtomicU64::new(u64::MAX);
+
 /// What the process held more at the end of the file, in MiB.
 static GROWN: AtomicU64 = AtomicU64::new(u64::MAX);
 
@@ -95,6 +98,15 @@ impl Execute for Points {
         self.0.join(run, sum, output)
     }
 
+    /// Takes more than all before.
+    fn finish(&self, _: &StageRun<'_>, _: &mut VectorSum) -> Result<(), Error> {
+        let before = peak();
+        let taken = std::hint::black_box(vec![1_u8; 128 << 20]);
+        AT_THE_END.store(peak(), Ordering::SeqCst);
+        assert!(peak() > before + 64, "{} MiB more", taken.len() >> 20);
+        Ok(())
+    }
+
     fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {
         let files = self.0.result(run, sum)?;
         Ok(Some(StageResult::Vectors {
@@ -127,4 +139,8 @@ fn the_file_of_a_chunk_ends_within_its_share() {
     // The boxes alone take 18 MiB, and the file of a run may take 64.
     let grown = GROWN.load(Ordering::SeqCst);
     assert!(grown < 14, "{grown} MiB for {bytes} bytes");
+    let reported = ended.report.peak_memory.unwrap() >> 20;
+    let at_the_end = AT_THE_END.load(Ordering::SeqCst);
+    // The system counts pages by threads, and tells the sum a little late.
+    assert!(reported + 16 > at_the_end, "{reported} of {at_the_end} MiB");
 }
