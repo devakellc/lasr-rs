@@ -240,13 +240,13 @@ from which the other recipes can then read:
   about a fifth of the time.
 
 **The ground that is found depends on what is in a chunk**, and the terrain
-model with it, all over the chunk and not only along its edges, as in lasR. On
-three sets of real tiles, by files or squares against one chunk, up to 1 % of
-its cells of 1 m moved by more than half a metre with `classify_with_ptd`, 1 to
-10 % with `classify_with_csf`, whose cloth starts at the lowest point that a
-chunk reads, and hardly any with the ground that the files came with. A larger
-`buffer` is no cure. Against that delivered ground 5 to 9 % of the cells were
-more than half a metre off with the first, and 10 to 23 % with the second.
+model with it. On three sets of real tiles, by files or squares against one
+chunk, up to 1 % of its cells of 1 m moved by more than half a metre with
+`classify_with_ptd`, 1 to 10 % with `classify_with_csf`, here and in lasR,
+whose cloth starts at the lowest point that a chunk reads, and hardly any with
+the ground that the files came with. A larger `buffer` is no cure. Against that
+delivered ground 5 to 9 % of the cells were more than half a metre off with the
+first, and 10 to 23 % with the second.
 
 So use the ground that the files came with where there is one, look at the model
 before you use it, on slopes most of all, and do not compare models from runs
