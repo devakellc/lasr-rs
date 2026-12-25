@@ -32,5 +32,6 @@
     {"kind":"las","location":"synthetic/formats/las1.4_pdrf9.las","point_count":100},
     {"kind":"las","location":"synthetic/formats/las1.4_pdrf10.las","point_count":100}
   ],
+  "squares": null,
   "threads": 1
 }

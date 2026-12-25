@@ -799,25 +799,26 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
     }
 }
 
-/// D433: the cells of a chunk count where no stage needs its points. A chunk with more than
-/// its share is told by the plan and by the run, with a `chunk` that helps, and with that
-/// no chunk is.
+/// D433, D438: the cells of a chunk count where no stage needs its points. A chunk that the
+/// user made with more than its share is told by the plan and by the run, with a `chunk`
+/// that helps. A run whose chunks are the files takes such squares without being asked,
+/// says so, and writes the same bytes.
 #[test]
 fn cells_count_where_no_point_is_read() {
     cells_without_points(1250, "10M", None);
 }
 
 /// The same with a raster that shows in the memory of the program: what a chunk takes is
-/// about what the plan says, and with the `chunk` of the warning the run stays within its
-/// budget and what the program takes besides.
+/// about what the plan says, and with the `chunk` of the warning, or without the option,
+/// the run stays within its budget and what the program takes besides.
 #[test]
 #[ignore = "takes long unoptimised"]
 fn large_fixtures_cells_without_points_take_what_the_plan_says() {
     cells_without_points(2500, "60M", Some(75));
 }
 
-/// `side` is that of the raster in cells, and `most` the MiB that a run in the chunks of
-/// the warning takes.
+/// `side` is that of the raster in cells, and `most` the MiB that a run in such chunks
+/// takes.
 fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
     const MIB: u64 = 1 << 20;
     let res = 100.0 / f64::from(side);
@@ -848,7 +849,7 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
         at("cog.tif")
     );
     let budget = ["--memory", budget, "--threads", "1"];
-    for stages in [&focal, &cog] {
+    for (stages, output) in [(&focal, "focal.tif"), (&cog, "cog.tif")] {
         let with = |chunk: Option<f64>| {
             let mut document = json(&pipeline(WEST, stages));
             if let Some(chunk) = chunk {
@@ -862,9 +863,12 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
             let (status, _, error) = run(&[&["run", &file], &options[..], &budget].concat());
             assert_eq!(status, Some(0), "{error}");
             let report = json(&fs::read_to_string(&report).unwrap());
-            (json(&plan), told, report, error)
+            let bytes = fs::read(scratch.0.join(output)).unwrap();
+            (json(&plan), told, report, error, bytes)
         };
-        let (plan, told, report, error) = with(None);
+        // One square around the file.
+        let (plan, told, report, error, whole) = with(Some(1000.0));
+        assert_eq!(plan["squares"], serde_json::Value::Null);
         let largest = plan["estimate"]["largest_memory"].as_u64().unwrap();
         assert_eq!(plan["mode"], "no_points");
         assert_eq!(plan["estimate"]["chunks_over_memory"], 1);
@@ -896,14 +900,32 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
             after.lines().next().unwrap().parse::<f64>().unwrap()
         });
         assert_eq!(chunk[0], chunk[1]);
-        let (plan, told, report, error) = with(Some(chunk[0]));
-        // The end of the run may need more than so small a budget has, and say so.
-        assert!(!told.contains("for chunks") && !error.contains("for chunks"));
-        assert!(plan["chunks"].as_array().unwrap().len() > 1);
-        assert_eq!(plan["estimate"]["chunks_over_memory"], 0);
-        if let Some((peak, most)) = peak(&report).zip(most) {
-            assert!(peak < most * MIB, "{peak}");
+        for given in [Some(chunk[0]), None] {
+            let (plan, told, report, error, bytes) = with(given);
+            // The end of the run may need more than so small a budget has, and say so.
+            assert!(!told.contains("for chunks") && !error.contains("for chunks"));
+            assert!(plan["chunks"].as_array().unwrap().len() > 1);
+            assert_eq!(plan["estimate"]["chunks_over_memory"], 0);
+            let squares = given.is_none().then_some(chunk[0]);
+            assert_eq!(plan["squares"].as_f64(), squares);
+            assert_eq!(report["plan"]["squares"].as_f64(), squares);
+            assert!(bytes == whole, "{given:?}");
+            if let Some((peak, most)) = peak(&report).zip(most) {
+                assert!(peak < most * MIB, "{peak}");
+            }
         }
+        let (status, shown, _) = run(&[&["plan", &file], &budget[..]].concat());
+        assert_eq!(status, Some(0));
+        assert!(
+            shown.contains(&format!("squares of {}:", chunk[0])),
+            "{shown}"
+        );
+        // Where all fit nothing is split.
+        let (status, plan, _) = run(&["plan", &file, "--json", "--memory", "4G"]);
+        let plan = json(&plan);
+        assert_eq!(status, Some(0));
+        assert_eq!(plan["squares"], serde_json::Value::Null);
+        assert_eq!(plan["chunks"].as_array().unwrap().len(), 1);
     }
 }
 
@@ -985,7 +1007,7 @@ fn the_chunk_that_a_plan_names_is_small_enough() {
         let options = document["pipeline"].as_array_mut().unwrap();
         options.extend(stages);
         options[0]["buffer"] = [0.0, 2.5, 25.0][one_of(3)].into();
-        options[0]["chunk"] = [0, 0, 150, 60, 25][one_of(5)].into();
+        options[0]["chunk"] = [0, 1000, 1000, 1000, 150][one_of(5)].into();
         let memory = ["6M", "10M", "20M", "40M", "80M"][one_of(5)];
         let threads = ["1", "2", "7"][one_of(3)];
         let plan = |document: &serde_json::Value| {

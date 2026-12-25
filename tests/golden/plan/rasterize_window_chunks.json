@@ -14,5 +14,6 @@
   "sources": [
     {"kind":"las","location":"synthetic/edges/window.las","point_count":240}
   ],
+  "squares": null,
   "threads": 1
 }

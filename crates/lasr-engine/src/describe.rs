@@ -19,7 +19,7 @@ use lasr_algo::focal::Window;
 use lasr_algo::lookup::PER_CELL;
 use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, spikefree, tops};
 use lasr_core::attribute::canonical;
-use lasr_core::{Attribute, BoundingBox, Schema, StorageType, TILE_SIZE};
+use lasr_core::{Attribute, BoundingBox, Grid, Schema, StorageType, TILE_CELLS};
 
 use crate::engine::{Heights, Triangulation};
 use crate::pipeline::{
@@ -368,6 +368,9 @@ pub struct Memory {
     /// few cells of them it has: what they take beyond the cells comes on top of
     /// [`per_area`](Self::per_area).
     pub in_tiles: Option<InTiles>,
+    /// For each unit of area, what it works in and leaves before the next stage begins: of
+    /// all stages the most counts.
+    pub working_per_area: f64,
     /// For each unit of area of the raster that it takes from an earlier stage, which has
     /// the cells of the buffer too.
     pub taken_per_area: f64,
@@ -404,25 +407,17 @@ pub struct InTiles {
 }
 
 impl InTiles {
-    /// The bytes that the tiles of the grid around this box take beyond the cells of an
-    /// area, which are counted by it.
+    /// The bytes that the tiles of the file around this box take beyond the cells of an
+    /// area, which are counted by it. A box that has no such file takes none.
     pub fn beyond_cells(&self, core: &BoundingBox, area: f64) -> f64 {
-        let along = |low: f64, high: f64, cell: f64| {
-            // As the grid is aligned; a side without an extent has a cell.
-            let cells = ((high / cell).ceil() - (low / cell).floor()).max(1.0);
-            let side = f64::from(TILE_SIZE);
-            (cells / side).ceil() * side
-        };
         let [width, height] = self.cell;
-        let cols = along(core.xmin(), core.xmax(), width);
-        let rows = along(core.ymin(), core.ymax(), height);
-        let beyond = CELL * self.bands as f64 * (cols * rows - area / (width * height));
-        // A box without end has none.
-        if beyond.is_finite() {
-            beyond.max(0.0)
-        } else {
-            0.0
-        }
+        // An edge on a line of cells has the cells beyond it too.
+        let Ok(grid) = Grid::aligned(core, width) else {
+            return 0.0;
+        };
+        let tiles = f64::from(grid.tile_rows()) * f64::from(grid.tile_cols());
+        let cells = tiles * TILE_CELLS as f64 - area / (width * height);
+        CELL * self.bands as f64 * cells.max(0.0)
     }
 }
 
@@ -541,6 +536,9 @@ pub fn describe_with(
             {
                 let bands = pipeline.band_count(index);
                 of_cells(&mut description, res, around, bands);
+                if matches!(stage.operation(), Operation::PitFill { .. }) {
+                    description.memory.working_per_area = PIT_FILL_CELL as f64 / (res * res);
+                }
                 let maker = &pipeline.stages()[pipeline.maker(index)];
                 let is_of_triangles =
                     matches!(maker.operation(), Operation::RasterizeTriangulation { .. });
@@ -688,14 +686,12 @@ fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
         cell: res,
         ..BufferNeed::of(f64::from(around) * res)
     });
-    // The results, the patch of the chunk, and the raster that has a file; and what the
-    // filter works in, for a band after the other.
+    // The results, the patch of the chunk, and the raster that has a file.
     let copies = match d.product {
         Product::Raster(Files::PerChunk) => 3.0,
         _ => 2.0,
     };
-    let per_cell = copies * CELL * bands as f64 + PIT_FILL_CELL as f64;
-    d.memory.per_area = per_cell / (res * res);
+    d.memory.per_area = copies * CELL * bands as f64 / (res * res);
 }
 
 /// The size of the cells of the raster that a stage makes, the longer side: how far beyond

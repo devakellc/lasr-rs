@@ -12,5 +12,6 @@
   "sources": [
     {"kind":"las","location":"lasr/Example.las","point_count":30}
   ],
+  "squares": null,
   "threads": 1
 }

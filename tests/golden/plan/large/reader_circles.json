@@ -13,5 +13,6 @@
   "sources": [
     {"kind":"las","location":"lasr/Topography.las","point_count":73403}
   ],
+  "squares": null,
   "threads": 1
 }

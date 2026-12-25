@@ -24,10 +24,11 @@ static ALLOCATOR: PeakAlloc = PeakAlloc;
 
 const BUDGET: u64 = 1 << 30;
 
-/// A LAS 1.2 file of points in centimetres, in a strip so many metres long and one wide.
-fn strip(length: i32) -> Vec<u8> {
+/// A LAS 1.2 file of points in centimetres, in a strip so many metres long and so many
+/// centimetres wide.
+fn strip(length: i32, width: i32) -> Vec<u8> {
     let points: Vec<[i32; 3]> = (0..=length)
-        .flat_map(|x| [[100 * x, 0, x % 7], [100 * x, 99, x % 5]])
+        .flat_map(|x| [[100 * x, 0, x % 7], [100 * x, width, x % 5]])
         .collect();
     let mut bytes = vec![0; 227];
     bytes[..4].copy_from_slice(b"LASF");
@@ -86,7 +87,7 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
     let dir = Dir::new();
     let file = dir.text("strip.las");
     // 40 tiles of 1 MiB in a row, of whose 512 rows a chunk has five.
-    std::fs::write(&file, strip(5_120)).unwrap();
+    std::fs::write(&file, strip(5_120, 99)).unwrap();
     let raster = |method: Value, name: &str| {
         json!({"algoname": "rasterize", "uid": "r", "res": 0.25, "method": method,
             "output": dir.text(name)})
@@ -127,9 +128,14 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
     // Its thread takes a little when it first looks for work.
     let pool = pool(1);
     held(&pool, &file, &json!([raster(json!("max"), "in.tif")]));
+    // 512 rows of cells, and one more for the edge that lies on a line: two rows of tiles.
+    let on_lines = dir.text("lines.las");
+    std::fs::write(&on_lines, strip(5_120, 12_800)).unwrap();
+    let cases = cases.iter().map(|(name, stages)| (*name, &file, stages));
+    let of_lines = json!([raster(json!("max"), "i_*.tif")]);
     let mut wrong = Vec::new();
-    for (name, stages) in &cases {
-        let [most, said] = held(&pool, &file, stages);
+    for (name, file, stages) in cases.chain([("lines", &on_lines, &of_lines)]) {
+        let [most, said] = held(&pool, file, stages);
         println!("{name}: {most} of {said}");
         // Each has the tiles.
         assert!(most > 40 << 20, "{name}: {most}");

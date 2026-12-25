@@ -12,5 +12,6 @@
   "sources": [
     {"kind":"ept","location":"synthetic/pdrf6/ept/ept.json","point_count":3002}
   ],
+  "squares": null,
   "threads": 1
 }

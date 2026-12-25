@@ -461,12 +461,14 @@ with evidence; the step is named.
 | D429 | The exit line of normalised heights and a point at the hull | The 0.1 m stay for every point. One beyond them counts as explained only if the script shows its cause by exact arithmetic: in lasr-rs it lies outside the hull of the ground points, by no more than what lasR takes for inside (V329, 0.14 mm), and its value is that of the nearest ground point (D250). Any other point beyond 0.1 m fails the line, and so do more than 10 explained ones in 1,000,000. lasR is not followed: beside several triangles its value is that of the one that comes last. Answers OQ-341 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D430 | A point on the south or east edge of a file for each chunk, when the chunk has a buffer | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell; lasR loses it (V435). A point must not vanish because a later stage asks for a buffer. An exception to D266 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D431 | A filter over a `load_raster` in a run by file whose files do not touch | It writes the cells of the regions of the files alone (DM-30) and leaves the gap between them without data: a run answers for the regions of its chunks and reads no more than they need. One `chunk`, or a query over the whole area, gives the gap too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D433 | The memory of a chunk when no stage needs points | Its cells are counted in the plan and in the run in this mode too, with the warning of EN-25 for a chunk that is over its share. The warning names a `chunk` with which the plan of the same run warns of none, or says that no such size was found. A chunk that `stop_if` stops before any stage has its points reads none either, and counts so in every run. Such chunks are not split by the engine: its split goes by the points and octrees of the sources (EN-12), and one by cells would need rules of its own | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D433 | The memory of a chunk when no stage needs points | Its cells are counted in the plan and in the run in this mode too, with the warning of EN-25 for a chunk that is over its share. The warning names a `chunk` with which the plan of the same run warns of none, or says that no such size was found. A chunk that `stop_if` stops before any stage has its points reads none either, and counts so in every run. The engine did not split such chunks; D438 changes that | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D434 | A limit on the size of files | `lasr` itself takes `SIGXFSZ`, in the way it takes `SIGTERM` (D216, EN-45), so that a write beyond the limit of `ulimit -f`, which batch systems set, fails with its error: the run then ends as on a full disk, with exit status 1, and leaves no temporary file. By default the signal ends a program at once. The library changes no signal of the program that uses it (phase 6) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
+| D438 | How a run without points is split when the user names no `chunk` | The engine cuts them along the lines of the largest `chunk`, 1, 2 or 5 with zeros, with which the plan of the run has no chunk over its share (D433), where the result does not depend on it; `lasr plan` and the report say which was taken and why. The lines cut each file and not the box around all, so that the cells between files stay as they were (D431). Where the result would depend on the chunks, with a file name with `*`, `independent_files`, queries, a matrix, or a stage that shows them, nothing is split and the warning stays | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D440 | The region of a `noprocess` source in the raster of a triangulation or a `spikefree` that later stages take | It counts as a region, as D383 has it for the filters: such a source gives its points to the others, and the raster has values there from them. It still has no cells in an output: nothing is written in its region. Before, the raster had no data there, and what stood along the edge changed without a warning: `transform_with` took the nearest cell, and `focal`, `pit_fill`, `local_maximum` and `region_growing` saw an edge. The gaps between files stay without data (D354, D357) | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D442 | The raster that later stages of a file take with `independent_files` | That on the grid of the file itself, as in a run over it alone: a point on an edge of the file that lies on a line between cells is in the last row or column, whichever files are in the run beside it. So every file gives exactly what it gives alone: `focal`, `pit_fill`, tops, crowns and what `transform_with` takes from the raster. lasR does so too (the case `independent_files_filters`). The merged raster of `rasterize`, a triangulation or a `spikefree`, made from the points, stays as it is (DM-30, V21). That of `focal`, `pit_fill` and `region_growing` holds what the files give alone, and nothing in the row or column beyond a file: the point on the line counts in the last one of its file there, so that nothing is lost. In a cell that several files have, DM-32 decides as before | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the rest: main session, 2026-12-25 |
 
@@ -999,8 +1001,12 @@ ymax' = round((ymax − r/2) / r) × r + r
   did not keep (DM-23), by where the boxes of the files let points be (OQ-342).
   The test is made for each cell: for a circle against the disc grown by the
   buffer, and for chunks that read their file alone against the boxes of the
-  others. In a file written per chunk, only the cells of the aligned core region
-  are written. In a merged raster a chunk writes:
+  others. With `independent_files` all are complete, since a file has no
+  neighbour there (ST-11, D442), but in the pieces of a file that was split
+  (EN-12): they have no buffer, so what looks around a cell differs along the
+  cuts from that of the whole file, and the cells that may lack points of
+  another piece are not complete. In a file written per chunk, only the cells of
+  the aligned core region are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
     (DM-31). With queries and a buffer they are written in the cells of the
@@ -1048,6 +1054,13 @@ ymax' = round((ymax − r/2) / r) × r + r
   value over the one of the file that holds the points. The cells of its closed
   box it does write, since many are written by no other chunk, and DM-32 ranks
   them.
+
+  What later stages of a file see with `independent_files` is the raster of a
+  run over that file alone, on its own grid, whose last row and column hold the
+  points on its edges (D442). So the filters and the crowns made from it write
+  nothing in the row or the column beyond the file, in no raster: the point that
+  lies on the line counts in the last one there, and is not lost. In the merged
+  raster of a stage that goes by points it stays in the cell beyond.
 - **DM-31.** For a circular query whose chunk buffer is at least one cell, the
   written cells are masked as lasR masks a whole circle (`Raster::write`):
   with `nc` and `nr` the columns and rows of the window the whole circle would
@@ -4338,10 +4351,9 @@ Before reading any point the planner decides what to read and how.
   (EN-42, OQ-141). The split target is a
   number of points, a setting with a fixed default (8 million, OQ-7): it does
   not depend on the machine, so the same pipeline gives the same chunks
-  everywhere. Nothing is split:
+  everywhere, but where no point is read (below). Nothing is split:
   - in streaming mode, where memory does not depend on the chunk, but for the
     cells of a raster that a run with `--keep-going` gathers (D269);
-  - when no stage needs points, whatever the cells of a chunk take (D433);
   - when a stage writes one file per chunk, returns one value per chunk
     (`summarise` with metrics), or uses `stop_if`, whose `chunk_id_below`
     tests the index of the chunk and whose `outside_bbox` tests its box,
@@ -4361,6 +4373,17 @@ Before reading any point the planner decides what to read and how.
   `classify_with_sor` (ST-17) do. Its description says so, and one warning when
   the run is planned names each such stage and what it has one of for each piece
   (D333). With the option `chunk` nothing is cut.
+
+  When no stage needs points, a by-file chunk whose cells take more memory than
+  there is for chunks (EN-13, EN-23) is cut instead along the lines whose X or Y
+  is a multiple of one number: the largest of 1, 2 or 5 with zeros with which
+  every chunk is small enough, which EN-25 would name for `chunk` (D438). It
+  goes by the budget, and so may differ from machine to machine; the files are
+  the same with any, since every filter has the cells that it takes (EN-15). The
+  pieces are named and numbered as those of an octree. Nothing is split where a
+  stage of the list above keeps the chunks whole, with queries, `chunk`,
+  `independent_files` or a matrix, where no number is small enough or where
+  there would be more than 1,000,000 pieces: EN-25 applies.
 
   An `info` does not prevent it: its text describes the source and needs no
   point, and is printed once for the pieces of a chunk (ST-2).
@@ -4463,6 +4486,8 @@ Before reading any point the planner decides what to read and how.
     where points are dense, and too high elsewhere, also more than the points
     there are, since those of buffers count for each chunk. The memory of a chunk
     in loaded mode follows from it and errs with it;
+  - `squares`: the side of the squares that chunks were cut into for what their
+    cells take (EN-12), null when none was;
   - `requested`: the `requests` made of servers for the plan and the `bytes` that
     came, for headers, tables of chunks and hierarchies (EN-14); 0 for local
     sources, whose hierarchies cost no request. A run asks for them again.
@@ -5120,7 +5145,8 @@ pub trait Execute: Sync {
   time and points in and out; the time that the engine waited for the disk to
   have the outputs, which is in that of no stage, that of chunks side by side
   added up; the I/O counters of IO-13; the peak memory; the plan estimates
-  beside the measured values; skipped units (IO-17), failed chunks (EN-44),
+  beside the measured values, and the squares that chunks were cut into for what
+  their cells take (EN-12); skipped units (IO-17), failed chunks (EN-44),
   points outside declared bounds (DM-24), the warnings, the partial outputs
   that were kept (EN-39) and the files that a failed run had given their names
   (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
@@ -6026,11 +6052,12 @@ needs are in their own requirements, and where the table names another.
   (DM-32). A value that is not sure they keep to themselves, since the chunk
   that writes the cell can be sure that it has none; the count stays that of the
   chunk that writes it, and so can be too high, never too low (D427). With
-  `independent_files` each file is sure of all its cells, and the cell has the
-  value of the first that has one. Behind a matrix that keeps distances a chunk,
-  the only one then (D251), writes the cells that its core region touches once
-  they are taken back, not all of the box around it. In files written per chunk
-  every chunk writes and counts all of its own. A cell of a merged raster that
+  `independent_files` each file that was not split is sure of all its cells
+  (DM-30), and the cell has the value of the first that has one. Behind a matrix
+  that keeps distances a chunk, the only one then (D251), writes the cells that
+  its core region touches once they are taken back, not all of the box around
+  it. In files written per chunk every chunk writes and counts all of its own. A
+  cell of a merged raster that
   lies in the region of no chunk, as in a gap between the files of a run by
   file, is no data, as in lasR, and is not counted: no buffer would change it
   (D354). A run in one chunk can fill such a gap, with the triangles that span
@@ -6563,7 +6590,10 @@ vectors (DM-34, IO-61).
     trees: one that two files hold is a feature of each, with two numbers, and
     in the cells of each it has the number of the feature there. In a cell that
     several files write into a raster of the run, the first number holds: one of
-    a later file wins over no crown in an earlier one, as in DM-32.
+    a later file wins over no crown in an earlier one, as in DM-32. Trees and
+    crowns are those of the raster of the file alone (DM-30, D442), so they do
+    not go by the files beside it, and lie in no cell beyond its own. The pieces
+    of a file that was split (EN-12) share its trees, and no other file does.
   - Of chunks that see the same trees, those of queries too, the one whose value
     counts by DM-32 decides that a cell has no crown. One without a height there
     says nothing: it writes no data, and the crown of a later query holds.
@@ -10475,3 +10505,21 @@ P6c-1, lasR's own tests (2026-12-25):
 Rasters across gaps between the points (2026-12-24):
 
 - AL-5 says what the work to find a place goes by.
+
+Files that are run alone (2026-12-25):
+
+- DM-30 says on which grid later stages take the raster of a file with
+  `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
+  edge of a file on a line of cells gave other filters, tops and crowns when
+  another file reached beyond it. All cells of such a file are complete but when
+  it was split, whose pieces have no buffer; so no
+  warning calls the value of a point not sure for the files beside it, and none
+  advises a larger `buffer`, which `independent_files` excludes.
+- New: D442, the case `independent_files_filters`.
+
+D433 and D438, the memory of runs that read no point (2026-12-25):
+
+- EN-13, EN-17 and EN-25: the cells of a chunk count where no point is read, and
+  the warning names a `chunk` with which none is too large.
+- EN-12: such a run cuts its chunks into squares itself where the files do not
+  depend on it. EN-17 and EN-49 have the side of the squares.

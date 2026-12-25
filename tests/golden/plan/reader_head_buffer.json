@@ -12,5 +12,6 @@
   "sources": [
     {"kind":"las","location":"synthetic/pdrf6/dataset.las","point_count":3002}
   ],
+  "squares": null,
   "threads": 1
 }

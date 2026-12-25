@@ -1,0 +1,49 @@
+{
+  "source": "max_se.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 4,
+  "height": 4,
+  "bands": [
+    {
+      "name": "max",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 16,
+      "min": 9.0,
+      "max": 63.0,
+      "sum": 576.0,
+      "sha256": "3674200ec98642b0673e169e1a18f777fa4ab7be6d29d3442079d44f6d245a42"
+    }
+  ],
+  "origin": [
+    1020.0,
+    2020.0
+  ],
+  "resolution": [
+    5.0,
+    5.0
+  ],
+  "geotransform": [
+    1020.0,
+    5.0,
+    0.0,
+    2020.0,
+    0.0,
+    -5.0
+  ],
+  "extent": [
+    1020.0,
+    2000.0,
+    1040.0,
+    2020.0
+  ],
+  "crs": {
+    "wkt": "",
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
+  },
+  "cells": "max_se.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

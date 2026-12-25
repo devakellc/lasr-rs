@@ -15,5 +15,6 @@
   "sources": [
     {"kind":"las","location":"synthetic/defects/header_bounds_stale.las","point_count":100}
   ],
+  "squares": null,
   "threads": 1
 }

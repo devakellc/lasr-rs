@@ -18,5 +18,6 @@
   "sources": [
     {"kind":"ept","location":"large/ept.json","point_count":29710031}
   ],
+  "squares": null,
   "threads": 1
 }

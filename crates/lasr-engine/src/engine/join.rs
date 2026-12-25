@@ -172,7 +172,7 @@ impl Commit<OfChunk> for Joined<'_, '_> {
             // Before the stages, which may ask for numbers.
             for (stage, keys) in &held.owned {
                 if let Some(numbers) = &self.run.numbers[*stage] {
-                    let joined = numbers.join(place, keys);
+                    let joined = numbers.join(chunk.index(), keys);
                     joined.map_err(|error| named(error, || self.of(*stage).name()))?;
                 }
             }

@@ -17,5 +17,6 @@
     {"kind":"las","location":"synthetic/edges/l_shape/ne.las","point_count":65},
     {"kind":"las","location":"synthetic/edges/l_shape/nw.las","point_count":67}
   ],
+  "squares": null,
   "threads": 1
 }

@@ -10554,6 +10554,28 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "independent_files_filters": {
+      "description": "rasterize and focal on the three tiles around an empty corner, each file alone, with a raster for each.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "max_ne.tif.json",
+        "max_ne.tif.f32",
+        "max_nw.tif.json",
+        "max_nw.tif.f32",
+        "max_se.tif.json",
+        "max_se.tif.f32",
+        "mean_ne.tif.json",
+        "mean_ne.tif.f32",
+        "mean_nw.tif.json",
+        "mean_nw.tif.f32",
+        "mean_se.tif.json",
+        "mean_se.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "info_example": {
       "description": "info on Example.las: lasR prints the header on standard output and returns nothing.",
       "handwritten": false,

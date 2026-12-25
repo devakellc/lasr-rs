@@ -18,5 +18,6 @@
     {"kind":"laz","location":"lasr/bcts/bcts_3.laz","point_count":887254},
     {"kind":"laz","location":"lasr/bcts/bcts_4.laz","point_count":591489}
   ],
+  "squares": null,
   "threads": 1
 }
