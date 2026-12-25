@@ -89,4 +89,6 @@ notices first:
 - A run in which a triangulation has no triangle, or a raster no value, for the
   stages that take it says so in a warning, as when no point has the class that
   a `filter` asks for.
+- `local_maximum` on a raster warns when its `ws` is too small for the cells, so
+  that two that touch can both be tops.
 - LAS 1.5 is refused.

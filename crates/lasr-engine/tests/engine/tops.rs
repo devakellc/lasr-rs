@@ -296,6 +296,103 @@ fn tops_of_other_rasters_are_those_of_one_chunk() {
     assert!(count > 100, "{count}");
 }
 
+/// D458: a window that does not hold all cells around a cell is told of before the run,
+/// with one that does. Just at the limit two cells that touch are tops, and with the window
+/// that is named none.
+#[test]
+fn a_window_smaller_than_the_cells_around_is_told() {
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
+    let told = |stages: &[Value]| -> Vec<String> {
+        let input = Input::new(&files, &json!({}), &json!(stages));
+        let plan = input.plan();
+        let warnings = plan.warnings().iter().map(ToString::to_string);
+        warnings.filter(|w| w.contains("become tops")).collect()
+    };
+    let touching = |ws: f64| {
+        let stages = [
+            raster(&json!({"res": 2})),
+            tops(&json!({"ws": ws, "connect": "r"})),
+        ];
+        let tops = owned(&trees(&files, &json!({}), &stages, 2));
+        let near = |a: &Tree, b: &Tree| [0, 1].map(|k| (a.place[k] - b.place[k]).abs());
+        let mut pairs = [0, 0];
+        for (at, a) in tops.iter().enumerate() {
+            for b in &tops[..at] {
+                let [x, y] = near(a, b);
+                if x < 2.5 && y < 2.5 {
+                    pairs[usize::from(x > 1.0 && y > 1.0)] += 1;
+                }
+            }
+        }
+        pairs
+    };
+    // By the side and by the corner. A cell at half the window is outside.
+    let [side, corner] = touching(4.0);
+    assert!(side > 0 && corner > 0, "{side} {corner}");
+    let [side, corner] = touching(5.0);
+    assert!(side == 0 && corner > 0, "{side} {corner}");
+    assert_eq!(touching(5.66), [0, 0]);
+
+    let one = |tops: Value| {
+        told(&[
+            raster(&json!({"res": 2, "output": dir.text("a.tif")})),
+            tops,
+        ])
+    };
+    let of = |more: Value| one(with(tops(&json!({"connect": "r"})), &more));
+    assert_eq!(
+        of(json!({"ws": 5})),
+        [
+            "stage 4, 'local_maximum': its `ws` of 5 compares a cell only with those nearer than \
+          2.5, and in a raster with a `res` of 2 not with all that touch it: neighbouring cells \
+          can both become tops; a `ws` of 5.66 or more avoids that"
+        ]
+    );
+    assert_eq!(of(json!({"ws": 5.65})).len(), 1);
+    assert_eq!(of(json!({"ws": 5.66})), [""; 0]);
+    assert_eq!(one(tops(&json!({"ws": 1}))), [""; 0]);
+    // The window of trees of 10 m is 4, of those of 20 m 8.
+    let table = |min_height: f64| {
+        of(
+            json!({"ws_lut": [4, 8], "ws_lut_min": 10, "ws_lut_step": 10,
+            "min_height": min_height}),
+        )
+    };
+    assert_eq!(
+        table(2.0),
+        [
+            "stage 4, 'local_maximum': its `ws_lut` has a window of 4, which compares a cell only \
+          with those nearer than 2, and in a raster with a `res` of 2 not with all that touch \
+          it: neighbouring cells can both become tops; windows of 5.66 or more avoid that"
+        ]
+    );
+    assert_eq!(table(16.0), [""; 0]);
+    // The cells of a file are known once it is open, and those of a filter are its own.
+    let input = Input::new(
+        &files,
+        &json!({}),
+        &json!([raster(&json!({"res": 2, "output": dir.text("a.tif")}))]),
+    );
+    let (threads, to) = (pool(2), no_files());
+    let ended = run(Engine::new(&input.plan()).unwrap(), &threads, &to, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let load = json!({"algoname": "load_raster", "file": dir.text("a.tif"), "uid": "r"});
+    let focal = json!({"algoname": "focal", "connect": "r", "uid": "f", "size": 6, "fun": "mean"});
+    for (stages, from) in [(vec![load.clone()], "r"), (vec![load, focal], "f")] {
+        let of = |ws: f64| {
+            let mut stages = stages.clone();
+            stages.push(tops(&json!({"ws": ws, "connect": from})));
+            told(&stages)
+        };
+        assert!(
+            of(5.0)[0].contains("with a `res` of 2 not"),
+            "{:?}",
+            of(5.0)
+        );
+        assert_eq!(of(5.66), [""; 0]);
+    }
+}
+
 /// The features of a file, and its bytes.
 fn features(dir: &Dir, name: &str) -> (Vec<Value>, Vec<u8>) {
     let bytes = std::fs::read(dir.0.join(name)).unwrap();

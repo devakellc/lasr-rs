@@ -107,6 +107,13 @@ impl Windows {
         self.table.iter().copied().fold(0.0, f64::max)
     }
 
+    /// The smallest window that this value or a higher one has.
+    pub fn smallest_from(&self, value: f64) -> f64 {
+        let windows = self.table.iter().enumerate();
+        let above = windows.filter(|&(i, _)| self.min + i as f64 * self.step > value);
+        above.map(|(_, &w)| w).fold(self.at(value), f64::min)
+    }
+
     /// The smallest window.
     pub(super) fn smallest(&self) -> f64 {
         self.table.iter().copied().fold(f64::INFINITY, f64::min)

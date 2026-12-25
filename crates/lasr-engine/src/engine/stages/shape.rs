@@ -112,7 +112,10 @@ impl Beyond {
         if self.judged > 0.0 {
             "a larger `buffer` can find them".to_owned()
         } else if needed.is_finite() {
-            format!("a `buffer` of {} finds them", rounded_up(needed))
+            format!(
+                "a `buffer` of {} finds them",
+                crate::reads::rounded_up(needed)
+            )
         } else {
             "a chunk had fewer points than it looks for, and needs a `buffer` that brings them"
                 .to_owned()
@@ -148,21 +151,6 @@ impl Beyond {
             ));
         }
     }
-}
-
-/// A number above 0 of three digits, or a few more, that is not less than this one.
-fn rounded_up(number: f64) -> f64 {
-    let digits = 2 - number.log10().floor() as i32;
-    let at = |step: f64| match digits {
-        0.. => step / 10_f64.powi(digits),
-        _ => step * 10_f64.powi(-digits),
-    };
-    let steps = match digits {
-        0.. => number * 10_f64.powi(digits),
-        _ => number / 10_f64.powi(-digits),
-    };
-    // One more than needed at most, against the rounding of the coordinates.
-    at(steps.floor() + 1.0)
 }
 
 /// What a chunk knows of the points around it.
@@ -376,20 +364,6 @@ mod tests {
 
     use super::*;
     use crate::platform::Signal;
-
-    #[test]
-    fn a_size_is_rounded_up() {
-        for (number, size) in [
-            (14.21, "14.3"),
-            (14.2, "14.3"),
-            (0.000_123_4, "0.000124"),
-            (1234.0, "1240"),
-            (999.6, "1000"),
-            (1.0, "1.01"),
-        ] {
-            assert_eq!(rounded_up(number).to_string(), size);
-        }
-    }
 
     #[test]
     fn what_a_chunk_knows() {

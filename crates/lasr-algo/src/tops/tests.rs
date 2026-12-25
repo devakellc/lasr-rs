@@ -280,6 +280,9 @@ fn windows_between_and_beyond_the_table() {
         assert_eq!(windows.at(value), window, "{value}");
     }
     assert_eq!((windows.smallest(), windows.largest()), (2.0, 4.0));
+    let falls = Windows::table(10.0, 5.0, vec![1.0, 6.0, 3.0]).unwrap();
+    let found = [0.0, 10.0, 12.5, 15.0, 17.5, 20.0, 99.0].map(|v| falls.smallest_from(v));
+    assert_eq!(found, [1.0, 1.0, 3.0, 3.0, 3.0, 3.0, 3.0]);
     let one = Windows::fixed(0.1).unwrap();
     assert_eq!([-1.0, 0.0, 0.3, 7.0, f64::NAN].map(|v| one.at(v)), [0.1; 5]);
     // Between two equal ones it is the same, in its last bit too.

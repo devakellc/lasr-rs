@@ -473,6 +473,7 @@ with evidence; the step is named.
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
 | D455 | A stage that takes a triangulation without a triangle, or a raster without a value, in the whole run | The run goes on and ends well, and says it once, at its end: the stage that makes the triangulation, or the raster from points, names the later stages that get nothing, its filter, and `npoints_per_class` of `summarise` when the filter asks for a class. Only the first stage of a chain speaks. No warning when one chunk had a triangle or a value, nor when a chunk failed, which could have had one. `rasterize`, `hulls`, `focal`, `pit_fill`, `local_maximum`, `region_growing` and `write_cog` get nothing then; `transform_with` with `=` when there is no point either, whose value it would take. Silent on purpose: `transform_with` with `-` or `+`, which has a warning of its own for the points that it deletes; a stage with an `output` that no other takes, whose file or result shows that nothing is in it; `neighborhood_metrics` without a tree, since a place without trees is no mistake; and what takes a `load_raster`, a file of the user. Before, a filter for a class that no point has gave an empty raster and no word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D458 | A window of `local_maximum` that does not hold all cells around a cell of its raster | The tops stay those of lasR, and a warning before the run, which `lasr plan` shows too, names the window, the size of the cells and a `ws` with which no two cells that touch are tops. A cell at half the window is outside (FX-30), so that up to 2·`res` no cell beside one is compared, and up to 2·√2·`res` none at its corners. `Topography.las` with a `res` of 2: 951 of 2,051 tops with a `ws` of 5 touch another, and none with 6. Of a table the smallest window counts that a cell of `min_height` or more can have. The cells of a `load_raster` are known when the plan opened its file | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -6633,7 +6634,9 @@ vectors (DM-34, IO-61).
   - With `connect`, a `filter` (D374), whose error names `min_height`,
     `use_attribute` other than `Z`, `record_attributes` and `store_in_attribute`
     are errors, and so are a window, a table or a `min_height` that FX-31 or
-    `f64` does not allow.
+    `f64` does not allow. A window of 2·√2 times the size of the cells or less,
+    or twice their diagonal where they are no squares, has a warning: two cells
+    that touch can both be tops (D458).
   - The points of a chunk are stored with the scale of its first source (DM-14).
     Where sources have other scales or offsets, two chunks can therefore round a
     point apart by half a step, and heights that are equal within that, or a
@@ -10555,3 +10558,5 @@ What warnings advise, and stages that get nothing (2026-12-25):
   that finds all neighbours.
 - New: D455, one warning when a triangulation or a raster has nothing in the
   whole run for the stages that take it.
+- New: D458, the warning of a window of `local_maximum` that does not hold the
+  cells around a cell (ST-31).
