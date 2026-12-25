@@ -7714,15 +7714,16 @@ cheap. What lasR's own front ends need was read in its sources and tried
   without them, but for those that a stop does not reach at once, which look up
   a name or open a connection, for which the end waits a second. The HTTP library
   looks a name up on one more thread, which nobody waits for: once it has given
-  its answer it can take a moment to go. An address needs none. The global pool
-  is made once for a process, so that a second run with another `ncores` would
-  keep the first number, and a process made by `fork` would have a pool without
-  threads. A panic is an error of the run (EN-20); its place is noted by a hook
-  that calls the one that was there. Several runs can go on at once, each with
-  its budget; by default a run is given 60 % of what those under way were not
-  (D432, EN-22). A process that was made by `fork` while no run went on has runs
-  of its own. Every stage computes on the pool of its run, since the global one,
-  once made, has no threads in such a process. After a `fork` while a run went
+  its answer it can take a moment to go, and one that has no answer stays until
+  the system gives it up. An address needs none. The global pool is made once for
+  a process, so that a second run with another `ncores` would keep the first
+  number, and a process made by `fork` would have a pool without threads. A panic
+  is an error of the run (EN-20); its place is noted by a hook that calls the one
+  that was there. Several runs can go on at once, each with its budget; by default
+  a run is given 60 % of what those under way were not (D432, EN-22). A process
+  that was made by `fork` while no run went on has runs of its own. Every stage
+  computes on the pool of its run, since the global one, once made, has no
+  threads in such a process. After a `fork` while a run went
   on, its budget counts in the child as given, for good. Runs at once are to
   write different files, in one program as in several: nothing looks for it. Of
   two that write one file both complete, and the file is whole and that of the
