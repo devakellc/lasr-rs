@@ -852,7 +852,7 @@ fn cells_count_where_no_point_is_read() {
 /// about what the plan says, and with the `chunk` of the warning, or without the option, the
 /// chunks and the end of the run stay within their estimates. What the program takes for the
 /// same run over a small raster is not counted, and glibc gives back what is freed: what it
-/// keeps otherwise is no part of the estimates (D223, D326).
+/// keeps otherwise is no part of the estimates (D436).
 #[test]
 #[ignore = "takes long unoptimised"]
 fn large_fixtures_cells_without_points_take_what_the_plan_says() {
@@ -1453,7 +1453,12 @@ fn a_plan_tells_the_chunks_that_a_run_tells() {
             let (status, _, error) = run(&[command, &[&file], &options].concat());
             assert_eq!(status, Some(0), "{error}");
             // `chunks need more memory than the A that there are for chunks, up to B`,
-            // and `chunk 0 needs B of memory, and there are A for chunks`.
+            // and `chunk 0 needs B of memory, and there are A for chunks`. What the
+            // process held is of the run alone (EN-28).
+            let of_chunks = error
+                .lines()
+                .filter(|line| !line.contains("the process held"));
+            let error: String = of_chunks.collect();
             let words: Vec<&str> = error.split([' ', ':', ',']).collect();
             let is_unit = |i: &usize| words[*i].ends_with("iB");
             let sizes = (1..words.len())

@@ -2249,8 +2249,16 @@ size of the chunks: `lasr plan` calls its mode `streaming`.
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
-up to a third more of 1 GiB in what was measured. Where a job is stopped at a
+up to a sixth more of 400 MiB in what was measured, for a large raster on one
+thread. A run that held more says so at its end. Where a job is stopped at a
 limit, give a budget well below it.
+
+On Linux with glibc the allocator keeps memory for each thread. When the budget
+is small for the number of threads, `lasr` lets the threads share fewer of its
+arenas, which costs 1 to 7 % more CPU time: with 1 GiB from 6 threads on, with 4
+GiB from 21. `MALLOC_ARENA_MAX` in the environment sets another number, and
+`MALLOC_MMAP_THRESHOLD_=131072` has it keep still less, for 5 to 10 % more CPU
+time and in some runs a third.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,

@@ -14,7 +14,8 @@ macOS (arm64) and Windows (x86-64).
 
 - `lasr run` runs a pipeline, a JSON file as lasR writes it, on as many threads
   as asked for, and plans its chunks by a memory budget, which the process can
-  exceed. The result does not depend on the number of threads.
+  exceed, with a warning at the end. The result does not depend on the number of
+  threads.
 - `lasr plan` says what a run would read, and how, with estimates of points,
   bytes and memory, before anything is read. The memory for the raster of a run
   is named apart, and long, narrow rasters are counted in the whole tiles that

@@ -1038,7 +1038,7 @@ What P2a-4h leaves to the parts that build on it:
 - Who works on the memory of loaded chunks. The peak of a loaded chunk of 45
   million points was 2,800 MiB, a third more than its estimate of 2,100: glibc
   kept the pieces of columns that were freed as the chunk was joined (OQ-159,
-  D223). Since the join of P3c-4 the pieces are joined as they come, and the
+  D436). Since the join of P3c-4 the pieces are joined as they come, and the
   peak is some 60 MiB above the estimate.
 - Who starts the measurement of record. `engine.py` gives lasR a heap of 12 GB
   for its check of the points of the four tiles, since a smaller one ended with
