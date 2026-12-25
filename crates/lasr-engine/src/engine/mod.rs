@@ -78,6 +78,9 @@ pub struct Settings<'a> {
     pub seed: u64,
     /// The signal that asks the run to stop, once there is one (EN-45).
     pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
+    /// Whether the program that has the run stopped it, and no signal did: `interrupted`
+    /// gives one then too, and the report names none (D443).
+    pub is_stopped: &'a (dyn Fn() -> bool + Sync),
     /// Prints what the run tells while it goes on, and at its end what it found by
     /// then, one message at a time. A progress line is out of the way meanwhile.
     pub tell: &'a (dyn Fn(Message<'_>) + Sync),
@@ -116,6 +119,7 @@ impl<'a> Settings<'a> {
             keep_going: false,
             seed: 0,
             interrupted: &|| None,
+            is_stopped: &|| false,
             tell: &|_| {},
             screen: None,
             progress: None,

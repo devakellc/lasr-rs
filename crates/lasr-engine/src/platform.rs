@@ -100,6 +100,16 @@ impl Signal {
         }
     }
 
+    /// Its name, the same on every system: Ctrl-C on Windows is `SIGINT` too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Interrupt => "SIGINT",
+            Self::Terminate => "SIGTERM",
+            Self::HangUp => "SIGHUP",
+            Self::ProcessorTime => "SIGXCPU",
+        }
+    }
+
     /// Its number in [`First`], never 0 and in [`CODE_BITS`].
     const fn code(self) -> u64 {
         self as u64 + 1

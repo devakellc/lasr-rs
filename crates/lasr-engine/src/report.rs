@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::VERSION;
 use crate::pipeline::StageName;
+use crate::platform::Signal;
 use crate::printable::printable_json;
 
 /// The most entries of each list of a report; of units left out, the most pages
@@ -35,8 +36,8 @@ pub enum Outcome {
     Completed,
     /// An error ended it, with this message.
     Failed(String),
-    /// The user interrupted it (EN-45).
-    Interrupted,
+    /// It was interrupted (EN-45): by this signal, or by the program that has the run.
+    Interrupted(Option<Signal>),
 }
 
 /// What a stage did.
@@ -289,7 +290,11 @@ impl RunReport {
             Outcome::Completed if self.failed_chunks() > 0 => ("incomplete", None),
             Outcome::Completed => ("completed", None),
             Outcome::Failed(error) => ("failed", Some(without_secrets(error))),
-            Outcome::Interrupted => ("interrupted", None),
+            Outcome::Interrupted(_) => ("interrupted", None),
+        };
+        let signal = match &self.outcome {
+            Outcome::Interrupted(signal) => signal.map(Signal::name),
+            _ => None,
         };
         let stage = |stage: &StageReport| {
             json!({
@@ -337,6 +342,7 @@ impl RunReport {
             "lasr_rs": VERSION,
             "outcome": outcome,
             "error": error,
+            "signal": signal,
             "seconds": self.time.as_secs_f64(),
             "seconds_syncing": self.syncing.as_secs_f64(),
             "threads": self.threads,

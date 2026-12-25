@@ -8,6 +8,7 @@ use std::time::Duration;
 use lasr_engine::Location;
 use lasr_engine::output::{Claims, OutputPath};
 use lasr_engine::pipeline::{CatalogOptions, Options, Pipeline, stages};
+use lasr_engine::platform::Signal;
 use lasr_engine::progress::{
     ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime,
 };
@@ -353,8 +354,18 @@ fn the_report_holds_what_en_49_asks_for() {
 
     report.outcome = Outcome::Failed(format!("no {SIGNED}"));
     assert_eq!(json(&report)["error"], "no https://...");
-    report.outcome = Outcome::Interrupted;
-    assert_eq!(json(&report)["outcome"], "interrupted");
+    for (signal, name) in [
+        (None, value!(null)),
+        (Some(Signal::Interrupt), value!("SIGINT")),
+        (Some(Signal::Terminate), value!("SIGTERM")),
+        (Some(Signal::HangUp), value!("SIGHUP")),
+        (Some(Signal::ProcessorTime), value!("SIGXCPU")),
+    ] {
+        report.outcome = Outcome::Interrupted(signal);
+        let made = json(&report);
+        let of_end = ["outcome", "error", "signal"].map(|key| made[key].clone());
+        assert_eq!(of_end, [value!("interrupted"), value!(null), name]);
+    }
 }
 
 /// The reasons of what was left out come from errors, as the others do.

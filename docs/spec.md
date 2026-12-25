@@ -475,6 +475,7 @@ with evidence; the step is named.
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D441 | The signals that a write can bring to a program that has a run | The threads that the library starts for a run block `SIGPIPE` and `SIGXFSZ`. On Linux both go to the thread that writes, so that the write fails with `EPIPE` or `EFBIG`; on macOS, which sends them to the process, a pipe that a run opens is told to send none; and the handlers and the threads of the program stay untouched (BN-5). Nothing is written on the thread of the caller | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D443 | Which signal ended a run, in the report | A member of its own, `signal`: `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGXCPU` when one ended the run, with the same names on Windows, else null. So it is null too when the program that has lasr-rs inside stopped the run. `error` stays null unless the run failed, as the documentation has promised. It only adds to the format | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5076,13 +5077,14 @@ pub trait Execute: Sync {
   written under their own names from the start, and stay after a failure. One
   that cannot be created fails the run before reading; one that can no longer be
   written gives one warning, and the run goes on (V230).
-- **EN-49.** A run report in JSON is available on request. It holds, per stage,
+- **EN-49.** A run report in JSON is available on request. It says how the run
+  ended, and by which signal when one ended it (D443), and holds, per stage,
   time and points in and out; the time that the engine waited for the disk to
   have the outputs, which is in that of no stage, that of chunks side by side
   added up; the I/O counters of IO-13; the peak memory; the plan estimates
   beside the measured values; skipped units (IO-17), failed chunks (EN-44),
-  points outside declared bounds (DM-24), the warnings, the partial outputs
-  that were kept (EN-39) and the files that a failed run had given their names
+  points outside declared bounds (DM-24), the warnings, the partial outputs that
+  were kept (EN-39) and the files that a failed run had given their names
   (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
   and 1,000 tiles, the first in the order of the chunks or of the catalog, and
   counts the others. Of warnings and of failed chunks no more than these are
@@ -10507,3 +10509,4 @@ P6-0, the plan of phase 6 (2026-12-24):
   decides it as lasR has it; its row, and D403, by which a point counts once
   where queries overlap, come with the branch `query-rim`. The figures are in
   `docs/benchmarks.md`, P6-0.
+- D443: the report names the signal that ended a run (EN-49).

@@ -220,8 +220,8 @@ impl<'t, 'c> Closing<'t, 'c> {
 
         let mut report = telling.report();
         report.outcome = match (&error, &message) {
-            (Some(failure), _) if matches!(failure.error, Error::Interrupted(_)) => {
-                Outcome::Interrupted
+            (Some(failure), _) if let Error::Interrupted(signal) = failure.error => {
+                Outcome::Interrupted((!(settings.is_stopped)()).then_some(signal))
             }
             (_, Some(message)) => Outcome::Failed(message.clone()),
             _ => Outcome::Completed,

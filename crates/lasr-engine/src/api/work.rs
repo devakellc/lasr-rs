@@ -249,6 +249,7 @@ fn run(
     }
 
     let stopping = || shared.stopping();
+    let is_stopped = || shared.asked().is_some();
     let tell = |message: Message<'_>| {
         shared.tell(match message {
             Message::Text(text) => Event::Text(text.to_owned()),
@@ -261,6 +262,7 @@ fn run(
     of_run.given = settings.given;
     of_run.keep_going = settings.keep_going;
     of_run.interrupted = &stopping;
+    of_run.is_stopped = &is_stopped;
     of_run.tell = &tell;
     of_run.progress = Some(&progress);
     of_run.progress_file = texts.progress.as_ref();
@@ -280,9 +282,9 @@ fn run(
     let why = why.collect::<Vec<_>>().join("; ");
     let mut outcome = ended(shared, &ending, Some(why));
     outcome.result = (ending.has_result()).then(|| to_json(&ran.results).into());
-    let is_stopped = matches!(ending.ended_by, Some(EndedBy::Signal(_)));
+    let is_over = matches!(ending.ended_by, Some(EndedBy::Signal(_)));
     let mut pipes = [&texts.result, &texts.report].into_iter().flatten();
-    if !is_stopped && pipes.any(|text| text.in_place()) {
+    if !is_over && pipes.any(|text| text.in_place()) {
         shared.deliver();
         if let Err(signal) = deliver(shared, planned, &mut ran, &mut outcome) {
             outcome = ended(shared, &EndedBy::Signal(signal).into(), None);
