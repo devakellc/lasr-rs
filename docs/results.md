@@ -245,6 +245,9 @@ its number:
   warning and no element. lasR lists a file that it never wrote (V144).
 - **Vector files** are `.geojson` or `.fgb`, never the `.gpkg` or `.shp` of lasR.
   Any other extension is refused before the run (IO-61).
+- **The trees in a `.geojson` file** have their number as the attribute `id` too,
+  the last one, and not only as the `id` of the feature: a column more in the
+  files of `local_maximum` and `neighborhood_metrics` (V475).
 - **`metrics` when no chunk counts** has an empty array for each metric, and is
   `null` in lasR (V148). A metric that is asked for twice has its values once, and
   is `null` in lasR (V145).
