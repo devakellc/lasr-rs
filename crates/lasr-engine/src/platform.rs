@@ -8,7 +8,9 @@
 //! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
 //! - `block_write_signals` and `no_pipe_signal` keep a write that fails from ending the process (D441);
 //! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
-//!   what `File::sync_all` does not fall back to (EN-37).
+//!   what `File::sync_all` does not fall back to (EN-37);
+//! - [`raise_open_files`] and [`outlive_file_size_limit`] are for a program that
+//!   starts, about the limits it was given (D230, D434).
 //!
 //! Every number is one of bytes. A number that the system does not tell is
 //! `None`, never a guess.
@@ -73,10 +75,19 @@ pub enum Signal {
     Terminate,
     /// `SIGHUP`, when the terminal is closed. Never on Windows.
     HangUp,
+    /// `SIGXCPU`, when the process has used the processor for as long as its soft limit
+    /// allows (`ulimit -S -t`), and for every second of its time after that. At the hard
+    /// limit the system sends `SIGKILL`. Never on Windows.
+    ProcessorTime,
 }
 
 impl Signal {
-    const ALL: [Self; 3] = [Self::Interrupt, Self::Terminate, Self::HangUp];
+    const ALL: [Self; 4] = [
+        Self::Interrupt,
+        Self::Terminate,
+        Self::HangUp,
+        Self::ProcessorTime,
+    ];
 
     /// The exit status of a program that it stopped, 128 and the number of the
     /// signal, as a shell gives it (CL-1).
@@ -85,10 +96,11 @@ impl Signal {
             Self::Interrupt => 130,
             Self::Terminate => 143,
             Self::HangUp => 129,
+            Self::ProcessorTime => 152,
         }
     }
 
-    /// Its number in [`First`], never 0.
+    /// Its number in [`First`], never 0 and in [`CODE_BITS`].
     const fn code(self) -> u64 {
         self as u64 + 1
     }
@@ -96,10 +108,13 @@ impl Signal {
 
 /// The first signal since [`Interrupt::listen`], and when it came. Both are in
 /// one number, so that a handler that comes in the middle of another finds both
-/// or none: the nanoseconds of a clock that never goes back, above the two bits
-/// of the code of the signal, and 0 before any came.
+/// or none: the nanoseconds of a clock that never goes back, above the bits of the
+/// code of the signal, and 0 before any came.
 #[derive(Debug)]
 struct First(AtomicU64);
+
+/// The bits of [`First`] that hold the code of a signal. The others hold 73 years.
+const CODE_BITS: u32 = 3;
 
 static FIRST: First = First(AtomicU64::new(0));
 
@@ -115,19 +130,19 @@ impl First {
     /// be called in a handler.
     fn note(&self, signal: Signal, now: Duration) -> bool {
         let now = now.as_nanos() as u64;
-        let new = (now << 2) | signal.code();
+        let new = (now << CODE_BITS) | signal.code();
         let (order, failed) = (Ordering::SeqCst, Ordering::SeqCst);
         match self.0.compare_exchange(0, new, order, failed) {
             Ok(_) => false,
             Err(first) => {
                 signal == Signal::Interrupt
-                    && now.saturating_sub(first >> 2) >= MEANT.as_nanos() as u64
+                    && now.saturating_sub(first >> CODE_BITS) >= MEANT.as_nanos() as u64
             }
         }
     }
 
     fn signal(&self) -> Option<Signal> {
-        let code = self.0.load(Ordering::SeqCst) & 3;
+        let code = self.0.load(Ordering::SeqCst) & ((1 << CODE_BITS) - 1);
         Signal::ALL.into_iter().find(|signal| signal.code() == code)
     }
 
@@ -143,7 +158,8 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 /// an error. An interrupt that comes half a second or more after it ends the
 /// program at once, as if nobody listened: the program may be stuck where
 /// nothing is checked. Any other that follows is ignored: one signal often comes
-/// twice, and who sends `SIGTERM` or `SIGHUP` sends `SIGKILL` when it matters.
+/// twice, who sends `SIGTERM` or `SIGHUP` sends `SIGKILL` when it matters, and
+/// `SIGXCPU` comes for every second of processor time.
 ///
 /// A program keeps this until it ends. Once it is dropped, a signal does what it
 /// did before, and the repeat of the one that stopped the run would cut off what
@@ -350,6 +366,21 @@ pub(crate) fn no_pipe_signal(file: &std::fs::File) {
     unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
 }
 
+/// Has a write that would make a file larger than the process may (`ulimit -f`, which
+/// batch systems set) fail with an error, as on a full disk (D434). Without this the
+/// system sends `SIGXFSZ`, which ends the program at once and leaves its temporary
+/// files. For a program, when it starts and before it writes a file; a library leaves
+/// the signals to the process that calls it. Windows has no such limit. When the system
+/// refuses, all stays as it was.
+///
+/// A signal that the process was started to ignore stays ignored, which has the same
+/// effect. Else a program that this one starts has the signal as if this was not
+/// called: what is taken by a handler is not passed on, and what is ignored would be.
+pub fn outlive_file_size_limit() {
+    #[cfg(unix)]
+    signal::take_file_size();
+}
+
 /// The handler of the signals of Unix.
 #[cfg(unix)]
 pub(crate) mod signal {
@@ -365,6 +396,7 @@ pub(crate) mod signal {
             Signal::Interrupt => libc::SIGINT,
             Signal::Terminate => libc::SIGTERM,
             Signal::HangUp => libc::SIGHUP,
+            Signal::ProcessorTime => libc::SIGXCPU,
         }
     }
 
@@ -387,7 +419,7 @@ pub(crate) mod signal {
         };
         if FIRST.note(signal, now()) {
             // It is held until the handler returns, and then ends the program.
-            let _ = exchange(signal, Some(&default()));
+            let _ = exchange(came, Some(&default()));
             // SAFETY: `raise` takes a number and may be called in a handler.
             unsafe { libc::raise(came) };
         }
@@ -476,25 +508,42 @@ pub(crate) mod signal {
         }
 
         fn add(&mut self, signal: Signal) -> io::Result<()> {
-            let previous = exchange(signal, None)?;
+            let previous = exchange(number(signal), None)?;
             if previous.sa_sigaction == libc::SIG_IGN {
                 return Ok(());
             }
-            let mut action = default();
-            action.sa_sigaction = note as *const () as libc::sighandler_t;
-            // Calls that the signal finds waiting go on.
-            action.sa_flags = libc::SA_RESTART;
             self.previous.push((signal, previous));
-            exchange(signal, Some(&action)).map(drop)
+            exchange(number(signal), Some(&taken_by(note))).map(drop)
         }
 
         pub(super) fn remove(&mut self) {
             for (signal, previous) in self.previous.drain(..) {
                 // There is nobody to tell that it failed, which it cannot: the
                 // same call with the same signal succeeded before.
-                let _ = exchange(signal, Some(&previous));
+                let _ = exchange(number(signal), Some(&previous));
             }
         }
+    }
+
+    /// Nothing is to be done: the write that the signal is about fails with `EFBIG`.
+    extern "C" fn pass(_: libc::c_int) {}
+
+    pub(super) fn take_file_size() {
+        let ignores = |action: libc::sigaction| action.sa_sigaction == libc::SIG_IGN;
+        if exchange(libc::SIGXFSZ, None).is_ok_and(|previous| !ignores(previous)) {
+            // Refused, all stays as it was.
+            let _ = exchange(libc::SIGXFSZ, Some(&taken_by(pass)));
+        }
+    }
+
+    /// The action that calls `handler`, which has to be one that may be called at any
+    /// moment.
+    fn taken_by(handler: extern "C" fn(libc::c_int)) -> libc::sigaction {
+        let mut action = default();
+        action.sa_sigaction = handler as *const () as libc::sighandler_t;
+        // Calls that the signal finds waiting go on.
+        action.sa_flags = libc::SA_RESTART;
+        action
     }
 
     /// The action that ends the program.
@@ -508,19 +557,28 @@ pub(crate) mod signal {
     /// Has a signal end the program again, whatever it was started with.
     #[cfg(test)]
     pub(super) fn reset(signal: Signal) {
-        exchange(signal, Some(&default())).unwrap();
+        exchange(number(signal), Some(&default())).unwrap();
+    }
+
+    /// The same of the signal of a file that is too large.
+    #[cfg(test)]
+    pub(super) fn reset_file_size() {
+        exchange(libc::SIGXFSZ, Some(&default())).unwrap();
     }
 
     /// Sets what is done with a signal, unless `action` is `None`, and gives
     /// what was done with it before.
-    fn exchange(signal: Signal, action: Option<&libc::sigaction>) -> io::Result<libc::sigaction> {
+    fn exchange(
+        signal: libc::c_int,
+        action: Option<&libc::sigaction>,
+    ) -> io::Result<libc::sigaction> {
         let new = action.map_or(ptr::null(), ptr::from_ref);
         let mut old = MaybeUninit::<libc::sigaction>::zeroed();
         // SAFETY: `new` is null, which changes nothing, or a valid action that
-        // lives through the call, whose handler is `note`, which is safe in a
-        // signal handler, or one that the system gave here before; `old` is
+        // lives through the call, whose handler is `note` or `pass`, which may be called
+        // at any moment, or one that the system gave here before; `old` is
         // memory of the right size and alignment to write to.
-        let status = unsafe { libc::sigaction(number(signal), new, old.as_mut_ptr()) };
+        let status = unsafe { libc::sigaction(signal, new, old.as_mut_ptr()) };
         if status != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -985,7 +1043,7 @@ mod tests {
         use std::thread;
         use std::time::Duration;
 
-        use crate::platform::{Interrupt, Signal, signal};
+        use crate::platform::{Interrupt, Signal, outlive_file_size_limit, signal};
         use crate::runner::{Error, Pool, Runner};
 
         /// Which part this process plays, when it is the child of a test.
@@ -1015,6 +1073,7 @@ mod tests {
             if part != "ignored" {
                 signal::reset(Signal::Interrupt);
                 signal::reset(Signal::HangUp);
+                signal::reset(Signal::ProcessorTime);
             }
             let interrupt = Interrupt::listen().unwrap();
             assert!(Interrupt::listen().is_err());
@@ -1108,6 +1167,20 @@ mod tests {
                         thread::sleep(Duration::from_secs(1));
                     }
                 }
+                "limited" => {
+                    signal::reset_file_size();
+                    outlive_file_size_limit();
+                    let name = format!("lasr-limited-{}", std::process::id());
+                    let path = std::env::temp_dir().join(name);
+                    let written = std::fs::write(&path, [0; 4096]);
+                    std::fs::remove_file(&path).unwrap();
+                    let error = written.unwrap_err();
+                    assert_eq!(error.raw_os_error(), Some(libc::EFBIG), "{error}");
+                    let mut started = Command::new("sh");
+                    let status = started.args(["-c", "kill -XFSZ $$"]).status().unwrap();
+                    assert_eq!(status.signal(), Some(libc::SIGXFSZ), "{status}");
+                    std::process::exit(43);
+                }
                 part => panic!("no part {part}"),
             }
         }
@@ -1124,7 +1197,7 @@ mod tests {
                 let program = std::env::current_exe().unwrap();
                 let mut command = if part == "ignored" {
                     let mut shell = Command::new("sh");
-                    shell.args(["-c", "trap '' INT HUP; exec \"$0\" \"$@\""]);
+                    shell.args(["-c", "trap '' INT HUP XCPU; exec \"$0\" \"$@\""]);
                     shell.arg(program);
                     shell
                 } else {
@@ -1171,9 +1244,26 @@ mod tests {
             }
         }
 
+        /// D434: a write beyond the limit fails, and a program that this one starts is
+        /// ended by the signal as ever.
+        #[test]
+        fn a_limit_on_the_size_of_files() {
+            let mut command = Command::new("sh");
+            // One block is 512 or 1,024 bytes.
+            command.args(["-c", "ulimit -f 1; exec \"$0\" \"$@\""]);
+            command.arg(std::env::current_exe().unwrap());
+            command.args(["--exact", "platform::tests::interrupt::child"]);
+            let status = command.env(PART, "limited").stdout(Stdio::null()).status();
+            assert_eq!(status.unwrap().code(), Some(43));
+        }
+
         /// The signals: how `kill` names them, their numbers and the statuses.
-        const SIGNALS: [(&str, i32, i32); 3] =
-            [("-INT", 2, 130), ("-TERM", 15, 143), ("-HUP", 1, 129)];
+        const SIGNALS: [(&str, i32, i32); 4] = [
+            ("-INT", 2, 130),
+            ("-TERM", 15, 143),
+            ("-HUP", 1, 129),
+            ("-XCPU", 24, 152),
+        ];
 
         #[test]
         fn a_signal_ends_a_run_with_its_status() {
@@ -1218,8 +1308,9 @@ mod tests {
                     playing.wait_for("ready");
                     playing.send(first);
                     playing.wait_for("noted");
-                    playing.send("-TERM");
-                    playing.send("-HUP");
+                    for signal in ["-TERM", "-HUP", "-XCPU", "-XCPU"] {
+                        playing.send(signal);
+                    }
                     if interrupted {
                         playing.send("-INT");
                         assert_eq!(playing.ended_by(), Some(2));
@@ -1230,19 +1321,20 @@ mod tests {
             }
         }
 
-        /// Of a program that ignores two of them, the third is noted, and the
-        /// two stay ignored after it.
+        /// Of a program that ignores all but one of them, that one is noted, and the
+        /// others stay ignored after it.
         #[test]
         fn what_was_ignored_stays_so() {
             let mut playing = Playing::start("ignored");
             playing.wait_for("ready");
-            playing.send("-INT");
-            playing.send("-HUP");
+            for signal in ["-INT", "-HUP", "-XCPU"] {
+                playing.send(signal);
+            }
             assert_eq!(playing.end().code(), Some(42));
 
             let mut playing = Playing::start("ignored");
             playing.wait_for("ready");
-            for signal in ["-INT", "-TERM", "-INT", "-HUP"] {
+            for signal in ["-INT", "-XCPU", "-TERM", "-INT", "-HUP"] {
                 playing.send(signal);
             }
             writeln!(playing.child.stdin.as_ref().unwrap()).unwrap();

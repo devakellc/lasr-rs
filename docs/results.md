@@ -169,12 +169,12 @@ one JSON object, by [pipeline.schema.json](schemas/pipeline.schema.json):
 | `warnings` | array | What was passed over in the text, such as keys that no stage has |
 | `progress` | boolean | Whether the pipeline asks for progress to be shown |
 
-`makes` is `nothing`, `text`, `summary`, `matrix`, `triangulation`, `raster` or
-`points`. The `buffer` is an estimate where the files have a say, since a length
-in metres is taken as if the coordinates were metres; that of the plan is the
-true one.
+`makes` is `nothing`, `text`, `summary`, `matrix`, `triangulation`, `trees`,
+`outlines`, `raster` or `points`. The `buffer` is an estimate where the files
+have a say, since a length in metres is taken as if the coordinates were metres;
+that of the plan is the true one.
 
 The rule of [what stays the same](#what-stays-the-same) holds here too. **Every
 object in it may get more keys, and `makes` more words**, as stages come that
-make trees or outlines: a program passes over a key that it does not know, and
+make something else: a program passes over a key that it does not know, and
 takes a word that it does not know as something that it has no use for.

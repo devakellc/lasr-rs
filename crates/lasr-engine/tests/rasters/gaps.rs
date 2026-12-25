@@ -43,7 +43,7 @@ pub fn las(points: &[[i32; 3]], scale: f64) -> Vec<u8> {
 }
 
 /// The points of a tile from one corner to another, in metres, with one in each corner.
-fn tile(r: &mut Rng, [x0, y0, x1, y1]: [f64; 4], count: usize) -> Vec<[i32; 3]> {
+pub fn tile(r: &mut Rng, [x0, y0, x1, y1]: [f64; 4], count: usize) -> Vec<[i32; 3]> {
     let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(|v| (v * 100.0).round() as i32);
     let mut of = |low: i32, high: i32| low + r.below((high - low) as u64 + 1) as i32;
     let mut all = vec![[x0, y0, 900], [x1, y1, 700], [x0, y1, 500], [x1, y0, 1100]];
@@ -52,7 +52,7 @@ fn tile(r: &mut Rng, [x0, y0, x1, y1]: [f64; 4], count: usize) -> Vec<[i32; 3]> 
 }
 
 /// Files in a directory.
-fn written(dir: &Dir, tiles: &[Vec<[i32; 3]>]) -> Vec<String> {
+pub fn written(dir: &Dir, tiles: &[Vec<[i32; 3]>]) -> Vec<String> {
     let write = |(at, tile): (usize, &Vec<[i32; 3]>)| {
         let name = dir.text(&format!("tile_{at}.las"));
         std::fs::write(&name, las(tile, 0.01)).unwrap();

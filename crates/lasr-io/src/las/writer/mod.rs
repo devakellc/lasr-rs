@@ -34,6 +34,7 @@
 //! at `c16f7aa9` (LGPL-2.1), with the differences that the specification
 //! lists as deviations.
 
+mod copc;
 mod laz;
 #[cfg(test)]
 mod names;
@@ -51,6 +52,7 @@ use lasr_core::flags::Flag;
 use lasr_core::record::{Payload, Record};
 use lasr_core::schema::{AttributeId, Schema};
 
+pub(crate) use self::copc::{ChunkEncoder, EncodedChunk};
 use self::laz::Codec;
 use self::pack::Packing;
 use self::records::{Extra, MAX_VLR, Projection};
@@ -153,6 +155,9 @@ struct Plan {
     packing: Packing,
     /// The codec of a LAZ file.
     codec: Option<Codec>,
+    /// Whether it is a COPC file, whose points [`LasWriter`] alone cannot
+    /// write.
+    copc: bool,
     vlrs: Vec<Record>,
     evlrs: Vec<Record>,
     source: Option<Arc<dyn ByteSource>>,
@@ -477,6 +482,7 @@ impl LasPlan {
             record_length,
             packing,
             codec,
+            copc: false,
             vlrs,
             evlrs,
             source: content.source.clone(),
@@ -569,11 +575,8 @@ impl LasPlan {
         if plan.codec.is_none() {
             return records;
         }
-        // Each layer, and the chunk made of them, in buffers that grow; the
-        // models of each extra byte, in formats 6 to 8 for each channel.
-        let extra = u64::from(plan.record_length - plan.format.size());
-        let channels = if plan.format.is_extended() { 4 } else { 1 };
-        records * 6 + extra * channels * (4 << 10) + (2 << 20)
+        // Those of the run too.
+        records + plan.compression_memory(records)
     }
 
     /// The runs of a cloud of `points` points, in order: of [`RUN_POINTS`]
@@ -627,29 +630,14 @@ impl LasPlan {
     ) -> Result<Run, Error> {
         let plan = &self.0;
         let failed = |reason: String| plan.failed(reason);
-        if cloud.schema() != &plan.schema {
-            return Err(failed(
-                "the points do not have the schema the file was planned for".into(),
-            ));
-        }
-        if points.start > points.end || points.end > cloud.len() || points.len() > plan.run_points()
-        {
+        if points.len() > plan.run_points() {
             return Err(failed(format!(
                 "the points {points:?} of a cloud of {} are not a run of at most {}",
                 cloud.len(),
                 plan.run_points()
             )));
         }
-        plan.check_times(cloud, points.clone(), times)?;
-        let records = plan
-            .packing
-            .pack(cloud, points.clone())
-            .map_err(|m| Error::PointValue {
-                location: plan.location.to_string(),
-                attribute: m.attribute,
-                value: m.value,
-                format: plan.format.id(),
-            })?;
+        let records = plan.records(cloud, points.clone(), times)?;
         let mut stats = Stats::default();
         let len = usize::from(plan.record_length);
         let returns = if plan.format.is_extended() { 0x0F } else { 7 };
@@ -686,6 +674,45 @@ impl Plan {
     fn run_points(&self) -> usize {
         // The length of a record is at least 20.
         (RUN_BYTES / usize::from(self.record_length)).clamp(1, RUN_POINTS)
+    }
+
+    /// The most memory that compressing `records` bytes of records into one
+    /// chunk takes, beside them.
+    fn compression_memory(&self, records: u64) -> u64 {
+        // Each layer, and the chunk made of them, in buffers that grow; the
+        // models of each extra byte, in formats 6 to 8 for each channel.
+        let extra = u64::from(self.record_length - self.format.size());
+        let channels = if self.format.is_extended() { 4 } else { 1 };
+        records.saturating_mul(5) + extra * channels * (4 << 10) + (2 << 20)
+    }
+
+    /// The records of points of a cloud, checked against the plan.
+    fn records(
+        &self,
+        cloud: &PointCloud,
+        points: Range<usize>,
+        times: Option<GpsTimeType>,
+    ) -> Result<Vec<u8>, Error> {
+        if cloud.schema() != &self.schema {
+            return Err(
+                self.failed("the points do not have the schema the file was planned for".into())
+            );
+        }
+        if points.start > points.end || points.end > cloud.len() {
+            return Err(self.failed(format!(
+                "the points {points:?} are not among the {} of a cloud",
+                cloud.len()
+            )));
+        }
+        self.check_times(cloud, points.clone(), times)?;
+        self.packing
+            .pack(cloud, points)
+            .map_err(|m| Error::PointValue {
+                location: self.location.to_string(),
+                attribute: m.attribute,
+                value: m.value,
+                format: self.format.id(),
+            })
     }
 
     /// That the GPS times of a cloud, of the encoding `times`, are of that of
@@ -764,9 +791,9 @@ impl Plan {
         bounds
     }
 
-    /// The public header block for the points of `stats`, with the extended
+    /// The public header block for the points of `stats`, with `count` extended
     /// records at `evlrs`.
-    fn header(&self, stats: &Stats, evlrs: u64) -> Vec<u8> {
+    fn header(&self, stats: &Stats, evlrs: u64, count: u32) -> Vec<u8> {
         let mut h = Vec::with_capacity(usize::from(HEADER_SIZE_14));
         h.extend(b"LASF");
         h.extend(self.file_source_id.to_le_bytes());
@@ -815,9 +842,9 @@ impl Plan {
             h.extend(0u64.to_le_bytes());
         }
         if self.version >= 4 {
-            let start = if self.evlrs.is_empty() { 0 } else { evlrs };
+            let start = if count == 0 { 0 } else { evlrs };
             h.extend(start.to_le_bytes());
-            h.extend((self.evlrs.len() as u32).to_le_bytes());
+            h.extend(count.to_le_bytes());
             h.extend(stats.points.to_le_bytes());
             for n in &stats.by_return[1..] {
                 h.extend(n.to_le_bytes());
@@ -974,8 +1001,19 @@ impl<W: Write + Seek> LasWriter<W> {
     /// # Errors
     ///
     /// An output that already holds bytes, which a shorter file would leave
-    /// after its end: the caller cuts it first. The errors of `out`.
-    pub fn create(plan: &LasPlan, mut out: W) -> Result<Self, Error> {
+    /// after its end: the caller cuts it first. The plan of a COPC file, which
+    /// [`CopcWriter`](crate::copc::CopcWriter) writes. The errors of `out`.
+    pub fn create(plan: &LasPlan, out: W) -> Result<Self, Error> {
+        if plan.0.copc {
+            return Err(plan
+                .0
+                .failed("it is a COPC file, and was to be written without its octree".into()));
+        }
+        Self::start_at(plan, out)
+    }
+
+    /// [`create`](Self::create), of any plan.
+    fn start_at(plan: &LasPlan, mut out: W) -> Result<Self, Error> {
         let held = out.seek(SeekFrom::End(0)).map_err(|e| plan.0.io(e))?;
         if held > 0 {
             return Err(plan.0.failed(format!(
@@ -997,7 +1035,7 @@ impl<W: Write + Seek> LasWriter<W> {
 
     fn start(&mut self) -> io::Result<()> {
         let plan = Arc::clone(&self.plan);
-        self.put(&plan.header(&Stats::default(), 0))?;
+        self.put(&plan.header(&Stats::default(), 0, plan.evlrs.len() as u32))?;
         for record in &plan.vlrs {
             self.put(&records::header(record))?;
             self.put(record.payload.bytes().unwrap_or_default())?;
@@ -1151,6 +1189,13 @@ impl<W: Write + Seek> LasWriter<W> {
     /// points; the errors of the output; those of
     /// the source of the extended records whose payload was not read.
     pub fn finish(mut self, points: u64) -> Result<(W, Written), Error> {
+        self.end_points(points)?;
+        self.end(None)
+    }
+
+    /// Ends the points, `points` of them: the checks of
+    /// [`finish`](Self::finish) and the chunk table.
+    pub(crate) fn end_points(&mut self, points: u64) -> Result<(), Error> {
         let plan = Arc::clone(&self.plan);
         if self.failed {
             return Err(plan.failed("some of its points could not be written".into()));
@@ -1179,15 +1224,23 @@ impl<W: Write + Seek> LasWriter<W> {
                 })
                 .map_err(|e| plan.io(e))?;
         }
+        Ok(())
+    }
+
+    /// Writes the extended records, `own` before those of the plan, and the
+    /// header.
+    pub(crate) fn end(mut self, own: Option<&Record>) -> Result<(W, Written), Error> {
+        let plan = Arc::clone(&self.plan);
         let evlrs = self.at;
-        for record in &plan.evlrs {
+        for record in own.into_iter().chain(&plan.evlrs) {
             self.put(&records::header(record)).map_err(|e| plan.io(e))?;
             match &record.payload {
                 Payload::Bytes(bytes) => self.put(bytes).map_err(|e| plan.io(e))?,
                 Payload::Unread { offset, length } => self.copy(*offset, *length)?,
             }
         }
-        let header = plan.header(&self.stats, evlrs);
+        let count = plan.evlrs.len() + usize::from(own.is_some());
+        let header = plan.header(&self.stats, evlrs, count as u32);
         self.out
             .seek(SeekFrom::Start(0))
             .and_then(|_| self.out.write_all(&header))

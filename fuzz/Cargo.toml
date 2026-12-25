@@ -11,6 +11,8 @@
 bin = [
     { name = "crs", path = "fuzz_targets/crs.rs", test = false, doc = false, bench = false },
     { name = "filter_parse", path = "fuzz_targets/filter_parse.rs", test = false, doc = false, bench = false },
+    { name = "flatgeobuf_write", path = "fuzz_targets/flatgeobuf_write.rs", test = false, doc = false, bench = false },
+    { name = "geojson_write", path = "fuzz_targets/geojson_write.rs", test = false, doc = false, bench = false },
     { name = "geotiff_read", path = "fuzz_targets/geotiff_read.rs", test = false, doc = false, bench = false },
     { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },

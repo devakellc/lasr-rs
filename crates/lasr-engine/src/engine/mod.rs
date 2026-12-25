@@ -22,13 +22,15 @@ use std::io::Write;
 use std::time::Instant;
 
 pub use contract::{
-    Connectable, Connection, Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun,
+    Connectable, Connection, Ending, Execute, Message, Needs, Points, RunKind, Setup, StageChunk,
+    StageRun,
 };
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
-pub use stages::{Found, Lookup, Own, Refused, Triangulation};
+pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
+use crate::pipeline::ProductKind;
 use crate::platform::Signal;
 use crate::prepare::beside_others;
 use crate::progress::Step;
@@ -37,6 +39,7 @@ use crate::run::run;
 use crate::runner::{
     Error, Failure, Ordered, OrderedSink, Pool, Runner, Warning, caught, note_places,
 };
+use crate::trees::{Numbers, Owners};
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
 use join::{Joined, OfRun};
@@ -164,7 +167,7 @@ impl<'p, 'c> Engine<'p, 'c> {
     ) -> Result<Self, Refused> {
         let mut making = stages::Making::default();
         let of = |index| {
-            let setup = Setup::new(plan, index);
+            let setup = Setup::of(plan, index);
             match own(&setup) {
                 Some(own) => Ok(own.into_slot()),
                 None => stages::made(&setup, &mut making),
@@ -255,6 +258,8 @@ impl<'p, 'c> Engine<'p, 'c> {
         }
         let (mut reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
         reading.gathers = settings.keep_going;
+        let (_, warnings) = outlook::ending(plan, &self.stages, threads, for_chunks);
+        warnings.into_iter().for_each(|text| telling.of_run(text));
         let waiting = join::memory(settings.budget);
         let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
@@ -271,12 +276,38 @@ impl<'p, 'c> Engine<'p, 'c> {
         runner.ended = &ended;
 
         let tell = |message: Message<'_>| telling.message(message);
+        let mut numbers: Vec<Option<Numbers>> = self.stages.iter().map(|_| None).collect();
+        let owners = Owners::of(plan);
+        for (index, stage) in self.stages.iter().enumerate() {
+            let Some(key) = stage.as_ref().and_then(|stage| stage.numbers()) else {
+                continue;
+            };
+            let from = contract::connection(plan.pipeline(), index, key);
+            match from.filter(|from| from.kind == ProductKind::Trees) {
+                Some(from) => {
+                    numbers[from.stage] = Some(Numbers::new(owners));
+                }
+                None => {
+                    let error = Error::Misused("a stage asks for the numbers of no trees");
+                    let error = chunk::named(error, || contract::name(plan.pipeline(), index));
+                    return Some(of_run(error));
+                }
+            }
+        }
+        let held = || {
+            let all = numbers.iter().flatten();
+            let grown = self.stages.iter().flatten().map(|stage| stage.grown());
+            (all.map(Numbers::held).chain(grown)).fold(0, u64::saturating_add)
+        };
+        runner.beside = &held;
         let run_of = OfRun {
+            numbers: &numbers,
             crs: plan.catalog().crs(),
             interrupted: settings.interrupted,
             pool: settings.pool,
             files: settings.files,
             tell: &tell,
+            spare: for_chunks,
         };
         let mut of_stages = Vec::new();
         for (index, stage) in self.stages.iter().enumerate() {
@@ -305,6 +336,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 files: settings.files,
                 interrupted: settings.interrupted,
                 of_run: &products,
+                numbers: &numbers,
                 joined: &sink,
                 telling,
             };

@@ -143,7 +143,7 @@ impl Pipeline {
         let all = self.descriptions().into_iter().enumerate();
         all.map(|(index, description)| {
             let name = pipeline.stage_name(index);
-            let (makes, output) = Makes::of(description.product);
+            let (makes, output) = Makes::of(&description);
             Stage {
                 number: name.and_then(|name| name.number).unwrap_or(index + 1),
                 name: description.name,
@@ -233,8 +233,12 @@ pub enum Makes {
     Summary,
     /// A matrix, in the result.
     Matrix,
-    /// Triangles, for later stages.
+    /// Triangles, for later stages and for its files.
     Triangulation,
+    /// The tops of trees, for later stages and for its files.
+    Trees,
+    /// The outlines of triangles or of regions.
+    Outlines,
     /// A raster.
     Raster,
     /// Files of points.
@@ -250,19 +254,23 @@ impl Makes {
             Self::Summary => "summary",
             Self::Matrix => "matrix",
             Self::Triangulation => "triangulation",
+            Self::Trees => "trees",
+            Self::Outlines => "outlines",
             Self::Raster => "raster",
             Self::Points => "points",
         }
     }
 
-    /// Also whether it is in files. What later stages make, such as trees, comes here.
-    fn of(product: Product) -> (Self, bool) {
-        match product {
+    /// Also whether it is in files.
+    fn of(description: &Description) -> (Self, bool) {
+        match description.product {
             Product::None => (Self::Nothing, false),
             Product::Text => (Self::Text, false),
             Product::Summary => (Self::Summary, false),
             Product::Matrix => (Self::Matrix, false),
-            Product::Triangulation => (Self::Triangulation, false),
+            Product::Triangulation => (Self::Triangulation, description.triangles != Files::None),
+            Product::Trees => (Self::Trees, description.result_key.is_some()),
+            Product::Vectors(files) => (Self::Outlines, files != Files::None),
             Product::Raster(files) => (Self::Raster, files != Files::None),
             Product::Points(files) => (Self::Points, files != Files::None),
         }

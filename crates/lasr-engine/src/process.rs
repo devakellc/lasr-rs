@@ -1,5 +1,5 @@
-//! What belongs to a program that has one run, and not to a run: its signals, its limit
-//! of open files, its terminal (BN-5, D406). `lasr` uses it beside [`api`](crate::api).
+//! What belongs to a program that has one run, and not to a run: its signals, its limits
+//! of files, its terminal (BN-5, D406). `lasr` uses it beside [`api`](crate::api).
 //! Nothing here is under the promise of that module, and a program that has other work
 //! than its run leaves it alone.
 
@@ -8,7 +8,7 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-pub use crate::platform::{Interrupt, Signal, raise_open_files};
+pub use crate::platform::{Interrupt, Signal, outlive_file_size_limit, raise_open_files};
 pub use crate::printable::printable;
 
 use crate::api::{Event, Options, Pipeline, Run};

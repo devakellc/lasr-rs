@@ -69,6 +69,10 @@ pub mod runner;
 #[cfg_attr(not(lasr_all_docs), doc(hidden))]
 pub mod summarise;
 #[cfg_attr(not(lasr_all_docs), doc(hidden))]
+pub mod trees;
+#[cfg_attr(not(lasr_all_docs), doc(hidden))]
+pub mod vectors;
+#[cfg_attr(not(lasr_all_docs), doc(hidden))]
 pub mod write_las;
 
 #[cfg_attr(not(lasr_all_docs), doc(hidden))]

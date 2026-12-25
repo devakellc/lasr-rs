@@ -296,6 +296,11 @@ pub const CASES: &[Known] = &[
 pub const LARGE_CASES: &[Known] = &[
     ("rasterize_circles_buffer", "megaplot_circles.tif", &[0]),
     ("rasterize_circles_buffer0", "megaplot_circles_b0.tif", &[0]),
+    (
+        "rasterize_circle_rim_streaming",
+        "circle_rim.tif",
+        &[0, 0, 0],
+    ),
     ("rasterize_circle_edge", "megaplot_circle_edge.tif", &[0]),
     (
         "rasterize_circle_covering",
@@ -333,7 +338,7 @@ fn files_agree(id: &str, file: impl Fn(&plan::Chunk) -> String) -> Vec<Store> {
     let grids = FileCells::new(run.buffer, run.raster.res, run.raster.window);
     let mut stores = Vec::new();
     for chunk in run.chunks.iter() {
-        let store = of_file(&chunk, run.buffer, &run.sources, &run.raster).unwrap();
+        let store = of_file(&chunk, &run.chunks, &run.sources, &run.raster).unwrap();
         assert_eq!(grids.grid(&chunk).unwrap().as_ref(), Some(store.grid()));
         let skipped = is_as_lasr(&run.case, &file(&chunk), &Image::of(&store));
         assert!(skipped.iter().all(|&n| n == 0));

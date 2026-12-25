@@ -1,6 +1,6 @@
 //! What writing a file makes the process hold (EN-42, EN-30): the run that
 //! is encoded and what compresses it, and 8 bytes a chunk of a LAZ file, not
-//! what the file holds. As
+//! what the file holds; and what a node of a COPC file makes it hold. As
 //! `laz_memory`, one test in its own process that reads the most memory it
 //! had resident (`VmHWM`).
 
@@ -12,6 +12,7 @@ use lasr_core::attribute::{Scaling, canonical};
 use lasr_core::cloud::{Header, PointCloud};
 use lasr_core::schema::Schema;
 use lasr_io::Location;
+use lasr_io::copc::{CopcPlan, VoxelKey};
 use lasr_io::las::{LasContent, LasOptions, LasPlan, LasWriter, Piece};
 
 fn peak() -> u64 {
@@ -95,7 +96,44 @@ fn a_writer_holds_a_run_and_not_the_file() {
         // A run is 1.4 MB of records.
         assert!(grown < 8, "{grown} MiB, compressed {compressed}");
     }
+    large_node(&cloud);
     widest_run();
+}
+
+/// The most that compressing one node of a COPC file holds: a million points,
+/// given in pieces, of records of 30 bytes that do not compress well.
+fn large_node(cloud: &PointCloud) {
+    let content = LasContent {
+        location: &Location::local("nowhere"),
+        schema: cloud.schema(),
+        crs: None,
+        header: &Header::default(),
+        source: None,
+        extended_source: false,
+        single_source: true,
+        timed_sources: &[],
+        most_points: None,
+        changed: &[],
+    };
+    let options = LasOptions {
+        compressed: true,
+        ..LasOptions::default()
+    };
+    let plan = CopcPlan::new(&options, &content).unwrap();
+    let before = peak();
+    let mut node = plan.node(VoxelKey::ROOT).unwrap();
+    for i in 0..100 {
+        let from = i % 20 * 10_000;
+        let records = plan.records(cloud, from..from + 10_000, None).unwrap();
+        node.add(&records).unwrap();
+    }
+    let node = node.end().unwrap();
+    let grown = peak() - before;
+    let most = plan.encoding_memory(1_000_000) >> 20;
+    println!("{grown} MiB of {most} for a node of {} bytes", node.held());
+    // The bytes in the layers and in the chunk.
+    assert!(grown >= (node.held() >> 20) as u64, "{grown} MiB");
+    assert!(grown < most, "{grown} MiB of {most}");
 }
 
 /// The most that encoding one run holds: the records of a run, 16 MiB, and

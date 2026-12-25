@@ -410,10 +410,12 @@ fn every_pipeline_of_the_corpus_as_json() {
     let every = [
         "matrix",
         "nothing",
+        "outlines",
         "points",
         "raster",
         "summary",
         "text",
+        "trees",
         "triangulation",
     ];
     assert!(made.iter().eq(every), "{made:?}");

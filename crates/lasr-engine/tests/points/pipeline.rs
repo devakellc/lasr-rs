@@ -123,6 +123,10 @@ pub fn plan(
         | Operation::ClassifyWithPtd { .. } => {
             attributes::plan_edit(schema, "Classification", false, descriptors)
         }
+        Operation::Svd { features, .. } => {
+            let every_point = stage.filter().is_empty();
+            attributes::plan_give(schema, &features.attributes(), every_point, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }

@@ -119,12 +119,18 @@ jobs:
       - run: tools/reference/run.sh filters --check
       # Neighbours and points of shapes found by lasR's own indexes (SX-1 to SX-5).
       - run: tools/reference/run.sh index --check
+      # The crowns of trees that lasR's own region_growing grows (FX-33).
+      - run: tools/reference/run.sh crowns --check
       # What lasR's cloth simulation makes of clouds on one thread (ST-18).
       - run: tools/reference/run.sh csf --check
       # The points that lasR classifies as noise (FX-23, FX-24).
       - run: tools/reference/run.sh noise --check
       # What lasR's transform_with stores with rasters that have holes (ST-13).
       - run: tools/reference/run.sh transform_with --check
+      # The shapes of neighbours that lasR's svd finds (FX-35).
+      - run: tools/reference/run.sh shape --check
+      # The tops that lasR finds on points and on cells (FX-30 to FX-32).
+      - run: tools/reference/run.sh tops --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from
@@ -145,8 +151,13 @@ jobs:
       - run: tools/reference/run.sh voxels --check
       # What GDAL reads from the rasters that lasr-rs wrote (IO-55, IO-56, IO-58).
       - run: tools/reference/run.sh geotiff --check
+      # Whether GDAL finds the outlines of triangles valid (FX-34).
+      - run: tools/reference/run.sh outline --check
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
+      # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
+      - run: tools/reference/run.sh geojson --check
+      - run: tools/reference/run.sh flatgeobuf --check
       # lasR's own tests of R and Python with `lasr run` in the place of its engine
       # (P6c-1), against the list of what each of them gives.
       - name: lasR's own tests through lasr-rs

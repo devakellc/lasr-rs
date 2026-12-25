@@ -5,8 +5,8 @@ use std::num::NonZeroUsize;
 use lasr_algo::focal::Function;
 use lasr_algo::pit_fill::Parameters;
 use lasr_engine::pipeline::{
-    CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
-    Pipeline, PixelMethod, Query, Stage, StopCondition, stages,
+    CatalogOptions, Cloth, CopcOptions, Densification, Document, Extreme, Operation, Operator,
+    Options, Pipeline, PixelMethod, Query, Stage, StopCondition, Windows, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -183,11 +183,18 @@ fn construct(json: &Value) -> Stage {
         }
         "triangulate" => {
             let max_edge = number(take("max_edge"));
-            stages::triangulate(max_edge, &filter, string(take("use_attribute")))
+            stages::triangulate(max_edge, &filter, string(take("use_attribute")), output)
+        }
+        "hulls" => {
+            let connect = json.get("connect").map(|_| string(take("connect")));
+            stages::hulls(connect, output)
         }
         "load_raster" => {
             let band = take("band").as_u64().unwrap().try_into().unwrap();
             stages::load_raster(string(take("file")), band)
+        }
+        "write_cog" => {
+            stages::write_cog(string(take("connect")), output, string(take("resampling")))
         }
         "load_matrix" => {
             let matrix = numbers(take("matrix")).try_into().unwrap();
@@ -238,6 +245,29 @@ fn construct(json: &Value) -> Stage {
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
         }
+        "local_maximum" => {
+            let ws = number(take("ws"));
+            let windows = match json.get("ws_lut") {
+                Some(_) => {
+                    let [min, step] = ["ws_lut_min", "ws_lut_step"].map(|k| number(take(k)));
+                    Windows::table(min, step, numbers(take("ws_lut")))
+                }
+                None => Windows::fixed(ws),
+            };
+            let (windows, min_height) = (windows.unwrap(), number(take("min_height")));
+            if json.get("connect").is_some() {
+                assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+                let connect = string(take("connect"));
+                stages::local_maximum_raster(connect, windows, min_height, output)
+            } else {
+                let [attribute, store] =
+                    ["use_attribute", "store_in_attribute"].map(|k| string(take(k)));
+                let record = boolean(take("record_attributes"));
+                let store = Some(store).filter(|name| !name.is_empty());
+                let ws = windows;
+                stages::local_maximum(ws, min_height, &filter, output, attribute, record, store)
+            }
+        }
         "sampling_voxel" => {
             assert_eq!(take("method"), "random");
             stages::sampling_voxel(number(take("res")), &filter, whole(take("shuffle_size")))
@@ -270,6 +300,12 @@ fn construct(json: &Value) -> Stage {
             let (n, class) = (n.try_into().unwrap(), class.try_into().unwrap());
             stages::classify_with_ivf(&res, n, class, &filter)
         }
+        "region_growing" => {
+            let [raster, seeds] = ["connect1", "connect2"].map(|key| string(take(key)));
+            let limits = ["th_tree", "th_seed", "th_cr", "max_cr"];
+            let [tree, seed, mean, most] = limits.map(|key| number(take(key)));
+            stages::region_growing(raster, seeds, tree, seed, mean, most, output)
+        }
         "sort" => stages::sort_points(boolean(take("spatial"))),
         "classify_with_csf" => {
             let mut single = |k| number(take(k)) as f32;
@@ -294,6 +330,23 @@ fn construct(json: &Value) -> Stage {
             let [n, class] = ["n", "class"].map(|key| take(key).as_u64().unwrap());
             let radius = number(take("radius"));
             stages::classify_with_ipf(radius, n as usize, class as u8, &filter)
+        }
+        "svd" => {
+            let (k, r) = (take("k").as_u64().unwrap(), number(take("r")));
+            let features = string(take("features")).to_owned();
+            stages::geometry_features(
+                k as usize,
+                r,
+                &features,
+                boolean(take("always_up")),
+                &filter,
+            )
+        }
+        "neighborhood_metrics" => {
+            let (k, r) = (take("k").as_u64().unwrap(), number(take("r")));
+            let metrics = texts(take("metrics"));
+            let connect = string(take("connect"));
+            stages::neighborhood_metrics(connect, &metrics, k as usize, r, &filter, output)
         }
         other => panic!("{other}"),
     };
@@ -356,9 +409,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and seventeen of
-    // phase 3.
-    assert_eq!(seen.len(), 32, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, seventeen of
+    // phase 3 and five of phase 4.
+    assert_eq!(seen.len(), 37, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
@@ -737,10 +790,21 @@ fn constructors_check_their_arguments() {
         (stages::classify_with_sor(8, nan, 18, &[]), "`m`"),
         (stages::classify_with_ipf(0.0, 1, 18, &[]), "`radius`"),
         (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
+        (stages::geometry_features(0, 0.0, "n", false, &[]), "`k`"),
+        (stages::geometry_features(8, nan, "n", false, &[]), "`r`"),
+        (stages::geometry_features(8, -1.0, "n", false, &[]), "`r`"),
+        (
+            stages::geometry_features(8, 0.0, "nx", false, &[]),
+            "letter 'x'",
+        ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
-            stages::write_las("a.copc.laz", &[], false, None, None),
-            "phase 5",
+            stages::write_las("a.copc.laz", &[], false, Some(2), None),
+            "has `version` 4",
+        ),
+        (
+            stages::write_copc("a.laz", &[], false, CopcOptions::default()),
+            "must end with `.copc.laz`",
         ),
         // LASlib would write text, or LAS bytes into `a.txt` (V226).
         (
@@ -768,7 +832,15 @@ fn constructors_check_their_arguments() {
 /// The extension counts in any case, as for LASlib.
 #[test]
 fn write_las_writes_las_and_laz() {
-    for output in ["a.las", "A.LAZ", "o/*.las", "a.copc.las", ".las"] {
+    for output in [
+        "a.las",
+        "A.LAZ",
+        "o/*.las",
+        "a.copc.las",
+        ".las",
+        "a.copc.laz",
+        "*.COPC.LAZ",
+    ] {
         assert!(stages::write_las(output, &[], false, None, None).is_ok());
     }
 }

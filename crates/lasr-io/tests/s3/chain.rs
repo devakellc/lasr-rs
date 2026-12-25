@@ -260,6 +260,20 @@ fn setups_that_are_not_supported_are_named() {
             let message = refused.to_string();
             assert!(message.contains(named), "{message}");
             assert!(message.contains("AWS_NO_SIGN_REQUEST=YES"), "{message}");
+            // D415: how to come by keys, and nothing of what the file holds.
+            let command = "`aws configure export-credentials --profile NAME --format env`";
+            assert!(message.contains(command), "{message}");
+            for value in [
+                "123456789012",
+                "arn:x",
+                "arn:aws",
+                "my-sso",
+                "awsapps",
+                "/bin",
+                "FILE",
+            ] {
+                assert!(!message.contains(value), "{value}: {message}");
+            }
             assert!(fakes.asked().is_empty());
             // Keys of the environment are not touched by it.
             assert!(id(&fakes.chain(&[HOME, KEYS[0], KEYS[1]])).is_some());
@@ -368,11 +382,20 @@ fn web_identity_is_refused_by_the_names_of_its_variables() {
     );
     let token = ("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/token");
     let role = ("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/x");
+    // D415: a command that names no profile, since there may be none.
+    let has_command = |message: &str| {
+        let command = "`aws configure export-credentials --format env`";
+        assert!(message.contains(command), "{message}");
+        for hidden in ["--profile", "/var/run", "123456789012"] {
+            assert!(!message.contains(hidden), "{hidden}: {message}");
+        }
+    };
     // Before the shared files, where the SDKs use it.
     for env in [vec![HOME, token, role], vec![HOME, token]] {
         let message = error(&fakes.chain(&env));
         assert!(message.contains("AWS_WEB_IDENTITY_TOKEN_FILE"), "{message}");
         assert!(message.contains("does not support"), "{message}");
+        has_command(&message);
     }
     assert_eq!(
         id(&fakes.chain(&[token, role, KEYS[0], KEYS[1]])).as_deref(),
@@ -383,6 +406,7 @@ fn web_identity_is_refused_by_the_names_of_its_variables() {
     assert_eq!(id(&fakes.chain(&[HOME, role])).as_deref(), Some("FILE"));
     let message = error(&fakes.chain(&[role]));
     assert!(message.contains("(AWS_ROLE_ARN)"), "{message}");
+    has_command(&message);
 }
 
 #[test]

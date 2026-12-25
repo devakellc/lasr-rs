@@ -27,7 +27,7 @@
           },
           "makes": {
             "description": "What it makes.",
-            "enum": ["nothing", "text", "summary", "matrix", "triangulation", "raster", "points"]
+            "enum": ["nothing", "text", "summary", "matrix", "triangulation", "trees", "outlines", "raster", "points"]
           },
           "output": {
             "description": "Whether it writes that to files.",

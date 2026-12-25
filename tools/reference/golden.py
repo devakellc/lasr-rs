@@ -70,15 +70,18 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py; geotiff:
+# cog: cog.py; copc: copc.py; crowns: crown_cases.py; csf: csf_cases.py; delaunay:
+# delaunay_cases.py; flatgeobuf: flatgeobuf.py and geojson: geojson.py, both with
+# the tests of lasr-io; geotiff:
 # geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
 # and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
-# noise.py; plan: the tests of lasr-cli; raster_filters: raster_filter_cases.py;
-# voxels: voxels.py; written: written.py).
+# noise.py; outline: outline.py; plan: the tests of lasr-cli; raster_filters:
+# raster_filter_cases.py; shape: shape.py; tops: tops.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "csf", "delaunay", "geotiff", "geotiff_read", "grid",
-               "index", "info", "inputs", "lax", "laz", "noise", "plan",
-               "raster_filters", "transform_with", "voxels", "written")
+OTHER_STEPS = ("cog", "copc", "crowns", "csf", "delaunay", "flatgeobuf", "geojson",
+               "geotiff", "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
+               "noise", "outline", "plan", "raster_filters", "shape", "tops",
+               "transform_with", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
@@ -87,7 +90,7 @@ COPY_LIMIT = 100 * 1000  # LAS and LAZ files under this size are copied
 CELLS_LIMIT = 100 * 1000  # cells of larger rasters: their digest alone
 # Larger ones that tests compare cell by cell, since lasR's differ in some.
 CELLS_KEPT = ("bcts_max_1m.tif", "megaplot_circle_covering.tif", "bcts_metrics_5m.tif",
-              "crowns_megaplot.tif", "dtm_half_metre.tif")
+              "crowns_megaplot.tif", "megaplot_spikefree.tif", "dtm_half_metre.tif")
 # Stages whose classes a test compares point by point, with a tolerance.
 CLASSES_KEPT = ("classify_with_sor", "classify_with_ipf", "classify_with_ptd")
 RANGE_SHARE = 1 / 1000

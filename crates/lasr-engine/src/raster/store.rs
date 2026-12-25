@@ -37,6 +37,7 @@ const PIECE: usize = 1 << 16;
 pub struct Layout {
     grid: Grid,
     bands: Vec<(String, Merge)>,
+    of_queries: bool,
 }
 
 impl Layout {
@@ -56,7 +57,18 @@ impl Layout {
         if bands.is_empty() {
             return Err(lasr_core::Error::NoBand);
         }
-        Ok(Self { grid, bands })
+        Ok(Self {
+            grid,
+            bands,
+            of_queries: false,
+        })
+    }
+
+    /// The same, where a cell of a metric that streams is that of one query (DM-32,
+    /// [`MergedCells::tells_queries`](super::MergedCells::tells_queries)).
+    #[must_use]
+    pub fn of_queries(self, of_queries: bool) -> Self {
+        Self { of_queries, ..self }
     }
 
     /// The grid.
@@ -69,13 +81,22 @@ impl Layout {
         &self.bands
     }
 
+    /// How often 4 bytes a cell of a band takes, at most: once more where the store has
+    /// to know who wrote it.
+    fn columns(&self, band: usize) -> u64 {
+        match self.of_queries || self.bands[band].1 == Merge::First {
+            true => 2,
+            false => 1,
+        }
+    }
+
     /// The memory of a store that holds every cell, at most: 4 bytes for each
     /// cell and band, in whole tiles, and 4 more for a band of
-    /// [`Merge::First`], for the chunk that wrote each cell.
+    /// [`Merge::First`], and for every band [of queries](Self::of_queries), for the
+    /// chunk that wrote each cell.
     pub fn bytes(&self) -> u64 {
         let tiles = u64::from(self.grid.tile_rows()) * u64::from(self.grid.tile_cols());
-        let of = |merge: &Merge| if *merge == Merge::First { 2 } else { 1 };
-        let units: u64 = self.bands.iter().map(|(_, merge)| of(merge)).sum();
+        let units: u64 = (0..self.bands.len()).map(|band| self.columns(band)).sum();
         tiles.saturating_mul(units).saturating_mul(TILE_BYTES)
     }
 
@@ -167,7 +188,8 @@ type Writer = u32;
 /// Who wrote the cells of a tile.
 #[derive(Clone, Debug)]
 enum Writers {
-    /// This chunk alone, or, for a rule that asks for no order, whoever.
+    /// This chunk or this query alone, or, where the values of all are put together,
+    /// whoever.
     One(Writer),
     /// For each cell. What it says of a cell without a value does not count.
     Each(Vec<Writer>),
@@ -294,9 +316,10 @@ impl Store {
     /// Adds what a chunk gives to the cells, in one patch or in several. The
     /// chunks may come in any order, and so may the patches of one, but for two
     /// that both have a value for a cell of a band of [`Merge::First`]: the one
-    /// that comes first stays, so a chunk gives such a cell once. Of the cells of the patch only those count that the chunk writes:
-    /// by [`ChunkCells::rank`] for a band of [`Merge::First`], and for the others
-    /// all that the mask of a circle does not blank.
+    /// that comes first stays, so a chunk gives such a cell once. Of the cells of the
+    /// patch only those count that the chunk writes: by [`ChunkCells::rank`] for a band
+    /// of [`Merge::First`], and by [`ChunkCells::query_of`] for the others, whose values
+    /// are put together for one query and not for several.
     ///
     /// # Errors
     ///
@@ -306,12 +329,12 @@ impl Store {
     /// # Panics
     ///
     /// When the patch has other bands than the store, or cells outside its grid,
-    /// or when the run has 2³¹ chunks.
+    /// or when the run has 2³⁰ chunks.
     pub fn merge(&self, cells: &ChunkCells, patch: &Patch) -> io::Result<()> {
         let rules = self.layout.bands.iter().map(|(_, merge)| *merge);
         assert!(patch.rules().eq(rules), "a patch of other bands");
-        let place = u32::try_from(cells.place()).ok().filter(|p| p >> 31 == 0);
-        let place = place.expect("fewer than 2³¹ chunks");
+        let place = u32::try_from(cells.place()).ok().filter(|p| p >> 30 == 0);
+        let place = place.expect("fewer than 2³⁰ chunks");
         for tile in patch.tiles() {
             for (band, rule) in patch.rules().enumerate() {
                 self.merge_tile((band, tile), rule, place, cells, patch)?;
@@ -331,19 +354,23 @@ impl Store {
     ) -> io::Result<()> {
         let bits = patch.bits(id.0);
         let empty = rule.empty();
-        // The rank above the place.
-        let writer = |cell| match rule {
-            Merge::First => cells.rank(cell).map(|rank| match rank {
-                Rank::Core => place,
-                Rank::Edge => 1 << 31 | place,
+        // Above the place the rank, and above that whether it is the default (D428). There
+        // are no more queries than chunks were given.
+        let writer = |cell, slot| match rule {
+            Merge::First => cells.rank(cell).map(|rank| {
+                let rank = match rank {
+                    Rank::Core => 0,
+                    Rank::Edge => 1 << 30,
+                };
+                u32::from(patch.has_default(slot)) << 31 | rank | place
             }),
-            _ => (!cells.is_blank(cell)).then_some(0),
+            _ => cells.query_of(cell).map(|query| query as u32),
         };
         // The writers of what it gives here: none, one or more.
         let (mut first, mut several) = (None, false);
         patch.any_in(id.1, |cell, slot| {
             if bits[slot] != empty
-                && let Some(writer) = writer(cell)
+                && let Some(writer) = writer(cell, slot)
             {
                 several = *first.get_or_insert(writer) != writer;
             }
@@ -358,7 +385,7 @@ impl Store {
         } = taken.cells();
         patch.any_in(id.1, |cell, slot| {
             if bits[slot] != empty
-                && let Some(writer) = writer(cell)
+                && let Some(writer) = writer(cell, slot)
             {
                 let at = within(cell);
                 match writers {
@@ -368,6 +395,8 @@ impl Store {
                         if to[at] == empty || writer < writers[at] {
                             to[at] = bits[slot];
                             writers[at] = writer;
+                        } else if writer == writers[at] {
+                            to[at] = rule.reduce(to[at], bits[slot]);
                         }
                     }
                 }
@@ -499,8 +528,7 @@ impl Store {
         let at = *entry.at.get_or_insert(end);
         if at == end {
             // Room for the writers too, which may come later.
-            let is_first = self.layout.bands[id.0].1 == Merge::First;
-            state.end += if is_first { 2 } else { 1 } * TILE_BYTES;
+            state.end += self.layout.columns(id.0) * TILE_BYTES;
         }
         drop(state);
         let written = cells.write(file, at);

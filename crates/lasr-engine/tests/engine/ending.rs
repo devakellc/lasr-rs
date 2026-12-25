@@ -650,11 +650,12 @@ fn at_the_disk(
 /// at any of them, and a signal while any is written, leave every older file.
 #[test]
 fn no_output_has_its_name_before_all_are_on_the_disk() {
-    // Points, a raster, and rasters that a VRT lists.
+    // Points, a raster, rasters that a VRT lists, and the raster as a COG.
     let of_run = json!([
         {"algoname": "write_las", "output": "@/a.las"},
-        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"},
-        {"algoname": "rasterize", "res": 5, "method": "min", "output": "@/c.vrt"}
+        {"algoname": "rasterize", "res": 5, "method": "max", "uid": "b", "output": "@/b.tif"},
+        {"algoname": "rasterize", "res": 5, "method": "min", "output": "@/c.vrt"},
+        {"algoname": "write_cog", "connect": "b", "output": "@/d.tif"}
     ]);
     // The same of one chunk.
     let of_chunk = json!([
@@ -674,7 +675,7 @@ fn no_output_has_its_name_before_all_are_on_the_disk() {
     assert_eq!((plan.mode(), plan.in_batches().len()), (Mode::Loaded, 1));
     let (many, one) = (json!({}), json!({"chunk": 1_000_000}));
     for (catalog, stages, least) in [
-        (&many, of_run, 5),
+        (&many, of_run, 6),
         (&one, of_chunk, 2),
         (&one, of_loaded, 2),
     ] {

@@ -2,7 +2,7 @@
 #
 # Covers: the parameters of region_growing (FX-33)
 # Golden: yes
-# Deviations: none
+# Deviations: V386: the heights of cells, cut to 1/1000 [tops.geojson#z]
 chm <- rasterize(1, "max", ofile = "")
 tops <- local_maximum_raster(chm, 5, ofile = out("tops.geojson"))
 pipeline <- reader() + chm + tops +

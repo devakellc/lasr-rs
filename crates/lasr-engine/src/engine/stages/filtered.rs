@@ -55,7 +55,7 @@ fn reach(plan: &ReadPlan<'_>, stage: usize) -> (f64, bool) {
             Operation::Spikefree { .. } => SURFACE_BUFFER / plan.metres_of_unit(stage),
             _ => f64::from(cells_around(operation, res).unwrap_or_default()) * res,
         };
-        at = pipeline.connection(stage);
+        at = pipeline.connection(stage, crate::pipeline::ConnectKey::Connect);
     }
     (all, is_of_triangles)
 }
@@ -90,11 +90,6 @@ impl Filtered {
 
     pub(super) fn names(&self) -> &[String] {
         &self.names
-    }
-
-    /// The size of the cells, that of the raster that it takes.
-    pub(super) fn res(&self) -> f64 {
-        self.res
     }
 
     /// How far around a cell the points count for it, all the stages before included.

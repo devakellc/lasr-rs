@@ -4,6 +4,8 @@
 //! - `cells`: what is read is what was written, for the shapes and the values
 //!   at the edges, and the same bytes for every number of threads;
 //! - `crs`: the forms of IO-56;
+//! - `cog`: Cloud Optimized GeoTIFF files, which GDAL validated (IO-60), and `layout`
+//!   checks;
 //! - `corpus`: the rasters of the corpus of lasR, written again;
 //! - `vrt`: the VRT, against those of lasR;
 //! - `files`: the files of `tests/golden/geotiff`, and what GDAL read from
@@ -38,10 +40,12 @@ mod scratch;
 mod test_server;
 
 mod cells;
+mod cog;
 mod corpus;
 mod crs;
 mod files;
 mod hostile;
+mod layout;
 mod read;
 mod read_beside;
 #[cfg(feature = "remote")]

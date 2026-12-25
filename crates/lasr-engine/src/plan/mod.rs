@@ -25,6 +25,7 @@ mod owner;
 pub(crate) mod random;
 mod split;
 mod squares;
+mod whose;
 
 use std::sync::OnceLock;
 
@@ -34,6 +35,7 @@ use lasr_io::{CatalogSource, Location};
 use crate::pipeline::Query;
 pub(crate) use boxes::Boxes;
 use boxes::{Edges, edges, grown, touch};
+pub(crate) use chunk::Share;
 use owner::Cell;
 use squares::{Lattice, Square};
 
@@ -44,6 +46,7 @@ pub use error::{PlanError, QueryMissed};
 pub use known::Known;
 pub use owner::{Place, PointTest};
 pub use split::Split;
+pub(crate) use whose::Owners;
 
 /// The most chunks that a run by grid may have, and the most pieces that the
 /// split of its chunks may make (EN-42): a chunk size given in the wrong unit
@@ -155,6 +158,11 @@ enum Cut {
     },
 }
 
+/// The boxes of queries, made when they are first asked for.
+fn boxes_of<'b>(queries: &[Query], boxes: &'b OnceLock<Boxes>) -> &'b Boxes {
+    boxes.get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))))
+}
+
 /// A chunk, or a piece of one.
 #[derive(Clone, Copy, Debug)]
 struct Entry {
@@ -169,6 +177,41 @@ struct Entry {
 struct PieceOf {
     number: u32,
     cell: Cell,
+}
+
+/// Queries that a chunk comes after ([`Chunks::earlier`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Earlier {
+    queries: Vec<Query>,
+    /// Where there are many.
+    boxes: Option<Boxes>,
+}
+
+impl Earlier {
+    /// The most queries that are each asked for a point.
+    const FEW: usize = 8;
+
+    fn new(queries: Vec<Query>) -> Self {
+        let is_many = queries.len() > Self::FEW;
+        let boxes = is_many.then(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
+        Self { queries, boxes }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queries.is_empty()
+    }
+
+    /// Whether one of them owns a point, as far as its place says it: one outside the
+    /// declared box of its source, which that query did not read, is not told apart
+    /// (DM-24).
+    #[inline]
+    pub(crate) fn own(&self, x: f64, y: f64) -> bool {
+        let holds = |query: &Query| chunk::shape_of(query).contains(x, y);
+        match &self.boxes {
+            None => self.queries.iter().any(holds),
+            Some(boxes) => boxes.any([x, y, x, y], |i| holds(&self.queries[i as usize])),
+        }
+    }
 }
 
 /// Whether the chunks of a run own a point ([`Chunks::standing`]).
@@ -279,6 +322,13 @@ impl Chunks {
         self.entries.is_empty()
     }
 
+    /// Whether there are several, the pieces of one that was split taken as one.
+    pub(crate) fn has_several(&self) -> bool {
+        // They are in the order of their indexes.
+        let ends = (self.entries.first(), self.entries.last());
+        matches!(ends, (Some(first), Some(last)) if first.index != last.index)
+    }
+
     /// The chunk at a place in the order, from 0. The place is not its index
     /// ([`Chunk::index`]).
     pub fn get(&self, place: usize) -> Option<Chunk> {
@@ -341,8 +391,7 @@ impl Chunks {
                 }
             }
             Cut::Query { queries, boxes } => {
-                let boxes = boxes
-                    .get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
+                let boxes = boxes_of(queries, boxes);
                 let mut asked = false;
                 let owned = boxes.any([x, y, x, y], |index| {
                     let query = &queries[index as usize];
@@ -357,6 +406,46 @@ impl Chunks {
                 }
             }
         }
+    }
+
+    /// The queries before that of a chunk which its own meets, and which made a chunk too:
+    /// what tells the core points of the chunk that one of them owns already (DM-32).
+    /// `takes` says of the place of its chunk whether a query takes its points at all
+    /// (D424). None for chunks that are not of queries.
+    pub(crate) fn earlier(&self, chunk: &Chunk, takes: impl Fn(usize) -> bool) -> Earlier {
+        let (Cut::Query { queries, boxes }, Some(query)) = (&self.cut, chunk.query()) else {
+            return Earlier::default();
+        };
+        let boxes = boxes_of(queries, boxes);
+        let meeting = boxes.all(chunk::reach_of(&query, 0.0)).into_iter();
+        let earlier = meeting.map(|index| index as usize);
+        let earlier = earlier.take_while(|&index| index < chunk.index());
+        // The entries are in the order of the queries, and one without a source has none.
+        let place = |index: &usize| {
+            let of = |entry: &Entry| entry.index as usize;
+            let place = self.entries.partition_point(|entry| of(entry) < *index);
+            (self.entries.get(place).map(of) == Some(*index)).then_some(place)
+        };
+        let earlier = earlier.filter(|index| place(index).is_some_and(&takes));
+        Earlier::new(earlier.map(|index| queries[index]).collect())
+    }
+
+    /// The place of the chunk of a query, `None` for one without; of its first piece when it
+    /// was split, which a run with a `stop_if` does to none.
+    fn place_of(&self, query: u32) -> Option<usize> {
+        let place = self.entries.partition_point(|entry| entry.index < query);
+        let is_there = self.entries.get(place)?.index == query;
+        is_there.then_some(place)
+    }
+
+    /// Whether a query, by its number, owns a point at this place of a source of this box;
+    /// `false` when the chunks are no queries.
+    fn query_holds(&self, index: u32, [x, y]: [f64; 2], bounds: Edges) -> bool {
+        let Cut::Query { queries, .. } = &self.cut else {
+            return false;
+        };
+        let query = &queries[index as usize];
+        chunk::shape_of(query).contains(x, y) && self.query_reads(query, bounds)
     }
 
     /// Whether the chunk of a query reads a source of this box.

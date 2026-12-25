@@ -225,9 +225,17 @@ fn every_stage_has_its_place() {
     let mut count = 0;
     for name in names {
         count += 1;
-        let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"]});
+        let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"],
+            "ws": 5, "connect1": "r", "connect2": "t"});
         let catalog = json!({"algoname": "build_catalog", "files": "tiles"});
-        let pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        let mut pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        if name == "region_growing" {
+            // It is not refused as one that does not run before it has what it takes.
+            let raster = json!({"algoname": "rasterize", "res": 1, "method": ["max"], "uid": "r"});
+            let trees = json!({"algoname": "local_maximum", "ws": 5, "uid": "t"});
+            let stages = pipeline["pipeline"].as_array_mut().unwrap();
+            stages.splice(2..2, [raster, trees]);
+        }
         fs::write(files.0.join("stage.json"), pipeline.to_string()).unwrap();
         // The plan makes the stages too, and says this of one that no run has; it reads no
         // points, of which a stage may make much work.
@@ -289,6 +297,7 @@ fn every_key_and_default_is_that_of_the_code() {
         "keep_attributes" => ["name", "names"].contains(&key),
         "build_catalog" => key == "type",
         "processing" => key == "chunk",
+        "write_las" => key == "experimental_writer",
         "classify_with_ptd" => key == "rotation",
         "classify_with_ivf" => key == "force_map",
         _ => false,
@@ -361,8 +370,10 @@ fn every_key_and_default_is_that_of_the_code() {
                         let object = example.0.pointer(&example.1).unwrap();
                         object[key].is_null() || with(example, key, None).is_ok() || alone(example)
                     });
-                    // These two need one of their keys, whichever.
-                    let is_one_of_some = ["remove_attribute", "set_crs"].contains(name);
+                    // These need one of their keys, whichever.
+                    let is_one_of_some =
+                        ["neighborhood_metrics", "remove_attribute", "set_crs", "svd"]
+                            .contains(name);
                     assert!(
                         (is_optional || is_one_of_some) && !is_later,
                         "{what}: the stage is not read without it: say `required`, or, when it \
@@ -385,13 +396,16 @@ fn every_key_and_default_is_that_of_the_code() {
                     let value = values[i.min(values.len() - 1)];
                     let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
                     // `set_crs` with neither a code nor a WKT is refused, either way.
-                    let read =
-                        |value| format!("{:?}", with(&found[0], key, value).map(|d| d.pipeline));
-                    assert_eq!(
-                        read(Some(value)),
-                        read(None),
-                        "{what}: not the default of the parser (json.rs)"
-                    );
+                    // In every example: some keys count for one kind of file alone.
+                    for example in &found {
+                        let read =
+                            |value| format!("{:?}", with(example, key, value).map(|d| d.pipeline));
+                        assert_eq!(
+                            read(Some(value.clone())),
+                            read(None),
+                            "{what}: not the default of the parser (json.rs)"
+                        );
+                    }
                     defaults += 1;
                 }
             }

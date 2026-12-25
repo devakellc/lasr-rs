@@ -17,13 +17,14 @@ use std::path::Path;
 use lasr_algo::counts::COUNTED;
 use lasr_algo::focal::Window;
 use lasr_algo::lookup::PER_CELL;
-use lasr_algo::spikefree::Surface;
-use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, spikefree, tops};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::engine::Triangulation;
-use crate::pipeline::{Metrics, Operation, Operator, Pipeline, PixelMethod, ProductKind, Stage};
+use crate::engine::{Heights, Triangulation};
+use crate::pipeline::{
+    ConnectKey, Metrics, Operation, Operator, Pipeline, PixelMethod, ProductKind, Stage,
+};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +39,9 @@ pub struct Description {
     pub result_key: Option<&'static str>,
     /// What it makes.
     pub product: Product,
+    /// The files in which it writes the triangles that a chunk owns, or what it makes of
+    /// them (ST-33, ST-34): only for these do the points keep whose they are.
+    pub triangles: Files,
     /// Whether it reads points (8.1). The reader does; a pipeline of which no
     /// other stage does needs none, and reads headers alone (EN-16).
     pub reads_points: bool,
@@ -79,8 +83,12 @@ pub enum Product {
     Matrix,
     /// The triangles of the points of each chunk, for later stages (ST-11).
     Triangulation,
+    /// The tops of trees of each chunk, for later stages and for the output (ST-30).
+    Trees,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
+    /// A file of vectors (DM-34): one for the run, or one for each chunk.
+    Vectors(Files),
     /// A file of points: one for the run, or one for each chunk.
     Points(Files),
 }
@@ -272,6 +280,8 @@ pub enum KeepsChunks {
     /// It comes after a matrix that moves the points, and runs over one chunk alone
     /// (D251).
     Moved,
+    /// A later stage takes the numbers of its trees, in a run of one chunk alone (D387).
+    Taken,
 }
 
 /// Why a stage after a matrix runs over one chunk alone (D251, ST-14).
@@ -296,13 +306,25 @@ pub(crate) fn needs_one_chunk(
         let makes = pipeline.stages()[of].operation().links().makes;
         makes == Some(ProductKind::Raster)
     };
+    if links_at_end(pipeline, stage) {
+        // Whoever makes the raster asks for it.
+        return None;
+    }
     let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
-    if is_raster(stage) || pipeline.connection(stage).is_some_and(is_raster) {
+    let mut taken = pipeline.connections(stage).iter();
+    if is_raster(stage) || taken.any(|&(_, from)| is_raster(from)) {
         return before.next().map(|(at, _)| (at, OneChunk::Raster));
     }
     all[stage].buffer?;
     let (at, _) = before.find(|(_, matrix)| !matrix.keeps_distances())?;
     Some((at, OneChunk::Buffer))
+}
+
+/// Whether a stage takes the raster of a run, which was made where the points were then.
+fn links_at_end(pipeline: &Pipeline, stage: usize) -> bool {
+    let links = |of: usize| pipeline.stages()[of].operation().links();
+    let from = pipeline.connection(stage, ConnectKey::Connect);
+    links(stage).at_end && from.is_some_and(|from| !links(from).of_file)
 }
 
 /// What a stage has one of for each chunk, on which its result depends (D333).
@@ -363,6 +385,9 @@ pub struct Memory {
     /// The densification of the ground, whose memory goes by the points and by the cells
     /// of its candidates (ST-19).
     pub densification: Option<ptd::Parameters>,
+    /// The surface of a `spikefree`, whose memory goes by the points and by the area that
+    /// they lie in (AL-9).
+    pub surface: Option<spikefree::Parameters>,
 }
 
 impl Memory {
@@ -402,10 +427,38 @@ pub fn describe_with(
     let mut all: Vec<Description> = all
         .map(|(index, stage)| {
             let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
-            let taken = pipeline.connection(index);
+            // Not what is taken once every chunk has ended.
+            let at_end = stage.operation().links().at_end;
+            let taken = if at_end {
+                &[]
+            } else {
+                pipeline.connections(index)
+            };
             let mut description = Description::of(stage);
-            let is_connected =
-                taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
+            let is_connected = taken.iter().any(|&(_, from)| of_chunk(from))
+                || (pipeline.is_taken(index) && of_chunk(index));
+            // By its raster, not by the points around a point.
+            if let (Operation::LocalMaximum { tops: of, .. }, &[(_, maker)]) =
+                (stage.operation(), taken)
+            {
+                description.loads = None;
+                description.needs_order = false;
+                description.attributes.reads = Names::default();
+                description.memory = Memory::default();
+                if let Some(cell) = cell(pipeline, maker, &cell_of) {
+                    description.buffer = Some(BufferNeed {
+                        cell,
+                        ..BufferNeed::of(of.windows.largest() / 2.0 + cell)
+                    });
+                    // Every cell may hold data.
+                    let of_cell = CELL + PLACE_OF_CELL + for_each(|n| tops::bytes(n, n));
+                    description.memory.per_area = of_cell / (cell * cell);
+                }
+            }
+            if is_connected && matches!(stage.operation(), Operation::Hulls) {
+                description.memory.per_point += OWN;
+                description.triangles = Files::of(stage.output(), false);
+            }
             if is_connected && description.loads.is_none() {
                 description.loads = Some(Loads::Connection);
                 // Alone, it streams, and leaves the cells at the edge to its neighbours.
@@ -420,11 +473,27 @@ pub fn describe_with(
                 let values = CELL * method.names().len() as f64;
                 description.memory.product_per_area = values / (res * res);
             }
+            if let (Operation::WriteCog { .. }, Some(from)) = (
+                stage.operation(),
+                pipeline.connection(index, ConnectKey::Connect),
+            ) && pipeline.stages()[from].operation().links().of_file
+                && let Some([width, height]) = sides(pipeline, from, &cell_of)
+            {
+                // Its cells of the chunk, beside the window of the file.
+                description.memory.per_area = CELL / (width * height);
+            }
             if let (true, Operation::RasterizeTriangulation { res }) =
                 (pipeline.is_taken(index), stage.operation())
             {
                 description.memory.product_per_area = (CELL + SURE) / (res * res);
                 description.memory.per_area += SURE / (res * res);
+            }
+            if let (true, Operation::RegionGrowing { .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                let res = cell(pipeline, index, &cell_of).unwrap_or(f64::INFINITY);
+                description.memory.product_per_area = CELL / (res * res);
+                description.keeps_chunks.get_or_insert(KeepsChunks::Taken);
             }
             if let (true, Operation::Spikefree { res, .. }) =
                 (pipeline.is_taken(index), stage.operation())
@@ -448,11 +517,49 @@ pub fn describe_with(
                     description.memory.product_per_area = values / (res * res);
                 }
             }
-            if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
+            if pipeline.taken_at_end(index).is_some() {
+                // The cells of the run are gathered whether it has a file or not.
+                let files = Files::of(stage.output(), true);
+                if let Operation::Rasterize {
+                    res,
+                    window,
+                    method,
+                    ..
+                } = stage.operation()
+                {
+                    if description.loads.is_some() {
+                        description.buffer = Some(buffer(*res, *window, Files::Merged));
+                    }
+                    gathers(&mut description.memory, *res, *window, method);
+                } else if let (Files::None, Operation::RasterizeTriangulation { res }) =
+                    (files, stage.operation())
+                {
+                    description.memory.per_area += (CELL + SURE) / (res * res);
+                } else if let (Files::PerChunk, Some(res)) =
+                    (files, cell(pipeline, index, &cell_of))
+                {
+                    // One patch for the run, and one for the file of the chunk.
+                    let values = CELL * pipeline.band_count(index) as f64;
+                    description.memory.per_area += values / (res * res);
+                }
+            }
+            if let (Operation::TransformWith { .. }, &[(_, maker)]) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
+                }
+                let makes = pipeline.stages()[maker].operation().links().makes;
+                if let (
+                    Some(ProductKind::Triangulation),
+                    Operation::TransformWith { operator, .. },
+                ) = (makes, stage.operation())
+                {
+                    // Where the nearest vertex is found, and the new values once that is
+                    // made.
+                    let beside = Heights::MAKING.max(STORED);
+                    description.memory.per_point += Heights::PER_POINT + beside;
+                    description.memory.compacts = *operator != Operator::Set;
                 }
                 let sides = sides(pipeline, maker, &cell_of);
                 if let (Some([width, height]), Operation::TransformWith { operator, .. }) =
@@ -526,7 +633,7 @@ pub(crate) fn beyond(pipeline: &Pipeline, stage: usize, res: f64) -> (f64, u32) 
             return (res, 0);
         }
         all = all.saturating_add(cells_around(operation, res).unwrap_or_default());
-        at = pipeline.connection(stage);
+        at = pipeline.connection(stage, crate::pipeline::ConnectKey::Connect);
     }
     (of_points, all)
 }
@@ -576,7 +683,9 @@ fn sides(
         | Operation::Spikefree { res, .. } => Some([*res; 2]),
         Operation::LoadRaster { .. } => cell_of(maker),
         // Of the raster that they take, whose stage is the one looked at.
-        Operation::Focal { .. } | Operation::PitFill { .. } => None,
+        Operation::Focal { .. } | Operation::PitFill { .. } | Operation::RegionGrowing { .. } => {
+            None
+        }
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -597,6 +706,8 @@ fn sides(
         | Operation::ClassifyWithPtd { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
+        | Operation::Svd { .. }
+        | Operation::NeighborhoodMetrics { .. }
         | Operation::SamplingVoxel { .. }
         | Operation::SamplingPixel { .. }
         | Operation::SamplingPoisson { .. }
@@ -604,11 +715,29 @@ fn sides(
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
         | Operation::ClassifyWithCsf { .. }
+        | Operation::Hulls
+        | Operation::LocalMaximum { .. }
+        | Operation::WriteCog { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
     assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
     cell
+}
+
+/// Which triangles a chunk owns, a byte for each of the two triangles of a point; and
+/// their numbers, for the stage that writes them.
+pub(crate) const OWN: f64 = 2.0;
+pub(crate) const NUMBERS: f64 = 2.0 * 4.0;
+
+/// Counts the cells that a chunk of a `rasterize` holds for the raster of the run.
+fn gathers(memory: &mut Memory, res: f64, window: f64, method: &Metrics) {
+    let values = CELL * method.names().len() as f64;
+    // The cells that the square around a point meets, but for those on a line.
+    let met = (window.max(res) / res + 1.0).floor();
+    let met = if window > res { met * met } else { 1.0 };
+    memory.patch_per_area = values / (res * res);
+    memory.patch_per_point = met * (CELL_OF_PATCH + values);
 }
 
 /// A mask of the points: one bit each.
@@ -654,6 +783,19 @@ const CLOTHED: f64 = 25.0;
 /// A value of a band.
 const CELL: f64 = 4.0;
 
+/// The row and the column of a cell as `lasr_algo::tops` looks at it.
+const PLACE_OF_CELL: f64 = 8.0;
+
+/// The attributes that `record_attributes` of a `local_maximum` adds to a tree, where the
+/// points have them, in the order of lasR (ST-31).
+pub(crate) static RECORDED: [Attribute; 5] = [
+    canonical::INTENSITY,
+    canonical::GPS_TIME,
+    canonical::RETURN_NUMBER,
+    canonical::CLASSIFICATION,
+    canonical::SCAN_ANGLE,
+];
+
 /// Whether the value of a cell is sure.
 const SURE: f64 = 1.0;
 
@@ -673,14 +815,9 @@ const COORDINATE: f64 = 4.0;
 /// How far around a chunk a `spikefree` reads points, in metres (D307).
 pub(crate) const SURFACE_BUFFER: f64 = 20.0;
 
-/// What a `spikefree` holds for each point (AL-9).
-fn of_surface() -> f64 {
-    const MANY: u64 = 1 << 20;
-    (Surface::memory(MANY) as f64 / MANY as f64).ceil()
-}
-
-/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
-const SOR_BUFFER: f64 = 10.0;
+/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10), and of `svd` for the
+/// nearest neighbours at any distance (D367).
+const NEAREST_BUFFER: f64 = 10.0;
 
 impl Description {
     /// That of a stage.
@@ -693,6 +830,7 @@ impl Description {
             uid: stage.uid().map(str::to_owned),
             result_key: None,
             product: Product::None,
+            triangles: Files::None,
             reads_points: operation.needs_points(),
             attributes: Attributes::default(),
             loads: None,
@@ -808,14 +946,7 @@ impl Description {
                     Files::PerChunk => d.memory.per_area = per_area,
                     // One that no stage takes does no work.
                     Files::None => {}
-                    Files::Merged => {
-                        // The cells that the square around a point meets, but for
-                        // those on a line.
-                        let met = (window.max(*res) / res + 1.0).floor();
-                        let met = if *window > *res { met * met } else { 1.0 };
-                        d.memory.patch_per_area = per_area;
-                        d.memory.patch_per_point = met * (CELL_OF_PATCH + values);
-                    }
+                    Files::Merged => gathers(&mut d.memory, *res, *window, method),
                 }
             }
             Operation::RasterizeTriangulation { res } => {
@@ -838,10 +969,57 @@ impl Description {
                 // (D336).
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
                 d.product = Product::Triangulation;
+                if stage.output().is_some() {
+                    d.triangles = Files::of(stage.output(), false);
+                    d.result_key = Some("triangulate");
+                    // The heights of its points, unless they are its values.
+                    let heights = if attribute == z { 0.0 } else { 8.0 };
+                    d.memory.per_point += OWN + NUMBERS + heights;
+                }
                 d.loads = Some(Loads::Connection);
                 d.buffer = Some(BufferNeed::of_metres(20.0));
                 d.memory.product_per_point = Triangulation::PER_POINT;
                 d.memory.per_point += Triangulation::MAKING;
+            }
+            Operation::LocalMaximum {
+                tops: of,
+                attribute,
+                record,
+                store_in,
+            } => {
+                // On the points; `describe` knows of a raster.
+                let mut read = vec![XYZ[0], XYZ[1], XYZ[2], attribute];
+                if *record {
+                    read.extend(RECORDED.iter().map(Attribute::name));
+                }
+                d.attributes.reads = filtered(&read);
+                // Every point gets one or the other value.
+                d.attributes.writes = set(store_in);
+                d.product = Product::Trees;
+                d.result_key = (files != Files::None).then_some("local_maximum");
+                d.loads = Some(Loads::Neighbours);
+                let half = of.windows.largest() / 2.0;
+                d.buffer = Some(BufferNeed {
+                    // For the tolerance, as for `classify_with_ipf`.
+                    cell: half,
+                    ..BufferNeed::of(half)
+                });
+                // The first of equal heights is the top (FX-30).
+                d.needs_order = true;
+                // The tops are few, and count when they are given.
+                d.memory.per_point += for_each(|n| tops::bytes(n, n));
+            }
+            Operation::RegionGrowing { max_cr, .. } => {
+                let files = Files::of(stage.output(), true);
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("region_growing");
+                d.loads = Some(Loads::Connection);
+                d.buffer = Some(BufferNeed::of(*max_cr));
+            }
+            Operation::Hulls => {
+                let files = Files::of(stage.output(), false);
+                d.product = Product::Vectors(files);
+                d.result_key = (files != Files::None).then_some("hulls");
             }
             // Its window is counted by the plan, which has the file.
             Operation::LoadRaster { .. } => {
@@ -858,7 +1036,11 @@ impl Description {
                 d.attributes.reads = Names::these(coordinates.into_iter().chain([written]));
                 d.attributes.writes = set([written]);
             }
-            Operation::Spikefree { res, .. } => {
+            Operation::Spikefree {
+                res,
+                freeze_distance,
+                height_buffer,
+            } => {
                 d.product = Product::Raster(files);
                 d.result_key = (files != Files::None).then_some("spikefree");
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
@@ -866,7 +1048,11 @@ impl Description {
                 d.one_per_chunk = Some(OnePerChunk::Triangulation);
                 d.buffer = Some(BufferNeed::of_metres(SURFACE_BUFFER));
                 // With the coordinates in the scale of the run.
-                d.memory.per_point += of_surface() + 3.0 * COORDINATE;
+                d.memory.per_point += 3.0 * COORDINATE;
+                d.memory.surface = Some(spikefree::Parameters {
+                    freeze_distance: *freeze_distance,
+                    height_buffer: *height_buffer,
+                });
                 // The heights, the patch of the chunk and the raster that has a file.
                 let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
                 // And whether a cell is in the region of a chunk.
@@ -902,6 +1088,10 @@ impl Description {
                 d.attributes.reads = Names::AllBut(BTreeSet::new());
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
+            }
+            Operation::WriteCog { .. } => {
+                d.product = Product::Raster(files);
+                d.result_key = Some("write_cog");
             }
             Operation::SamplingVoxel { res, .. } => {
                 // A random order is made of all three.
@@ -995,13 +1185,47 @@ impl Description {
                     });
                     d.memory.per_point += for_each(|n| ipf::bytes(n, n));
                 } else {
-                    d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    d.buffer = Some(BufferNeed::of_metres(NEAREST_BUFFER));
                     d.one_per_chunk = Some(OnePerChunk::Threshold);
                     // The mean of all distances (D254).
                     d.needs_order = true;
                     // The buffers of the threads are in `Execute::needs`.
                     d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
                 }
+            }
+            Operation::NeighborhoodMetrics { r, metrics, .. } => {
+                let attributes = metrics.set().attributes();
+                let names = attributes.iter().map(String::as_str);
+                d.attributes.reads = filtered(&XYZ.into_iter().chain(names).collect::<Vec<_>>());
+                d.result_key = (files != Files::None).then_some("neighborhood_metrics");
+                d.loads = Some(Loads::Neighbours);
+                d.buffer = Some(of_neighbours(*r));
+                // Of equally near points the first are the neighbours, and the values are
+                // added in the order of the points.
+                d.needs_order = true;
+                // The trees and their features count when they are known.
+                d.memory.per_point += MASK + for_each(|n| shape::bytes(n, n, 0));
+            }
+            // Without features it does nothing.
+            Operation::Svd { features, .. } if features.is_empty() => {}
+            Operation::Svd { k, r, features, .. } => {
+                d.attributes.adds = features.attributes();
+                d.attributes.writes = features.names().map(str::to_owned).collect();
+                d.attributes.reads = if filter.is_empty() {
+                    Names::these(XYZ)
+                } else {
+                    // The points that do not match keep what they have.
+                    let names: Vec<&str> = XYZ.into_iter().chain(features.names()).collect();
+                    filtered(&names)
+                };
+                d.loads = Some(Loads::Neighbours);
+                d.buffer = Some(of_neighbours(*r));
+                // Of equally near points the first are the neighbours. The sums of all
+                // within a radius are exact in any order.
+                d.needs_order = *k > 0;
+                // The buffers of the threads are in `Execute::needs`.
+                let size = features.places() * size_of::<f32>();
+                d.memory.per_point += for_each(|n| shape::bytes(n, n, size));
             }
         }
         let added = d.attributes.adds.iter();
@@ -1042,6 +1266,20 @@ impl Description {
 const RGB: [&str; 3] = ["R", "G", "B"];
 
 const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// The buffer of the neighbours of ST-35: those within `r`, or the nearest at any distance
+/// where it is 0.
+fn of_neighbours(r: f64) -> BufferNeed {
+    if r > 0.0 {
+        BufferNeed {
+            // As that of `classify_with_ipf`.
+            cell: r,
+            ..BufferNeed::of(r)
+        }
+    } else {
+        BufferNeed::of_metres(NEAREST_BUFFER)
+    }
+}
 
 /// Says of a stage that what it does to a point goes by those up to `reach` around it,
 /// in voxels, cells or distances of the size `cell` (FX-17 to FX-21). Of equal points

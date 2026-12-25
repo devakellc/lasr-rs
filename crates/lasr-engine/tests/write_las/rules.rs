@@ -527,7 +527,7 @@ fn memory() {
     let of = |place: usize| {
         let found = planned(&document, |_, _, outputs| {
             let stage = outputs.stages().nth(place).unwrap();
-            Ok([1, 8].map(|threads| outputs.memory(stage, threads)))
+            Ok([1, 8].map(|threads| outputs.memory(stage, threads, 1 << 30)))
         });
         found.unwrap()
     };
@@ -575,12 +575,12 @@ fn memory() {
         {"algoname": "write_las", "output": dir.text("*_a.las")}]});
         planned(&document, |_, _, outputs| {
             for (stage, buffer) in outputs.stages().zip([0, buffer]) {
-                let found = [1, 8].map(|threads| outputs.memory(stage, threads));
+                let found = [1, 8].map(|threads| outputs.memory(stage, threads, 1 << 30));
                 let most = [100_000, 450_000].map(|points| points * point);
                 assert_eq!(found.map(|of| of.at_most), most, "{many}");
                 assert_eq!(found.map(|of| (of.point, of.chunk)), [(point, buffer); 2]);
             }
-            assert_eq!(outputs.memory(9, 8), LasMemory::default());
+            assert_eq!(outputs.memory(9, 8, 1 << 30), LasMemory::default());
             Ok(())
         })
         .unwrap();

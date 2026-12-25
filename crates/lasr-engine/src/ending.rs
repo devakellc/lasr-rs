@@ -145,6 +145,7 @@ mod tests {
             (signal(Signal::Interrupt), 0, false, 130),
             (signal(Signal::Terminate), 1, true, 143),
             (signal(Signal::HangUp), 1, false, 129),
+            (signal(Signal::ProcessorTime), 0, true, 152),
         ] {
             let ending = Ending {
                 failed: (0..chunks).map(failed).collect(),
