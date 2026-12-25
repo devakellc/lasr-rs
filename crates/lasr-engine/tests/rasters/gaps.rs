@@ -62,7 +62,12 @@ pub fn written(dir: &Dir, tiles: &[Vec<[i32; 3]>]) -> Vec<String> {
     tiles.iter().enumerate().map(write).collect()
 }
 
-fn run(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value, threads: usize) -> Made {
+pub fn run(
+    files: &[String],
+    catalog: &Value,
+    stages: &dyn Fn(&Dir) -> Value,
+    threads: usize,
+) -> Made {
     let dir = Dir::new();
     let text = String::from_utf8(text(files, catalog, &stages(&dir))).unwrap();
     let way = Way {

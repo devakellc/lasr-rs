@@ -211,6 +211,28 @@ pub struct MergedCells {
 }
 
 impl MergedCells {
+    /// Those of a run over the file of a chunk alone, with `independent_files`: what later
+    /// stages of the chunk see is this raster (D442), in which a point on the last line is
+    /// in the last row or column, wherever the raster of the run ends.
+    fn alone(&self, chunk: &Chunk) -> Result<Option<Self>, Error> {
+        let Some(core) = chunk.core().bounds().filter(|_| self.independent) else {
+            return Ok(None);
+        };
+        let file = chunk.piece().map_or(core, |piece| piece.whole);
+        let bounds = moved_by(self.moved.as_ref(), &file)?;
+        let grid = Grid::aligned(&bounds, self.grid.resolution())?;
+        Ok(Some(Self {
+            grid,
+            bounds,
+            unmoved_bounds: file,
+            catalog: file,
+            of_catalog: Some(grid),
+            independent: false,
+            has_several: false,
+            ..self.clone()
+        }))
+    }
+
     /// The cells of a raster of resolution `res` and window `window` over the
     /// chunks of a run (DM-27); with `independent_files`, chunks read no
     /// neighbour (DM-30).
@@ -434,6 +456,7 @@ impl MergedCells {
     /// The grid on which the windows of the chunks count their cells
     /// ([`around`](Self::around)): that of the raster, or with queries one with the
     /// buffer around it, where there are points too, and more cells than any window has.
+    /// With `independent_files` each has one of its own, which is no larger.
     ///
     /// # Errors
     ///
@@ -477,12 +500,16 @@ impl MergedCells {
     ///
     /// Its cells are counted on the [`window_grid`](Self::window_grid), and a point is in
     /// the cell that a run without queries puts it in: the last line of a query is no
-    /// edge (DM-29).
+    /// edge (DM-29). With `independent_files` both are those of a run over the file of the
+    /// chunk alone, whose rows and columns begin there (D442).
     ///
     /// # Errors
     ///
     /// Those of [`Grid::aligned`].
     pub fn around(&self, chunk: &Chunk) -> Result<ChunkCells, Error> {
+        if let Some(alone) = self.alone(chunk)? {
+            return alone.around(chunk);
+        }
         let grid = self.window_grid()?;
         let frame = self.of_catalog.unwrap_or(self.grid);
         let edge = match (self.by_query, &self.of_catalog) {
@@ -555,8 +582,10 @@ impl MergedCells {
     }
 
     /// The cells of the [window](Self::around) of a chunk that have every point which
-    /// they would have in a run of one chunk. The outermost ones may lack some, and with
-    /// `independent_files` those where other files are.
+    /// they would have in a run of one chunk. The outermost ones may lack some, and where
+    /// files are read alone without a buffer those where other files are. With
+    /// `independent_files` a file has no neighbour, and none lacks any but where the file
+    /// was cut into pieces, which have no buffer.
     ///
     /// `reach` is how far around a cell the points lie that its value goes by, beside
     /// those that count in it: 0 for `rasterize`.
@@ -567,7 +596,8 @@ impl MergedCells {
     pub fn complete(&self, chunks: &Chunks, chunk: &Chunk, reach: f64) -> Result<Complete, Error> {
         let window = self.around(chunk)?;
         let (all, grid) = (window.hull, window.grid);
-        let Some(core) = chunk.core().bounds() else {
+        let is_whole = self.independent && chunk.piece().is_none();
+        let Some(core) = chunk.core().bounds().filter(|_| !is_whole) else {
             return Ok(Complete::from(&all));
         };
         // Not further out than its points are kept (DM-23), which is a little more than
@@ -579,7 +609,10 @@ impl MergedCells {
             false => self.catalog,
         };
         let around = self.half + reach;
-        let unread = chunks.unread(chunk, around + 2.0 * grid.resolution());
+        let unread = match self.independent {
+            true => Vec::new(),
+            false => chunks.unread(chunk, around + 2.0 * grid.resolution()),
+        };
         let known = [
             [core.xmin() - width, core.ymin() - width],
             [core.xmax() + width, core.ymax() + width],

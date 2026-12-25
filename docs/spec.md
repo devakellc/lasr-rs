@@ -467,6 +467,7 @@ with evidence; the step is named.
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D440 | The region of a `noprocess` source in the raster of a triangulation or a `spikefree` that later stages take | It counts as a region, as D383 has it for the filters: such a source gives its points to the others, and the raster has values there from them. It still has no cells in an output: nothing is written in its region. Before, the raster had no data there, and what stood along the edge changed without a warning: `transform_with` took the nearest cell, and `focal`, `pit_fill`, `local_maximum` and `region_growing` saw an edge. The gaps between files stay without data (D354, D357) | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D442 | The raster that later stages of a file take with `independent_files` | That on the grid of the file itself, as in a run over it alone: a point on an edge of the file that lies on a line between cells is in the last row or column, whichever files are in the run beside it. So every file gives exactly what it gives alone: `focal`, `pit_fill`, tops, crowns and what `transform_with` takes from the raster. lasR does so too (the case `independent_files_filters`). The merged raster of `rasterize`, a triangulation or a `spikefree`, made from the points, stays as it is (DM-30, V21). That of `focal`, `pit_fill` and `region_growing` holds what the files give alone, and nothing in the row or column beyond a file: the point on the line counts in the last one of its file there, so that nothing is lost. In a cell that several files have, DM-32 decides as before | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the rest: main session, 2026-12-25 |
 
@@ -999,8 +1000,12 @@ ymax' = round((ymax − r/2) / r) × r + r
   did not keep (DM-23), by where the boxes of the files let points be (OQ-342).
   The test is made for each cell: for a circle against the disc grown by the
   buffer, and for chunks that read their file alone against the boxes of the
-  others. In a file written per chunk, only the cells of the aligned core region
-  are written. In a merged raster a chunk writes:
+  others. With `independent_files` all are complete, since a file has no
+  neighbour there (ST-11, D442), but in the pieces of a file that was split
+  (EN-12): they have no buffer, so what looks around a cell differs along the
+  cuts from that of the whole file, and the cells that may lack points of
+  another piece are not complete. In a file written per chunk, only the cells of
+  the aligned core region are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
     (DM-31). With queries and a buffer they are written in the cells of the
@@ -1048,6 +1053,13 @@ ymax' = round((ymax − r/2) / r) × r + r
   value over the one of the file that holds the points. The cells of its closed
   box it does write, since many are written by no other chunk, and DM-32 ranks
   them.
+
+  What later stages of a file see with `independent_files` is the raster of a
+  run over that file alone, on its own grid, whose last row and column hold the
+  points on its edges (D442). So the filters and the crowns made from it write
+  nothing in the row or the column beyond the file, in no raster: the point that
+  lies on the line counts in the last one there, and is not lost. In the merged
+  raster of a stage that goes by points it stays in the cell beyond.
 - **DM-31.** For a circular query whose chunk buffer is at least one cell, the
   written cells are masked as lasR masks a whole circle (`Raster::write`):
   with `nc` and `nr` the columns and rows of the window the whole circle would
@@ -6023,11 +6035,12 @@ needs are in their own requirements, and where the table names another.
   (DM-32). A value that is not sure they keep to themselves, since the chunk
   that writes the cell can be sure that it has none; the count stays that of the
   chunk that writes it, and so can be too high, never too low (D427). With
-  `independent_files` each file is sure of all its cells, and the cell has the
-  value of the first that has one. Behind a matrix that keeps distances a chunk,
-  the only one then (D251), writes the cells that its core region touches once
-  they are taken back, not all of the box around it. In files written per chunk
-  every chunk writes and counts all of its own. A cell of a merged raster that
+  `independent_files` each file that was not split is sure of all its cells
+  (DM-30), and the cell has the value of the first that has one. Behind a matrix
+  that keeps distances a chunk, the only one then (D251), writes the cells that
+  its core region touches once they are taken back, not all of the box around
+  it. In files written per chunk every chunk writes and counts all of its own. A
+  cell of a merged raster that
   lies in the region of no chunk, as in a gap between the files of a run by
   file, is no data, as in lasR, and is not counted: no buffer would change it
   (D354). A run in one chunk can fill such a gap, with the triangles that span
@@ -6560,7 +6573,10 @@ vectors (DM-34, IO-61).
     trees: one that two files hold is a feature of each, with two numbers, and
     in the cells of each it has the number of the feature there. In a cell that
     several files write into a raster of the run, the first number holds: one of
-    a later file wins over no crown in an earlier one, as in DM-32.
+    a later file wins over no crown in an earlier one, as in DM-32. Trees and
+    crowns are those of the raster of the file alone (DM-30, D442), so they do
+    not go by the files beside it, and lie in no cell beyond its own. The pieces
+    of a file that was split (EN-12) share its trees, and no other file does.
   - Of chunks that see the same trees, those of queries too, the one whose value
     counts by DM-32 decides that a cell has no crown. One without a height there
     says nothing: it writes no data, and the crown of a later query holds.
@@ -10472,3 +10488,14 @@ P6c-1, lasR's own tests (2026-12-25):
 Rasters across gaps between the points (2026-12-24):
 
 - AL-5 says what the work to find a place goes by.
+
+Files that are run alone (2026-12-25):
+
+- DM-30 says on which grid later stages take the raster of a file with
+  `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
+  edge of a file on a line of cells gave other filters, tops and crowns when
+  another file reached beyond it. All cells of such a file are complete but when
+  it was split, whose pieces have no buffer; so no
+  warning calls the value of a point not sure for the files beside it, and none
+  advises a larger `buffer`, which `independent_files` excludes.
+- New: D442, the case `independent_files_filters`.
