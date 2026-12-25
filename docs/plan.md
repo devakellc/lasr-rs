@@ -1630,21 +1630,28 @@ nodes and the stage.
 | File (P5a-1b, `lasr-io`) | Header, records, info record, one chunk per node, chunk table, hierarchy pages, 32-bit limits (IO-65, IO-69) | The assertions below, on files of its own and of the stage; PDAL, `copc-reader` and our reader give back every point |
 | Stage (`write_las` to `.copc.laz`) | The keys of IO-64 and their checks with the pipeline, names, one file for the run or one for each chunk, memory in the needs of the stage (EN-22), warnings, `lasr plan`, the documents | Runs of pipelines: merged and per chunk, empty, changed points, `bbox`, a stop and an error at each step; the same bytes for 1 and more threads |
 
-**P5a-1c, the input of the octree on more than one thread**, follows as a
-package of its own once these are merged. One thread takes all points of a file
-through the first pass and into the scratch file. With 8 threads that was 24 to
-45 % of the wall time, while sampling and encoding use every thread
-(`docs/benchmarks.md`, "P5a-1: where the time of a COPC file goes", at a busy
-machine). With the scratch file in memory the wait for the disk went away and
-the input still took 24 and 30 %, so that a thread for writing is one half of
-the package and the first pass, shared by octants, the other.
+**P5a-1c, the input of the octree on more than one thread** (done 2026-12-24). One
+thread took all points of a file through the first pass and into the scratch
+file: with 8 threads 24 to 45 % of the wall time (`docs/benchmarks.md`, "P5a-1:
+where the time of a COPC file goes"). Now:
 
-- It touches errors and stops, which have to reach the thread that takes the
-  points; the count of the memory (IO-66), for blocks that wait to be written; and
-  the order in which octants get their points, which must not show (D370, D373).
-- It ends when, on a quiet machine with 8 threads, the time that one thread takes
-  for the input is at most a quarter of the wall time, and the file is the same
-  for every number of threads.
+- The jobs that encode the records of a chunk take them through the first pass,
+  with a lock for each octant, held only while the points of one job meet those
+  that the octant keeps. A point stays by its hash, so their order does not show
+  (D370, D373). With `--keep-going` the points of a chunk wait apart, and go
+  through the pass when the chunk has ended well (EN-44).
+- A thread writes the scratch file beside. No thread of the pool waits for the
+  disk (EN-18). An error comes out where the chunk hands over its next points, or
+  where the block is read.
+- The pass of a file of the run begins once 16 MiB of points wait, since only then
+  do the threads share the work. Nodes are encoded in one stream, without a pause
+  between groups of them.
+- The plan no longer counts compressors for the time in which points come, nor
+  room in the ordered output. With 16 threads and 600 MiB that had left nothing
+  for the chunks, whose batches became so small that 16 threads were slower than
+  8.
+
+What it reached is in `docs/benchmarks.md`, "P5a-1c: the input of the octree".
 
 The structural assertions of IO-65, which the checker of P5a-1b makes of any
 file, from its bytes and not through our reader:
