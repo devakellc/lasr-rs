@@ -95,6 +95,8 @@ fn large_fixtures_benchmark_the_order_of_the_points_does_not_count() {
     let mut first = None;
     for (points, threads, budget) in RUNS {
         let out = at("a.copc.laz");
+        // So that no run is compared with the file of the one before it.
+        let _ = std::fs::remove_file(&out);
         let run = [
             at(&format!("{points}.las")).display().to_string(),
             out.display().to_string(),
@@ -146,13 +148,11 @@ fn one(file: &str, out: &str, threads: usize, budget: u64) {
         let most = budget as f64 * (1.0 + BEYOND);
         assert!(memory.peak as f64 <= most, "{} of {budget}", memory.peak);
     }
-    // With less than is asked for (IO-66) a run may say that it had too little, also when it
-    // stayed in the budget: it counts the most that encoding can take.
+    // With less than is asked for (IO-66) a run says that it had too little, also when it
+    // stays in the budget: it counts the most that encoding can take. That it does shows that
+    // these are still the words that must not come otherwise.
     let little = |warning: &String| warning.contains("more than there was");
     let is_enough = budget >= 1 << 30;
-    assert!(
-        !is_enough || !gave.warnings.iter().any(little),
-        "{:?}",
-        gave.warnings
-    );
+    let said = gave.warnings.iter().any(little);
+    assert_eq!(said, !is_enough, "{:?}", gave.warnings);
 }
