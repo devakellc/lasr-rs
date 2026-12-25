@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
+use std::mem;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -16,6 +17,7 @@ use lasr_engine::listing::Listing;
 use lasr_engine::output::{OutputPath, held_open, write_text};
 use lasr_engine::platform::{Interrupt, limit_arenas, raise_open_files};
 use lasr_engine::prepare::{MAX_IO_CONCURRENCY, MIN_MEMORY, Planned, Prepared, RunOptions};
+use lasr_engine::report::{MAX_LISTED, not_printed};
 use lasr_engine::result::to_json;
 use lasr_engine::runner::Pool;
 use lasr_engine::{Location, printable};
@@ -227,10 +229,13 @@ fn end_by_signal(interrupt: Option<&Interrupt>) {
     }
 }
 
-/// Warns of what was found before a run, and keeps it for the report (EN-49).
+/// Warns of what was found before a run, and keeps it for the report (EN-49). Of many
+/// the first are printed, as during the run, which goes on with the count.
 fn warn(told: &mut Vec<String>, warnings: impl IntoIterator<Item = String>) {
     for warning in warnings {
-        say(&format!("warning: {warning}"));
+        if told.len() < MAX_LISTED {
+            say(&format!("warning: {warning}"));
+        }
         told.push(warning);
     }
 }
@@ -271,11 +276,11 @@ fn refused(error: impl ToString) -> Failure {
 }
 
 /// Makes every check of plan time, tells the warnings, and gives the plan to
-/// `then`, with the warnings.
+/// `then`, with the warnings, of which it leaves those that no run takes over.
 fn planned(
     pipeline: &Path,
     options: RunOptions,
-    then: impl FnOnce(&Planned<'_>, Vec<String>) -> Result<(), Failure>,
+    then: impl FnOnce(&Planned<'_>, &mut Vec<String>) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     let mut told = Vec::new();
     let prepared = Prepared::read(pipeline, options).map_err(refused)?;
@@ -283,23 +288,28 @@ fn planned(
     limit_arenas(prepared.settings.memory, prepared.settings.threads);
     warn(&mut told, prepared.warnings().iter().cloned());
     let catalog = prepared.catalog().map_err(refused)?;
-    match prepared.plan(&catalog) {
-        Ok(planned) => then(&planned, told),
+    let done = match prepared.plan(&catalog) {
+        Ok(planned) => then(&planned, &mut told),
         Err(error) => {
             let of_catalog = catalog.warnings();
             warn(&mut told, of_catalog.iter().map(ToString::to_string));
             Err(refused(error))
         }
+    };
+    // The engine has said it of a run.
+    if let Some(others) = not_printed(told.len() as u64, "warnings") {
+        say(&format!("warning: {others}"));
     }
+    done
 }
 
 /// `lasr plan`: prints the plan (EN-17). The watch goes on until it is printed.
 pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(), Failure> {
     let _watch = Watch::start();
     raise_open_files();
-    planned(pipeline, options, |planned, mut told| {
+    planned(pipeline, options, |planned, told| {
         let (warnings, of_catalog) = planned.first_warnings();
-        warn(&mut told, warnings);
+        warn(told, warnings);
         let settings = &planned.prepared.settings;
         let run = RunKind {
             budget: settings.memory,
@@ -307,11 +317,11 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
         };
         let outlook = Outlook::new(&planned.reads, run, settings.threads.get());
         let outlook = outlook.map_err(refused)?;
-        warn(&mut told, outlook.warnings.iter().cloned());
+        warn(told, outlook.warnings.iter().cloned());
         let listing = Listing::new(planned, &outlook);
-        warn(&mut told, planned.last_warnings(of_catalog));
+        warn(told, planned.last_warnings(of_catalog));
         let listing = listing.map_err(refused)?;
-        warn(&mut told, listing.warning());
+        warn(told, listing.warning());
         print_with(|out| match json {
             true => listing.write_json(out),
             false => listing.write_text(out),
@@ -355,13 +365,13 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
 pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
     let watch = Watch::start();
     raise_open_files();
-    planned(pipeline, options, |planned, mut told| {
-        warn(&mut told, planned.first_warnings().0);
+    planned(pipeline, options, |planned, told| {
+        warn(told, planned.first_warnings().0);
         let engine = Engine::new(&planned.reads).map_err(refused)?;
-        warn(&mut told, engine.warnings().iter().cloned());
+        warn(told, engine.warnings().iter().cloned());
         let (settings, files) = (&planned.prepared.settings, &planned.prepared.files);
         let (pool, warning) = Pool::global(settings.threads).map_err(failed)?;
-        warn(&mut told, warning.map(|warning| warning.to_string()));
+        warn(told, warning.map(|warning| warning.to_string()));
         let texts = &planned.texts;
         let in_place = |text: &'_ &OutputPath| text.in_place();
         let logs = [&texts.log, &texts.progress, &texts.profile];
@@ -393,7 +403,7 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
         of_run.profile_file = texts.profile.as_ref();
         of_run.result_file = texts.result.as_ref().filter(|text| !text.in_place());
         of_run.report_file = texts.report.as_ref().filter(|text| !text.in_place());
-        of_run.warnings = told;
+        of_run.warnings = mem::take(told);
         let mut ran = engine.run(of_run);
         // Whoever reads one of them to its end may read the result after it.
         drop(held);

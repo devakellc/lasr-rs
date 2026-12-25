@@ -435,12 +435,17 @@ impl Execute for Transform<'_, '_> {
             ));
         }
         if sum.unsure > 0 {
+            let helps = match self.plan.pipeline().catalog().independent_files {
+                true => "a `buffer`, without `independent_files`,".to_owned(),
+                false => {
+                    let width = self.plan.chunks().buffer().width();
+                    format!("a `buffer` larger than {width}")
+                }
+            };
             run.warn(format!(
-                "{name}: the value of {} is not sure: {}; a `buffer` larger than {} makes them \
-                 fewer",
+                "{name}: the value of {} is not sure: {}; {helps} makes them fewer",
                 Points(sum.unsure),
                 self.source.why_not_sure(),
-                self.plan.chunks().buffer().width()
             ));
         }
         Ok(())

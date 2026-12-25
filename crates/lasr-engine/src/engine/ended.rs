@@ -6,13 +6,13 @@ use std::time::Instant;
 
 use lasr_io::MAX_OPEN_FILES;
 
-use super::Settings;
 use super::chunk::{Counted, is_of_output};
 use super::contract::name;
 use super::telling::{Telling, begun, shown};
+use super::{Message, Settings};
 use crate::output::{Leftovers, OutputPath, write_text};
 use crate::reads::ReadPlan;
-use crate::report::{Outcome, RunReport, StageReport, Volume};
+use crate::report::{Outcome, RunReport, StageReport, Volume, not_printed};
 use crate::result::{StageResult, to_json};
 use crate::run::RunOutcome;
 use crate::runner::{Error, Failure, Peak, Warning};
@@ -75,6 +75,9 @@ impl Ended {
         error: Error,
     ) -> Self {
         let message = shown(&error);
+        if let Some(text) = not_printed(settings.warnings.len() as u64, "warnings") {
+            (settings.tell)(Message::Warning(&text));
+        }
         let mut report = begun(plan, settings);
         report.outcome = Outcome::Failed(message.clone());
         let mut ended = Self {

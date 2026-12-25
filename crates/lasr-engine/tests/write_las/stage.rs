@@ -30,10 +30,10 @@ fn twin(name: &str) -> String {
 }
 
 /// A point as X, Y, Z, in steps of 0.01, intensity and GPS time.
-type Point = ([i64; 3], u16, u64);
+pub type Point = ([i64; 3], u16, u64);
 
 /// The points of a file, sorted.
-fn points(data: &[u8]) -> Vec<Point> {
+pub fn points(data: &[u8]) -> Vec<Point> {
     let file = open(data);
     let all = file.select(&lasr_io::las::Selection::all());
     let cloud = file.read(0..file.point_count(), &all).unwrap();

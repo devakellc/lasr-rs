@@ -1,0 +1,83 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/indexes/lasr_inside/dense.laz",
+        "@TESTDATA@/indexes/lasr_inside/sparse.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "b6551b2b3f36"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "60a7e8bcbfba",
+      "xmax": [
+        1004.25,
+        1010.25,
+        1014.5,
+        1023.0
+      ],
+      "xmin": [
+        1003.75,
+        1009.75,
+        1014.0,
+        1019.75
+      ],
+      "ymax": [
+        2004.25,
+        2004.25,
+        2010.25,
+        2010.75
+      ],
+      "ymin": [
+        2003.75,
+        2004.0,
+        2009.75,
+        2008.5
+      ]
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "9e52b572d121",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/points.las",
+      "uid": "4b7f7801fafd"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

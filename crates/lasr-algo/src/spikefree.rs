@@ -61,7 +61,7 @@ use rayon::prelude::*;
 
 use crate::delaunay::incremental::{Incremental, Insertion, MAX_POINTS, OUTER, Triangle};
 use crate::mask::Mask;
-use crate::plane::{Plane, ScalesApart, Site, interpolate};
+use crate::plane::{Place, Plane, ScalesApart, Site, interpolate};
 
 /// What freezes a triangle. Both are lengths in the unit of the coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -420,8 +420,15 @@ impl Surface {
     /// The height of the surface at a place, `None` outside the triangles of the
     /// points and on their outline, and for coordinates that are not finite.
     pub fn at(&self, x: f64, y: f64) -> Option<f64> {
+        self.at_after(x, y, &mut None)
+    }
+
+    /// The same after another place, `last`, and its triangle: this one then takes its
+    /// place there.
+    fn at_after(&self, x: f64, y: f64, last: &mut Option<(Place, Triangle)>) -> Option<f64> {
         let place = self.plane.place(x, y)?;
-        let triangle = self.tin.locate_place(place)?;
+        let triangle = self.tin.locate_after(place, *last)?;
+        *last = Some((place, triangle));
         if self.tin.is_outer(triangle) {
             return None;
         }
@@ -452,9 +459,11 @@ impl Surface {
             .par_chunks_mut(cols.len().max(1))
             .zip(rows)
             .for_each(|(cells, row)| {
+                let mut last = None;
                 for (cell, col) in cells.iter_mut().zip(cols.clone()) {
                     let [x, y] = grid.centre(Cell { row, col }).map(round);
-                    *cell = self.at(x, y).map_or(NODATA, |z| z as f32);
+                    let height = self.at_after(x, y, &mut last);
+                    *cell = height.map_or(NODATA, |z| z as f32);
                 }
             });
     }
@@ -1118,6 +1127,43 @@ mod tests {
         assert!(error.is_none() && asks > 5, "{error:?}, {asks}");
         for last in 0..asks {
             assert_eq!(run(last), (Some(Error::Stopped), last + 1));
+        }
+    }
+
+    /// The work for each cell is the same for sixteen times as many points, across the
+    /// gaps between them too, and the heights are those of places looked up alone.
+    #[test]
+    fn walks_do_not_get_longer_with_more_points() {
+        use crate::delaunay::incremental::STEPS;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        let pool = pool.unwrap();
+        let sizes = if cfg!(miri) { [100, 200] } else { [500, 8000] };
+        for (k, count) in sizes.into_iter().enumerate() {
+            let side = 1000 << (2 * k);
+            // Four squares, as far apart as six of their sides.
+            let mut points = Random(41).cloud(count, 2 * side, 1, 300);
+            for p in points.iter_mut().flat_map(|p| &mut p[..2]) {
+                *p += if *p < side { 0 } else { 6 * side };
+            }
+            let made = surface(&points, parameters(0.5, 0.5));
+            let (end, cells) = (f64::from(8 * side) * CENTIMETRES, 80);
+            let bbox = BoundingBox::new(0.0, 0.0, end, end).unwrap();
+            let grid = Grid::aligned(&bbox, end / f64::from(cells)).unwrap();
+            let mut heights = vec![0.0; (grid.nrows() * grid.ncols()) as usize];
+            let steps = pool.install(|| {
+                let before = STEPS.get();
+                fill(&made, &grid, &mut heights);
+                STEPS.get() - before
+            });
+            let steps = steps as f64 / heights.len() as f64;
+            assert!(steps < 4.0, "{count}: {steps} steps for each cell");
+            let round = |v: f64| (v / 0.0001).round() * 0.0001;
+            let alone =
+                (0..grid.nrows()).flat_map(|row| (0..grid.ncols()).map(move |col| (row, col)));
+            for ((row, col), height) in alone.zip(heights) {
+                let [x, y] = grid.centre(Cell { row, col }).map(round);
+                assert_eq!(made.at(x, y).map_or(NODATA, |z| z as f32), height);
+            }
         }
     }
 
