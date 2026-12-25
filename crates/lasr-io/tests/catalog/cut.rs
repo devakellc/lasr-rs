@@ -78,23 +78,23 @@ fn a_file_on_disk() {
         let dir = Scratch::new();
         dir.write("a.laz", &data);
         let cut = dir.write("b.laz", &data[..length]);
-        let input = [Location::Local(cut.clone())];
+        let input = [Location::local(cut.clone())];
         for alone in [
             Catalog::build(&input, &sources),
             Catalog::build_with_records(&input, &sources),
         ] {
             assert_eq!(kinds(&told(&alone.unwrap())), expected, "{length}");
         }
-        let both = build(Location::Local(dir.0.clone()), &sources).unwrap();
+        let both = build(Location::local(dir.0.clone()), &sources).unwrap();
         assert_eq!(both.sources().len(), 2);
         assert_eq!(kinds(&told(&both)), expected, "{length}");
         let list = dir.write("list.vpc", vpc(&[("a.laz", json!(9)), ("b.laz", json!(9))]));
-        let listed = build(Location::Local(list), &sources).unwrap();
+        let listed = build(Location::local(list), &sources).unwrap();
         assert_eq!(told_of_cuts(&listed), [], "{length}");
         listed.fill_all(&sources).unwrap();
         assert_eq!(told_of_cuts(&listed), expected, "{length}");
         // Its reader says it again of the file it opens, and no more.
-        let f = LasFile::open(sources.open(&Location::Local(cut)).unwrap()).unwrap();
+        let f = LasFile::open(sources.open(&Location::local(cut)).unwrap()).unwrap();
         let _ = f.read(0..f.point_count(), &f.select(&Selection::all()));
         if length < table + 8 {
             let mut found = kinds(&f.warnings());
@@ -106,7 +106,7 @@ fn a_file_on_disk() {
     // Cut before its points, it cannot be read, as before.
     let dir = Scratch::new();
     let cut = dir.write("a.laz", &data[..points - 1]);
-    let error = build(Location::Local(cut), &sources).unwrap_err();
+    let error = build(Location::local(cut), &sources).unwrap_err();
     assert!(error.to_string().contains("beyond the end"), "{error}");
 }
 
@@ -132,7 +132,7 @@ fn a_file_cut_in_its_extended_records() {
         let dir = Scratch::new();
         for length in [start, start + 59] {
             let path = dir.write("a.laz", &data[..length as usize]);
-            let input = [Location::Local(path)];
+            let input = [Location::local(path)];
             let catalog = Catalog::build(&input, &sources).unwrap();
             let kind = WarningKind::RecordsCutShort {
                 count: 1,
@@ -150,8 +150,8 @@ fn a_file_cut_in_its_extended_records() {
         }
         let path = dir.write("a.laz", &data);
         for catalog in [
-            Catalog::build(&[Location::Local(path.clone())], &sources),
-            Catalog::build_with_records(&[Location::Local(path)], &sources),
+            Catalog::build(&[Location::local(path.clone())], &sources),
+            Catalog::build_with_records(&[Location::local(path)], &sources),
         ] {
             assert_eq!(kinds(&told(&catalog.unwrap())), [], "{name}");
         }
@@ -166,7 +166,7 @@ fn many_files() {
     for i in 0..20 {
         dir.write(&format!("{i:02}.laz"), &data[..table]);
     }
-    let catalog = build(Location::Local(dir.0.clone()), &sources()).unwrap();
+    let catalog = build(Location::local(dir.0.clone()), &sources()).unwrap();
     let found = told(&catalog);
     assert_eq!(catalog.sources().len(), 20);
     assert_eq!(told_of_cuts(&catalog).len(), 4);

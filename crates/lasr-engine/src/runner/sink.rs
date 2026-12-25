@@ -402,6 +402,13 @@ pub trait Ordered: sealed::Ordered {}
 
 impl<P: Piece> Ordered for OrderedSink<'_, P> {}
 
+/// How many chunks, from the first on, all of these outputs have written to their end:
+/// none of them can fail for one of these any more.
+pub(crate) fn chunks_written(sinks: &[&dyn Ordered]) -> usize {
+    let each = sinks.iter().map(|sink| sink.chunks_written());
+    each.min().unwrap_or(usize::MAX)
+}
+
 pub(super) mod sealed {
     use super::super::stop::{Place, Stop};
     use super::Failed;
@@ -416,6 +423,9 @@ pub(super) mod sealed {
         fn wake(&self);
         /// Whether every piece of these many chunks was written.
         fn has_ended(&self, chunks: usize) -> bool;
+        /// How many chunks, from the first on, were written to their end: an error of
+        /// this output is that of a later one.
+        fn chunks_written(&self) -> usize;
     }
 }
 
@@ -449,6 +459,10 @@ impl<P: Piece> sealed::Ordered for OrderedSink<'_, P> {
     fn has_ended(&self, chunks: usize) -> bool {
         let state = self.state();
         state.next == (chunks, 0) && state.waiting.is_empty()
+    }
+
+    fn chunks_written(&self) -> usize {
+        self.state().next.0
     }
 }
 

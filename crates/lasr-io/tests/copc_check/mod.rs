@@ -365,6 +365,8 @@ pub fn check(data: &[u8]) -> Report {
     let root = (b.u64(info + 40), b.u64(info + 48));
     let mut todo = vec![([0; 4], root.0, root.1)];
     let mut places = BTreeMap::new();
+    // The page of each node, and that with the pointer to each page.
+    let (mut page_of, mut above) = (BTreeMap::new(), BTreeMap::new());
     while let Some((of, start, size)) = todo.pop() {
         let (from, bytes) = (start as usize, size as usize);
         let within = start >= hierarchy.start as u64
@@ -419,6 +421,7 @@ pub fn check(data: &[u8]) -> Report {
                     format!("the pointer of {key:?} in the page of {of:?}")
                 });
                 if sound {
+                    above.insert(key, of);
                     todo.push((key, node.start, node.size as u64));
                 }
                 continue;
@@ -427,6 +430,7 @@ pub fn check(data: &[u8]) -> Report {
             r.check(Rule::Chunks, node.points >= 0, || {
                 format!("{key:?} counts {} points", node.points)
             });
+            page_of.insert(key, of);
             let twice = r.nodes.insert(key, node).is_some();
             r.check(Rule::Keys, !twice, || format!("{key:?} has two entries"));
         }
@@ -450,6 +454,17 @@ pub fn check(data: &[u8]) -> Report {
         r.check(Rule::Keys, nodes.contains_key(&parent), || {
             format!("{key:?} has no parent")
         });
+        // Whoever has read the pages down to that of a node knows its parent. A page is
+        // that of a shallower node than the pages below it, so this ends.
+        if let Some(wanted) = page_of.get(&parent) {
+            let mut page = page_of.get(key);
+            while page.is_some_and(|page| page != wanted) {
+                page = page.and_then(|page| above.get(page).filter(|up| up[0] < page[0]));
+            }
+            r.check(Rule::Keys, page.is_some(), || {
+                format!("the parent of {key:?} is in a page that is not above its own")
+            });
+        }
     }
     r.check(Rule::Keys, nodes.contains_key(&[0; 4]), || "no root".into());
 

@@ -1,6 +1,7 @@
 {
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","R","G","B","EdgeOfFlightline","ScanDirectionFlag","Keypoint","Overlap"]},
   "buffer": 10.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[273357.1447,5274600.0,273400.0,5274642.848],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":55167,"memory":305290,"points_decoded":11041,"points_kept":1511},"index":0,"name":"ept_0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
     {"bounds":[273400.0,5274600.0,273500.0,5274642.848],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":171616,"memory":663418,"points_decoded":34347,"points_kept":3749},"index":1,"name":"ept_1","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
@@ -21,7 +22,7 @@
   ],
   "estimate": {"bytes":3300831,"bytes_once":366759,"chunks_over_memory":0,"largest_memory":1066285,"points_decoded":660627,"points_kept":107470},
   "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
-  "memory": {"budget":4294967296,"chunks":3758096384,"ending":0,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":3758096384,"ending":0,"run":0,"scratch":0},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

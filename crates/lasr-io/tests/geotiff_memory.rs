@@ -68,7 +68,7 @@ impl ReadTiles for Noise {
 
 #[test]
 fn a_writer_holds_the_tiles_at_work_and_not_the_raster() {
-    let location = Location::Local("nowhere".into());
+    let location = Location::local("nowhere");
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(2)
         .build()

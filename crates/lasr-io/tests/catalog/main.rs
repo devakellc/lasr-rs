@@ -69,7 +69,7 @@ fn sources() -> ByteSources {
 fn build<P: AsRef<Path>>(paths: &[P]) -> Result<Catalog, Error> {
     let inputs: Vec<Location> = paths
         .iter()
-        .map(|p| Location::Local(p.as_ref().to_path_buf()))
+        .map(|p| Location::local(p.as_ref().to_path_buf()))
         .collect();
     Catalog::build(&inputs, &sources())
 }

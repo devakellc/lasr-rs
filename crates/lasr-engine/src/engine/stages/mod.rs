@@ -20,16 +20,21 @@ mod raster_files;
 mod rasterize;
 mod shape;
 mod spikefree;
+#[cfg(test)]
+mod stops;
 mod summarise;
 mod tops;
 mod transform;
 mod triangulate;
 #[cfg(test)]
 mod vector_ends;
+mod words;
 mod write_cog;
 mod write_las;
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 pub use triangulate::{Found, Heights, Lookup, Triangulation};
 
@@ -90,6 +95,9 @@ pub(super) struct Making<'c> {
     files: write_las::Planned<'c>,
     /// What the user should know before the run, each thing once.
     pub(super) warnings: Vec<String>,
+    /// What the stages that make triangles or a raster of points saw of these, by their
+    /// places.
+    seen: BTreeMap<usize, Arc<words::Seen>>,
 }
 
 /// Makes the stage of a run. It creates nothing.
@@ -115,9 +123,9 @@ pub(super) fn made<'p, 'c: 'p>(
         } => {
             let warnings = &mut making.warnings;
             warnings.extend(triangulate::by_chunk(setup));
-            some(triangulate::Triangulate::new(
-                setup, *max_edge, attribute, warnings,
-            )?)
+            let stage = triangulate::Triangulate::new(setup, *max_edge, attribute, warnings)?;
+            making.seen.insert(setup.index(), stage.seen());
+            some(stage)
         }
         Operation::Rasterize { .. }
         | Operation::RasterizeTriangulation { .. }
@@ -125,7 +133,7 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::Focal { .. }
         | Operation::PitFill { .. }
         | Operation::RegionGrowing { .. } => {
-            let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
+            let stage = rasterize::Rasterize::new(setup, making);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
                 error,
@@ -144,13 +152,15 @@ pub(super) fn made<'p, 'c: 'p>(
             if setup.connection(ConnectKey::Connect).map(|from| from.kind)
                 == Some(ProductKind::Raster) =>
         {
-            transform::Transform::with_raster(setup).and_then(some)
+            transform::Transform::with_raster(setup, making).and_then(some)
         }
         Operation::TransformWith { .. } => {
-            transform::Transform::with_triangulation(setup).and_then(some)
+            transform::Transform::with_triangulation(setup, making).and_then(some)
         }
         Operation::WriteLas { .. } => {
-            let Making { files, warnings } = making;
+            let Making {
+                files, warnings, ..
+            } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
         }
         Operation::WriteCog { .. } => {

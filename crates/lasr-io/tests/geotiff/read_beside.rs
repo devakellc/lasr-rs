@@ -14,7 +14,7 @@ fn sources() -> ByteSources {
 
 /// The CRS of a raster, and the warning when there is none.
 fn crs_of(path: &Path) -> (Option<Crs>, Option<String>) {
-    let tiff = GeoTiff::open_at(&sources(), &Location::Local(path.into())).unwrap();
+    let tiff = GeoTiff::open_at(&sources(), &Location::local(path)).unwrap();
     let mut cells = [0.0; 4];
     tiff.read(1, 0..2, 0..2, &mut cells).unwrap();
     assert_eq!(cells, [1.0, NODATA, NODATA, NODATA]);

@@ -3,6 +3,6 @@
 "name":"layer",
 "crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::32617"}},
 "features":[
-{"type":"Feature","id":0,"properties":{},"geometry":{"type":"Point","coordinates":[481260.12,3812921.34,-1.5]}}
+{"type":"Feature","id":0,"properties":{"id":0},"geometry":{"type":"Point","coordinates":[481260.12,3812921.34,-1.5]}}
 ]
 }

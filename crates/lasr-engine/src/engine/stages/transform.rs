@@ -17,6 +17,8 @@ use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_core::{AttributeId, PointCloud, ValuesMut};
 use rayon::prelude::*;
 
+use super::Making;
+use super::words::{Root, wider};
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Operation, Operator};
 use crate::plan;
@@ -40,8 +42,11 @@ pub(super) trait Source: Send + Sync {
         cloud: &PointCloud,
     ) -> Result<Box<dyn Values + 'c>, Error>;
 
-    /// Why points may have a value that is not sure, and what helps: the end of a sentence
-    /// that begins with their number.
+    /// In what a gap leaves points whose value is not sure.
+    fn gaps(&self) -> &'static str;
+
+    /// Why points may have a value that is not sure: the end of a sentence that begins with
+    /// their number.
     fn why_not_sure(&self) -> String;
 
     /// What a chunk lacks that has no value for any point, such as "no cell with a value".
@@ -80,6 +85,10 @@ impl Source for OfRaster {
         Ok(Box::new(Lookup::new(raster, self.bilinear)))
     }
 
+    fn gaps(&self) -> &'static str {
+        "the points and in the raster"
+    }
+
     fn why_not_sure(&self) -> String {
         "cells that their chunks did not read, or not with all their points, could change it".into()
     }
@@ -113,6 +122,8 @@ impl Values for Lookup<'_> {
 pub(super) struct Transform<'p, 'c> {
     plan: &'p ReadPlan<'c>,
     stage: usize,
+    /// What the values were made of.
+    root: Option<Root>,
     source: Box<dyn Source>,
     operator: Operator,
     /// The attribute that takes the values, Z without another.
@@ -121,17 +132,21 @@ pub(super) struct Transform<'p, 'c> {
 
 impl<'p, 'c: 'p> Transform<'p, 'c> {
     /// `None` for a stage that is none.
-    pub(super) fn with_raster(setup: &Setup<'p, 'c>) -> Option<Self> {
-        Self::with(setup, |bilinear| Box::new(OfRaster { bilinear }))
+    pub(super) fn with_raster(setup: &Setup<'p, 'c>, making: &Making<'_>) -> Option<Self> {
+        Self::with(setup, making, |bilinear| Box::new(OfRaster { bilinear }))
     }
 
     /// `None` for a stage that is none.
-    pub(super) fn with_triangulation(setup: &Setup<'p, 'c>) -> Option<Self> {
-        Self::with(setup, |_| Box::new(triangulation::OfTriangulation))
+    pub(super) fn with_triangulation(setup: &Setup<'p, 'c>, making: &Making<'_>) -> Option<Self> {
+        Self::with(setup, making, |_| Box::new(triangulation::OfTriangulation))
     }
 
     /// With the source that `source` makes, given `bilinear`.
-    fn with(setup: &Setup<'p, 'c>, source: impl Fn(bool) -> Box<dyn Source>) -> Option<Self> {
+    fn with(
+        setup: &Setup<'p, 'c>,
+        making: &Making<'_>,
+        source: impl Fn(bool) -> Box<dyn Source>,
+    ) -> Option<Self> {
         let Operation::TransformWith {
             operator,
             bilinear,
@@ -143,6 +158,7 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
         Some(Self {
             plan: setup.plan(),
             stage: setup.index(),
+            root: Root::of(setup, making),
             source: source(*bilinear),
             operator: *operator,
             store_in: store_in.as_deref().unwrap_or(canonical::Z),
@@ -434,16 +450,12 @@ impl Execute for Transform<'_, '_> {
                 Points(sum.changed),
             ));
         }
-        if sum.unsure > 0 {
-            let helps = match self.plan.pipeline().catalog().independent_files {
-                true => "a `buffer`, without `independent_files`,".to_owned(),
-                false => {
-                    let width = self.plan.chunks().buffer().width();
-                    format!("a `buffer` larger than {width}")
-                }
-            };
+        // Where the whole run has nothing no buffer finds more (D455).
+        let can_change = !self.root.as_ref().is_some_and(Root::is_nothing);
+        if sum.unsure > 0 && can_change {
+            let helps = wider(self.plan.chunks().larger_buffer(), self.source.gaps());
             run.warn(format!(
-                "{name}: the value of {} is not sure: {}; {helps} makes them fewer",
+                "{name}: the value of {} is not sure: {}; {helps}",
                 Points(sum.unsure),
                 self.source.why_not_sure(),
             ));

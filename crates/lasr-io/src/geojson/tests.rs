@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 
 fn location() -> Location {
-    Location::Local("a.geojson".into())
+    Location::local("a.geojson")
 }
 
 fn plan(geometry: GeometryType, has_z: bool, fields: &[(&str, FieldType)]) -> GeoJsonPlan {
@@ -82,8 +82,8 @@ fn a_file_is_a_line_for_each_feature() {
 "name":"layer",
 "crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::26912"}},
 "features":[
-{"type":"Feature","id":9,"properties":{"n":-3,"Z \"max\"":16.0,"t":"é \"\\\n\u0001"},"geometry":{"type":"Point","coordinates":[481260.0,3812921.1,27.569]}},
-{"type":"Feature","id":10,"properties":{"n":null,"Z \"max\"":null,"t":null},"geometry":{"type":"Point","coordinates":[1e-7,3812921.1,27.569]}}
+{"type":"Feature","id":9,"properties":{"n":-3,"Z \"max\"":16.0,"t":"é \"\\\n\u0001","id":9},"geometry":{"type":"Point","coordinates":[481260.0,3812921.1,27.569]}},
+{"type":"Feature","id":10,"properties":{"n":null,"Z \"max\"":null,"t":null,"id":10},"geometry":{"type":"Point","coordinates":[1e-7,3812921.1,27.569]}}
 ]
 }
 "#
@@ -134,6 +134,62 @@ fn what_is_taken_back_leaves_nothing() {
     none.write(&of(9.0, 5)).unwrap();
     none.take_back(&start).unwrap();
     assert_eq!(finished(none, 0), whole(&[]));
+}
+
+/// The number is an attribute too, the last, under a name that no other has (D456), whether
+/// a feature brings it or the writer gives it, and whatever its texts look like.
+#[test]
+fn the_number_is_an_attribute_too() {
+    let end = "},\"geometry\":{\"type\":\"";
+    let text = |value: &str| FieldValue::Text(value.into());
+    for (names, number) in [
+        (vec![], "id"),
+        (vec!["x", "Idx"], "id"),
+        (vec!["ID", "x", "id_2"], "id_3"),
+        (vec!["id_2", end, "},", "\\"], "id"),
+    ] {
+        let fields: Vec<_> = names.iter().map(|&name| (name, FieldType::Text)).collect();
+        let plan = plan(GeometryType::Point, false, &fields);
+        let texts = [end, "},", "}", "\\", "\"},"];
+        let feature = |i: usize, id| Feature {
+            id,
+            geometry: Geometry::Point(Position::new(i as f64, 2.0)),
+            values: (0..names.len()).map(|k| text(texts[(i + k) % 5])).collect(),
+        };
+        let large = u64::from(u32::MAX);
+        let given: Vec<_> = (0..5).map(|i| feature(i, None)).collect();
+        let own: Vec<_> = (0..5).map(|i| feature(i, Some(large + i as u64))).collect();
+        let [mut one, mut two] = [(); 2].map(|()| writer(&plan));
+        one.write_numbered(&plan.encode(&given).unwrap(), large)
+            .unwrap();
+        two.write(&plan.encode(&own).unwrap()).unwrap();
+        let (found, _) = finished(one, 5);
+        assert_eq!(found, finished(two, 5).0);
+
+        let read: Value = serde_json::from_str(&found).unwrap();
+        for (i, feature) in read["features"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(feature["id"], large + i as u64);
+            let of = feature["properties"].as_object().unwrap();
+            assert_eq!(of.len(), names.len() + 1);
+            assert_eq!(of[number], feature["id"], "{names:?}");
+            for (k, name) in names.iter().enumerate() {
+                assert_eq!(of[*name], texts[(i + k) % 5]);
+            }
+            assert_eq!(feature["geometry"]["coordinates"], json!([i as f64, 2.0]));
+        }
+        assert_eq!(
+            found
+                .matches(&format!("\"{number}\":4294967295}},"))
+                .count(),
+            1
+        );
+        // One without a number has none there either.
+        let mut none = writer(&plan);
+        none.write(&plan.encode(&given).unwrap()).unwrap();
+        let read: Value = serde_json::from_str(&finished(none, 5).0).unwrap();
+        let of = read["features"][0]["properties"].as_object().unwrap();
+        assert_eq!(of.len(), names.len());
+    }
 }
 
 /// The file is that of the features that have a number.
@@ -331,7 +387,7 @@ fn a_feature_that_gdal_does_not_read_is_told() {
 
 #[test]
 fn the_extension_says_the_format() {
-    let of = |name: &str| VectorFormat::of(&Location::Local(name.into()));
+    let of = |name: &str| VectorFormat::of(&Location::local(name));
     for name in ["a.geojson", "/b.c/a.x.GeoJSON", "*.geojson"] {
         assert_eq!(of(name).unwrap(), VectorFormat::GeoJson, "{name}");
     }

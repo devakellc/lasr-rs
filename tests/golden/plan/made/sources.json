@@ -1,12 +1,13 @@
 {
   "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"]},
   "buffer": 8.0,
+  "buffer_of_pieces": null,
   "chunks": [
     {"bounds":[1050.0,2010.0,1150.0,2090.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6300,"memory":15842,"points_decoded":225,"points_kept":188},"index":0,"name":"west_0","piece":null,"sources":[0,1],"stopped_at":null,"whole":"sources"}
   ],
   "estimate": {"bytes":6300,"bytes_once":6300,"chunks_over_memory":0,"largest_memory":15842,"points_decoded":225,"points_kept":188},
   "kept_whole_by": null,
-  "memory": {"budget":4294967296,"chunks":4024434688,"ending":3651133,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":4024434688,"ending":3651133,"run":2097152,"scratch":0},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

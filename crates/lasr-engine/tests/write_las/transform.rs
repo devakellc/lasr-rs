@@ -21,7 +21,10 @@ const SMALL: &[Case] = &[
     (
         "normalize_no_ground",
         "kept.las",
-        &["no point to triangulate"],
+        &[
+            "there is no triangle in the whole run",
+            "no point to triangulate",
+        ],
     ),
 ];
 
@@ -34,7 +37,10 @@ const CASES: &[Case] = &[
     (
         "normalize_raster",
         "normalized_raster.laz",
-        &["41 cells", "value of 10 points is not sure"],
+        &[
+            "cells of the raster: 41 with a value;",
+            "value of 10 points is not sure",
+        ],
     ),
     ("normalize_raster_chunks", "strip.laz", &[]),
     // In cells without ground, near the edge of the query: a cell beyond the buffer of

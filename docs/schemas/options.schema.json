@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Options of a run",
+  "description": "What lasr_engine::api takes as the options of a run (BN-1): the long names of the options of lasr run. null is as if the key were not there. Any other key is refused.",
+  "type": "object",
+  "properties": {
+    "threads": {
+      "description": "Threads that compute, 0 for all there are, instead of what the pipeline says.",
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "memory": {
+      "description": "Memory budget: a number of bytes, 1 MiB at least, or a text such as 16G with the suffix K, M, G or T.",
+      "type": ["integer", "string", "null"],
+      "minimum": 1048576
+    },
+    "io-concurrency": {
+      "description": "Most requests to servers in flight.",
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "maximum": 1024
+    },
+    "temp-dir": {
+      "description": "Directory of scratch files, instead of beside the outputs.",
+      "type": ["string", "null"]
+    },
+    "allow-missing": {
+      "description": "Leave out tiles, nodes and hierarchy pages of EPT and COPC that are missing.",
+      "type": ["boolean", "null"]
+    },
+    "keep-going": {
+      "description": "Go on after a chunk that failed.",
+      "type": ["boolean", "null"]
+    },
+    "keep-partial": {
+      "description": "Keep incomplete outputs after a failure.",
+      "type": ["boolean", "null"]
+    },
+    "report": {
+      "description": "A file for the report, which the outcome gives in any case.",
+      "type": ["string", "null"]
+    },
+    "result": {
+      "description": "A file for the result, which the outcome gives in any case.",
+      "type": ["string", "null"]
+    }
+  },
+  "additionalProperties": false
+}

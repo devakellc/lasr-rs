@@ -27,6 +27,10 @@ impl Source for OfTriangulation {
         Ok(Box::new(OfChunk { of, heights }))
     }
 
+    fn gaps(&self) -> &'static str {
+        "the points"
+    }
+
     fn why_not_sure(&self) -> String {
         "points that their chunks did not read could change it".into()
     }

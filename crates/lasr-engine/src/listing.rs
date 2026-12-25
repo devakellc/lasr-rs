@@ -16,12 +16,15 @@ use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
 use crate::engine::{Outlook, RunKind, outlook};
 use crate::pipeline::{Operation, Query};
-use crate::plan::{Chunk, Core, is_raised};
+use crate::plan::{Chunk, Core, is_raised, of_pieces};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
-use crate::reads::{ChunkEstimate, Mode, ReadError, Smaller, UnitId, Whole, WindowLimits};
+use crate::reads::{
+    ChunkEstimate, Mode, NoSquares, ReadError, Smaller, UnitId, Whole, WindowLimits,
+};
 use crate::run::least_memory;
+use crate::runner::SmallerChunks;
 
 /// The most chunks that the text lists. The JSON has all.
 const MAX_SHOWN: usize = 20;
@@ -151,17 +154,17 @@ impl<'p, 'c> Listing<'p, 'c> {
             return None;
         }
         let pipeline = &self.planned.prepared.pipeline;
-        // Of queries, and of files that are to stay alone, it makes none.
-        let cut = !pipeline.catalog().independent_files && !self.has_queries();
+        let is_alone = pipeline.catalog().independent_files;
+        let smaller = SmallerChunks::of(is_alone, self.has_queries());
         let settings = &self.planned.prepared.settings;
         let (reads, threads) = (&self.planned.reads, settings.threads.get());
         let run = RunKind {
             budget: settings.memory,
             keep_going: settings.keep_going,
         };
-        let such = match cut {
-            true => outlook::smaller(reads, run, threads),
-            false => Smaller::Unknown,
+        let such = match smaller {
+            SmallerChunks::ByChunk => outlook::smaller(reads, run, threads),
+            _ => Smaller::Unknown,
         };
         // What the stages take at most goes by the threads, for some of them.
         let beside = self.outlook.beside.most();
@@ -177,10 +180,8 @@ impl<'p, 'c> Listing<'p, 'c> {
             size(largest),
             if is_for_threads {
                 "; fewer threads need less".to_owned()
-            } else if cut {
-                format!("; the `chunk` option makes smaller chunks{such}")
             } else {
-                String::new()
+                format!("{smaller}{such}")
             }
         ))
     }
@@ -251,6 +252,8 @@ impl<'p, 'c> Listing<'p, 'c> {
         let attributes = json!({ "decoded": decoded, "left_out": left_out });
         member(out, "attributes", &attributes)?;
         member(out, "buffer", &json!(reads.chunks().buffer().width()))?;
+        let of_pieces = reads.chunks().width_of_pieces();
+        member(out, "buffer_of_pieces", &json!(of_pieces))?;
         let chunks = reads.chunks().iter().map(|chunk| self.chunk(&chunk));
         list(out, "chunks", chunks)?;
         let totals = &self.totals;
@@ -268,6 +271,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let memory = json!({
             "budget": settings.memory,
             "chunks": self.outlook.chunk_memory,
+            "run": self.outlook.run_memory,
             "ending": ending.memory,
             "scratch": ending.scratch,
         });
@@ -337,6 +341,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        if self.outlook.run_memory > 0 {
+            let run = size(self.outlook.run_memory);
+            writeln!(
+                out,
+                "             {run} for what the stages keep for the run"
+            )?;
+        }
         let ending = self.outlook.ending;
         if ending.memory > 0 {
             let most = size(ending.memory);
@@ -355,7 +366,8 @@ impl<'p, 'c> Listing<'p, 'c> {
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
         let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),
-            false => String::new(),
+            // Files that are run alone exclude a `buffer`.
+            false => of_pieces(chunks.width_of_pieces()),
         };
         writeln!(out, "buffer       {width}{raised}")?;
         writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;
@@ -378,11 +390,13 @@ impl<'p, 'c> Listing<'p, 'c> {
             )?;
         }
         let kept_by = self.kept_by();
+        let no_squares = format!(
+            "the run does not split them, whatever their cells take: {}",
+            why_no_squares(&reads.why_no_squares())
+        );
         for (why, count) in &whole {
             let why = kept_by.as_deref().unwrap_or(match reads.mode() {
-                Mode::NoPoints if self.totals.too_large.0 > 0 => {
-                    "the run does not split them, whatever their cells take"
-                }
+                Mode::NoPoints if self.totals.too_large.0 > 0 => &no_squares,
                 Mode::NoPoints if reads.has_cells() => "their cells fit the memory for chunks",
                 Mode::Streaming if reads.has_cells() => {
                     "chunks that stream are not split, whatever their cells take"
@@ -593,6 +607,17 @@ fn why_whole(whole: &Whole) -> (&'static str, &'static str) {
         Whole::Sources => ("sources", "they own points of several sources"),
         Whole::NoOctree => ("no_octree", "their source has no octree"),
         Whole::Fits => ("fits", "they are small enough"),
+    }
+}
+
+/// Why chunks whose cells take too much are not split.
+fn why_no_squares(why: &NoSquares) -> String {
+    match why {
+        NoSquares::Stage(stage, why) => format!("{stage}: {}", why_kept(*why)),
+        NoSquares::Queries => "they are those of queries".into(),
+        NoSquares::IndependentFiles => "`independent_files` keeps each file to itself".into(),
+        NoSquares::Given => "`chunk` gives their size".into(),
+        NoSquares::NoneFits => "no size was found that is small enough".into(),
     }
 }
 

@@ -220,7 +220,8 @@ fn metrics_after(
 /// Without their numbers, by their places.
 fn sorted(mut features: Vec<Value>) -> Vec<String> {
     for feature in &mut features {
-        feature.as_object_mut().unwrap().remove("id").unwrap();
+        let of = |all: &mut Value| all.as_object_mut().unwrap().remove("id").unwrap();
+        assert_eq!(of(feature), of(&mut feature["properties"]));
     }
     let mut texts: Vec<String> = features.iter().map(Value::to_string).collect();
     texts.sort_unstable();

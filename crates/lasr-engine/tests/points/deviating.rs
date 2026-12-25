@@ -333,7 +333,7 @@ fn infinities_and_values_that_are_not_numbers_in_32_bits() {
             let at = start + i * 136 + 90;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
-        let location = Location::Local("changed.las".into());
+        let location = Location::local("changed.las");
         let file = LasFile::open(Arc::new(MemorySource::new(location, bytes))).unwrap();
         let selected = file.select(&Selection::all());
         file.read(0..file.point_count(), &selected).unwrap()

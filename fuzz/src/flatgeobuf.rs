@@ -35,7 +35,7 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
     let mut bytes = Bytes(data);
     let layer = bytes.layer()?;
     let memory = [100, 3_000, 40_000, 1 << 20][bytes.below(4)];
-    let location = Location::Local("a.fgb".into());
+    let location = Location::local("a.fgb");
     let plan = FlatGeobufPlan::new(&location, layer.clone()).expect("few attributes");
     let [out, scratch] = [(); 2].map(|()| Cursor::new(Vec::new()));
     let mut writer = FlatGeobufWriter::create(&plan, out, scratch).expect("an empty file");

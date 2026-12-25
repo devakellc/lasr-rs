@@ -7,6 +7,18 @@ args <- commandArgs(TRUE); of <- args[2]
 suite <- "/opt/lasr/src/tests/testthat"
 ns <- asNamespace("lasR")
 
+# The C interface, called by R itself; call.py shapes what it gave (P6c-2).
+if (nzchar(Sys.getenv("SHIM"))) source("/work/tools/bindings/shim.R")
+through_c <- function(json, to) {
+  lines <- character()
+  ran <- run_pipeline(json, show = function(event) if (event$kind != "progress") lines <<- c(lines, told(event)))
+  dir.create(to, showWarnings = FALSE)
+  put <- function(name, text) writeLines(enc2utf8(as.character(text)), file.path(to, name), useBytes = TRUE)
+  put("status", ran$kind); put("told", lines)
+  if (!is.null(ran$result)) cat(ran$result, file = file.path(to, "result")) else unlink(file.path(to, "result"))
+  if (!is.null(ran$error)) cat(ran$error, file = file.path(to, "error")) else unlink(file.path(to, "error"))
+}
+
 # The call that a binding replaces, and nothing else.
 if (args[1] == "ours") {
   before <- ns$.APIOPERATIONS
@@ -24,8 +36,13 @@ if (args[1] == "ours") {
       cat(paste0('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, "", false]\n'), file = Sys.getenv("CALLS"), append = TRUE)
       return(before$excecute_pipeline(json))
     }
-    out <- tempfile(fileext = ".R"); told <- tempfile()
-    status <- system2("python3", c("/work/tools/bindings/call.py", json, out), stderr = told)
+    out <- tempfile(fileext = ".R"); told <- tempfile(); ran <- NULL
+    if (nzchar(Sys.getenv("SHIM"))) through_c(json, ran <- tempfile())
+    call <- function() system2("python3", c("/work/tools/bindings/call.py", json, out, ran), stderr = told)
+    if ((status <- call()) == 100) {  # once more, with GeoJSON for GeoPackage
+      through_c(readLines(file.path(ran, "again"), warn = FALSE), ran)
+      status <- call()
+    }
     told <- readLines(told, warn = FALSE)
     if (status != 0) stop(paste(told, collapse = "\n"), call. = FALSE)
     writeLines(told, stderr())  # warnings, where lasR prints its own

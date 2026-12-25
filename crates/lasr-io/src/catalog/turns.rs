@@ -508,6 +508,6 @@ mod tests {
         assert_eq!(of("s3://one/x.las"), of("/vsis3/one/b/y.las"));
         assert_ne!(of("s3://one/x.las"), of("s3://two/x.las"));
         assert_eq!(of("s3://one/x.las").name(), "s3://one");
-        assert_eq!(Server::of(&Location::Local("a.las".into())), None);
+        assert_eq!(Server::of(&Location::local("a.las")), None);
     }
 }

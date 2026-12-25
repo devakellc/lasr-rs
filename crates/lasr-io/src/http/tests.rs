@@ -322,6 +322,32 @@ fn the_observer_sees_each_request_and_each_byte() {
     assert!(seen.answered.lock().unwrap().is_empty());
 }
 
+/// An address is not looked up, so that no thread is started for it: with no time at all a
+/// lookup would end by its timeout.
+#[test]
+fn an_address_needs_no_lookup() {
+    use ureq::unversioned::transport::time::Duration as Time;
+    let agent = Agent::config_builder().build();
+    let resolve = |url: &str| {
+        let timeout = NextTimeout {
+            after: Time::from_secs(0),
+            ..NextTimeout::default()
+        };
+        NamingResolver::default().resolve(&url.parse().unwrap(), &agent, timeout)
+    };
+    for (url, address) in [
+        ("http://127.0.0.1:81/a", "127.0.0.1:81"),
+        ("https://192.0.2.1/a", "192.0.2.1:443"),
+        ("http://[::1]:81/a", "[::1]:81"),
+    ] {
+        assert_eq!(
+            resolve(url).unwrap()[..],
+            [address.parse().unwrap()],
+            "{url}"
+        );
+    }
+}
+
 /// Shutting the client down interrupts a request blocked on a read at once,
 /// with timeouts of an hour that would otherwise hold it, and fails the
 /// requests made after it without reaching the server.

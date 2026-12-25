@@ -1,9 +1,11 @@
-//! The examples of `docs/pipelines.md` and of the README, run as a user would, so that
-//! none goes stale: every JSON block with a `pipeline` ends well and without a warning,
+//! The examples of `docs/pipelines.md`, `docs/results.md` and the README, run as a user
+//! would, so that none goes stale: every JSON block with a `pipeline` ends well and without a warning,
 //! every block that is an array is what the example before it gives, and every stage
 //! that runs has a section with an example.
 
 mod running;
+#[path = "../../lasr-engine/tests/schema/mod.rs"]
+mod schema;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -94,6 +96,28 @@ impl Files {
         Self(dir)
     }
 
+    /// With tiles that have a CRS, for a file of vectors, which has a warning without one.
+    fn with_crs() -> Self {
+        let files = Self::new();
+        let tiles = ["west.las", "east.las"];
+        for tile in tiles {
+            fs::rename(files.0.join("tiles").join(tile), files.0.join(tile)).unwrap();
+        }
+        let pipeline = r#"{"pipeline": [
+            {"algoname": "build_catalog", "files": ["west.las", "east.las"]},
+            {"algoname": "reader"},
+            {"algoname": "set_crs", "epsg": 32632},
+            {"algoname": "write_las", "output": "tiles/*.las"}
+        ]}"#;
+        fs::write(files.0.join("p.json"), pipeline).unwrap();
+        let (status, _, error) = files.lasr(&["run", "p.json", "--no-progress"]);
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        for tile in tiles {
+            fs::remove_file(files.0.join(tile)).unwrap();
+        }
+        files
+    }
+
     /// The status, standard output and standard error of `lasr` in the directory.
     fn lasr(&self, arguments: &[&str]) -> (Option<i32>, String, String) {
         for argument in arguments {
@@ -120,7 +144,8 @@ impl Files {
     fn run(&self, pipeline: &str) -> Value {
         fs::write(self.0.join("p.json"), pipeline).unwrap();
         // Not what is free on the machine, which may be nothing.
-        let own = ["--no-progress", "--memory=4G"];
+        let own = ["--no-progress", "--memory=4G", "--threads=1"];
+        let own = [&own[..], &["--report", "report.json"]].concat();
         for command in ["plan", "run"] {
             let (status, out, error) = self.lasr(&[&[command, "p.json"], &own[..]].concat());
             assert_eq!(
@@ -143,6 +168,7 @@ impl Files {
             if command == "run" {
                 let result = serde_json::from_str(&out).unwrap();
                 self.holds_files_of(&result);
+                schema::assert_valid("result", &result);
                 return result;
             }
         }
@@ -229,10 +255,77 @@ fn examples(section: &str, name: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A report without what another run or machine measures otherwise.
+fn without_measures(mut report: Value) -> Value {
+    for at in [
+        "/lasr_rs",
+        "/seconds",
+        "/seconds_syncing",
+        "/memory/peak",
+        "/plan/estimated/chunk_memory",
+    ] {
+        *report.pointer_mut(at).unwrap() = Value::Null;
+    }
+    for stage in report["stages"].as_array_mut().unwrap() {
+        stage["seconds"] = Value::Null;
+    }
+    report
+}
+
+/// The names of the keys in a schema, but for those that the pipeline gives.
+fn keys_of(schema: &Value, found: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(members) => {
+            if let Some(Value::Object(named)) = members.get("properties") {
+                found.extend(named.keys().cloned());
+            }
+            members.values().for_each(|member| keys_of(member, found));
+        }
+        Value::Array(elements) => elements.iter().for_each(|element| keys_of(element, found)),
+        _ => {}
+    }
+}
+
+/// `docs/results.md` describes every key that the schemas of the result and of the report
+/// have, and the tables of the report name no key that is not there.
+#[test]
+fn every_key_of_the_result_and_the_report_is_described() {
+    let text = document("docs/results.md");
+    for (name, heading, least) in [
+        ("result", "## The result", 25),
+        ("report", "## The report", 55),
+    ] {
+        let mut keys = BTreeSet::new();
+        keys_of(&schema::schema(name), &mut keys);
+        assert!(keys.len() >= least, "{name}: {}", keys.len());
+        // The blocks of code are no description.
+        let text = section(&text, heading);
+        let said: String = text.split("\n```").step_by(2).collect();
+        let described: BTreeSet<&str> = ticks(&said).into_iter().collect();
+        let missing: Vec<_> = (keys.iter())
+            .filter(|key| !described.contains(key.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{heading} does not say what these are: {missing:?}"
+        );
+        if name == "report" {
+            let rows = said.lines().filter(|line| line.starts_with("| `"));
+            for key in rows.flat_map(|row| ticks(row.split('|').nth(1).unwrap())) {
+                assert!(keys.contains(key), "the report has no key `{key}`");
+            }
+        }
+    }
+}
+
 #[test]
 fn every_example_runs() {
     let files = Files::new();
-    for (name, least) in [("docs/pipelines.md", 15), ("README.md", 1)] {
+    for (name, least) in [
+        ("docs/pipelines.md", 15),
+        ("docs/results.md", 4),
+        ("README.md", 1),
+    ] {
         let text = document(name);
         let mut before = None;
         let mut count = 0;
@@ -255,6 +348,16 @@ fn every_example_runs() {
                     "{name}: a `json` block that is an array is the whole result of the \
                      example before it"
                 );
+            } else if value.get("outcome").is_some() {
+                schema::assert_valid("report", &value);
+                let written = fs::read_to_string(files.0.join("report.json")).unwrap();
+                let written = serde_json::from_str(&written).unwrap();
+                assert_eq!(
+                    without_measures(value),
+                    without_measures(written),
+                    "{name}: a `json` block with an `outcome` is the report of the example \
+                     before it"
+                );
             } else {
                 assert!(value["pipeline"].is_array(), "{name}: no pipeline: {block}");
                 if block.contains("://") {
@@ -267,12 +370,20 @@ fn every_example_runs() {
                 }
                 // For the commands that follow, which name it so.
                 fs::write(files.0.join("pipeline.json"), block).unwrap();
-                before = Some(files.run(block));
+                // The tiles have no CRS, without which a file of vectors has a warning.
+                let vectors = [".geojson", ".fgb"].iter().any(|of| block.contains(of));
+                before = Some(match vectors && block.contains("tiles") {
+                    true => Files::with_crs().run(block),
+                    false => files.run(block),
+                });
                 count += 1;
             }
         }
         assert!(count >= least, "{name} has {count} examples");
-        assert!(commands >= 4 || name == "README.md", "{commands} commands");
+        assert!(
+            commands >= 4 || name != "docs/pipelines.md",
+            "{commands} commands"
+        );
     }
 }
 

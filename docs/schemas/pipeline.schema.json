@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What a pipeline says without a run",
+  "description": "The stages of a pipeline, what a run of it needs, and what was passed over in its text (BN-3). New keys and new words of `makes` may come: a reader passes over those that it does not know.",
+  "type": "object",
+  "required": ["stages", "needs", "warnings", "progress"],
+  "properties": {
+    "stages": {
+      "description": "In their order, but for build_catalog.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["number", "stage", "uid", "makes", "output", "result_key"],
+        "properties": {
+          "number": {
+            "description": "Its place in the text, from 1 and with build_catalog, as messages and the report have it.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "stage": {
+            "description": "Its name, that of `algoname`, as in the report.",
+            "type": "string"
+          },
+          "uid": {
+            "description": "That of the text, or one that was made.",
+            "type": "string"
+          },
+          "makes": {
+            "description": "What it makes.",
+            "enum": ["nothing", "text", "summary", "matrix", "triangulation", "trees", "features", "raster", "points"]
+          },
+          "output": {
+            "description": "Whether it writes that to files.",
+            "type": "boolean"
+          },
+          "result_key": {
+            "description": "The key of its element in the result. null when it has none, and for a matrix, whose element is bare.",
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "needs": {
+      "type": "object",
+      "required": ["reads_points", "streams", "buffer"],
+      "properties": {
+        "reads_points": {
+          "description": "Whether a run reads points, and not headers alone.",
+          "type": "boolean"
+        },
+        "streams": {
+          "description": "Whether it takes the points batch by batch, and never holds all those of a chunk.",
+          "type": "boolean"
+        },
+        "buffer": {
+          "description": "The buffer around each chunk, in the unit of the coordinates, as far as the pipeline alone tells. The plan has the true one.",
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "warnings": {
+      "description": "What was passed over in the text, such as keys that no stage has.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "progress": {
+      "description": "Whether the pipeline asks for progress to be shown.",
+      "type": "boolean"
+    }
+  }
+}

@@ -27,7 +27,7 @@ fn peak() -> u64 {
 /// table.
 fn file(format: u8, extra: u16, chunk: u32, count: u32, points: &[u8], table: bool) -> LasFile {
     let data = bytes(format, extra, chunk, count, points, table);
-    let location = Location::Local("made.laz".into());
+    let location = Location::local("made.laz");
     LasFile::open(Arc::new(MemorySource::new(location, data))).unwrap()
 }
 

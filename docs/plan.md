@@ -1038,12 +1038,29 @@ What P2a-4h leaves to the parts that build on it:
 - Who works on the memory of loaded chunks. The peak of a loaded chunk of 45
   million points was 2,800 MiB, a third more than its estimate of 2,100: glibc
   kept the pieces of columns that were freed as the chunk was joined (OQ-159,
-  D223). Since the join of P3c-4 the pieces are joined as they come, and the
+  D436). Since the join of P3c-4 the pieces are joined as they come, and the
   peak is some 60 MiB above the estimate.
 - Who starts the measurement of record. `engine.py` gives lasR a heap of 12 GB
   for its check of the points of the four tiles, since a smaller one ended with
   an error of R. It was tried on tiles of a million points alone: try the check
   on the full ones before the night of the measurement.
+
+What P2b-4b, the scripts of the measurements, leaves to the rest of P2b-4:
+
+- `tools/bench/night.sh` makes every measurement of record that is left, QR-1 to
+  QR-7, those of the exit of phase 3 and the runs of OQ-6 but the first two, in
+  pieces of two hours at most that can each run alone; `docs/benchmarks.md`, "The
+  night of the measurements", says what must be there. Nothing was measured for
+  the record.
+- P3-2 and P4-2. The comparison of the times with lasR runs once, by
+  `tools/bench/terrain_time.py`; that the results are lasR's is what
+  `tools/bench/terrain.py` shows. `normalize`, `heights-tiles`, `tops` and
+  `canopy-tops` have not run beside lasR yet, so try each once before the night.
+- P5a-1. The time of COPC files beside lasR that D370 asks for is taken by
+  `tools/bench/copc.sh`.
+- The runs 1 and 2 of the note on P2b-4 below the table of phase 1 are left out
+  of the night. A host that is not S3 is still to be found: D337 names one that
+  is.
 
 What P2a-5b leaves to the parts that build on it (`lasr_engine::engine`; the
 text of `Execute` is for the author of a stage):
@@ -1102,7 +1119,7 @@ another crate is named.
 | Partition | `chunks/partition.rs` and `chunks/random.rs`, on LAS, LAZ, LAZ with LAX, COPC and EPT |
 | Determinism | Points: `runs_at_random_give_the_points_of_the_whole_files` in `runs/random.rs`, on the same five kinds, with 1, 2 and 8 threads, in both modes and with an automatic split. Bytes of files: `the_files_of_a_run_have_the_same_bytes_from_every_kind_of_source` in `write_las/exit.rs`, on the same five kinds, of made points, with 1, 2 and 8 threads, each with another memory budget: clouds, rasters and the result in both modes, vectors (tops and hulls) in loaded runs alone; `every_kind_of_source_and_region` in `write_las/stage.rs`, on LAS, LAZ, COPC and EPT, with 1 thread streaming and 8 loaded; `every_point_once_and_the_same_bytes` in `write_las/random.rs` and `results_and_reports_do_not_depend_on_the_threads` in `engine/ending.rs`, on LAS files |
 | Conformance of `summarise` | `points/cases.rs`, and `run.rs` of `lasr-cli`, which runs the corpus through the program: `summarise_copc`, `summarise_ept`, `summarise_bcts_vpc` and the others |
-| Conformance of `write_las` | `write_las/corpus.rs`, with `write_las_copc_query`, `write_las_ept_query` and `write_las_ept_whole`; `every_kind_of_source_and_region`, against the points of the source. LAZ with LAX, against the file without its index and against its points: `a_laz_file_with_an_index_gives_what_it_gives_without` in `write_las/exit.rs`, on a made file, which also shows that the index is used; and nightly `large_fixtures_a_laz_file_with_an_index_of_laslib_gives_what_it_gives_without`, on `MixedConifer` with an index of LASlib, which does not show that |
+| Conformance of `write_las` | `write_las/corpus.rs`, with `write_las_copc_query`, `write_las_ept_query` and `write_las_ept_whole`; `every_kind_of_source_and_region`, against the points of the source. LAZ with LAX, against the file without its index and against its points: `a_laz_file_with_an_index_gives_what_it_gives_without` in `write_las/exit.rs`, on a made file, which also shows that the index is used; and nightly `large_fixtures_a_laz_file_with_an_index_of_laslib_gives_what_it_gives_without`, on `MixedConifer` with an index of LASlib, which shows it too |
 
 Each line of the exit has its tests. Of the packages the measurement of record of
 P2a-4h is left: QR-1, QR-2 and QR-7 through the engine wait for the comparison
@@ -1617,7 +1634,7 @@ whose names begin with `large_fixtures` run nightly.
 |---|---|
 | Tops | Held by `large_fixtures_have_the_tops_of_lasr` in `tops.rs` of `lasr-algo`: the counts, that each is one of lasR's, and that each missing one has an equal height in its window |
 | Crowns | Held by `golden_files_of_lasr` in `crowns.rs` of `lasr-algo`, from lasR's tops, and by `large_fixtures_crowns_of_found_tops_are_those_of_lasr` in `rasters/crowns.rs`, with the 205 cells |
-| Chunks | On both clouds, in chunks of 50 and 100 m against one chunk. Tops, with their coordinates and recorded attributes: `large_fixtures_tops_of_chunks_are_those_of_one` in `engine/tops.rs`, of points with `ws` 3 and 5 and of the raster, with 1, 3 and 8 threads. Tops and crowns both found in chunks, by place: `large_fixtures_trees_and_crowns_of_chunks_are_those_of_one` in `rasters/crowns.rs`, with 1, 2, 3 and 8 threads. Crowns from lasR's tops: `large_fixtures_crowns_of_chunks_are_those_of_one`, there too. On made woods: `engine/tops.rs`, also in chunks of 37 m, and `rasters/woods.rs` |
+| Chunks | On both clouds, in chunks of 50 and 100 m against one chunk. Tops, with their coordinates and recorded attributes: `large_fixtures_tops_of_chunks_are_those_of_one` in `engine/tops.rs`, of points with `ws` 3 and 5 and of the raster, with 1, 3 and 8 threads; and there `a_higher_tree_just_within_the_window_is_seen_across_the_line`, on a made raster, on each side of the lines between chunks. Tops and crowns both found in chunks, by place: `large_fixtures_trees_and_crowns_of_chunks_are_those_of_one` in `rasters/crowns.rs`, with 1, 2, 3 and 8 threads. Crowns from lasR's tops: `large_fixtures_crowns_of_chunks_are_those_of_one`, there too. On made woods: `engine/tops.rs`, also in chunks of 37 m, and `rasters/woods.rs` |
 | `svd` | `large_fixtures_have_the_shapes_of_lasr` in `shape_golden.rs` of `lasr-algo`, on a part of the points; `large_fixtures_the_shapes_are_those_of_lasr` in `points/shape.rs`, on the rectangles of the corpus. The 16 points of 37,657 are a count of P4-0, which no test repeats |
 | From the remote benchmark to tree tops | Recorded in `docs/benchmarks.md`, one run on a busy machine, from the recording on the local test server: `replay_of_the_remote_benchmark_query_up_to_the_tops_of_trees` in `tops_remote.rs` of `lasr-cli`, which is run by hand and in no nightly job. What always runs is `the_tops_of_a_circle_in_a_remote_file` there, on a small COPC file |
 | Time | To be measured: it waits for the comparison with lasR. The seconds in `docs/benchmarks.md`, P4a-2, are of a busy machine |
@@ -1665,13 +1682,15 @@ tile; about 250 s and 740 MB for the four tiles merged.
 **Exit.** Written COPC files meet IO-65 and IO-67. Written COG files pass
 GDAL's validation script.
 
-State on 2026-12-25: IO-67 is not shown on a benchmark tile, and `copcverify`
-(IO-65) was not run. The line on COG files is met.
+State on 2026-12-25: all three lines are met. What the COPC writer gave on the
+benchmark tile is in `docs/benchmarks.md`, "P5a-1: a COPC file of a whole tile,
+checked". The series beside lasR (D370) is still to be run, when the
+owner says so.
 
 | Line | State |
 |---|---|
-| IO-65 | The assertions of 10a, by `crates/lasr-io/tests/copc_check`, on files of its own (`copc/written.rs` of `lasr-io`, where `copc-reader` reads them too) and of the stage (`engine/copc.rs` and `write_las/copc.rs` of `lasr-engine`); PDAL reads those of `tests/golden/written`. The test on a whole tile, `large_fixtures_benchmark_a_copc_file_is_whole`, is not run by the nightly job, which has no tile. `copcverify` (VF-5) was not run |
-| IO-67 | On small made clouds alone, where the bytes are the same: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo`, shuffled and sorted, with little memory and with enough, on 1 and 3 threads; `the_order_of_the_points_does_not_count` in `engine/copc.rs` of `lasr-engine`, 3,002 points as they are, by GPS time and shuffled, with the least memory and with enough. The series on the benchmark tile is still to be run |
+| IO-65 | The assertions of 10a, by `crates/lasr-io/tests/copc_check`, on files of its own (`copc/written.rs` of `lasr-io`, where `copc-reader` reads them too) and of the stage (`engine/copc.rs` and `write_las/copc.rs` of `lasr-engine`); PDAL reads those of `tests/golden/written`. The test on a whole tile, `large_fixtures_benchmark_a_copc_file_is_whole`, is not run by the nightly job, which has no tile; it passed by hand on 2026-12-25. `copcverify` (VF-5) finds no fault on that tile, by hand and not in a job (D445) |
+| IO-67 | On small made clouds, where the bytes are the same: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo`, shuffled and sorted, with little memory and with enough, on 1 and 3 threads; `the_order_of_the_points_does_not_count` in `engine/copc.rs` of `lasr-engine`, 3,002 points as they are, by GPS time and shuffled, with the least memory and with enough. On the benchmark tile, by hand: `large_fixtures_benchmark_the_order_of_the_points_does_not_count` in `write_las/order.rs` of `lasr-engine`, five runs with 300 MiB to 16 GiB, the same bytes and each peak in its budget |
 | COG | GDAL's script has no message on any file of `tests/golden/cog/gdal.json`, and the tests hold what is written to the digests there. Files of the writer: `the_files_are_those_that_gdal_validated` and its large fixtures in `geotiff/cog.rs` of `lasr-io`. Files of the stage `write_cog`, six runs over one chunk and several: `gdal_validated_the_cog_files_of_runs` in `rasters/cog.rs` of `lasr-engine`. The nightly job writes both again and has the script look at them (`run.sh cog --check`) |
 
 The time and the memory of a COPC file beside lasR are no line of the exit; one
@@ -1733,7 +1752,7 @@ file, from its bytes and not through our reader:
 5. The root page, as every page that a pointer names, lies in the hierarchy
    record and is a whole number of entries, 1 to 4,096.
 6. A key is valid for its depth and has one entry that is no pointer; every node
-   but the root has the entry of its parent.
+   but the root has the entry of its parent, in its own page or in one above it.
 7. A pointer leads to a page of the record that holds the entry of its own key
    and nothing outside its subtree; pages do not overlap, and with the record
    header they fill the record.
@@ -1772,19 +1791,66 @@ against lasR's baselines are left to the comparison with lasR.
 
 ## 11. Phase 6: ready for bindings
 
-**Goal.** Make it cheap to put R and Python front ends on the engine.
+**Goal.** Make it cheap to put R and Python front ends on the engine. No front
+end is written, and nothing is published or proposed to lasR (OQ-409).
 
-Work: a stable library interface; the C function of BN-1; documented schemas
-of the result and report JSON. A trial in the lasR repository runs its R and
-Python test suites through this engine for the supported stages. Work of this
-phase may be merged (User, 2026-12-25).
+**Start.** P6a-3 and P6c-1 need only the program and can start at once. The
+others work on what `lasr run` does around the engine, and start when no other
+package changes `lasr-cli/src/run.rs`. The questions are answered (D395 to
+D402), and OQ-401, on the C interface, by the owner (D453); P6c-2 waits for
+P6b-1. What a stop leaves behind on Windows (OQ-121) stays as D177 has it, so
+that P6a-4 is a page. Phase 6 may go into `main` as phases 1 to 5 did (User,
+2026-12-25): after an independent review, a full check, and continuous
+integration on the three systems.
 
-P6c-1 is that trial, built for good (D401, D402): `tools/bindings` runs lasR's
-own tests through `lasr run`, and the nightly workflow holds each to a list of
-what it gives and why (`docs/benchmarks.md`, P6c-1).
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P6-0 | This section, section 13 of the specification, a first trial | BN-1 to BN-9 | lasR's own tests were run through lasR and through `lasr run`, and each that fails is explained (`docs/benchmarks.md`, P6-0) |
+| P6a-1 | The library interface: `lasr_engine::api` | BN-1, BN-3, BN-4 | `lasr-cli` names nothing of `lasr-engine` but this module and `process` (D406), which a test of the workspace checks, and all of its tests pass unchanged. A pipeline comes from text too. What a run needs and what a stage makes can be asked without a run. A list of the public items is in the repository, and a test fails when it changes. *Built*, with the trees and outlines of phase 4: a stage that makes something else gets a line in `Makes` (`api/pipeline.rs`), where a new `Product` does not compile without one, in `api.txt` and in the schema of the pipeline |
+| P6a-2 | A run inside another program | BN-4, BN-5 | In one process: two runs at once, with other numbers of threads and other budgets, give the results of each alone; runs at once with the default budget have 60 % of what the others were not given, and what one had is free when it ends (D432); ten one after the other leave no thread, no open file and no scratch file; the same after a stop, but on Windows while a server hangs (P6a-4); a run is stopped while a server does not answer the first request of the catalog, and at every later moment that the tests of EN-45 know; a run works after one was dropped, after a panic in a stage, and in a process made by `fork` after a run; the limit of open files, the handlers of signals and the hook of panics of the program are what they were, a write that fails ends no process, whatever it does with `SIGPIPE` and `SIGXFSZ` (D441); and nothing is printed. *Built*: all of it but for `fork`, which a test in Rust cannot call without `unsafe`: tried by hand, 50 times, and a test of P6b-1. [c-interface.md](c-interface.md) has the C interface on paper, with its tests |
+| P6a-3 | The JSON as an interface | BN-8, BN-9 | `docs/results.md` and four schemas: result, report, the options as JSON (BN-1) and the events (BN-4), of which P6a-1 and P6b-1 take the last two. Every `result.json` of the golden files that lasr-rs gives, and a report of each way that a run can end, are valid; a key that is taken away, renamed or of another type fails a test. The report has `format` |
+| P6a-4 | A stop on Windows while a server hangs (D177, OQ-121) | BN-5, EN-43 | `docs/results.md` says what stays behind, and for how long. *Done*: option (a) of OQ-121 stands, and nothing is built |
+| P6b-1 | The C interface: `lasr-capi` | BN-7, QR-15 | A program in C, built by the compiler of each platform, runs a pipeline, shows its events, which are valid by their schema, stops one, and gets every kind of outcome. Null, text that is not UTF-8, calls in the wrong order and a panic give errors. Its tests run under Miri where no file is read, and under the address sanitizer of the C compiler. The header is checked against the functions. The rules and the tests are in [c-interface.md](c-interface.md). A run itself is not for Miri, since it masks signals and starts threads that read files: that it is started, stopped and freed without a fault of memory is seen under the sanitizer. *Done*: `crates/lasr-capi`, with the program in C on Linux, macOS and Windows |
+| P6c-1 | lasR's own tests, for good | VF-2, VF-5 | A script runs them in a second image, with `testthat`, `terra` and `sf`, through lasR and through `lasr run`. A list in the repository names each test that fails and why: a stage that is not there, a deviation by its number, another text. The nightly run fails when a test does not give what the list says; one that passes now is named and is no failure. Built: `tools/bindings`, `docs/benchmarks.md`, P6c-1 |
+| P6c-2 | The same through the C interface | BN-4, BN-7 | The shims call `lasr-capi`, from Python by `ctypes` and from R by a small file in C, and the list is that of P6c-1. An interrupt in R and in Python stops a run, and progress shows in both. *Done*: `shim.c`, `shim.R`, `shim.py` and `stop.py` in `tools/bindings`; `run.sh check` takes the shared library in place of the program |
+| P6-1 | Exit: documentation, traceability | | The exit below is met and recorded |
 
-**Exit.** The trial runs, and the list of failing tests is the list of
-unsupported stages and listed deviations, nothing else.
+What each waits for, and where it works:
+
+| ID | Waits for | Files | Shared files |
+|---|---|---|---|
+| P6a-1 | The stages of phase 4, whose results the interface names | `lasr-engine/src/api`, `lasr-cli/src` | `lib.rs`, the words of `pub` in `lasr-engine` |
+| P6a-2 | P6a-1 | `api`, `runner/pool`, a new test program | `runner/error`, `prepare` |
+| P6a-3 | Nothing | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
+| P6a-4 | Nothing | `docs/results.md` | |
+| P6b-1 | P6a-2 | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
+| P6c-1 | Nothing | `tools/bindings` | the nightly workflow |
+| P6c-2 | P6b-1, P6c-1 | `tools/bindings` | |
+| P6-1 | all | | |
+
+The longest way is P6a-1, P6a-2, P6b-1, P6c-2. A stage that comes later
+adds its kind of result to `StageResult`, to the schema (P6a-3) and to the list
+of P6c-1.
+
+What P6a-1 finds in place, and what is missing:
+
+- `Prepared`, `Planned`, `Engine`, `Settings` and `Ended` are the parts, and
+  `lasr-cli/src/run.rs` puts them together in ten steps: signals, limits,
+  checks, pool, probes, run, and the files of result and report. A second caller
+  would write the same 150 lines.
+- `Prepared::read` takes the path of a file alone.
+- While a run is planned, `lasr` answers a signal by ending the process. A
+  library has to cancel the sources instead (`ByteSources::cancel`), and to come
+  back.
+- `tell` is called from the threads of the chunks, one at a time.
+- The hook of panics is set by the engine and calls the one before it; nothing
+  takes it away again.
+
+**Exit.** The nightly run of lasR's tests through the C interface passes with
+its list, and the list holds nothing but stages that are not supported,
+deviations of section 12 of the specification, other texts of errors, and gaps
+of the front end itself: what lasR's R code makes of a result, which the shim
+does not, such as the bin 0 of a histogram without points.
 
 ## 12. Traceability
 
@@ -1894,8 +1960,12 @@ exits.
 | VF-5 | P2b-4b |
 | VF-6 | P1-5; the replay of recorded traffic: P2a-4 |
 | VF-7 | P0-3 |
-| BN-1 | Phase 6 |
+| BN-1, BN-3 | P6a-1 |
 | BN-2 | P1-1 |
+| BN-4, BN-5 | P6a-2; a stop on Windows: P6a-4 |
+| BN-6 | None in version 1 (D398) |
+| BN-7 | P6b-1 |
+| BN-8, BN-9 | P6a-3 |
 
 ## 13. Risks
 
@@ -1910,6 +1980,7 @@ exits.
 | Platform differences | A test passes on Linux only; rasters of `sd`, `skew`, `kurt` differ in their last bits between systems | Three platforms in continuous integration from P0-1; EN-40 limits byte equality to one platform |
 | A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
 | A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
+| macOS loses the end of a named pipe | A reader of the progress, the log or the timings through a named pipe stands still on macOS though the run has closed it; `one_pipe_read_after_the_other` in `crates/lasr-cli/tests/run.rs` prints that the reader still waits | Not a fault of lasr-rs: a shell that writes and closes the pipe has it too (2026-12-25; stacks and open files of 14 cases). The reader had all bytes and waited in `read`; the writer had closed the pipe. It came with and without `F_SETNOSIGPIPE`, and with the pipe opened once and twice. Opening it to write and closing it once more woke the reader in 6 of 6 cases, which the test does on macOS; any other stop fails it. Said to users in `docs/pipelines.md` |
 | Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
 | Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; keys that the AWS command line gives (D415) for the rest |
 | The triangulation is hard to get right | The triangles of P3b-1 depend on the order of the points, or those of P3b-2 differ from them | P3-0 chose the port after comparing it with `spade` on whole sets (OQ-8). It made no prototype of PTD, and the loop of QR-13 was not found again (V303): P3b-1 shows that the triangulation ends, and P3b-2 is tested against P3b-1 |

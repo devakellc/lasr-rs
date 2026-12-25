@@ -31,7 +31,7 @@ test-callback.R	callback without ouput and multiple file	aside
 test-callback.R	callback works if all the points are not exposed	aside		
 test-callback.R	callback works with default args	aside		
 test-callback.R	callback works with many args	aside		
-test-chunk.R	processing by chunks works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans1$local_maximum) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
+test-chunk.R	processing by chunks works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans1$local_maximum) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 2 `expected`: 297 1
 test-classify_noise.R	classify noise with ipf fails if r < 0	builds		
 test-classify_noise.R	classify noise with ipf works	differs	V305: lasR looks as far as the root of the radius; a radius of 2 here gives its counts for 4	ans$npoints_per_class (`actual`) not equal to c(`1` = 60267, `2` = 7954, `9` = 3889, `18` = 1293) (`expected`). `actual`: 61332 8159 3897 15 `expected`: 60267 7954 3889 1293 | ans$npoints_per_class (`actual`) not equal to c(`1` = 56907, `2` = 7365, `9` = 3860, `18` = 5271) (`expected`). `actual`: 61313 8158 3897 35 `expected`: 56907 7365 3860 5271 | said: warning: stage 3, 'classify_with_ipf' looks for neighbours within its `radius`, 4, where lasR looks within the square root of the number: what lasR finds with 4 is found here with 2
 test-classify_noise.R	classify noise with ivf support filter	pass		
@@ -100,15 +100,15 @@ test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for	anothe
 test-load.R	load raster works	pass		
 test-local_maximum.R	.build_ws_lut handles scalar, function, and bad input	builds		
 test-local_maximum.R	local maximum can flag the points	differs	V380: 2 of 177 tops	sum(res$UserData) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177 | sum(res$lm) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177 | said: error: stage 3, 'local_maximum', on the points of /opt/lasr/rlib/lasR/extdata/MixedConifer.las: the points have no attribute 'lm'
-test-local_maximum.R	local maximum does not confuse points with negative stored Y	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
+test-local_maximum.R	local maximum does not confuse points with negative stored Y	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 2 `expected`: 297 1
 test-local_maximum.R	local maximum records use_attribute as a vector field	gpkg:pass		
-test-local_maximum.R	local maximum works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 6 `expected`: 297 6 | dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
-test-local_maximum.R	local maximum works with a raster	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of both rasters agree within 1e-4	dim(ans[[2]]) (`actual`) not equal to c(258L, 1L) (`expected`). `actual`: 256 1 `expected`: 258 1 | dim(ans[[4]]) (`actual`) not equal to c(220L, 1L) (`expected`). `actual`: 206 1 `expected`: 220 1
+test-local_maximum.R	local maximum works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 7 `expected`: 297 6 | dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 2 `expected`: 297 1
+test-local_maximum.R	local maximum works with a raster	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of both rasters agree within 1e-4; V475: the attribute `id` is one column more	dim(ans[[2]]) (`actual`) not equal to c(258L, 1L) (`expected`). `actual`: 256 2 `expected`: 258 1 | dim(ans[[4]]) (`actual`) not equal to c(220L, 1L) (`expected`). `actual`: 206 2 `expected`: 220 1
 test-local_maximum.R	local maximum works with a raster with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of the raster agree within 1e-4	nrow(u$local_maximum) (`actual`) not equal to 2099L (`expected`). `actual`: 2093 `expected`: 2099
 test-local_maximum.R	local maximum works with deleted points	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177
 test-local_maximum.R	local maximum works with extra bytes	gpkg:pass		warning: stage 3, 'local_maximum': <tmp>/0/file.geojson: its CRS is not written, because it has no EPSG code: GDAL and other programs take the coordinates of a GeoJSON file without a CRS for longitude and latitude of WGS 84
-test-local_maximum.R	local maximum works with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(2234, 6) (`expected`). `actual`: 2230 6 `expected`: 2234 6
-test-local_maximum.R	local maximum works with wildcard (#62)	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 6 `expected`: 297 6
+test-local_maximum.R	local maximum works with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(2234, 6) (`expected`). `actual`: 2230 7 `expected`: 2234 6
+test-local_maximum.R	local maximum works with wildcard (#62)	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 7 `expected`: 297 6
 test-local_maximum.R	variable window function detects tree tops	gpkg:pass		
 test-local_maximum.R	variable window roughly matches lidR lmf	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
 test-local_maximum.R	variable window sets the tile buffer from the widest window	builds		
@@ -122,7 +122,7 @@ test-miscellaneous.R	.onLoad	builds
 test-miscellaneous.R	empty folder #160	text	there is nothing to read: the inputs hold no LAS or LAZ file	another text: error: cannot build the catalog: there is nothing to read: the inputs hold no LAS or LAZ file (the test wants 'There is no file to read')
 test-miscellaneous.R	miscellaneous	builds		
 test-miscellaneous.R	temp files	builds		
-test-neighborhood_metrics.R	neighborhood metrics works	gpkg:pass		
+test-neighborhood_metrics.R	neighborhood metrics works	gpkg:differs	V475: the attribute `id` is one column more	names(nn) (`actual`) not equal to c("i_mean", "count", "geom") (`expected`). `actual`: "i_mean" "count" "id" "geom" `expected`: "i_mean" "count" "geom"
 test-noprocess.R	it is possible to flag some files for not being processed	gpkg:pass		
 test-noprocess.R	the file not processed is used as buffer	aside		
 test-openmp.R	set_strategy works	builds		

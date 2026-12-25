@@ -1,19 +1,17 @@
 //! `classify_with_ptd` (ST-19) on the engine of the product: against its kernel and a
-//! plain rule in one chunk, with every number of threads in many, stopped in the middle,
-//! and against what lasR wrote.
+//! plain rule in one chunk, with every number of threads in many, and against
+//! what lasR wrote. That it stops in the middle is tested in `engine::stages::stops`.
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use lasr_algo::{Mask, ptd, spikefree as surface};
 use lasr_core::{PointCloud, Values};
 use lasr_engine::engine::{Ended, Engine, Own, Points, Settings, Setup, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Densification, Operation};
-use lasr_engine::platform::Signal;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
 use lasr_engine::runner::Pool;
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
@@ -42,15 +40,12 @@ struct Run {
     warnings: Vec<String>,
 }
 
-/// Runs these stages on files, by a grid of this size or for 0 by file. `began` gets the
-/// time at which the points came to a `nothing`.
+/// Runs these stages on files, by a grid of this size or for 0 by file.
 fn run_with(
     files: &[&std::path::Path],
     size: f64,
     stages: &[Value],
     threads: usize,
-    began: &OnceLock<Instant>,
-    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
 ) -> Result<Run, String> {
     let paths = files.iter().map(|file| file.to_str().unwrap());
     let paths = paths.map(|path| path.strip_prefix(r"\\?\").unwrap_or(path));
@@ -86,7 +81,6 @@ fn run_with(
         Operation::Nothing { .. } => Some(Own::new(Points(
             |chunk: &StageChunk<'_>, _: &mut PointCloud| {
                 counted[0].fetch_max(chunk.runner().counted(), Relaxed);
-                began.get_or_init(Instant::now);
                 Ok(())
             },
         ))),
@@ -95,9 +89,7 @@ fn run_with(
     let engine = Engine::with(&plan, own).map_err(|error| error.to_string())?;
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();
     let files = OutputFiles::new(false, None).unwrap();
-    let mut settings = Settings::new(&pool, 1 << 32, &files);
-    settings.interrupted = interrupted;
-    let ended = engine.run(settings);
+    let ended = engine.run(Settings::new(&pool, 1 << 32, &files));
     let points = kept.into_inner().unwrap();
     Ok(Run {
         ended,
@@ -113,7 +105,7 @@ fn run(size: f64, stages: &[Value], threads: usize) -> Vec<PointCloud> {
 }
 
 fn run_of(files: &[&Path], size: f64, stages: &[Value], threads: usize) -> Run {
-    let run = run_with(files, size, stages, threads, &OnceLock::new(), &|| None).unwrap();
+    let run = run_with(files, size, stages, threads).unwrap();
     let message = &run.ended.message;
     assert!(message.is_none(), "{stages:?}: {message:?}");
     run
@@ -405,7 +397,7 @@ fn geographic_coordinates_are_refused() {
     let geographic = data.join("geotiff_geographic.las");
     let set = |epsg: u32| json!({"algoname": "set_crs", "epsg": epsg});
     let fine = |file: &Path, stages: &[Value]| {
-        let run = run_with(&[file], ONE, stages, 1, &OnceLock::new(), &|| None);
+        let run = run_with(&[file], ONE, stages, 1);
         run.map(drop)
     };
     for name in ["classify_with_ptd", "classify_with_csf"] {
@@ -569,7 +561,7 @@ fn chunks_side_by_side_give_the_same_classes() {
 fn the_estimate_of_a_chunk_has_the_triangulation() {
     let of = |spacing: f64| {
         let stage = densify(json!({"spacing": spacing}));
-        let run = run_with(&[&small()], ONE, &[stage], 1, &OnceLock::new(), &|| None);
+        let run = run_with(&[&small()], ONE, &[stage], 1);
         run.unwrap().memory
     };
     // The points and the buffer.
@@ -599,7 +591,7 @@ fn a_cloth_and_a_triangulation_count_once() {
         let cloth = json!({"algoname": "classify_with_csf", "cloth_resolution": resolution,
                            "iterations": 1});
         let stages = [cloth, densify(json!({"spacing": spacing}))];
-        let run = run_with(&[&small()], ONE, &stages, 1, &OnceLock::new(), &|| None);
+        let run = run_with(&[&small()], ONE, &stages, 1);
         run.unwrap().memory
     };
     let (none, cloth) = (of(5000.0, 5.0), of(5000.0, 0.2));
@@ -616,7 +608,7 @@ fn a_cloth_and_a_triangulation_count_once() {
 #[test]
 fn what_cannot_be_done_is_told() {
     let refused = |stages: &[Value]| {
-        let run = run_with(&[&small()], ONE, stages, 1, &OnceLock::new(), &|| None);
+        let run = run_with(&[&small()], ONE, stages, 1);
         run.err().unwrap()
     };
     let error = refused(&[densify(json!({"spacing": 0}))]);
@@ -628,7 +620,7 @@ fn what_cannot_be_done_is_told() {
     let error = refused(&[gone, densify(json!({}))]);
     assert!(error.contains("Classification"), "{error}");
     let fine = densify(json!({"spacing": 1e-30}));
-    let run = run_with(&[&small()], ONE, &[fine], 2, &OnceLock::new(), &|| None);
+    let run = run_with(&[&small()], ONE, &[fine], 2);
     let error = run.unwrap().ended.message.unwrap();
     assert!(error.contains("classify_with_ptd"), "{error}");
     assert!(error.contains("spacing"), "{error}");
@@ -637,39 +629,6 @@ fn what_cannot_be_done_is_told() {
 fn large(name: &str) -> PathBuf {
     let data = PathBuf::from(std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA"));
     data.join("lasr").join(name)
-}
-
-/// EN-45: 73,403 points whose triangulation has just begun.
-#[test]
-#[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_a_run_is_stopped_in_the_middle() {
-    let stage = json!({"algoname": "classify_with_ptd", "res": 10, "distance": 2});
-    for threads in [1, 8] {
-        let began = OnceLock::new();
-        let told = OnceLock::new();
-        let interrupted = || {
-            let began: &Instant = began.get()?;
-            (began.elapsed() > Duration::from_millis(60)).then(|| {
-                told.get_or_init(Instant::now);
-                Signal::Interrupt
-            })
-        };
-        let file = large("Topography.las");
-        let run = run_with(
-            &[&file],
-            ONE,
-            std::slice::from_ref(&stage),
-            threads,
-            &began,
-            &interrupted,
-        );
-        let run = run.unwrap();
-        let ended_after = told.get().expect("it ended before").elapsed();
-        assert!(run.points.is_empty(), "it was not stopped");
-        assert!(run.ended.message.is_some());
-        assert!(ended_after < Duration::from_secs(1), "{ended_after:?}");
-        println!("{threads} threads: {ended_after:?}");
-    }
 }
 
 /// D342: a file in feet with every parameter converted has the outliers of the file in
