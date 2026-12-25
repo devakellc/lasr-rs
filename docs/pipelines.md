@@ -727,8 +727,8 @@ It is in the result as four rows, without the name of the stage:
 ### `load_raster`
 
 Gives one band of a raster file, such as a terrain model, to a later stage that
-names it in `connect`: [`transform_with`](#transform_with), `focal` or
-`pit_fill`. When none does, it only checks the file.
+names it in `connect`: [`transform_with`](#transform_with), `focal`, `pit_fill`
+or `write_cog`. When none does, it only checks the file.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1431,16 +1431,21 @@ warning, and nothing is made when no later stage takes the triangles.
 
 ### `write_las`
 
-Writes the points to LAS or LAZ files, by the extension of the name.
+Writes the points to LAS, LAZ or COPC files, by the extension of the name.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `output` | required | The name, which ends in `.las` or `.laz` |
+| `output` | required | The name, which ends in `.las`, `.laz` or, for a COPC file, `.copc.laz` |
 | `filter` | none | The points to write |
 | `version` | what the points need | The minor version of LAS, 0 to 4 for LAS 1.0 to 1.4 |
 | `pdrf` | what the points need | The point format: 0 to 3, or 6 to 8, which need LAS 1.4 |
 | `keep_buffer` | `false` | Writes the points of the buffer too |
 | `gps_time_type` | what the headers say | `week` or `adjusted`: the encoding of the GPS times, for sources whose headers give a wrong one. It changes no time |
+| `density` | 128 | COPC: how fine the levels are above the deepest: 64, 128, 256 or 512. A node has a grid of twice as many cells along each side, at most the square root of `max_points_per_chunk`, with one point in a cell |
+| `max_depth` | chosen from the points | COPC: the deepest level of the octree, 0 to 16 |
+| `max_extra_depth` | 1 | COPC: how many levels deeper than `max_depth`, or than was chosen, a part with many points may go, 0 to 16; -1 for as many as it takes |
+| `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100 |
+| `bbox` | that of the points | COPC: the box of the octree, xmin, ymin, zmin, xmax, ymax and zmax. It must hold every point |
 
 It needs a reader before it.
 
@@ -1490,9 +1495,87 @@ One file for each square of 50 units, of LAS 1.4 and format 6:
 }
 ```
 
+The keys marked COPC are for such files, and unknown keys for others. lasR's
+`experimental_writer` changes nothing: there is one writer.
+
+A COPC file is LAS 1.4 with format 6, 7 or 8, and a `pdrf` of 0 to 3 becomes the
+one of those that has its fields. The file is made once all its points have
+come: those that a part of the memory budget does not hold wait in a scratch
+file beside the output, or in the directory of `--temp-dir`. It can grow to the
+size of the points without compression, 30 bytes for each and more with colours
+or extra attributes: some 1.4 GB for 45 million points, five times the COPC
+file. It is gone at the end of the run, whatever that is. Writing COPC wants a
+`--memory` of about 1 GiB for 8 threads and 2 GiB for 32; with less it can take
+more than it was given, and a warning says so. The same points give
+the same file, in whatever order they come:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "output": "all.copc.laz", "density": 256}
+  ]
+}
+```
+
 Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
 points makes no file, and points of the buffer are written only with
-`keep_buffer`. COPC files (`.copc.laz`) are not written yet.
+`keep_buffer`.
+
+### `write_cog`
+
+Writes the raster of an earlier stage as one Cloud Optimized GeoTIFF, a file with
+smaller copies of the raster, its overviews, of which a viewer or a web map
+fetches only the parts that it shows.
+
+Use it for rasters that are read over a network, from a web server or S3, and for
+large ones that a viewer is to show whole without a wait. For a raster that stays
+on the disk and is read by GDAL, QGIS or R, the file that `rasterize` writes is
+enough: it has the same cells in the same tiles, takes less room and is written
+sooner.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that has the raster: `rasterize`, `spikefree`, `focal`, `pit_fill` or `load_raster` |
+| `output` | required | The file, `.tif` or `.tiff`, one for the run: no `*` and no tag |
+| `resampling` | `bilinear` | How the overviews are made: `nearest`, `bilinear`, `cubic`, `cubicspline`, `lanczos`, `average` or `mode` |
+
+It needs that stage before it, and neither points nor a buffer. The other stage
+need not write a file: one without `output` is enough. Where it writes one for
+each chunk, the COG shows the whole raster all the same. Of a `load_raster` it
+writes what lies in the area of the chunks, and the cells of the file must lie on
+multiples of their size, as those of `rasterize` do.
+
+Each overview has half the columns and rows of the one before it, until neither
+side is over 512 cells; a raster that small has none. `average` suits heights and
+densities, and `mode` or `nearest` suit classes, which must not be mixed.
+
+The file gets its name when the run ends. A chunk that failed in a run with
+`--keep-going` leaves cells without data.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "top", "res": 0.1, "method": "max"},
+    {"algoname": "write_cog", "connect": "top", "output": "top_cog.tif",
+     "resampling": "average"}
+  ]
+}
+```
+
+gives the name of the file:
+
+```json
+[{"write_cog": ["top_cog.tif"]}]
+```
+
+Unlike lasR: the other stage may be without a file; the tiles are compressed with
+Deflate, not with Zstandard; each band has tiles of its own; a cell that holds
+NaN does not spread through the overviews; and an old `.ovr` beside the file is
+removed.
 
 ## From points to a terrain model
 
@@ -1549,7 +1632,8 @@ lasr run pipeline.json [options]
 ```
 
 `lasr plan` makes every check of a run and prints its chunks, the attributes
-that are decoded, and estimates of points, bytes and memory. It reads no point
+that are decoded, and estimates of points, bytes and memory, and of the room that
+rasters take in scratch files on the disk while the run goes on. It reads no point
 and writes no file. Both take these options:
 
 | Option | Default | Meaning |
@@ -1580,9 +1664,9 @@ limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `load_matrix`, `rasterize`,
-`spikefree`, `focal`, `pit_fill`, `summarise` and `write_las`. A pipeline without
-such a stage gives `[]`. Progress, warnings, errors and the text of `info` go to
-standard error.
+`spikefree`, `focal`, `pit_fill`, `summarise`, `write_cog` and `write_las`. A
+pipeline without such a stage gives `[]`. Progress, warnings, errors and the text
+of `info` go to standard error.
 
 **The report** says how the run went:
 
@@ -1621,7 +1705,7 @@ that names the stage.
 |---|---|
 | `transform_with` a triangulation | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
-| `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
+| `write_lax` | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 

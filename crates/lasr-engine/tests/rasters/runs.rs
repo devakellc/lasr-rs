@@ -100,7 +100,8 @@ impl Made {
             StageResult::Rasterize(names)
             | StageResult::Spikefree(names)
             | StageResult::Focal(names)
-            | StageResult::PitFill(names) => Some(names),
+            | StageResult::PitFill(names)
+            | StageResult::WriteCog(names) => Some(names),
             _ => None,
         });
         let before = dir.0.to_str().unwrap();
@@ -718,7 +719,7 @@ fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
 }
 
 /// A WKT that no GeoTIFF key holds (form 3 of IO-56).
-fn odd_crs() -> Value {
+pub fn odd_crs() -> Value {
     let wkt = golden::path("tests/data/wkt/gdal_esri102003_wkt1.wkt");
     json!({"algoname": "set_crs", "wkt": std::fs::read_to_string(wkt).unwrap()})
 }
