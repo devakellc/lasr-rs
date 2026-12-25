@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use lasr_core::{AttributeId, Cell, PointCloud, ValuesMut};
 use lasr_engine::engine::{Engine, Execute, Own, Points, Settings, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline::{self, Operation, ProductKind};
+use lasr_engine::pipeline::{self, ConnectKey, Operation, ProductKind};
 use lasr_engine::plan;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::result::{StageResult, to_json};
@@ -76,7 +76,7 @@ impl Execute for Keep<'_> {
 /// is left out.
 fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
     Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
-        let window = chunk.connected_raster()?;
+        let window = chunk.connected_raster(ConnectKey::Connect)?;
         if bilinear {
             return Ok(());
         }
@@ -148,7 +148,7 @@ pub fn try_run(id: &str, threads: usize) -> Result<Run, String> {
                 store_in: Some(name),
                 ..
             } if setup
-                .connection()
+                .connection(ConnectKey::Connect)
                 .is_some_and(|c| c.kind == ProductKind::Raster) =>
             {
                 Some(Own::new(cell_of_each_point(name.clone(), *bilinear)))

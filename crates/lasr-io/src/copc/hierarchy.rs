@@ -41,11 +41,11 @@ pub(crate) const ENTRY: usize = 32;
 /// server that sends what it is asked for, and asking for its memory could end
 /// the process. A sound hierarchy of that size takes about 1.2 GB at its peak
 /// when it is loaded (D87).
-const MAX_HIERARCHY: u64 = 256 << 20;
+pub(super) const MAX_HIERARCHY: u64 = 256 << 20;
 
 /// The deepest node a key can name: X, Y and Z are 32-bit integers with a
 /// sign, below 2 to the power of the depth.
-const MAX_DEPTH: i32 = 31;
+pub(super) const MAX_DEPTH: i32 = 31;
 
 /// The key of a node of an octree: its depth, 0 for the root, and its place
 /// along X, Y and Z among the nodes of that depth. Keys are ordered by depth,

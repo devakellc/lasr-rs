@@ -175,6 +175,16 @@ impl<'a, const D: usize> Points<'a, D> {
         self.columns[0].len()
     }
 
+    /// The stored numbers of a point of the cloud, whether it counts or not.
+    pub(crate) fn stored(&self, point: u32) -> [i32; D] {
+        self.columns.map(|column| column[point as usize])
+    }
+
+    /// What the stored numbers mean.
+    pub(crate) fn scalings(&self) -> [Scaling; D] {
+        self.space.scalings
+    }
+
     fn item(&self, point: usize) -> Item<D> {
         Item {
             at: self.columns.map(|column| column[point]),

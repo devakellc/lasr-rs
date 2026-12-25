@@ -4,7 +4,8 @@
 # Covers: transform_with a triangulation of fewer than three places or of one
 # line (ST-11, ST-13)
 # Golden: yes
-# Deviations: none
+# Deviations: V49: guid and file_source_id, which lasR sets to 0
+# [line.las#header:guid, line.las#header:file_source_id]
 tin <- triangulate(filter = "Y < 2001")
 pipeline <- reader() + tin + transform_with(tin) + summarise() +
   write_las(out("line.las"))

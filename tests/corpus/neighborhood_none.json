@@ -1,0 +1,76 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "d63cdbd08009"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "5470daee25eb"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "",
+      "res": 1.0,
+      "uid": "b63e9a5de67d",
+      "window": 1.0
+    },
+    {
+      "algoname": "local_maximum",
+      "connect": "b63e9a5de67d",
+      "filter": [
+        ""
+      ],
+      "min_height": 2.0,
+      "output": "@OUT@/tops.geojson",
+      "uid": "fc0b4cfb3995",
+      "ws": 10.0
+    },
+    {
+      "algoname": "neighborhood_metrics",
+      "connect": "fc0b4cfb3995",
+      "filter": [],
+      "k": 0,
+      "metrics": [
+        "count",
+        "z_mean"
+      ],
+      "output": "@OUT@/metrics.geojson",
+      "r": 0.01,
+      "uid": "aad6c9720191"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

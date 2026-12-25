@@ -1,6 +1,6 @@
-//! `transform_with` a raster (ST-13): what is stored, against lasR and a plain look at
-//! every cell (`tests/golden/transform_with`), the same in chunks as in one, and what is
-//! deleted, told and refused.
+//! `transform_with` a raster or a triangulation (ST-13): what is stored, against lasR and
+//! a plain look at every cell (`tests/golden/transform_with`) or vertex, the same in chunks
+//! as in one, and what is deleted, told and refused.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -217,7 +217,17 @@ fn chunks_give_what_one_chunk_gives() {
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
         .collect();
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     let circles = json!({"algoname": "reader", "xcenter": [1030, 1100],
         "ycenter": [2040, 2050], "radius": [25, 30]});
     for (bilinear, attribute) in [(true, "height"), (false, "HAG")] {
@@ -414,7 +424,17 @@ fn a_raster_without_values_deletes_the_points() {
     let path = folder.text("empty.tif");
     let write = |value: f32| {
         let cells = value.to_le_bytes().repeat(256 * 256);
-        std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+        std::fs::write(
+            &path,
+            tiff(
+                1,
+                [3.0; 2],
+                [901.0, 2401.0],
+                1,
+                std::slice::from_ref(&cells),
+            ),
+        )
+        .unwrap();
     };
     write(f32::NAN);
     // With the whole raster in every chunk.
@@ -471,7 +491,17 @@ fn points_whose_chunk_knows_no_value_are_told_once() {
     let path = folder.text("one.tif");
     let mut cells = f32::NAN.to_le_bytes().repeat(256 * 256);
     cells[..4].copy_from_slice(&5.0_f32.to_le_bytes());
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     let of = |catalog: Value, operator| {
         let stages = stages(load(&path, 1), operator, "height", true);
         left(&over(&tiles(), &catalog, stages), "height", 4)
@@ -498,7 +528,17 @@ fn a_value_that_the_new_scale_cannot_hold_is_told() {
     let folder = Dir::new();
     let path = folder.text("empty.tif");
     let cells = f32::NAN.to_le_bytes().repeat(256 * 256);
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     let of = |held: f64, operator: &str| {
         let mut all = stages(load(&path, 1), operator, "HAG", true);
         all.insert(
@@ -539,7 +579,17 @@ fn what_the_operators_do() {
     let folder = Dir::new();
     let path = folder.text("flat.tif");
     let cells = 2.5_f32.to_le_bytes().repeat(256 * 256);
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     for (operator, of) in [("+", [1.0, 2.5]), ("-", [1.0, -2.5]), ("=", [0.0, 2.5])] {
         let stages = stages(load(&path, 1), operator, "height", true);
         let left = left(&over(&tiles(), &json!({}), stages), "height", 2);
@@ -557,7 +607,17 @@ fn values_beyond_the_type_are_clamped() {
     let path = folder.text("far.tif");
     for (value, stored) in [(3e9_f32, i32::MIN), (-3e9, i32::MAX), (f32::MAX, i32::MIN)] {
         let cells = value.to_le_bytes().repeat(256 * 256);
-        std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+        std::fs::write(
+            &path,
+            tiff(
+                1,
+                [3.0; 2],
+                [901.0, 2401.0],
+                1,
+                std::slice::from_ref(&cells),
+            ),
+        )
+        .unwrap();
         for attribute in ["Z", "HAG"] {
             let stages = stages(load(&path, 1), "-", attribute, false);
             let left = left(&over(&tiles(), &json!({}), stages), attribute, 2);
@@ -577,7 +637,17 @@ fn points_that_a_matrix_moved_take_the_cells_where_they_are() {
         .flat_map(|at| ((at * 7919 % 1013) as f32).to_le_bytes())
         .collect();
     let values = |east: f64, matrix: bool| {
-        std::fs::write(&path, tiff(1, [2.0; 2], [901.0 + east, 2401.0], 1, &cells)).unwrap();
+        std::fs::write(
+            &path,
+            tiff(
+                1,
+                [2.0; 2],
+                [901.0 + east, 2401.0],
+                1,
+                std::slice::from_ref(&cells),
+            ),
+        )
+        .unwrap();
         let mut all = stages(load(&path, 1), "=", "height", true);
         if matrix {
             let shift = [
@@ -645,7 +715,11 @@ fn points_far_beside_the_window_are_told_next_to_a_hole() {
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
         .collect();
-    std::fs::write(&path, tiff(1, [size; 2], [west, north], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(1, [size; 2], [west, north], 1, std::slice::from_ref(&cells)),
+    )
+    .unwrap();
     let values = |catalog: Value, bilinear| {
         let stages = stages(load(&path, 1), "=", "height", bilinear);
         left(
@@ -711,5 +785,139 @@ fn what_cannot_be_stored_is_refused() {
     assert_eq!(
         planned(&points, json!([raster(), store("=", "Z")])),
         Ok(vec![])
+    );
+}
+
+/// A triangulation of the points that match, as the maker for [`stages`].
+fn mesh(filter: &[&str], max_edge: f64) -> Value {
+    json!({"algoname": "triangulate", "uid": "r", "max_edge": max_edge, "use_attribute": "Z",
+        "filter": filter})
+}
+
+/// ST-13 for a triangulation: a point has the value of one chunk over everything, for any
+/// chunks and threads, or it is counted as not sure; and all have it with a buffer that
+/// brings all points.
+#[test]
+fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
+    for (max_edge, attribute) in [(0.0, "height"), (8.0, "HAG"), (-4.0, "height")] {
+        // Without `-` no point goes, so that those without a value can be compared too.
+        let stages = stages(
+            mesh(&["Classification == 2"], max_edge),
+            "=",
+            attribute,
+            true,
+        );
+        let whole = over(&tiles(), &json!({"chunk": 1_000_000}), stages.clone());
+        let whole = left(&whole, attribute, 1);
+        assert_eq!(whole.warnings, [""; 0]);
+        let right: BTreeMap<_, _> = (whole.points.iter())
+            .map(|(place, value)| (place.map(f64::to_bits), *value))
+            .collect();
+        assert!(right.len() > 100);
+        let mut told = 0;
+        for catalog in [
+            json!({}),
+            json!({"chunk": 20}),
+            json!({"chunk": 30, "buffer": 45}),
+            json!({"buffer": 1000}),
+        ] {
+            let [one, more] = [1, 8].map(|threads| {
+                left(
+                    &over(&tiles(), &catalog, stages.clone()),
+                    attribute,
+                    threads,
+                )
+            });
+            assert_eq!(one.warnings, more.warnings);
+            assert!(one.by_place() == more.by_place(), "{catalog}");
+            assert_eq!(one.points.len(), whole.points.len());
+            let differ = (one.points.iter())
+                .filter(|(place, value)| right[&place.map(f64::to_bits)] != *value)
+                .count();
+            let unsure = one.warnings.first().map_or(0, |warning| {
+                let words = "points that their chunks did not read could change it; a `buffer`";
+                assert!(warning.contains(words), "{warning}");
+                let count = warning.split("the value of ").nth(1).unwrap();
+                count.split(' ').next().unwrap().parse().unwrap()
+            });
+            assert!(
+                one.warnings.len() < 2 && differ <= unsure,
+                "{differ} {unsure}"
+            );
+            if catalog["buffer"] == 1000 {
+                assert_eq!(unsure, 0);
+            }
+            told += usize::from(unsure > 0);
+        }
+        assert!(told > 0);
+    }
+}
+
+/// V336: without any point to triangulate `-` and `+` delete the points and say so, and `=`
+/// leaves them; one or those on a line are enough for a value.
+#[test]
+fn a_chunk_with_few_points_to_triangulate() {
+    let of = |filter: &[&str], operator, attribute| {
+        let stages = stages(mesh(filter, 0.0), operator, attribute, true);
+        let window = [data("synthetic/edges/window.las")];
+        left(&over(&window, &json!({}), stages), attribute, 3)
+    };
+    let nothing = &["Classification == 77"][..];
+    let all = of(nothing, "=", "height");
+    assert!(all.points.len() == 240 && all.points.iter().all(|(_, value)| *value == 0.0));
+    assert_eq!(all.warnings, [""; 0]);
+    for operator in ["-", "+"] {
+        let gone = of(nothing, operator, "Z");
+        assert!(gone.points.is_empty());
+        let [warning] = &gone.warnings[..] else {
+            panic!("{:?}", gone.warnings)
+        };
+        let words = "240 points of chunk window, where there is no point to triangulate, are \
+                     deleted";
+        assert!(warning.ends_with(words), "{warning}");
+    }
+    // The points on the lowest line, and of these the first.
+    let line = |(place, _): &&([f64; 3], f64)| place[1] < 2001.0;
+    let ground: Vec<[f64; 3]> = all.points.iter().filter(line).map(|p| p.0).collect();
+    assert_eq!(ground.len(), 30);
+    for (filter, count) in [(&["Y < 2001"][..], 30), (&["X < 1001", "Y < 2001"], 1)] {
+        let found = of(filter, "=", "height");
+        assert_eq!((found.points.len(), found.warnings.len()), (240, 0));
+        for ([x, y, _], value) in &found.points {
+            let matches = |p: &&[f64; 3]| count == 30 || p[0] < 1001.0;
+            let away = |p: &[f64; 3]| (p[0] - x).hypot(p[1] - y);
+            let nearest = ground
+                .iter()
+                .filter(matches)
+                .min_by(|a, b| (away(a).total_cmp(&away(b))).then(a[0].total_cmp(&b[0])));
+            assert_eq!(*value, nearest.unwrap()[2], "{x} {y}");
+        }
+    }
+}
+
+/// A point in a hole that `max_edge` leaves has no value and goes, one outside the
+/// triangles stays.
+#[test]
+fn points_in_holes_go() {
+    let of = |max_edge| {
+        let stages = stages(mesh(&["Classification == 2"], max_edge), "-", "Z", true);
+        left(
+            &over(&tiles(), &json!({"chunk": 1_000_000}), stages),
+            "Z",
+            2,
+        )
+    };
+    let (all, some) = (of(0.0), of(8.0));
+    assert_eq!(all.warnings, [""; 0]);
+    let gone = all.points.len() - some.points.len();
+    assert!(gone > 0 && !some.points.is_empty());
+    let expected = format!(
+        "{gone} point{} without a value",
+        if gone == 1 { "" } else { "s" }
+    );
+    assert!(
+        some.warnings.len() == 1 && some.warnings[0].contains(&expected),
+        "{:?}",
+        some.warnings
     );
 }

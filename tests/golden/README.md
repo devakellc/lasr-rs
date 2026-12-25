@@ -8,9 +8,10 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
+They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 40 KB.
+`written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 40 KB,
+`crowns/` 0.7 MB, `geojson/` 30 kB.
 
 ## Layout
 
@@ -24,6 +25,7 @@ tests/golden/
   <case>/<name>.tif.ranges.json  the cells that lasR does not repeat, with the
                            lowest and highest value over several runs
   <case>/<name>.vrt        a VRT output, as written
+  <case>/<name>.geojson.json  a vector output: the head of the layer and its features
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.las.classes.u8  the class of each point, a byte each, where a
@@ -34,12 +36,15 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/spikefree.txt   surfaces of lasR's spikefree
+  crowns/                  the crowns of trees that lasR grows from its seeds
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
   delaunay/ptd_large.txt   the same of three whole clouds
   delaunay/ptd_jittered.txt  the same of 20,000 points, 315 of them outliers
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
+  shape/<cloud>.txt        what lasR's svd gives points (shape.py)
+  tops/<cloud>.txt         the tops that lasR's local_maximum finds (tops.py)
   transform_with/          rasters with holes, and what lasR's transform_with
                            stores with them (transform_with.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
@@ -62,9 +67,21 @@ tests/golden/
   cog/gdal.json            what GDAL finds in the COGs of lasr-rs (cog.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
+  outline/outlines.txt     outlines of triangles that lasr-rs made, as WKT
+  outline/gdal.txt         what GDAL finds of them (outline.py)
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
   geotiff_read/gdal.json   how, and what GDAL reads from it
+  geojson/<name>.geojson   vectors that the writer of lasr-rs wrote
+  geojson/gdal.json        what GDAL reads from them (geojson.py)
 ```
+
+A vector file is read as JSON, not by GDAL, which changes a number that two
+features share (V381). Its `features` are sorted by their coordinates and
+numbers; `ids_in_file_order` says how they came, and where numbers are missing or
+come twice, `places_in_file` gives the place in the file of each feature, from 0.
+A ring starts at its smallest position, in the direction that it had, and the
+parts of a multipolygon and the rings of a polygon but the first are sorted, since
+lasR starts a triangle at any corner. Coordinates and attributes are as written.
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
 run in `tests/data`, or in the data directory for `large/`, with `/` between
@@ -96,15 +113,15 @@ and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
 point source as `i16` and clamps it (V15), and both lose points of
 `coarse.copc.laz` (V114).
 
-The files of `written/` are not lasR's: a test of `lasr-io`
-(`writer_files.rs`) writes them, and checks that the writer still writes the
-same bytes and that what the programs read is what it was given. Their JSON
-holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
-warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
-`extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
-points of a file lasR wrote from it, and the `epsg` of `summarise`).
-`alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
-dimension Z: its `pdal` holds the values of that attribute there.
+The files of `written/` are not lasR's: a test of `lasr-io` (`writer_files.rs`,
+and `copc/written.rs` for the COPC files) writes them, and checks that the
+writer still writes the same bytes and that what the programs read is what it
+was given. Their JSON holds `laszip` (header, records and points, as in a
+summary), `lasinfo` (its warnings), `pdal` (as in `inputs/`, with the codes of
+the CRS and `extra_dimensions`, the extra bytes PDAL shows by itself) and
+`lasr` (the points of a file lasR wrote from it, and the `epsg` of
+`summarise`). `alias.las` has an extra-bytes attribute named `z`, which PDAL
+takes for its dimension Z: its `pdal` holds the values of that attribute there.
 
 Nor are those of `geotiff/`: tests of `lasr-io`
 ([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
@@ -113,6 +130,14 @@ that the writer still writes the same bytes and that GDAL read what it was given
 system has, which the script gives them. `past_4_gib.head` and
 `past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
 4.3 GB.
+
+Nor are those of `geojson/`: a test of `lasr-io`
+([files.rs](../../crates/lasr-io/tests/geojson/files.rs)) writes them, as above.
+
+Nor is `outline/outlines.txt`: a test of `lasr-algo`
+([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,
+and checks that GDAL found each polygon valid, with the parts, the holes and the
+area of its triangles.
 
 `cog/` has the digests of files that are not kept: a test of `lasr-io`
 ([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
@@ -152,6 +177,10 @@ has:
   - `<file>#order` for the order of the points: the sorted digests are
     compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
+  - `<file>#features` for which features a vector file has, `<file>#ids` for
+    their numbers, `<file>#attribute:<name>` for one attribute of them, and
+    `<file>#z` for heights that lasR cut to 1/1000 (V386), which lasr-rs has at
+    most that much higher;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster
@@ -299,7 +328,7 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |
 | `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
-| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query | |
+| `spikefree_mixed`, `spikefree_adaptive`, `spikefree_megaplot`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query, of the third by more than 10⁻⁵ relative alone: in having data the 8 cells of V341 differ and no other | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
 | `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
@@ -479,6 +508,27 @@ The tier 1 test is `golden_files_of_lasr` of
 `crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
 bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
 141 cells of V310.
+
+## Crowns
+
+`crowns/` is not made from a corpus run either:
+[crown_cases.py](../../tools/reference/crown_cases.py) grows the crowns with the
+class of lasR's own library in the reference image
+(`tools/reference/run.sh crowns`), and fails when they are not those of the stage
+in a pipeline. `golden.py` neither compares nor removes the directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <west> <north> <res>` for each
+raster of heights, and after it a line
+`C <th_tree> <th_seed> <th_cr> <max_cr> <seeds>` for each case. `cells.bin` holds,
+in the order of the lines, little-endian, the heights of a raster (`f32`, no data
+−9999), and for a case x, y and z of each seed (`f64`) and the label of each cell
+(`u16`): the place of its seed in the list, from 0, or 65535.
+
+The heights are the highest Z of `MixedConifer.las` and `Megaplot.las` in cells
+of 1 m, the seeds lasR's tops of these cells or of the points, and there are
+eight rasters that the script makes. The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/crowns.rs`: every cell is in the crown that it has in
+lasR.
 
 ## The cloth simulation
 

@@ -17,6 +17,8 @@ no value, and one NaN for all. `refused` files have what they are instead.
 import argparse
 import hashlib
 import json
+import random
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -107,6 +109,52 @@ def read(path: Path, options) -> dict:
     }
 
 
+def short_end(data: bytes) -> bytes:
+    """LZW as libtiff wrote it until 4.0.7: the code that ends the data does not count
+    the last one before it, and has a bit less than it should where that one fills a
+    width."""
+    codes = []
+
+    def start():
+        codes.append((256, width))
+        return {bytes([i]): i for i in range(256)}, 258, 9
+    width = 9
+    table, free, width = start()
+    known = b""
+    for byte in data:
+        longer = known + bytes([byte])
+        if longer in table:
+            known = longer
+            continue
+        codes.append((table[known], width))
+        table[longer] = free
+        free += 1
+        if free == 4094:
+            table, free, width = start()
+        elif free > (1 << width) - 1:
+            width += 1
+        known = bytes([byte])
+    codes += [(table[known], width), (257, width)]
+    bits = "".join(f"{code:0{size}b}" for code, size in codes)
+    bits += "0" * (-len(bits) % 8)
+    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+
+def one_strip(path: Path, cells: bytes, compression: int, strip: bytes):
+    """A raster of one row of bytes, whose strip GDAL did not write."""
+    tags = [(256, 4, 1, len(cells)), (257, 4, 1, 1), (258, 3, 1, 8),
+            (259, 3, 1, compression), (262, 3, 1, 1), (273, 4, 1, 0), (277, 3, 1, 1),
+            (278, 4, 1, 1), (279, 4, 1, len(strip)), (33550, 12, 3, 0),
+            (33922, 12, 6, 0)]
+    end = 8 + 2 + 12 * len(tags) + 4
+    places = {33550: end, 33922: end + 24, 273: end + 72}
+    head = b"II*\0" + struct.pack("<IH", 8, len(tags))
+    for tag, kind, count, value in tags:
+        head += struct.pack("<HHII", tag, kind, count, places.get(tag, value))
+    place = struct.pack("<9d", 1, 1, 0, 0, 0, 0, 0, 1, 0)
+    path.write_bytes(head + struct.pack("<I", 0) + place + strip)
+
+
 def made(out: Path) -> dict:
     found = {}
 
@@ -156,6 +204,13 @@ def made(out: Path) -> dict:
         nodata=-9999.0, bands=2, size=(260, 30))
     # Copies that reach back 128 MiB, as the frame says.
     add("zstd_22", ["COMPRESS=ZSTD", "ZSTD_LEVEL=22", *TILED], bands=1)
+    # An end that old versions of libtiff wrote too short: at this length it is no code
+    # that can be.
+    noise = random.Random(1)
+    row = bytes(noise.randrange(256) for _ in range(4189))
+    path = out / "lzw_short_end.tif"
+    one_strip(path, row, 5, short_end(row))
+    found[path.name] = read(path, [])
     # The no-data values.
     add("no_data_nan", nodata=float("nan"), bands=1)
     add("no_data_lowest", nodata=float(np.finfo("float32").min), bands=1)

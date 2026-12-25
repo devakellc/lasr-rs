@@ -1,0 +1,50 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Megaplot.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "cf32c628d02f"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "8fff65d4b839"
+    },
+    {
+      "algoname": "spikefree",
+      "filter": [
+        ""
+      ],
+      "freeze_distance": 3.0,
+      "height_buffer": 0.5,
+      "output": "@OUT@/megaplot_spikefree.tif",
+      "res": 0.5,
+      "uid": "d7eba4b0f9ee"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

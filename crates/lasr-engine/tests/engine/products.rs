@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lasr_core::{Cell, PointCloud, RasterView};
-use lasr_engine::engine::{Connectable, Ended, Engine, Execute, Own, StageChunk, StageRun};
+use lasr_engine::engine::{Connectable, Ended, Engine, Execute, Needs, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline::ProductKind;
+use lasr_engine::pipeline::{ConnectKey, ProductKind};
 use lasr_engine::plan;
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
@@ -18,7 +18,7 @@ use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Input, data, no_files, pool, run, tiles};
+use super::made::{Hooked, Input, data, no_files, pool, run, tiles};
 
 /// How many products there are.
 type Alive = Arc<AtomicUsize>;
@@ -222,7 +222,7 @@ fn ran_with<'t>(
     interrupted: &'t (dyn Fn() -> Option<Signal> + Sync),
 ) -> Ended {
     let engine = Engine::with(plan, |setup| {
-        let connection = setup.connection();
+        let connection = setup.connection(ConnectKey::Connect);
         match setup.index() {
             1 => {
                 assert!(setup.is_taken() && connection.is_none());
@@ -271,7 +271,7 @@ fn a_product_lives_as_long_as_its_chunk() {
         Ok(())
     };
     let taker = |call: &'static str, chunk: &StageChunk<'_>| {
-        let made: &Made = chunk.connected()?;
+        let made: &Made = chunk.connected(ConnectKey::Connect)?;
         assert_eq!(made.of, chunk.plan().name());
         calls.lock().unwrap().push((chunk.plan().place(), call));
         Ok(())
@@ -286,6 +286,45 @@ fn a_product_lives_as_long_as_its_chunk() {
     assert_eq!(calls, expected.into_iter().flatten().collect());
 }
 
+/// It is gone before the chunk merges what it made and gives its output, which can wait
+/// long for the chunks before it.
+#[test]
+fn a_product_does_not_wait_with_the_output() {
+    let input = Input::new(&tiles(), &json!({}), &of_chunk());
+    let plan = input.plan();
+    let alive = Alive::default();
+    let maker = |call: &'static str, chunk: Option<&StageChunk<'_>>| match call {
+        "end" => chunk
+            .unwrap()
+            .give(Made::new("", ProductKind::Raster, 1, &alive)),
+        _ => Ok(()),
+    };
+    let merged = Mutex::new(Vec::new());
+    let taker = |call: &'static str, _: Option<&StageChunk<'_>>| {
+        match call {
+            "commit" => assert_eq!(alive.load(SeqCst), 1),
+            "merge" => merged.lock().unwrap().push(alive.load(SeqCst)),
+            _ => {}
+        }
+        Ok(())
+    };
+    let needs = Needs::default();
+    let engine = Engine::with(&plan, |setup| match setup.index() {
+        1 => Some(Own::new(Hooked {
+            needs,
+            call: &maker,
+        })),
+        2 => Some(Own::new(Hooked {
+            needs,
+            call: &taker,
+        })),
+        _ => None,
+    });
+    let ended = run(engine.unwrap(), &pool(1), &no_files(), |s| s.budget = 1);
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    assert_eq!(merged.into_inner().unwrap(), [0, 0]);
+}
+
 /// The run streams, and the product is there with the batches.
 #[test]
 fn a_product_of_the_run_is_there_in_every_call() {
@@ -294,7 +333,7 @@ fn a_product_of_the_run_is_there_in_every_call() {
     let (alive, calls) = (Alive::default(), AtomicUsize::new(0));
     let made = Made::new("run", ProductKind::Matrix, 1, &alive);
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-        let made: &Made = chunk.connected()?;
+        let made: &Made = chunk.connected(ConnectKey::Connect)?;
         assert_eq!(made.of, "run");
         calls.fetch_add(1, SeqCst);
         Ok(())
@@ -359,7 +398,7 @@ fn a_maker_that_does_wrong_is_told() {
             _ => Ok(()),
         };
         let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-            let _: &Made = chunk.connected()?;
+            let _: &Made = chunk.connected(ConnectKey::Connect)?;
             Ok(())
         };
         let ended = ran(&input, 2, None, &maker, &taker, PLENTY);
@@ -459,6 +498,55 @@ fn a_product_beyond_the_estimate_counts_in_the_need_of_its_chunk() {
     }
 }
 
+/// EN-24, EN-26: what a stage may hold for each point goes by those that the stages which
+/// lead left, and not by those that were read.
+#[test]
+fn a_product_of_deleted_points_is_beyond_the_estimate() {
+    let maker = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"});
+    let taker = json!({"algoname": "transform_with", "connect": "t"});
+    let delete = json!({"algoname": "filter", "filter": ["Intensity > 200"]});
+    let whole = json!({"algoname": "nothing", "loop": true});
+    // The bytes for the 141 points of each chunk, of which some or none are deleted: 70.5
+    // for each.
+    const ALL: u64 = 141 * 141 / 2;
+    for (before, leading) in [(whole, 0), (delete, 1)] {
+        let stages = json!([before, maker, taker]);
+        let input = Input::new(&tiles(), &json!({}), &stages);
+        let plan = input.plan();
+        assert_eq!(plan.in_batches().len(), leading);
+        let (alive, ends) = (Alive::default(), AtomicUsize::new(0));
+        let give = |call: &'static str, chunk: &StageChunk<'_>| {
+            if call == "end" {
+                let before = chunk.runner().counted();
+                chunk.give(Made::new(
+                    "",
+                    ProductKind::Triangulation,
+                    ALL as usize,
+                    &alive,
+                ))?;
+                let more = chunk.runner().counted() - before;
+                let some = more > 0 && more < ALL && (ALL - more) * 2 % 141 < 2;
+                assert!(if leading == 0 { more == 0 } else { some }, "{more}");
+                ends.fetch_add(1, SeqCst);
+            }
+            Ok(())
+        };
+        let engine = Engine::with(&plan, |setup| {
+            let call: Call<'_> = match setup.index() {
+                2 => &give,
+                3 => &|_, _| Ok(()),
+                _ => return None,
+            };
+            let product = None;
+            Some(Own::new(Stage { call, product }))
+        });
+        let (pool, files) = (pool(2), no_files());
+        let ended = run(engine.unwrap(), &pool, &files, |_| {});
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ends.load(SeqCst), 2);
+    }
+}
+
 /// A raster is asked for by what every raster can do, whatever the type of its maker. The
 /// maker is told when it gives none, or other bands than the plan says; and so is a stage
 /// that makes a product for the run and gives one of a chunk.
@@ -468,7 +556,7 @@ fn a_raster_is_taken_whoever_made_it() {
     assert_eq!(input.pipeline.bands(1).len(), 1);
     let alive = Alive::default();
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-        let raster = chunk.connected_raster()?;
+        let raster = chunk.connected_raster(ConnectKey::Connect)?;
         assert_eq!(raster.value(0, Cell { row: 0, col: 0 }), Some(7.0));
         Ok(())
     };
@@ -569,7 +657,7 @@ fn each_piece_of_a_chunk_has_its_product() {
         _ => Ok(()),
     };
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-        let made: &Made = chunk.connected()?;
+        let made: &Made = chunk.connected(ConnectKey::Connect)?;
         let place = chunk.plan().place();
         assert_eq!(made.of, place.to_string());
         taken.lock().unwrap().insert(place);

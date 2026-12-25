@@ -559,7 +559,13 @@ impl HttpClient {
             } else if !is_silence(&error) {
                 observer.replied();
             }
-            classify(error)
+            let is_of_tunnel = matches!(error, ureq::Error::ConnectProxyFailed(_));
+            let (failure, mut cause) = classify(error);
+            let is_refused = is_of_tunnel && failure == Failure::Final && cause != PASSWORD_ASKED;
+            if is_refused && !url.is_https() {
+                cause.push_str(&plain_tunnel(url.port()));
+            }
+            (failure, cause)
         })?;
         observer.replied();
 
@@ -1075,10 +1081,7 @@ fn proxy_failure(reason: &str) -> (Failure, String) {
         .and_then(|rest| rest.split('/').next())
         .and_then(|status| status.parse::<u16>().ok());
     match status {
-        Some(407) => (
-            Failure::Final,
-            "the proxy asks for authentication (407 Proxy Authentication Required)".into(),
-        ),
+        Some(407) => (Failure::Final, PASSWORD_ASKED.into()),
         Some(status @ 400..=499) => (
             Failure::Final,
             format!("the proxy refused the tunnel ({})", status_text(status)),
@@ -1102,6 +1105,22 @@ fn proxy_failure(reason: &str) -> (Failure, String) {
             "the proxy closed the connection without answering".into(),
         ),
     }
+}
+
+const PASSWORD_ASKED: &str =
+    "the proxy asks for authentication (407 Proxy Authentication Required)";
+
+/// What helps when a proxy refuses the tunnel for an `http` address (D414), whose host
+/// the message names already. Empty for the port that proxies allow.
+fn plain_tunnel(port: u16) -> String {
+    if port == 443 {
+        return String::new();
+    }
+    format!(
+        "; lasr-rs asks for a tunnel for http addresses too, here to port {port}, and many \
+         proxies allow port 443 only: use the https address if there is one, or name the host \
+         in NO_PROXY if it can be reached without the proxy"
+    )
 }
 
 /// `ureq`'s resolver, whose failures to resolve a name are reported as such.

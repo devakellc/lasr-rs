@@ -15,7 +15,7 @@ use super::raster_files::{
 use super::rasterize::{moved_before, raster_of_run};
 use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputFiles, OutputPath, ScratchFile};
-use crate::pipeline::Operation;
+use crate::pipeline::{ConnectKey, Operation};
 use crate::plan;
 use crate::raster::{Block, ChunkCells, Layout, Merge, MergedCells, Patch};
 use crate::reads::ReadPlan;
@@ -45,7 +45,10 @@ impl<'p, 'c> WriteCog<'p, 'c> {
         let Operation::WriteCog { resampling } = setup.stage().operation() else {
             return Err(missing());
         };
-        let from = setup.connection().ok_or_else(missing)?.stage;
+        let from = setup
+            .connection(ConnectKey::Connect)
+            .ok_or_else(missing)?
+            .stage;
         let path = plan.outputs().of_run(index).ok_or_else(missing)?.clone();
         let names = pipeline.bands(from);
         let chunks = plan.chunks();
@@ -309,7 +312,7 @@ mod tests {
 
     /// The needs of the stages of a plan, by their places.
     fn needs(plan: &ReadPlan<'_>, budget: u64) -> Vec<Needs> {
-        let mut making = Making::to_look();
+        let mut making = Making::default();
         let stages = 0..plan.pipeline().stages().len();
         let needs = stages.map(|index| {
             let stage = made(&Setup::of(plan, index), &mut making).unwrap();
@@ -409,7 +412,13 @@ mod tests {
                 let tiles = u64::from(grid.tile_rows()) * u64::from(grid.tile_cols());
                 // Of a file each cell has its writer beside it.
                 assert_eq!(most, tiles * place as u64 * MIB);
-                let look = |budget| Outlook::new(plan, budget, 16).unwrap();
+                let look = |budget| {
+                    let run = RunKind {
+                        budget,
+                        keep_going: false,
+                    };
+                    Outlook::new(plan, run, 16).unwrap()
+                };
                 let [small, large] = [100 * MIB, 1 << 40].map(look);
                 for look in [&small, &large] {
                     assert!(look.ending.memory <= look.chunk_memory);
@@ -436,7 +445,11 @@ mod tests {
             stages.extend(names[..cogs].iter().map(|name| cog("r", name)));
             let mut scratch = 0;
             planned(&json!(stages), |plan| {
-                scratch = Outlook::new(plan, 16 * MIB, 16).unwrap().ending.scratch;
+                let run = RunKind {
+                    budget: 16 * MIB,
+                    keep_going: false,
+                };
+                scratch = Outlook::new(plan, run, 16).unwrap().ending.scratch;
             });
             scratch
         };
