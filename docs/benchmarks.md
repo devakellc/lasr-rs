@@ -5026,6 +5026,12 @@ points in four squares, 2.7 of their sides apart:
 - Not remedied: when nearly all points lie on the borders of gaps, as on two
   slanted lines far apart, 179 triangles for each cell among 100,000 points, 263
   before.
+  The shapes of surveys, made 5 km long and at 33 degrees to the axes, with
+  200,000 points, take less: a corridor of 30 m, straight, winding or with
+  corners, and two flight lines 200 m wide and 0.8 or 3 km apart, 1.4 to 3.0 for
+  each cell of a raster; the edges of a road or three wires alone, 7 to 10. The
+  points of such thin lines themselves, as `transform_with` asks for them, take
+  about 100 each in the order of flight, and 190 to 270 in no order.
 - `transform_with` over a triangulation, on 2026-12-25: 1,000,000 points in no
   order all over a square of 3.2 km, whose ground, 1,000,000 points more, lies in
   its four corners. The run took 6.2 and 6.3 s of CPU, and 20.5 and 20.7 before.
