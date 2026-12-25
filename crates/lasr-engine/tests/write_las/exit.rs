@@ -216,7 +216,8 @@ fn large_fixtures_a_laz_file_with_an_index_of_laslib_gives_what_it_gives_without
 
 /// The exit of phase 2a: all that a run writes, point clouds, rasters, vectors and its
 /// result, has the same bytes on 1, 2 and 8 threads, whatever the memory, from each of
-/// the five kinds of source; and from each kind it has the same points.
+/// the five kinds of source; and from each kind it has the same points, rasters and
+/// tops.
 #[test]
 fn the_files_of_a_run_have_the_same_bytes_from_every_kind_of_source() {
     let data = [
@@ -247,6 +248,15 @@ fn the_files_of_a_run_have_the_same_bytes_from_every_kind_of_source() {
             .map(|(i, data)| {
                 let name = format!("f{i}");
                 let path = write_in_chunks(&directory, &name, data, kind, CUBE, Some(200));
+                if kind == Kind::Ept {
+                    // The box of the points, as the header has it; without it the box of
+                    // the dataset is its cube (IO-42).
+                    let at = |i: usize| f64::from_le_bytes(data[i..i + 8].try_into().unwrap());
+                    let mut info: Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    info["boundsConforming"] = json!([187, 203, 219, 179, 195, 211].map(at));
+                    std::fs::write(&path, info.to_string()).unwrap();
+                }
                 path.to_str().unwrap().to_owned()
             })
             .collect();
@@ -302,10 +312,6 @@ fn the_files_of_a_run_have_the_same_bytes_from_every_kind_of_source() {
                         assert!(!loaded, "{what}: no {name}");
                         continue;
                     };
-                    // The box of the dataset is that of its cube, and so is the raster.
-                    if kind == Kind::Ept {
-                        continue;
-                    }
                     let before = of_kinds.entry(name).or_insert_with(|| bytes.clone());
                     assert!(*before == bytes, "{what}: another {name}");
                 }
