@@ -345,8 +345,10 @@ struct Table {
 enum KnownTrees {
     /// By their keys.
     OfRun(HashMap<TreeKey, Known>),
-    /// In a run whose files are run alone, by the file too, whose pieces see the same trees:
-    /// the keys count from its own corner, and another file has them for others.
+    /// In a run whose files are run alone, by the file too, whose pieces see the same trees.
+    /// The cells of its raster count from its own corner, and another file has the same for
+    /// others. Those of a loaded raster count from the corner of that: there the same key is
+    /// one tree, of which each file has a number of its own.
     OfFiles(HashMap<(TreeKey, usize), Known>),
 }
 

@@ -249,7 +249,10 @@ too. In one raster for the run,
 `rasterize` puts a point on the south or east edge of a file, where that is a line
 between cells, into the cell beyond. What `focal`, `pit_fill` and
 `region_growing` make has no value beyond the file: they take the point in its
-last row or column, so it is not lost.
+last row or column, so it is not lost. A raster from `load_raster` goes on beside
+a file: a crown at its edge whose top lies in the next file then has a number
+that no feature has, and in one raster for the run such a tree has two numbers,
+one on each side of the edge.
 
 ## Processing
 
