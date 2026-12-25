@@ -1754,7 +1754,8 @@ A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
 what the chunk read, as can points that would change its triangles: a warning
 then counts the points whose value is not sure, and a larger `buffer` makes them
-fewer. When none of the
+fewer. A file that is run alone, with `independent_files`, is sure of all of
+them but where a raster from `load_raster` goes on beside it. When none of the
 cells that a chunk read has a value, its points get none, although a cell
 farther away may have one: `-` and `+` delete them, and `=` leaves them as they
 are. With `-` and `+` a warning names the chunk and counts the points that are

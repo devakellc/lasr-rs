@@ -235,34 +235,22 @@ fn a_complete_cell_is_that_of_one_chunk() {
             let mut compared = 0;
             let is_alone = catalog["independent_files"] == true;
             for (name, window) in windows(&catalog, reader, &raster) {
-                // The last row and column of a file that is run alone.
-                let mut last_line = [f64::MIN, f64::MAX];
                 if is_alone {
-                    // It has the values that it has without the other file (D442).
+                    // As without the other file, in every cell and with none that lacks a
+                    // point (D442).
                     let (_, file) = name.split_once(' ').unwrap();
                     let own = windows_of(&[&format!("{file}.las")], &catalog, reader, &raster);
-                    let own = own.into_values().next().unwrap();
-                    let values = |window: &Window| -> Vec<_> {
-                        let cells = window.values.iter();
-                        cells
-                            .map(|(at, (values, _))| (*at, values.clone()))
-                            .collect()
-                    };
-                    assert!(values(&window) == values(&own), "{name}");
-                    for place in window.values.keys() {
-                        let [x, y] = place.map(f64::from_bits);
-                        last_line = [last_line[0].max(x), last_line[1].min(y)];
-                    }
+                    assert!(own.into_values().next().unwrap() == window, "{name}");
+                    let mut cells = window.values.values();
+                    assert!(cells.all(|(_, is_complete)| *is_complete), "{name}");
+                    compared += window
+                        .values
+                        .values()
+                        .filter(|(v, _)| v[0].is_some())
+                        .count();
+                    continue;
                 }
                 for (place, (values, is_complete)) in &window.values {
-                    // These cells have the points on the edges of the file, and a filter
-                    // takes them from there, which the raster of both files has beyond.
-                    let [x, y] = place.map(f64::from_bits);
-                    if is_alone && (last > 0 || x == last_line[0] || y == last_line[1]) {
-                        partial += usize::from(!is_complete);
-                        compared += usize::from(values[0].is_some());
-                        continue;
-                    }
                     if !is_complete {
                         partial += 1;
                         continue;
@@ -275,9 +263,8 @@ fn a_complete_cell_is_that_of_one_chunk() {
                 }
             }
             // At the rim of a small circle a filter lacks the points beside the corners of
-            // its window, as `rasterize` does those of its cells (D143), and where another file is in its reach all of them.
-            let lacks = *reader == circle || is_alone;
-            let is_small = last > 0 && lacks;
+            // its window, as `rasterize` does those of its cells (D143).
+            let is_small = last > 0 && *reader == circle;
             assert!(compared > 10 || is_small, "{catalog} {reader}");
         }
     }
@@ -339,18 +326,24 @@ fn a_file_does_not_tell_whether_its_raster_is_taken() {
 #[test]
 fn both_makers_give_the_same_cells() {
     let dir = Dir::new();
-    let file = dir.text("whole.tif");
-    let files = ["coarse.las", "fine.las"].map(|f| data(&format!("synthetic/edges/scales/{f}")));
     let made = json!({"algoname": "rasterize", "uid": "r", "res": 1.5, "method": "z_mean"});
-    let mut written = made.clone();
-    written["output"] = json!(file);
-    let input = Input::new(&files, &json!({}), &json!([written]));
-    let plan = input.plan();
-    let to = OutputFiles::new(false, None).unwrap();
-    let ended = run(Engine::new(&plan).unwrap(), &pool(2), &to, |_| {});
-    assert_eq!(ended.message, None);
-
-    let loaded = json!({"algoname": "load_raster", "uid": "r", "file": file});
+    // Loads what a run over these files writes.
+    let loaded = |names: &[&str]| {
+        let file = dir.text(&format!("{}.tif", names.concat()));
+        let files = names
+            .iter()
+            .map(|f| data(&format!("synthetic/edges/scales/{f}")));
+        let files: Vec<_> = files.collect();
+        let mut written = made.clone();
+        written["output"] = json!(file);
+        let input = Input::new(&files, &json!({}), &json!([written]));
+        let plan = input.plan();
+        let to = OutputFiles::new(false, None).unwrap();
+        let ended = run(Engine::new(&plan).unwrap(), &pool(2), &to, |_| {});
+        assert_eq!(ended.message, None);
+        json!({"algoname": "load_raster", "uid": "r", "file": file})
+    };
+    let of_both = loaded(&["coarse.las", "fine.las"]);
     let whole = json!({"algoname": "reader"});
     let [x0, y0, x1, y1] = bounds();
     let (x, y, w) = (f64::midpoint(x0, x1), f64::midpoint(y0, y1), x1 - x0);
@@ -366,7 +359,19 @@ fn both_makers_give_the_same_cells() {
         (json!({"buffer": 3}), &circle),
     ] {
         let of_points = windows(&catalog, reader, from_ref(&made));
-        let of_file = windows(&catalog, reader, from_ref(&loaded));
+        let of_file = match catalog["independent_files"] == true {
+            false => windows(&catalog, reader, from_ref(&of_both)),
+            // Of a file that is run alone the raster is its own (D442).
+            true => {
+                let own = |name: &String| {
+                    let file = format!("{}.las", name.split_once(' ').unwrap().1);
+                    let raster = loaded(&[&file]);
+                    let own = windows_of(&[&file], &catalog, reader, from_ref(&raster));
+                    (name.clone(), own.into_values().next().unwrap())
+                };
+                of_points.keys().map(own).collect()
+            }
+        };
         assert!(of_points.keys().eq(of_file.keys()));
         let mut compared = 0;
         for (name, window) in &of_points {

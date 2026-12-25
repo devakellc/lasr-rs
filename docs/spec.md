@@ -994,8 +994,9 @@ ymax' = round((ymax − r/2) / r) × r + r
   did not keep (DM-23), by where the boxes of the files let points be (OQ-342).
   The test is made for each cell: for a circle against the disc grown by the
   buffer, and for chunks that read their file alone against the boxes of the
-  others. In a file written per chunk, only the cells of the aligned core region
-  are written. In a merged raster a chunk writes:
+  others. With `independent_files` all are complete, since a file has no
+  neighbour there (ST-11, D442). In a file written per chunk, only the cells of
+  the aligned core region are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
     (DM-31). With queries and a buffer they are written in the cells of the
@@ -10343,5 +10344,7 @@ Files that are run alone (2026-12-25):
 - DM-30 says on which grid later stages take the raster of a file with
   `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
   edge of a file on a line of cells gave other filters, tops and crowns when
-  another file reached beyond it.
+  another file reached beyond it. All cells of such a file are complete, so no
+  warning calls the value of a point not sure for the files beside it, and none
+  advises a larger `buffer`, which `independent_files` excludes.
 - New: D442, the case `independent_files_filters`.

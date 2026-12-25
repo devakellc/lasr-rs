@@ -164,6 +164,9 @@ fn check(seeds: impl IntoIterator<Item = u64>) -> Seen {
             (made, places.into_iter().collect::<BTreeMap<_, _>>())
         };
         let (all, places) = of(&files);
+        // Every value is sure, since nothing is beside a file.
+        let told = all.warnings.iter().any(|text| text.contains("sure"));
+        assert!(!told, "seed {seed} {boxes:?}: {:?}", all.warnings);
         let (mut filtered, mut grown) = (Vec::new(), Vec::new());
         for (at, file) in files.iter().enumerate() {
             let (alone, own) = of(std::slice::from_ref(file));
@@ -235,4 +238,93 @@ fn large_fixtures_many_files_give_what_they_give_alone() {
     let on_lines = seen.on_lines.iter().flatten();
     assert!(on_lines.clone().all(|&n| n > 5), "{:?}", seen.on_lines);
     assert!(seen.shared.iter().all(|&n| n > 100), "{:?}", seen.shared);
+}
+
+/// Nor do the stages that look at triangles and neighbours call anything not sure in a file
+/// that is run alone, or advise a `buffer`, which they do in a run over both files.
+#[test]
+fn no_stage_advises_a_buffer_for_a_file_alone() {
+    let dir = Dir::new();
+    let mut r = Rng(5);
+    let boxes = [[0.0, 0.0, 140.0, 90.0], [140.6, 0.0, 300.0, 90.0]];
+    let files = written(&dir, &boxes.map(|b| tile(&mut r, b, 12)));
+    let stages = |dir: &Dir| {
+        json!([
+            {"algoname": "triangulate", "uid": "m", "max_edge": 0, "use_attribute": "Z",
+                "output": dir.text("*_m.geojson")},
+            {"algoname": "rasterize", "uid": "r", "connect": "m", "res": 1,
+                "output": dir.text("*_r.tif")},
+            {"algoname": "focal", "connect": "r", "size": 3, "fun": "mean",
+                "output": dir.text("*_f.tif")},
+            {"algoname": "hulls", "connect": "m", "output": dir.text("*_h.geojson")},
+            {"algoname": "svd", "k": 8, "r": 0, "features": "s"},
+            {"algoname": "transform_with", "connect": "m"},
+        ])
+    };
+    let warnings = |catalog: Value| -> Vec<String> {
+        let told = run(&files, &catalog, &stages, 2).warnings.into_iter();
+        told.filter(|w| w.contains("buffer") || w.contains("sure"))
+            .collect()
+    };
+    let both = warnings(json!({}));
+    println!("{both:?}");
+    assert!(both.len() > 2, "{both:?}");
+    let alone = warnings(json!({"independent_files": true}));
+    assert!(alone.is_empty(), "{alone:?}");
+}
+
+/// Two files that lie apart, and points without a cell that has a value, which take the
+/// nearest one. With both files in one run that can lie in the other, or beyond what a
+/// chunk has read, and a warning says so. A file that is run alone has no other: each value
+/// is sure, whether of `rasterize` or of a filter. A raster of another run can go on beside
+/// the file, and there no larger `buffer` is advised, which `independent_files` excludes.
+#[test]
+fn a_file_alone_is_sure_of_its_nearest_cells() {
+    let dir = Dir::new();
+    // The first points of each file are low, and only these are in the raster.
+    let points = |x: i32, low: i32| -> Vec<[i32; 3]> {
+        let of = |i: i32| [x + 100 * i + 50, 50 + 100 * (i % 5), 2000];
+        let mut all: Vec<_> = (0..20).map(of).collect();
+        all.extend((0..5).map(|i| [low, 50 + 100 * i, 100 + i]));
+        all
+    };
+    let files = written(&dir, &[points(0, 50), points(2300, 2350)]);
+    let raster = json!({"algoname": "rasterize", "uid": "r", "res": 1, "method": "max",
+        "filter": "Z < 10"});
+    let whole = dir.text("whole.tif");
+    let mut written = raster.clone();
+    written["output"] = whole.clone().into();
+    let made = run(&files, &json!({}), &|_| json!([written]), 1);
+    assert!(made.warnings.is_empty());
+    let loaded = json!({"algoname": "load_raster", "uid": "r", "file": whole});
+    let focal = json!({"algoname": "focal", "uid": "f", "connect": "r", "size": 1, "fun": "max"});
+    let alone = json!({"independent_files": true});
+    for (stages, is_loaded) in [
+        (vec![raster.clone()], false),
+        (vec![raster, focal], false),
+        (vec![loaded], true),
+    ] {
+        for (catalog, is_alone) in [(json!({}), false), (alone.clone(), true)] {
+            let of = |dir: &Dir| {
+                let mut all = stages.clone();
+                let last = all.last().unwrap()["uid"].clone();
+                all.push(json!({"algoname": "transform_with", "connect": last}));
+                all.push(json!({"algoname": "write_las", "output": dir.text("*.las")}));
+                Value::Array(all)
+            };
+            let warnings = run(&files, &catalog, &of, 2).warnings;
+            let unsure: Vec<_> = warnings.iter().filter(|w| w.contains("not sure")).collect();
+            println!("{is_loaded} {is_alone}: {warnings:?}");
+            assert_eq!(
+                unsure.len(),
+                usize::from(is_loaded || !is_alone),
+                "{warnings:?}"
+            );
+            for warning in unsure {
+                assert_eq!(warning.contains("larger than"), !is_alone, "{warning}");
+                let helps = "; a `buffer`, without `independent_files`, makes them fewer";
+                assert_eq!(warning.ends_with(helps), is_alone, "{warning}");
+            }
+        }
+    }
 }

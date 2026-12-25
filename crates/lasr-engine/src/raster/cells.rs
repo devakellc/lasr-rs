@@ -578,8 +578,9 @@ impl MergedCells {
     }
 
     /// The cells of the [window](Self::around) of a chunk that have every point which
-    /// they would have in a run of one chunk. The outermost ones may lack some, and with
-    /// `independent_files` those where other files are.
+    /// they would have in a run of one chunk. The outermost ones may lack some, and where
+    /// files are read alone without a buffer those where other files are. With
+    /// `independent_files` a file has no neighbour, and none lacks any.
     ///
     /// `reach` is how far around a cell the points lie that its value goes by, beside
     /// those that count in it: 0 for `rasterize`.
@@ -590,7 +591,7 @@ impl MergedCells {
     pub fn complete(&self, chunks: &Chunks, chunk: &Chunk, reach: f64) -> Result<Complete, Error> {
         let window = self.around(chunk)?;
         let (all, grid) = (window.hull, window.grid);
-        let Some(core) = chunk.core().bounds() else {
+        let Some(core) = chunk.core().bounds().filter(|_| !self.independent) else {
             return Ok(Complete::from(&all));
         };
         // Not further out than its points are kept (DM-23), which is a little more than
