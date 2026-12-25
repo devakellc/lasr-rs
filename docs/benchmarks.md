@@ -5095,6 +5095,7 @@ PIECES=readers tools/bench/night.sh "$RUNS/readers"
 | 7 | What no exit asks for, each on any other day: `PIECES=` `tiles` 35 min (with `CHECKED`), `raster` 1 h 40 min, `surfaces` 35 min, `terrain` 1 h 10 min, `rest` 35 min, `second` 5 min, `hosts` 1 h 40 min | 6 h 20 min in all |
 | 8 | COPC files beside lasR (D370): `PIECES="copc copc-orders"` | 1 h 40 min and 1 h 30 min |
 | 9 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min |
+| 10 | Optional, and nothing that 0.1.0 needs: the threads of `classify_with_csf` that sleep while they wait. Only on the branch `csf-threads`: see below | 10 min, a guess |
 
 The lengths are for the server of P1-11 and were computed, not measured, but for
 step 6. A desktop with a higher clock should need less. The remote query takes
@@ -5109,6 +5110,18 @@ before it begins, and `machine.py check octree` does so alone:
 python3 tools/bench/engine.py octree "$RUNS/four.copc.laz"
 PIECES=numbers OCTREE=$RUNS/four.copc.laz tools/bench/night.sh "$RUNS/numbers"
 ```
+
+Step 10 decides whether the branch `csf-threads` is merged: whether its threads
+gain or lose on a quiet machine. The script is in no other branch. From the root
+of a checkout of it, with nothing else running:
+
+```sh
+python3 tools/bench/csf_threads.py
+```
+
+It needs no lasR, no Docker and no tiles, and writes only to
+`target/csf-threads`. What is wanted of it is the table at its end and the line
+with the processors and the load, which it prints and does not store.
 
 **Where the results land**: in `tables.md` of each piece below the directory
 that was named, as `$RUNS/exits/exits-program/tables.md`, and the raw log beside
