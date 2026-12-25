@@ -5128,8 +5128,10 @@ It needs no lasR, no Docker and no tiles, and writes only to
 line with the processors and the load, which it prints and does not store.
 
 **To stop**: Ctrl-C, at any point. What was measured until then stays, processes
-and containers end, `/dev/shm` is freed within seconds, and the last line says how
-to go on.
+and containers end, `/dev/shm` is freed within seconds, and the last line says
+how to go on. A closed terminal or a lost connection does not do that and can
+leave a container running up to its limit of 55 minutes, so start a run of hours
+in `tmux` or `screen`, also over ssh and in WSL.
 
 **Where the results land**: in `tables.md` of each piece below the directory
 that was named, as `$RUNS/exits/exits-program/tables.md`, and the raw log beside
