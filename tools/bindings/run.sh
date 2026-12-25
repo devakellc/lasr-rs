@@ -2,6 +2,8 @@
 # lasR's own tests of R and Python against lasr-rs; see README.md here.
 #   run.sh build          the image, on top of the reference image
 #   run.sh check <lasr>   the tests through the program, against known.tsv
+#   run.sh check <liblasr_capi.so>   the same through the C interface, and whether
+#                         Ctrl-C stops a run in R and in Python
 #   run.sh update <lasr>  the same, and a new known.tsv
 #   run.sh write <lasr>   through lasR too, and a new known.tsv
 # LASR_RS_RUNS is an empty or old directory for what the tests write (default
@@ -13,12 +15,13 @@ if [ "${1:-}" = build ]; then
   exec docker build --platform linux/amd64 -t "$image" \
     --build-arg REFERENCE="${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:c16f7aa9}" "$here"
 fi
-case ${1:-} in check|update|write) ;; *) sed -n '2,9p' "$0" >&2; exit 2 ;; esac
-[ -f "${2:-}" ] && [ -x "$2" ] || { echo "no program: ${2:-}" >&2; exit 2; }
-program=$(realpath "$2"); runs=${LASR_RS_RUNS:-$repo/data/bindings}; mkdir -p "$runs"
+case ${1:-} in check|update|write) ;; *) sed -n '2,11p' "$0" >&2; exit 2 ;; esac
+[ -f "${2:-}" ] && [ -x "$2" ] || { echo "no program or library: ${2:-}" >&2; exit 2; }
+program=$(realpath "$2"); name=lasr; case $program in *.so) name=liblasr_capi.so ;; esac
+runs=${LASR_RS_RUNS:-$repo/data/bindings}; mkdir -p "$runs"
 through() {
   docker run --rm --name "lasr-rs-bindings-$1-$$" --platform linux/amd64 --network none --cpus "${JOBS:-2}" --user "$(id -u):$(id -g)" \
-    -e JOBS="${JOBS:-2}" -v "$repo:/work:ro" -v "$program:/lasr/lasr:ro" -v "$runs:/runs" \
+    -e JOBS="${JOBS:-2}" -v "$repo:/work:ro" -e LASR="/lasr/$name" -v "$program:/lasr/$name:ro" -v "$runs:/runs" \
     "$image" sh /work/tools/bindings/inside.sh "$1"
 }
 [ "$1" != write ] || through lasr

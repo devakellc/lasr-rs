@@ -1,12 +1,13 @@
 [workspace]
 resolver = "3"
-# The five crates of AR-1. Which may depend on which is checked by
+# The six crates of AR-1. Which may depend on which is checked by
 # crates/lasr-cli/tests/workspace_rules.rs.
 members = [
     "crates/lasr-core",
     "crates/lasr-io",
     "crates/lasr-algo",
     "crates/lasr-engine",
+    "crates/lasr-capi",
     "crates/lasr-cli",
 ]
 # Throwaway measurement programs of phase 0 (docs/benchmarks.md), and the
@@ -27,7 +28,7 @@ publish = false
 # code are at "deny" and fail any build.
 [workspace.lints.rust]
 missing_docs = "warn"
-# lasr-core and lasr-engine allow `unsafe` in one module each; the other
+# lasr-core, lasr-engine and lasr-capi allow `unsafe` in one module each; the other
 # crates forbid it at their root (QR-15).
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

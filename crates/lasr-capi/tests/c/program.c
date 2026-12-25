@@ -1,0 +1,523 @@
+/* A program that uses the library as any other in C would: tests/c_program.rs compiles
+   it with the compiler of the platform, with and without the address sanitizer, and
+   runs it: program <a small LAS file> <one with damage> <an empty directory>. Alone it
+   says whether its library reads servers, by which the test tells one from another.
+   It writes what the library gives to files in that directory, for the test to hold
+   against the schemas. */
+
+#if !defined(_WIN32)
+#define _GNU_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#if defined(_MSC_VER)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
+#include "lasr.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(what) \
+    ((what) ? (void)0 : (fprintf(stderr, "line %d: %s\n", __LINE__, #what), exit(1)))
+#define HAS(text, part) CHECK((text) && strstr((text), (part)))
+
+#if defined(_WIN32)
+#include <windows.h>
+typedef HANDLE thread;
+typedef DWORD(WINAPI *body)(LPVOID);
+#define BODY(name) static DWORD WINAPI name(LPVOID given)
+#define BODY_END return 0
+static thread begin(body work, void *given) {
+    thread made = CreateThread(NULL, 0, work, given, 0, NULL);
+    CHECK(made);
+    return made;
+}
+static void join(thread made) {
+    CHECK(WaitForSingleObject(made, INFINITE) == WAIT_OBJECT_0);
+    CloseHandle(made);
+}
+static void pause_for(int milliseconds) { Sleep(milliseconds); }
+#else
+#include <dirent.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+typedef pthread_t thread;
+typedef void *(*body)(void *);
+#define BODY(name) static void *name(void *given)
+#define BODY_END return NULL
+static thread begin(body work, void *given) {
+    thread made;
+    CHECK(pthread_create(&made, NULL, work, given) == 0);
+    return made;
+}
+static void join(thread made) { CHECK(pthread_join(made, NULL) == 0); }
+static void pause_for(int milliseconds) { usleep(1000 * (unsigned)milliseconds); }
+#endif
+
+static const char *las, *damaged, *dir;
+
+/* JSON of a name: Windows has backslashes in them. */
+static void quote(char *to, const char *name) {
+    for (*to++ = '"'; *name; *to++ = *name++)
+        if (*name == '\\' || *name == '"') *to++ = '\\';
+    strcpy(to, "\"");
+}
+
+static lasr_pipeline *pipeline_of(const char *file, const char *chunk, const char *processing,
+                                  const char *stages) {
+    char name[2048], text[16384];
+    quote(name, file);
+    snprintf(text, sizeof text,
+             "{\"processing\": {%s}, \"pipeline\": [{\"algoname\": \"build_catalog\", "
+             "\"chunk\": %s, \"files\": [%s]}, {\"algoname\": \"reader\"}, %s]}",
+             processing, chunk, name, stages);
+    lasr_pipeline *made = lasr_pipeline_from_text(text);
+    if (lasr_pipeline_error(made)) fprintf(stderr, "%s\n", lasr_pipeline_error(made));
+    CHECK(!lasr_pipeline_error(made));
+    /* It is a copy that the library has. */
+    memset(text, 'x', sizeof text - 1);
+    return made;
+}
+
+#define SUMMARY "{\"algoname\": \"summarise\"}"
+
+/* Many events, and a file for each run to remove. */
+static lasr_pipeline *long_pipeline(void) {
+    char name[2048], file[1024], stages[4096] = "";
+    int i;
+    snprintf(file, sizeof file, "%s/all.las", dir);
+    quote(name, file);
+    for (i = 0; i < 4; i++) strcat(stages, "{\"algoname\": \"info\"}, ");
+    snprintf(stages + strlen(stages), sizeof stages - strlen(stages),
+             "{\"algoname\": \"write_las\", \"output\": %s}", name);
+    return pipeline_of(las, "1.5", "", stages);
+}
+
+/* Each text in one line: a line end within JSON is a space, since one in a string is
+   escaped. */
+static void keep(const char *name, const char *text) {
+    char path[2048];
+    FILE *file;
+    CHECK(text);
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    file = fopen(path, "ab");
+    CHECK(file);
+    for (; *text; text++) fputc(*text == '\n' ? ' ' : *text, file);
+    CHECK(fputc('\n', file) == '\n' && fclose(file) == 0);
+}
+
+static int is_there(const char *name) {
+    char path[2048];
+    FILE *file;
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    file = fopen(path, "rb");
+    if (file) fclose(file);
+    return file != NULL;
+}
+
+static void null_and_wrong_texts(void) {
+    const char *event = "not touched";
+    const char *names[2];
+    lasr_pipeline *pipeline;
+    lasr_run *run;
+
+    HAS(lasr_version(), ".");
+    HAS(lasr_reference_version(), ".");
+    CHECK(lasr_has_remote() == 0 || lasr_has_remote() == 1);
+
+    HAS(lasr_pipeline_error(NULL), "null");
+    CHECK(!lasr_pipeline_error_line(NULL) && !lasr_pipeline_error_column(NULL));
+    CHECK(!lasr_pipeline_error_stage(NULL) && !lasr_pipeline_describe(NULL));
+    lasr_pipeline_free(NULL);
+    HAS(lasr_run_error(NULL), "null");
+    CHECK(!lasr_run_result(NULL) && !lasr_run_report(NULL) && !lasr_run_plan_json(NULL));
+    CHECK(!lasr_run_plan_text(NULL) && !lasr_run_info_json(NULL) && !lasr_run_info_text(NULL));
+    CHECK(lasr_run_kind(NULL) == LASR_REFUSED && lasr_run_wait(NULL) == LASR_REFUSED);
+    CHECK(lasr_run_next(NULL, 1000, NULL) == LASR_ENDED);
+    CHECK(lasr_run_next(NULL, 1000, &event) == LASR_ENDED && !event);
+    lasr_run_stop(NULL);
+    lasr_run_free(NULL);
+
+    run = lasr_run_start(NULL, NULL);
+    CHECK(run && lasr_run_kind(run) == LASR_REFUSED);
+    HAS(lasr_run_error(run), "null");
+    lasr_run_free(run);
+    run = lasr_run_info(NULL, 1);
+    CHECK(lasr_run_wait(run) == LASR_REFUSED);
+    lasr_run_free(run);
+    names[0] = las;
+    names[1] = NULL;
+    run = lasr_run_info(names, 2);
+    CHECK(lasr_run_wait(run) == LASR_REFUSED);
+    HAS(lasr_run_error(run), "source 2");
+    lasr_run_free(run);
+
+    pipeline = lasr_pipeline_from_text(NULL);
+    HAS(lasr_pipeline_error(pipeline), "null");
+    lasr_pipeline_free(pipeline);
+    pipeline = lasr_pipeline_from_text("\xff{}");
+    HAS(lasr_pipeline_error(pipeline), "UTF-8");
+    lasr_pipeline_free(pipeline);
+    pipeline = lasr_pipeline_from_text("{\n  \"pipeline\": [");
+    CHECK(lasr_pipeline_error_line(pipeline) == 2 && lasr_pipeline_error_column(pipeline) > 0);
+    lasr_pipeline_free(pipeline);
+    pipeline = lasr_pipeline_from_file("no_such.json");
+    HAS(lasr_pipeline_error(pipeline), "no_such.json");
+    /* It can be given on, and the error is found at the end. */
+    run = lasr_run_plan(pipeline, NULL);
+    CHECK(lasr_run_wait(run) == LASR_REFUSED);
+    HAS(lasr_run_error(run), "no_such.json");
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+}
+
+static void every_outcome(void) {
+    const char *names[2], *event, *result;
+    char *options;
+    int events = 0, next;
+    lasr_pipeline *pipeline = pipeline_of(las, "1.5", "", "{\"algoname\": \"info\"}, " SUMMARY);
+    lasr_run *run;
+
+    /* Completed. What was given is overwritten and freed at once. */
+    keep("pipeline", lasr_pipeline_describe(pipeline));
+    options = malloc(64);
+    CHECK(options);
+    strcpy(options, "{\"threads\": 2}");
+    run = lasr_run_start(pipeline, options);
+    memset(options, 'x', 63);
+    free(options);
+    lasr_pipeline_free(pipeline);
+    while ((next = lasr_run_next(run, 100, &event)) != LASR_ENDED) {
+        CHECK((next == LASR_EVENT) == (event != NULL));
+        if (next == LASR_EVENT) keep("event", event), events++;
+    }
+    CHECK(events > 2 && !event && lasr_run_next(run, 1000, &event) == LASR_ENDED);
+    CHECK(lasr_run_kind(run) == LASR_COMPLETED && lasr_run_wait(run) == LASR_COMPLETED);
+    CHECK(!lasr_run_error(run));
+    result = lasr_run_result(run);
+    HAS(result, "npoints");
+    keep("result", result);
+    keep("report", lasr_run_report(run));
+    CHECK(lasr_run_result(run) == result);
+    CHECK(!lasr_run_plan_json(run) && !lasr_run_plan_text(run));
+    CHECK(!lasr_run_info_json(run) && !lasr_run_info_text(run));
+    lasr_run_free(run);
+
+    /* Nobody takes the events until it has ended: they are there, also after the
+       questions how it ended. */
+    pipeline = pipeline_of(las, "1.5", "", "{\"algoname\": \"info\"}, " SUMMARY);
+    run = lasr_run_start(pipeline, NULL);
+    while (lasr_run_kind(run) == LASR_RUNNING) pause_for(1);
+    CHECK(lasr_run_wait(run) == LASR_COMPLETED && lasr_run_result(run));
+    for (events = 0; lasr_run_next(run, 0, &event) == LASR_EVENT;)
+        events += strstr(event, "\"text\"") != NULL;
+    CHECK(events);
+    lasr_run_free(run);
+
+    /* The plan. */
+    run = lasr_run_plan(pipeline, NULL);
+    CHECK(lasr_run_wait(run) == LASR_COMPLETED);
+    keep("plan", lasr_run_plan_json(run));
+    CHECK(lasr_run_plan_text(run) && strcmp(lasr_run_plan_text(run), lasr_run_plan_json(run)));
+    CHECK(!lasr_run_result(run) && !lasr_run_info_json(run));
+    lasr_run_free(run);
+
+    /* Refused, by its options. */
+    run = lasr_run_start(pipeline, "{\"thread\": 2}");
+    CHECK(lasr_run_wait(run) == LASR_REFUSED);
+    HAS(lasr_run_error(run), "thread");
+    lasr_run_free(run);
+    run = lasr_run_start(pipeline, "\xff");
+    CHECK(lasr_run_wait(run) == LASR_REFUSED);
+    HAS(lasr_run_error(run), "UTF-8");
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+
+    /* Refused, by its source. */
+    pipeline = pipeline_of("no_such.las", "0", "", SUMMARY);
+    run = lasr_run_start(pipeline, NULL);
+    CHECK(lasr_run_wait(run) == LASR_REFUSED);
+    HAS(lasr_run_error(run), "no_such.las");
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+
+    /* Failed, by a file with damage. */
+    pipeline = pipeline_of(damaged, "0", "", SUMMARY);
+    run = lasr_run_start(pipeline, NULL);
+    CHECK(lasr_run_wait(run) == LASR_FAILED);
+    CHECK(lasr_run_error(run) && !lasr_run_result(run));
+    keep("report", lasr_run_report(run));
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+
+    /* The headers, and incomplete, by a source that is not there. */
+    names[0] = las;
+    names[1] = "no_such.las";
+    run = lasr_run_info(names, 1);
+    CHECK(lasr_run_wait(run) == LASR_COMPLETED && !lasr_run_error(run));
+    keep("info", lasr_run_info_json(run));
+    CHECK(lasr_run_info_text(run) && strcmp(lasr_run_info_text(run), lasr_run_info_json(run)));
+    CHECK(!lasr_run_result(run));
+    lasr_run_free(run);
+    run = lasr_run_info(names, 2);
+    CHECK(lasr_run_wait(run) == LASR_INCOMPLETE);
+    CHECK(lasr_run_error(run) && lasr_run_info_json(run));
+    lasr_run_free(run);
+}
+
+BODY(stop_it) {
+    pause_for(5);
+    lasr_run_stop(given);
+    BODY_END;
+}
+
+BODY(wait_for_it) {
+    CHECK(lasr_run_wait(given) == LASR_STOPPED);
+    BODY_END;
+}
+
+/* Until the run has begun: its text is there, and it stands still soon, since it has more
+   to say than it keeps. */
+static void until_a_text(lasr_run *run) {
+    const char *event;
+    do
+        CHECK(lasr_run_next(run, 10000, &event) == LASR_EVENT);
+    while (!strstr(event, "\"text\""));
+}
+
+static void stopped_and_freed(void) {
+    lasr_pipeline *pipeline = long_pipeline();
+    int i;
+    for (i = 0; i < 20; i++) {
+        const char *event;
+        thread stopper, waiters[2];
+        lasr_run *run = lasr_run_start(pipeline, NULL);
+        until_a_text(run);
+        CHECK(lasr_run_kind(run) == LASR_RUNNING && !lasr_run_error(run));
+        CHECK(!lasr_run_result(run) && !lasr_run_report(run));
+        /* One thread takes the events and another stops it, then two wait. */
+        stopper = begin(stop_it, run);
+        while (lasr_run_next(run, 1000, &event) != LASR_ENDED) {}
+        waiters[0] = begin(wait_for_it, run);
+        waiters[1] = begin(wait_for_it, run);
+        join(waiters[0]);
+        join(waiters[1]);
+        join(stopper);
+        CHECK(lasr_run_error(run) && !lasr_run_result(run));
+        keep("report", lasr_run_report(run));
+        lasr_run_free(run);
+        CHECK(!is_there("all.las"));
+
+        /* Freed while it goes on. */
+        run = lasr_run_start(pipeline, NULL);
+        if (i % 2) until_a_text(run);
+        lasr_run_free(run);
+        CHECK(!is_there("all.las"));
+    }
+    lasr_pipeline_free(pipeline);
+}
+
+#if !defined(_WIN32)
+
+static int entries(const char *of) {
+    DIR *open = opendir(of);
+    int count = 0;
+    CHECK(open);
+    while (readdir(open)) count++;
+    closedir(open);
+    return count;
+}
+
+static void handler(int signal) { (void)signal; }
+
+/* What belongs to the process is as it was (BN-5). */
+static void the_process_stays(void) {
+    struct rlimit before, after;
+    int files = entries("/dev/fd"), names = entries(dir), i;
+    lasr_pipeline *pipeline = long_pipeline();
+    signal(SIGINT, handler);
+    CHECK(getrlimit(RLIMIT_NOFILE, &before) == 0);
+    for (i = 0; i < 5; i++) {
+        lasr_run *run = lasr_run_start(pipeline, NULL);
+        until_a_text(run);
+        lasr_run_free(run);
+    }
+    lasr_pipeline_free(pipeline);
+    CHECK(getrlimit(RLIMIT_NOFILE, &after) == 0 && before.rlim_cur == after.rlim_cur);
+    CHECK(signal(SIGINT, SIG_DFL) == handler);
+    CHECK(entries("/dev/fd") == files && entries(dir) == names);
+}
+
+/* A pipeline whose log goes to a named pipe: nothing happens until somebody reads it. */
+static lasr_pipeline *with_log(char *path, size_t size) {
+    char name[2048], processing[4096];
+    snprintf(path, size, "%s/pipe", dir);
+    CHECK(mkfifo(path, 0600) == 0);
+    quote(name, path);
+    snprintf(processing, sizeof processing, "\"log_file\": %s", name);
+    return pipeline_of(las, "1.5", processing, SUMMARY);
+}
+
+BODY(take_all) {
+    const char *event;
+    while (lasr_run_next(given, UINT32_MAX, &event) != LASR_ENDED) {}
+    BODY_END;
+}
+
+/* A question does not wait for a thread that waits for an event: none comes before the
+   pipe is read, which is after the answers. If one waits, the alarm ends the program. */
+static void asked_while_another_waits(void) {
+    char path[1024];
+    lasr_pipeline *pipeline = with_log(path, sizeof path);
+    lasr_run *run = lasr_run_start(pipeline, NULL);
+    thread taker = begin(take_all, run);
+    FILE *pipe;
+    pause_for(300);
+    alarm(60);
+    CHECK(lasr_run_kind(run) == LASR_RUNNING && !lasr_run_error(run) && !lasr_run_result(run));
+    alarm(0);
+    pipe = fopen(path, "r");
+    CHECK(pipe);
+    while (fgetc(pipe) != EOF) {}
+    fclose(pipe);
+    join(taker);
+    CHECK(lasr_run_kind(run) == LASR_COMPLETED);
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+    unlink(path);
+}
+
+/* Both signals have their default action here, and end a program (D441). */
+static void writes_that_fail(void) {
+    char path[1024];
+    sigset_t before, after;
+    lasr_pipeline *pipeline;
+    lasr_run *run;
+    FILE *pipe;
+    signal(SIGPIPE, SIG_DFL);
+    signal(SIGXFSZ, SIG_DFL);
+    pthread_sigmask(SIG_SETMASK, NULL, &before);
+    CHECK(!sigismember(&before, SIGPIPE) && !sigismember(&before, SIGXFSZ));
+
+    /* A log to a pipe whose reader goes. */
+    pipeline = with_log(path, sizeof path);
+    run = lasr_run_start(pipeline, NULL);
+    pipe = fopen(path, "r");
+    CHECK(pipe && fgetc(pipe) != EOF);
+    fclose(pipe);
+    CHECK(lasr_run_wait(run) == LASR_COMPLETED);
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+    unlink(path);
+
+#if !defined(__APPLE__)
+    /* A file beyond the limit. macOS sends the signal to the process. */
+    {
+        struct rlimit all, small;
+        CHECK(getrlimit(RLIMIT_FSIZE, &all) == 0);
+        small = all;
+        small.rlim_cur = 4096;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small) == 0);
+        pipeline = long_pipeline();
+        run = lasr_run_start(pipeline, NULL);
+        CHECK(lasr_run_wait(run) == LASR_FAILED);
+        HAS(lasr_run_error(run), "File too large");
+        lasr_run_free(run);
+        lasr_pipeline_free(pipeline);
+        CHECK(setrlimit(RLIMIT_FSIZE, &all) == 0 && !is_there("all.las"));
+    }
+#endif
+    pthread_sigmask(SIG_SETMASK, NULL, &after);
+    CHECK(!sigismember(&after, SIGPIPE) && !sigismember(&after, SIGXFSZ));
+}
+
+/* A run whose stages have loops in parallel, to its end. */
+static void a_run_in_parallel(void) {
+    lasr_pipeline *pipeline = pipeline_of(
+        las, "0", "",
+        "{\"algoname\": \"rasterize\", \"uid\": \"r\", \"res\": 1, \"window\": 1, \"method\": "
+        "\"max\", \"output\": \"\"}, {\"algoname\": \"focal\", \"connect\": \"r\", \"size\": 3, "
+        "\"fun\": \"mean\", \"output\": \"\"}, {\"algoname\": \"pit_fill\", \"connect\": \"r\", "
+        "\"output\": \"\"}, " SUMMARY);
+    lasr_run *run = lasr_run_start(pipeline, "{\"threads\": 4}");
+    int kind = lasr_run_wait(run);
+    if (kind != LASR_COMPLETED) fprintf(stderr, "%s\n", lasr_run_error(run));
+    CHECK(kind == LASR_COMPLETED);
+    lasr_run_free(run);
+    lasr_pipeline_free(pipeline);
+}
+
+static void wait_for_child(pid_t child) {
+    int status;
+    CHECK(child > 0 && waitpid(child, &status, 0) == child);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void forked(void) {
+    lasr_pipeline *pipeline = long_pipeline();
+    int i;
+    for (i = 0; i < 10; i++) {
+        lasr_run *run;
+        pid_t child;
+        /* While no run goes on, the child has runs of its own. */
+        a_run_in_parallel();
+        child = fork();
+        if (!child) {
+            alarm(60);
+            a_run_in_parallel();
+            _exit(0);
+        }
+        wait_for_child(child);
+
+        /* While one goes on, the child lets go of it, and the parent keeps it. */
+        run = lasr_run_start(pipeline, NULL);
+        until_a_text(run);
+        child = fork();
+        if (!child) {
+            const char *event;
+            alarm(60);
+            CHECK(lasr_run_next(run, 1000, &event) == LASR_ENDED && !event);
+            CHECK(lasr_run_kind(run) == LASR_FAILED && lasr_run_wait(run) == LASR_FAILED);
+            HAS(lasr_run_error(run), "fork");
+            CHECK(!lasr_run_result(run) && !lasr_run_report(run));
+            lasr_run_stop(run);
+            lasr_run_free(run);
+            HAS(lasr_pipeline_describe(pipeline), "write_las");
+            lasr_pipeline_free(pipeline);
+            _exit(0);
+        }
+        wait_for_child(child);
+        CHECK(lasr_run_kind(run) == LASR_RUNNING);
+        lasr_run_stop(run);
+        CHECK(lasr_run_wait(run) == LASR_STOPPED);
+        lasr_run_free(run);
+    }
+    lasr_pipeline_free(pipeline);
+}
+
+#endif
+
+int main(int count, char **given) {
+    if (count == 1) return printf("%d\n", (int)lasr_has_remote()) < 0;
+    CHECK(count == 4);
+    las = given[1];
+    damaged = given[2];
+    dir = given[3];
+    null_and_wrong_texts();
+    every_outcome();
+    stopped_and_freed();
+#if !defined(_WIN32)
+    the_process_stays();
+    asked_while_another_waits();
+    writes_that_fail();
+    forked();
+#endif
+    puts("all of it");
+    return 0;
+}

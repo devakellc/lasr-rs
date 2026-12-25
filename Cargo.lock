@@ -325,6 +325,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lasr-capi"
+version = "0.0.0"
+dependencies = [
+ "cc",
+ "lasr-engine",
+ "serde_json",
+]
+
+[[package]]
 name = "lasr-cli"
 version = "0.0.0"
 dependencies = [

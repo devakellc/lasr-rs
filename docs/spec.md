@@ -487,6 +487,7 @@ with evidence; the step is named.
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
 | D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. Its trees are the same too, but their numbers may be others than in that run; the outputs of one run agree on them. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D453 | `unsafe` for the C interface | It is allowed in one new, separate crate, `lasr-capi`, and there for the C interface only (OQ-401 (a)). How that is held is not the owner's but the main session's, on the delegation of 2026-12-23: the crate has one module, `ffi`, that may hold it, with a `SAFETY` comment at each block; everywhere else the lints go on to forbid it, and a test of the workspace reads the sources for it; the unit tests of the crate run under Miri, and a program in C in continuous integration, on Linux under the address sanitizer too. AR-1 and QR-15 are changed for it | User, 2026-12-25; the main session for how it is held |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D461 | The strips and tiles of raster files in a run that reads no point (EN-23) | None are kept unpacked for a local file, although squares side by side (D438) unpack some again: to keep them gained little or no time. Measured with a `focal` over a local file of 8,000 × 8,000 cells, with 4 threads on a busy machine, without and with strips that are kept: in 25 squares at 150 MiB, 3.5 to 3.9 s and 3.7 s for a file in tiles, 6.7 to 7.6 s and 6.3 to 6.6 s for one in strips of a row; in 4 squares at 1 GiB, 3.1 to 3.2 s and 3.3 to 3.8 s, and 4.9 to 5.3 s and 4.1 to 4.8 s. The peak was some 20 to 95 MiB higher with them. For remote files they are to be kept, since each square fetches the strips that it meets again: a piece of work of its own, with a measurement of the bytes fetched. Until then none are kept there either | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
@@ -518,10 +519,11 @@ with evidence; the step is named.
 
 ## 3. Architecture
 
-Five crates in one Cargo workspace:
+Six crates in one Cargo workspace:
 
 ```text
 lasr-cli      command line, exit codes
+lasr-capi     the C interface, beside lasr-cli
 lasr-engine   pipeline model, JSON, planner, scheduler, stages
 lasr-algo     algorithms, filters, metrics and spatial indexes working on columns
 lasr-io       byte sources, I/O scheduler, point formats, GeoTIFF, vectors
@@ -530,7 +532,8 @@ lasr-core     schema, columns, point cloud, regions, raster grid, CRS, errors
 
 - **AR-1.** Dependencies point downwards only: `lasr-core` depends on no other
   workspace crate; `lasr-io` and `lasr-algo` depend on `lasr-core`;
-  `lasr-engine` depends on the three; `lasr-cli` depends on `lasr-engine`.
+  `lasr-engine` depends on the three; `lasr-cli` and `lasr-capi` depend on
+  `lasr-engine`, by its library interface (BN-3), and not on each other.
 - **AR-2.** `lasr-algo` MUST NOT perform I/O and MUST NOT depend on `lasr-io`.
   An algorithm is a function of columns, indexes and parameters. This keeps
   algorithms testable and benchmarkable without files.
@@ -7253,11 +7256,12 @@ v0.23 did not change how lasR reads EPT tiles.
   security advisories, and reports duplicated versions. Another check fails when
   the licenses that the program prints (CL-3) are not those of its dependencies,
   or when one of these comes without a license text.
-- **QR-15.** `unsafe` is forbidden in every crate except in two modules: one
-  in `lasr-core` for reinterpreting byte buffers as typed columns, and the
-  `platform` module (AR-5). Every `unsafe` block there has a comment that
-  states why it is sound; the first module is covered by tests run under
-  Miri.
+- **QR-15.** `unsafe` is forbidden in every crate except in three modules: one
+  in `lasr-core` for reinterpreting byte buffers as typed columns, the
+  `platform` module (AR-5), and `ffi` of `lasr-capi`, which is used for the C
+  interface alone (D453). Every `unsafe` block there has a comment that states
+  why it is sound; the first and the third are covered by tests run under Miri,
+  and the third by a program in C under the address sanitizer.
 
 ## 11. Verification
 
@@ -7724,21 +7728,23 @@ cheap. What lasR's own front ends need was read in its sources and tried
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines
   hold addresses in the memory of a process and are refused by name.
-- **BN-7.** *The C interface* waits for the owner's answer to OQ-401, since it
-  needs `unsafe` where QR-15 forbids it. [c-interface.md](c-interface.md) has
-  its header, its rules and its tests on paper. As proposed it is a crate of its
-  own, `lasr-capi`, a shared and a static library with a header. It has an
-  opaque handle for a run and functions to start one, to wait for an event, to
-  ask it to stop, to read the outcome, the result and the report as UTF-8 text,
-  and to free it, and functions for the version and for what BN-3 says of a
-  pipeline that is not run. An event comes as JSON text with its `kind`, and the
-  options go in as JSON text, so that neither needs a struct that a later
-  version would change. A string that it gives lives as long as the handle, but
-  the text of an event only until the next is asked for. No panic leaves a
-  function, and a null or a text that is not UTF-8 is an error with a message.
-  Events are taken by one thread at a time; to stop a run and to wait for it is
-  allowed from any. A handle that comes into another process by `fork` says so,
-  and can be freed there without a wait.
+- **BN-7.** *The C interface* is a crate of its own, `lasr-capi` (D453), a shared
+  library with a header, and a static one for who asks Cargo for it.
+  [c-interface.md](c-interface.md) has its rules and its tests. It has an
+  opaque handle for a pipeline and one for a run, and functions to start a run,
+  to wait for an event, to ask it to stop, to read the outcome, the result and
+  the report as UTF-8 text, and to free it, and functions for the version and
+  for what BN-3 says of a pipeline that is not run. An event comes as JSON text
+  with its `kind`, and the options go in as JSON text, so that neither needs a
+  struct that a later version would change. A string that it gives lives as long
+  as the handle, but the text of an event only until the next is asked for. No
+  panic leaves a function: it is an error of the handle, and a function that
+  makes a handle gives one also then. A null or a text that is not UTF-8 is an
+  error with a message. Events are taken by one thread at a time; to stop a run
+  and to wait for it is allowed from any. Events that nobody took are there
+  after the end of the run too, whatever else was asked first. A handle that
+  comes into another process by `fork` says so, and can be freed there without a
+  wait. What a stop leaves behind (BN-5) is said in the header.
 - **BN-8.** *The JSON is an interface.* The result has the shape of lasR's
   (EN-9), and never an envelope around it (D399). It does not say all that lasR
   gives in R, where a histogram has the edges of its bins and a matrix its name:
@@ -8023,8 +8029,6 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-344 | The second host of OQ-6, for the defaults of the I/O scheduler. The plan wants S3 and one that is not S3. Options: (a) the LiDAR HD of the IGN, France, COPC tiles of 1 km on `data.geopf.fr`, under the Licence Ouverte 2.0: not S3, and its terms name limits, 200 requests a second and address for a partial download, but 5 in 5 seconds with a ban of 5 minutes for a download, without saying which of the two a range request is; (b) the coastal lidar of NOAA, EPT and COPC in the bucket `noaa-nos-coastal-lidar-pds` in us-east-1, free to use as desired, with no limit named: S3 again, in another region; (c) the point clouds of CanElevation, COPC in a bucket in ca-central-1, under the Open Government Licence of Canada, S3 too. Recommendation: (b) first, for the EPT query of some 400 MB at default settings and with 8 to 64 requests in flight, and (a) for the host that is not S3, once the IGN has said, or a few requests one after the other have shown, that range requests count as partial downloads. Answered on 2026-12-24 (D337): (b), without (a) | Answered; the script is there, the measurement not made |
 | OQ-345 | How QR-5 shows that no attempt lasted longer than IO-8 allows. The report has no longest attempt. Options: (a) a run that is over within 80 s, the least bound of an attempt without its body, shows it, and of a longer one it is not known; (b) IO-13 also counts the longest attempt of each kind, and the report gives it. Recommendation: (a) for the measurement, since the runs are expected to take about half a minute, and (b) when one takes longer. Answered on 2026-12-24 (D338): as recommended | Answered; built |
 | OQ-347 | The chunk of a triangle where the boxes of three files meet (D389, ST-33). A chunk by file knows of a point of its buffer that it lies in the box of another file, not that this file gave it. A point of a `noprocess` file, or one that two files have, can so count as owned by a chunk that has not got it, and a triangle there is missing or written twice. Options: (a) as it is, with `chunk` with a size as the way out; (b) a flag on each point of the buffer, made when it is read, that says which chunk owns it: exact, for a byte or more a point in every chunk by file. Recommendation: (a) until a user meets it. Three strips that overlap, the third `noprocess`, met it: 3,553 of 30,638 triangles were missing | Answered by D407 with option (b) |
-| OQ-400 | What the stable library interface is. Some 570 items of `lasr-engine` are public today, most of them for `lasr-cli` and the tests, and those of the other crates that they name. Options: (a) all of it; (b) one module, `lasr_engine::api`, the rest hidden from the documentation and outside the promise; (c) a sixth crate, `lasr`, that has only this. Recommendation: (b): the command line becomes its first user, and AR-1 stays **Answered with (b): D395.** | Answered; to be built by P6a-1 |
-| OQ-401 | Where the C interface lives. It needs `unsafe`, which QR-15 forbids but in two modules. Options: (a) a crate `lasr-capi`, above `lasr-engine` like `lasr-cli`, whose one module may hold `unsafe`; AR-1 and QR-15 are changed for it; (b) a third module in `lasr-engine`, so that every user of the crate has it; (c) no C interface: a front end in R or Python uses the Rust library by a crate for that language. Recommendation: (a), which (c) does not need but does not hinder | Open; the owner, before P6b-1 |
 | OQ-350 | Which of equal heights in one window is the tree top (V380). lasR: the first of the points that is not beside a top already, in the order in which they come, so that threads and chunks change it. Options: (a) one that has no equal before it in its window, whether that is a top or not: the points in the window decide, and a chunk with a buffer of half the window gives what the run gives; of a row of equal heights longer than the window one top is left where lasR has several; (b) as lasR, on one thread within a chunk: its tops exactly in a run of one chunk, but chunks differ at their edges and the kernel cannot use threads. Of 3,743 tops of `Megaplot.las` with `ws` 3 (a) has 35 fewer and no other, of 1,007 with `ws` 5 5, on a raster of 1 m 7 of 954, which changes 205 of 35,886 cells of crowns; lasR itself differs by 16 to 20 when the points come in another order. Recommendation: (a). Answered on 2026-12-24 (D360): (a) | Answered; to be built by P4a-2 |
 | OQ-351 | The number of a tree (V381, V382). Options: (a) its place among the features of the run, 0 to n − 1, given at the end: the files of crowns wait for the end of the run; (b) given when a chunk that sees the tree comes to its turn: files of chunks are done with their chunk, but numbers are not in the order of the features, and cells wait for their turn; (c) from the place of the tree, unique without a table, but larger than `f32` holds and different for each resolution. In one chunk (a) and (b) are lasR's. Recommendation: (a). Answered on 2026-12-24 (D361): (a) | Answered; to be built by P4b-1 |
 | OQ-352 | The type of the cells of `region_growing` (V390). Options: (a) `f32` as every raster here and in lasR, and an error beyond 16,777,216 trees; (b) `i32`, for which the store and the writer of rasters need a second type. Recommendation: (a), and (b) when a run needs it: at 400 trees a hectare the limit is 419 square kilometres in one file, and files by chunk do not help, since the numbers are those of the run. Answered on 2026-12-24 (D362): (a) | Answered; built |
@@ -8050,6 +8054,8 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-397 | The range of GPS times in the info record of a written COPC file, when some points have the time 0. COPC 1.0 asks for the smallest and the largest. Options: (a) without the times that are 0, as the writer that is ported (V423): the range is that of the points that have a time, and a reader that chose files by it would miss the others; (b) of all points, as PDAL and LASlib: one point without a time makes the range begin at 0. No reader is known to use the range to leave points out. Recommendation of the work package: (a). Answered on 2026-12-24 (D392): (b), as the standard says | Answered; built |
 | OQ-398 | A COPC file whose hierarchy has more entries than lasr-rs reads, 8,388,608 (D87): only a deep octree of few points in a node comes to that. Options: (a) the writer refuses it, after the points were sampled and written; (b) it writes the file, which other readers may take and lasr-rs does not; (c) the bound of the reader is raised for all files, 268 MB of entries being its cost now. Built: (a). Recommendation: (a), as no run should write what the next one refuses; undone by taking out one check. Answered on 2026-12-24 (D425): (a) | Answered; built |
 | OQ-399 | The order of the entries in a page of the hierarchy, and the density of the cube, which COPC 1.0 leaves free. The files of lasR, and some of PDAL, have the entries in no order. Options: (a) by depth, X, Y and Z in each page, and `spacing` the side of the cube over `density`, both asserted of our files (section 10a of the plan, 14 and 15) and asked of no file that is read; (b) free, and not asserted. Built: (a). Recommendation: (a): the same points give the same bytes (IO-67). Answered on 2026-12-24 (D426): (a) | Answered; built |
+| OQ-400 | What the stable library interface is. Some 570 items of `lasr-engine` are public today, most of them for `lasr-cli` and the tests, and those of the other crates that they name. Options: (a) all of it; (b) one module, `lasr_engine::api`, the rest hidden from the documentation and outside the promise; (c) a sixth crate, `lasr`, that has only this. Recommendation: (b): the command line becomes its first user, and AR-1 stays **Answered with (b): D395.** | Answered; to be built by P6a-1 |
+| OQ-401 | Where the C interface lives. It needs `unsafe`, which QR-15 forbids but in two modules. Options: (a) a crate `lasr-capi`, above `lasr-engine` like `lasr-cli`, whose one module may hold `unsafe`; AR-1 and QR-15 are changed for it; (b) a third module in `lasr-engine`, so that every user of the crate has it; (c) no C interface: a front end in R or Python uses the Rust library by a crate for that language. Recommendation: (a), which (c) does not need but does not hinder **Answered with (a): D453.** | Answered, 2026-12-25 |
 | OQ-402 | How a run speaks with its caller. Options: (a) one function that returns at the end, and calls functions of the caller meanwhile, from any thread, as `Settings::tell` does; (b) a handle whose events the caller fetches. Recommendation: (b): R and Python need their main thread, and (a) can be written over (b) and not the other way **Answered with (b): D396.** | Answered; to be built by P6a-1 |
 | OQ-403 | The threads of a run in another program. Options: (a) the global pool, as in the program `lasr`; (b) a pool for each run (`Pool::separate`, which the tests use); (c) one that the caller makes and gives to its runs. Recommendation: (b); undone in one line. `lasr` keeps the global one **Answered with (b): D397.** | Answered; to be built by P6a-2 |
 | OQ-404 | R and Python code in a pipeline, and their points as input. Of the tests of lasR that need more than files, `callback` serves mostly to look at the points of a file. Options: (a) none of it in version 1; (b) a way to give the caller the points of each chunk, read only, on the thread of the caller; (c) all that lasR does, with changes that go back into the points. Recommendation: (a), and (b) first when a front end is begun: it needs no change of the points, and an own stage of the caller is possible in the engine already (`Engine::with`) **Answered with (a): D398.** | Answered |
@@ -10776,3 +10782,12 @@ The exit of the COPC writer (2026-12-25):
 
 - IO-65 and VF-5 name `copcverify` as a check by hand, not as a job. New: D445.
 - IO-67 is tested on a whole tile too, `tests/write_las/order.rs`.
+
+P6b-1, the C interface (2026-12-25):
+
+- New: D453, by which `lasr-capi` may hold `unsafe` in one module. It answers
+  OQ-401 and changes AR-1 and QR-15, and section 3 has six crates.
+- BN-7 as it is built. Three things are not as the design on paper had them:
+  handles are shared between threads, never one thread's alone; events that
+  nobody took stay after the end; and a panic in a function that makes a handle
+  gives a handle with an error, not null.
