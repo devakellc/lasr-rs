@@ -3335,6 +3335,22 @@ compared.
   other lose more than they gain: at a load average of 290 the third cloud took
   33 s on one thread and 179 s on 4, before the waiting was made more patient.
   The result is the same.
+- A thread that waits spins for some 50 µs and then sleeps until the one
+  before it is 512 columns ahead. Before, it gave its turn away again and
+  again, up to two million times a cloth, which took more processor time
+  than the cloth. Medians of 3 runs in turns, at a load of 220 to 310 on the
+  36 CPUs, 2026-12-25, wall and processor time in seconds:
+
+  | Points, `cloth_resolution` | | 1 thread | 2 | 4 | 8 | 16 |
+  |---|---|---|---|---|---|---|
+  | 2 million of the tile, 0.2 m | before | 2.9, 2.6 | 2.3, 3.0 | 4.5, 5.5 | 5.6, 9.0 | 8.1, 9.4 |
+  | | now | 3.0, 2.7 | 2.8, 2.9 | 3.6, 3.5 | 4.4, 3.5 | 4.7, 3.6 |
+  | 8 million of the tile, 0.5 m | before | 3.1, 2.7 | 3.2, 3.0 | 4.3, 5.8 | 5.8, 7.5 | 7.5, 9.6 |
+  | | now | 2.9, 2.8 | 2.9, 3.0 | 3.9, 3.8 | 4.3, 3.7 | 4.3, 3.8 |
+
+  On a machine as busy as this more threads still gain nothing by the clock:
+  when one is off its processor, all behind it wait. How the sleep does on an
+  idle machine is not measured.
 
 ```sh
 cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16

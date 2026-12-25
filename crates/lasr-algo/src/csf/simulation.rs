@@ -18,6 +18,7 @@
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use rayon::prelude::*;
 
@@ -37,6 +38,8 @@ const REACH: usize = 2 + 2 * LAG;
 /// How many steps a thread goes before it looks at the band before again,
 /// [`REACH`] at least.
 const STRIDE: usize = 64;
+/// How many strides the band before is to be ahead by when a thread that slept goes on.
+const AHEAD: usize = 8;
 /// How many strides a thread goes before it asks whether to stop, less than a
 /// millisecond.
 const STRIDES: usize = 64;
@@ -243,7 +246,7 @@ impl Fabric {
         // band before alone, which was taken before: nobody waits for a task that
         // has not started.
         let taken = AtomicUsize::new(0);
-        let done: Vec<AtomicUsize> = (0..bands).map(|_| AtomicUsize::new(0)).collect();
+        let done: Vec<Progress> = (0..bands).map(|_| Progress::new()).collect();
         let work = || {
             let mut strip = Strip::new();
             loop {
@@ -256,14 +259,14 @@ impl Fabric {
                 let mut strides = 0;
                 while let Some(needed) = self.needed(&band) {
                     if index > 0 {
-                        wait(&done[index - 1], needed);
+                        done[index - 1].wait(needed);
                     }
                     if job.is_stopped() || strides % STRIDES == 0 && job.asks() {
                         return;
                     }
                     strides += 1;
                     let finished = self.advance(&mut band, &mut strip);
-                    done[index].store(finished, Ordering::Release);
+                    done[index].reach(finished);
                 }
             }
         };
@@ -420,28 +423,68 @@ fn lanes<T>(column: &[T; ROWS], row: usize) -> &[T; LANES] {
     column[row..row + LANES].try_into().expect("as many")
 }
 
-/// Says that a band is through when it is dropped, also by a panic, after which
-/// the threads behind it must not wait for ever.
-struct All<'a>(&'a AtomicUsize);
+/// How far the work on a band is, for the thread of the band behind it.
+struct Progress {
+    /// The slanted columns that it has finished with.
+    done: AtomicUsize,
+    /// How many the thread behind it sleeps for, `usize::MAX` when it does not.
+    wanted: AtomicUsize,
+    lock: Mutex<()>,
+    woken: Condvar,
+}
 
-impl Drop for All<'_> {
-    fn drop(&mut self) {
-        self.0.store(usize::MAX, Ordering::Release);
+impl Progress {
+    fn new() -> Self {
+        Self {
+            done: AtomicUsize::new(0),
+            wanted: AtomicUsize::new(usize::MAX),
+            lock: Mutex::new(()),
+            woken: Condvar::new(),
+        }
+    }
+
+    /// The work got so far: who waits for it sees what it wrote.
+    fn reach(&self, done: usize) {
+        // This and the sleeper's two are in one order: it sees what is done, or it is
+        // seen here.
+        self.done.store(done, Ordering::SeqCst);
+        if done >= self.wanted.load(Ordering::SeqCst) {
+            // It holds the lock until it sleeps, so that no call is lost.
+            drop(self.lock.lock().unwrap_or_else(PoisonError::into_inner));
+            self.woken.notify_one();
+        }
+    }
+
+    /// Waits until the thread of this band has got to `needed`, and sees what it wrote.
+    fn wait(&self, needed: usize) {
+        // Some 50 µs, the time of several strides: mostly the band is as far by then.
+        for _ in 0..2000 {
+            if self.done.load(Ordering::Acquire) >= needed {
+                return;
+            }
+            std::hint::spin_loop();
+        }
+        // Its thread is away, for milliseconds on a busy machine, and all behind it wait
+        // too: they leave the processors to others, it among them. Once awake a thread
+        // is to find work for a while.
+        let wanted = needed.saturating_add(AHEAD * STRIDE).min(usize::MAX - 1);
+        let mut held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.wanted.store(wanted, Ordering::SeqCst);
+        while self.done.load(Ordering::SeqCst) < wanted {
+            let woken = self.woken.wait(held);
+            held = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+        self.wanted.store(usize::MAX, Ordering::SeqCst);
     }
 }
 
-/// Waits until another thread has got to `needed`, and sees what it wrote.
-fn wait(done: &AtomicUsize, needed: usize) {
-    let mut tries = 0u32;
-    while done.load(Ordering::Acquire) < needed {
-        tries += 1;
-        // Some 50 µs, the time of several strides. A thread that yields too early
-        // on a busy machine is away for milliseconds, and those behind it wait.
-        if tries < 2000 {
-            std::hint::spin_loop();
-        } else {
-            std::thread::yield_now();
-        }
+/// Says that a band is through when it is dropped, also by a panic, after which
+/// the threads behind it must not wait for ever.
+struct All<'a>(&'a Progress);
+
+impl Drop for All<'_> {
+    fn drop(&mut self) {
+        self.0.reach(usize::MAX);
     }
 }
 
@@ -522,6 +565,48 @@ mod tests {
         for _ in 0..10 {
             let limit = std::time::Duration::from_secs(60);
             assert!(receiver.recv_timeout(limit).expect("the threads wait"));
+        }
+    }
+
+    /// A thread that sleeps goes on when the band before is [`AHEAD`], also at its end, and
+    /// says each time that it sleeps no more.
+    #[test]
+    fn a_thread_that_sleeps_is_woken() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let progress = Progress::new();
+            let asleep = || loop {
+                match progress.wanted.load(Ordering::SeqCst) {
+                    usize::MAX => std::thread::yield_now(),
+                    wanted => break wanted,
+                }
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for needed in (0..200).map(|i| 1 + i * 10 * AHEAD * STRIDE) {
+                        progress.wait(needed);
+                        sender.send(needed).unwrap();
+                    }
+                });
+                for _ in 0..100 {
+                    let wanted = asleep();
+                    // Too few, and then enough.
+                    progress.reach(wanted - 1);
+                    std::thread::yield_now();
+                    assert_eq!(asleep(), wanted);
+                    progress.reach(wanted);
+                    while progress.wanted.load(Ordering::SeqCst) == wanted {
+                        std::thread::yield_now();
+                    }
+                }
+                asleep();
+                drop(All(&progress));
+            });
+        });
+        for i in 0..200 {
+            let limit = std::time::Duration::from_secs(60);
+            let needed = receiver.recv_timeout(limit).expect("the thread sleeps");
+            assert_eq!(needed, 1 + i * 10 * AHEAD * STRIDE);
         }
     }
 
