@@ -20,6 +20,7 @@ the same.
 - [Processing](#processing): threads, progress and logs
 - [Filters](#filters)
 - [Metrics](#metrics)
+- [Names of the outputs](#names-of-the-outputs): one file, or one for each chunk
 - [The stages](#the-stages), by the alphabet
 - [Running a pipeline](#running-a-pipeline): options, memory, result, report,
   exit status
@@ -401,15 +402,16 @@ these, all optional:
 
 | Key | Holds |
 |---|---|
-| `uid` | A name for the stage, by which later stages refer to it in `connect`. Without it a stage is called `stage-<n>` by its place |
+| `uid` | A name for the stage, by which later stages refer to it in `connect`. Without it a stage is called `stage-<n>` by its place, with `build_catalog` as `stage-1` |
 | `filter` | The points that the stage works on, a string or an array of strings: see [Filters](#filters) |
 | `output` | The file that the stage writes |
 
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix`, the triangles of a `triangulate`, or the raster
-  of a `rasterize`, a `spikefree`, a `focal`, a `pit_fill` or a `load_raster`.
+  the matrix of a `load_matrix`, the triangles of a `triangulate`, the trees of
+  a `local_maximum`, the crowns of a `region_growing`, or the raster of a
+  `rasterize`, a `spikefree`, a `focal`, a `pit_fill` or a `load_raster`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -673,7 +675,38 @@ as in a filter.
 A metric that has no value, such as the `sd` of one point, is -9999; one of a
 chunk without points is `null`.
 
+## Names of the outputs
+
+The `output` of a stage is a path, relative to the directory in which `lasr` is
+started like those of the sources. The extension gives the format. One of these
+in the name makes a file for each chunk; without them one file is made for the
+run:
+
+| In the name | Becomes |
+|---|---|
+| `*` or `{CHUNKNAME}` | The name of the chunk: that of its file, such as `west`; for squares and queries with the number of the chunk behind it, such as `west_3` |
+| `{XMIN}`, `{YMIN}`, `{XMAX}`, `{YMAX}` | A side of the chunk, rounded |
+| `{XCENTER}`, `{YCENTER}` | Its centre, rounded |
+
+- Directories that are not there are made.
+- A file that is there is replaced once the new one is complete. A run that fails
+  leaves the old one.
+- An output that is also a source is an error, before anything is read.
+- An output is a file of this machine, not of a server.
+
 ## The stages
+
+By the alphabet, behind the reader; [What do you want?](#what-do-you-want) finds
+them by what they are for. Unless the section says otherwise:
+
+- the `reader` comes before the stage;
+- lengths are in the units of the coordinates, heights in those of `Z`:
+  [Units](#units);
+- the buffer that a stage reads "by itself" need not be asked for, and the result
+  is the same whatever the chunks are, but for the stages that
+  [this table](#what-differs-with-the-chunks) names;
+- `filter` holds [conditions](#filters), and `connect` the `uid` of a stage before
+  it.
 
 ### `reader`
 
@@ -715,8 +748,8 @@ Adds an attribute, stored as extra bytes in LAS files, with the value 0.
 | `description` | required | A text of at most 32 bytes in a LAS file |
 | `scale`, `offset` | 1, 0 | A value is stored as (value - `offset`) / `scale`, rounded for the types of whole numbers |
 
-It needs a reader before it. The name may not be that of an attribute of LAS or
-a short name of one, nor that of an attribute that is there with another type.
+The name may not be that of an attribute of LAS or a short name of one, nor
+that of an attribute that is there with another type.
 
 ```json
 {
@@ -734,7 +767,7 @@ a short name of one, nor that of an attribute that is there with another type.
 ### `add_rgb`
 
 Adds the colours `R`, `G` and `B`, with the value 0, where they are not there.
-It has no keys and needs a reader before it.
+It has no keys.
 
 ```json
 {
@@ -768,9 +801,8 @@ are ground.
 | `class` | 2 | The class that it gives, 0 to 255 |
 | `filter` | none | The points that the cloth sees and that can get the class |
 
-Lengths are in the units of the coordinates. It needs a reader before it, and
-points with a classification. Points that have `class` already are set to 0
-first, and those of class 9, water, keep it. It reads a buffer of 5 times
+It needs points with a classification. Points that have `class` already are set
+to 0 first, and those of class 9, water, keep it. It reads a buffer of 5 times
 `cloth_resolution` by itself.
 
 Every chunk has a cloth of its own, which starts at its lowest point, so that
@@ -819,8 +851,8 @@ Gives a class to isolated points: those with at most `n` others nearer than
 | `class` | 18 | The class that it gives, 0 to 255 |
 | `filter` | none | The points that count as neighbours and that can get the class |
 
-It needs a reader before it, and points with a classification. It reads a buffer
-of `radius` by itself. A later stage can leave the points out by their class.
+It needs points with a classification. It reads a buffer of `radius` by itself.
+A later stage can leave the points out by their class.
 
 ```json
 {
@@ -851,11 +883,10 @@ filter of lasR, for noise.
 | `class` | 18 | The class that it gives, 0 to 255 |
 | `filter` | none | The points that are counted and that can get the class |
 
-Lengths are in the units of the coordinates. It needs a reader before it, and
-points with a classification. The points of the voxel itself do not count, so
-that a dense group far from everything else is isolated too. It reads a buffer
-of twice the larger of `res_x` and `res_y` by itself, a little more for the
-queries of a reader. A later stage can leave the points out by their class.
+It needs points with a classification. The points of the voxel itself do not
+count, so that a dense group far from everything else is isolated too. It reads
+a buffer of twice the larger of `res_x` and `res_y` by itself, a little more for
+the queries of a reader. A later stage can leave the points out by their class.
 
 ```json
 {
@@ -889,10 +920,10 @@ those around them become noise, class 7.
 | `class` | 2 | The class that it gives to the ground, 0 to 255 |
 | `filter` | none | The points that it looks at and that can get a class |
 
-Lengths are in the units of the coordinates. It needs a reader before it, and
-points with a classification. Points that have `class` already are set to 1
-first. It reads a buffer of 30 m by itself, converted by the CRS. Points in
-degrees are refused: project them first.
+It needs points with a classification. Points that have `class` already are
+set to 1 first. Points of class 9, water, can become ground like others: leave
+them out by the filter to keep them. It reads a buffer of 30 m by itself,
+converted by the CRS. Points in degrees are refused: project them first.
 
 Leave noise below the ground out first, by the filter or with a stage for noise.
 Every chunk has a triangulation of its own, so that a few classes differ when
@@ -929,9 +960,9 @@ all points of the chunk.
 | `class` | 18 | The class that it gives, 0 to 255 |
 | `filter` | none | The points that count as neighbours and that can get the class |
 
-It needs a reader before it, and points with a classification. It reads a buffer
-of 10 m by itself. The mean and the deviation are those of a chunk with its
-buffer, so that other chunks can give points near the limit another class.
+It needs points with a classification. It reads a buffer of 10 m by itself. The
+mean and the deviation are those of a chunk with its buffer, so that other
+chunks can give points near the limit another class.
 
 ```json
 {
@@ -956,8 +987,8 @@ Sets an attribute to one value, for the points that meet the filter or for all.
 | `value` | 0 | The value, rounded and limited to what the type of the attribute holds |
 | `filter` | none | The points to change |
 
-It needs a reader before it, and an attribute that is there. A flag, such as
-`Withheld`, is set by a value other than 0 and cleared by 0.
+The attribute must be there. A flag, such as `Withheld`, is set by a value
+other than 0 and cleared by 0.
 
 ```json
 {
@@ -976,8 +1007,7 @@ Unlike lasR: a value with a fraction is not cut to a whole number.
 ### `filter`
 
 Deletes the points that meet its filter; without one it deletes every point. It
-is the `delete_points()` of lasR, and has no keys but `filter`. It needs a
-reader before it.
+is the `delete_points()` of lasR, and has no keys but `filter`.
 
 ```json
 {
@@ -1002,9 +1032,9 @@ Keeps the highest or the lowest point of each cell and deletes the others.
 | `operator` | `max` | `max` keeps the highest point, `min` the lowest |
 | `filter` | none | The points among which it chooses; those that do not match are deleted too |
 
-It needs a reader before it. The cells lie on whole multiples of `res`. Of
-several points at the same height the first stays, in the order of the files. It
-reads a buffer of `res` by itself, a little more for the queries of a reader.
+The cells lie on whole multiples of `res`. Of several points at the same height
+the first stays, in the order of the files. It reads a buffer of `res` by
+itself, a little more for the queries of a reader.
 
 ```json
 {
@@ -1069,7 +1099,7 @@ FlatGeobuf file.
 | Key | Default | Meaning |
 |---|---|---|
 | `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
-| `output` | none | A `.geojson` or `.fgb` file for the run, or [one for each chunk](#write_las) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the run, or [one for each chunk](#names-of-the-outputs) with a `*` in its name |
 
 Without `connect` a chunk has its box, for a circle the box around it, and no
 point is read for that. With `connect` it has the outline of its triangles, with
@@ -1142,8 +1172,7 @@ written `remove_attributes` by lasR, with the same key.
 |---|---|---|
 | `keep` | required | An array of full names. A short one, such as `i`, keeps nothing |
 
-It needs a reader before it. A name that no source has nor a stage before it
-adds is told in a warning.
+A name that no source has nor a stage before it adds is told in a warning.
 
 ```json
 {
@@ -1269,7 +1298,7 @@ Z, and later stages can take them.
 | `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
 | `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
 | `filter` | none | The points looked at: the others are no tops and hide none |
-| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk |
+| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` [one for each chunk](#names-of-the-outputs) |
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
@@ -1340,7 +1369,7 @@ and writes them as points with an attribute for each metric.
 | `k` | 0 | How many of the nearest points count; 0 for all within `r` |
 | `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
 | `filter` | none | The points that count |
-| `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk. Without it the stage does nothing |
+| `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` [one for each chunk](#names-of-the-outputs). Without it the stage does nothing |
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both,
 the nearest `k` of those within `r`. The distance is that in space from the
@@ -1368,9 +1397,9 @@ warning counts the trees; a larger `buffer` helps.
 ```
 
 Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
-square root, features have numbers, a tree at the edge of a chunk has its
-neighbours, and one without any has a `count` of 0, where lasR writes -9999 for
-all metrics.
+square root, as a warning says for any `r` but 1; features have numbers, a tree
+at the edge of a chunk has its neighbours, and one without any has a `count` of
+0, where lasR writes -9999 for all metrics.
 
 ### `nothing`
 
@@ -1449,10 +1478,10 @@ metric, such as the highest `Z`; or, with `connect`, it takes the values of a
 | `output` | none | The file, `.tif`, `.tiff` or `.vrt`. Without it no file is made, and the raster is for later stages alone |
 | `filter` | none | The points that count |
 
-It needs a reader before it, and reads by itself the buffer that its cells need.
-A cell without a point is no-data. A raster of nothing but `max`, `min` and
-`count`, without a larger window, is made batch by batch in little memory;
-`default_value` has no effect on it.
+It reads by itself the buffer that its cells need. A cell without a point is
+no-data. A raster of nothing but `max`, `min` and `count`, without a larger
+window, is made batch by batch in little memory; `default_value` has no effect
+on it.
 
 Where files are read alone with `independent_files`, or queries overlap, a cell
 of a raster in one file takes the value of any chunk that has one before the
@@ -1486,8 +1515,7 @@ raster.
 The name of `output` says how many files there are:
 
 - `top.tif` is one GeoTIFF for the run. It is the same whatever the chunks.
-- `top/*.tif` is one for each chunk, named as those of
-  [`write_las`](#write_las).
+- `top/*.tif` is [one for each chunk](#names-of-the-outputs).
 - `top.vrt` is one for each chunk, such as `west_top.tif`, and a virtual raster
   that shows them as one. All get their names together when the run ends. A run
   that is killed at that moment can leave new files and no `.vrt`.
@@ -1570,20 +1598,19 @@ no-data.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `connect1` | required | The `uid` of the stage with the raster of heights, such as [`rasterize`](#rasterize); its first band counts |
+| `connect1` | required | The `uid` of the stage with the raster of heights: a [`rasterize`](#rasterize), `spikefree`, `focal`, `pit_fill` or `load_raster`; its first band counts |
 | `connect2` | required | The `uid` of the `local_maximum` with the trees |
 | `th_tree` | 2 | A cell of a crown is above this height |
 | `th_seed`, `th_cr` | 0.45, 0.55 | A cell of a crown is above one of two heights at least: `th_seed` times that of the top, or `th_cr` times the mean of the crown so far |
 | `max_cr` | 20 | The largest diameter of a crown: the centre of its cells is nearer to the top than half of it |
 | `output` | none | The file, `.tif`, `.tiff` or `.vrt`, as for [`rasterize`](#rasterize) |
 
-It needs a reader before it, and reads by itself a buffer of `max_cr`. A crown
-hangs on those beside it, so that a chunk can differ in a few cells from a run
-in one: with a smaller `max_cr` than the crowns have more do. `max_cr` also
-bounds the work: a crown of twice the cells takes more than twice the time,
-which is felt from some hundred thousand cells in one crown on. All files, also
-those of each chunk, get their names when the run ends, for the numbers are
-known then.
+It reads by itself a buffer of `max_cr`. A crown hangs on those beside it, so
+that a chunk can differ in a few cells from a run in one: with a smaller
+`max_cr` than the crowns have more do. `max_cr` also bounds the work: a crown of
+twice the cells takes more than twice the time, which is felt from some hundred
+thousand cells in one crown on. All files, also those of each chunk, get their
+names when the run ends, for the numbers are known then.
 
 The trees should come from the same raster: a warning says when they are those
 of points or of another one. Of two trees in one cell the higher has the crown,
@@ -1642,8 +1669,8 @@ keys it takes one:
 | `names` | none | An array of such names |
 | `keep` | none | An array of the names to keep, as for [`keep_attributes`](#keep_attributes) |
 
-It needs a reader before it. The coordinates cannot be removed. An attribute
-that is removed before a stage uses it is not decoded, which saves time.
+The coordinates cannot be removed. An attribute that is removed before a stage
+uses it is not decoded, which saves time.
 
 ```json
 {
@@ -1661,8 +1688,7 @@ Unlike lasR: removing a flag leaves the other flags as they are.
 
 ### `remove_rgb`
 
-Removes the colours `R`, `G` and `B`. It has no keys and needs a reader before
-it.
+Removes the colours `R`, `G` and `B`. It has no keys.
 
 ```json
 {
@@ -1687,9 +1713,9 @@ Thins the points to one for each cell of a grid.
 | `shuffle_size` | 10000 | For `random`: above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
 | `filter` | none | The points that it thins; the others stay |
 
-It needs a reader before it. The cells lie on whole multiples of `res`. Of
-several points with the same value the first stays, in the order of the files.
-It reads a buffer of `res` by itself, a little more for the queries of a reader.
+The cells lie on whole multiples of `res`. Of several points with the same
+value the first stays, in the order of the files. It reads a buffer of `res` by
+itself, a little more for the queries of a reader.
 
 The random order is made from the points themselves, so that the same points
 stay in every run and however the run is cut into chunks.
@@ -1720,13 +1746,12 @@ fills the space as far as that allows.
 | `shuffle_size` | 10000 | Above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
 | `filter` | none | The points that it thins; the others stay |
 
-It needs a reader before it. It reads a buffer of 5 times `distance` by itself,
-and of `distance` in the order of the files. Whether a point stays depends on
-the points around it, for these on those around them, and so on. So other chunks
-can keep a few other points, and two points on either side of an edge can be
-nearer than `distance`. In the order of the files this is frequent, and a
-warning says so when there are several chunks. That order also keeps more
-points than a random one.
+It reads a buffer of 5 times `distance` by itself, and of `distance` in the
+order of the files. Whether a point stays depends on the points around it, for
+these on those around them, and so on. So other chunks can keep a few other
+points, and two points on either side of an edge can be nearer than `distance`.
+In the order of the files this is frequent, and a warning says so when there are
+several chunks. That order also keeps more points than a random one.
 
 ```json
 {
@@ -1753,8 +1778,8 @@ Thins the points to one for each voxel, a cube in space.
 | `shuffle_size` | 10000 | Above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
 | `filter` | none | The points that it thins; the others stay |
 
-It needs a reader before it. The voxels lie on whole multiples of `res`. It
-reads a buffer of `res` by itself, a little more for the queries of a reader.
+The voxels lie on whole multiples of `res`. It reads a buffer of `res` by
+itself, a little more for the queries of a reader.
 
 The random order is made from the points themselves, so that the same points
 stay in every run and however the run is cut into chunks.
@@ -1807,9 +1832,8 @@ the north and in a row from the west. Those of a square keep their order.
 |---|---|---|
 | `spatial` | `true` | `false` leaves the points as they are |
 
-It needs a reader before it and takes no `filter`. It is of use for points that
-lie in no order: a file that follows the flight lines or tiles already gets no
-smaller by it.
+It takes no `filter`. It is of use for points that lie in no order: a file that
+follows the flight lines or tiles already gets no smaller by it.
 
 ```json
 {
@@ -1839,10 +1863,10 @@ lie well below them.
 | `output` | none | The file, named as that of [`rasterize`](#rasterize) |
 | `filter` | none | The points that count, such as `ReturnNumber == 1` |
 
-It needs a reader before it, and reads a buffer of 20 m by itself. Each chunk
-has its own triangulation: near its edges some cells can differ from those of
-the whole, fewer with a larger `buffer`. Between files that do not touch, a run
-by file has no data, where one chunk has what its triangles span.
+It reads a buffer of 20 m by itself. Each chunk has its own triangulation: near
+its edges some cells can differ from those of the whole, fewer with a larger
+`buffer`. Between files that do not touch, a run by file has no data, where one
+chunk has what its triangles span.
 
 ```json
 {
@@ -1858,7 +1882,8 @@ by file has no data, where one chunk has what its triangles span.
 ```
 
 Unlike lasR: points of one height come in an order that does not depend on the
-file, so that a few cells differ from lasR's, and the buffer is not 2 m.
+file, so that a few cells differ from lasR's, and a chunk reads 20 m around it,
+where lasR reads 2, so that fewer cells at its edges are wrong.
 
 ### `stop_if`
 
@@ -1924,10 +1949,9 @@ each chunk.
 | `metrics` | none | An array of [metrics](#metrics), one value for each chunk |
 | `filter` | none | The points to count |
 
-It needs a reader before it. It looks at `Z`, `Intensity`, `Classification`,
-`ReturnNumber`, `NumberOfReturns`, `Withheld` and `Synthetic`: one that an
-earlier stage removed counts as 0, with a warning. Points of the buffer do not
-count.
+It looks at `Z`, `Intensity`, `Classification`, `ReturnNumber`,
+`NumberOfReturns`, `Withheld` and `Synthetic`: one that an earlier stage removed
+counts as 0, with a warning. Points of the buffer do not count.
 
 ```json
 {
@@ -2009,11 +2033,10 @@ function for it is `geometry_features()`.
 | `i` | `inclination`, the angle between the normal and the vertical, 0 to 90 degrees |
 | `n` | `normalX`, `normalY`, `normalZ`: the direction of λ3 |
 
-It needs a reader before it, and `k`, `r` or both: with both, the nearest `k` of
-those within `r`. Without `features` it does nothing. The attributes are 32-bit
-numbers with a decimal point. Points that the filter leaves out have 0, or what
-an earlier `svd` gave them. An attribute of the same name and another type is an
-error.
+It needs `k`, `r` or both: with both, the nearest `k` of those within `r`.
+Without `features` it does nothing. The attributes are 32-bit numbers with a
+decimal point. Points that the filter leaves out have 0, or what an earlier
+`svd` gave them. An attribute of the same name and another type is an error.
 
 It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
 there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
@@ -2035,16 +2058,19 @@ sign of a direction has no meaning: its largest component is positive.
 ```
 
 Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
-square root, points at the edge of a chunk have their neighbours, and a point
-without a shape does not get the normal of a wall.
+square root, as a warning says for any `r` but 1; points at the edge of a chunk
+have their neighbours, and a point without a shape does not get the normal of a
+wall.
 
 ### `transform_with`
 
 Gives the points heights above the ground, from the triangles of an earlier
 [`triangulate`](#triangulate) or from the raster of an earlier stage, or moves
-them by the matrix of a [`load_matrix`](#load_matrix). The raster is that of a
-[`rasterize`](#rasterize), a [`load_raster`](#load_raster), a
-[`spikefree`](#spikefree), a [`focal`](#focal) or a [`pit_fill`](#pit_fill).
+them by the matrix of a [`load_matrix`](#load_matrix). It can also give them the
+numbers of the trees whose crowns a [`region_growing`](#region_growing) made.
+The raster is that of a [`rasterize`](#rasterize), a
+[`load_raster`](#load_raster), a [`spikefree`](#spikefree), a [`focal`](#focal)
+or a [`pit_fill`](#pit_fill).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -2053,8 +2079,7 @@ them by the matrix of a [`load_matrix`](#load_matrix). The raster is that of a
 | `store_in_attribute` | none | The attribute that takes the result, which `=` needs; without it Z does |
 | `bilinear` | `true` | Of a raster: the value between the centres of the four cells around the point; with `false`, that of its own cell |
 
-The last three are without effect on a matrix. The stage needs a reader before
-it.
+The last three are without effect on a matrix.
 
 With triangles or a raster, the attribute must be there, such as from an
 [`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
@@ -2173,11 +2198,11 @@ whose corners a later stage reads heights or another value:
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
-| `output` | none | A `.geojson` or `.fgb` file for the triangles, or [one for each chunk](#write_las) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the triangles, or [one for each chunk](#names-of-the-outputs) with a `*` in its name |
 
-It needs a reader before it, and reads by itself a buffer of 20 metres. Of
-several points at one place in x and y the highest counts. A chunk whose points
-are fewer than three, or all on one line, has no triangles.
+It reads by itself a buffer of 20 metres. Of several points at one place in x
+and y the highest counts. A chunk whose points are fewer than three, or all on
+one line, has no triangles.
 
 A triangle in a gap without points is as large as the gap. Where the buffer does
 not show that no other point belongs in it, another chunk could have other
@@ -2247,17 +2272,9 @@ Writes the points to LAS, LAZ or COPC files, by the extension of the name.
 | `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100. Nodes of the deepest level may have more |
 | `bbox` | that of the points | COPC: the box of the octree, xmin, ymin, zmin, xmax, ymax and zmax. It must hold every point |
 
-It needs a reader before it.
-
-- With a `*` in the name each chunk gets its own file, and the name of the chunk
-  replaces the `*`: that of its file, such as `west`, and for squares and
-  queries with the number of the chunk behind it, such as `west_3`.
-  `{CHUNKNAME}` does the same; `{XMIN}`, `{YMIN}`, `{XMAX}`, `{YMAX}`,
-  `{XCENTER}` and `{YCENTER}` stand for the coordinates of the chunk, rounded. A
-  chunk without points to write makes no file.
-- Without any of these all chunks go to one file, in their order.
-- Directories that are not there are made. A file that is there is replaced once
-  the new one is complete. An output that is also a source is an error.
+- The name can give one file for each chunk:
+  [Names of the outputs](#names-of-the-outputs). A chunk without points to write
+  makes no file. One file for the run has the chunks in their order.
 - An attribute that the version or the format has no field for is left out, with
   a warning.
 - Sources with GPS times of both encodings do not go into one file: that is an
