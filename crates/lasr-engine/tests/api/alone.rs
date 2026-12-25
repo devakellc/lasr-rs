@@ -583,3 +583,40 @@ fn a_program_may_leave_its_directory() {
     assert_eq!(left, summary);
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
 }
+
+/// The allocator is that of the whole program, and so is the peak of its memory: `lasr`
+/// limits the one and warns by the other, and a run through the library does neither
+/// (D436). An arena of glibc reserves 64 MiB of addresses, by which few tell from many:
+/// `a_small_budget_has_few_arenas` of `lasr-cli` has the same run with fewer.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_run_leaves_the_allocator_alone_and_warns_of_no_peak() {
+    if !is_alone("a_run_leaves_the_allocator_alone_and_warns_of_no_peak") {
+        return;
+    }
+    let stages = r#"{"algoname": "summarise"}, {"algoname": "nothing", "loop": true}"#;
+    let text = text(&[&data("edges/tiles")], 8.0, stages);
+    let run = |memory: &str| {
+        let options = options(&format!(r#"{{"threads": 16, "memory": "{memory}"}}"#));
+        let mut said = Vec::new();
+        let run = Run::start(Pipeline::from_text(&text).unwrap(), options);
+        let outcome = run.wait_with(|event| said.push(event.to_string()));
+        assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
+        let report: Value = serde_json::from_str(outcome.report().unwrap()).unwrap();
+        (report, said)
+    };
+    run("600M");
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let most = status.lines().find_map(|line| line.strip_prefix("VmPeak:"));
+    let most = most.unwrap().trim().strip_suffix(" kB").unwrap();
+    let most = most.parse::<u64>().unwrap() >> 10;
+    assert!(most > 1000, "{most} MiB");
+
+    let (report, said) = run("1M");
+    let peak = report["memory"]["peak"].as_u64().unwrap();
+    assert!(peak > 1 << 20, "{peak}");
+    let listed = report["warnings"].to_string();
+    for text in said.iter().chain([&listed]) {
+        assert!(!text.contains("the process held"), "{text}");
+    }
+}

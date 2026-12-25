@@ -5153,6 +5153,120 @@ neighbour; a query has none. So `max` and `z_mean` of one run are not of the
 same points there, and a buffer even takes three cells from the circle that it
 has without one (284 of `max`; the mask of DM-31).
 
+## D436: what glibc keeps of freed memory
+
+`lasr run` on 2026-12-24 and 25, on 36 logical CPUs at 3.0 GHz under a load of
+100 to 450: the memory is what the system reports for the process at its peak;
+the times are a sign, and are taken again with the long comparison. Settings ran
+in turns. The input of the rows with "in chunks" is a LAS file of 3,000,000
+points at random over 200 m, in chunks of 50 m with a buffer of 100, so that each
+chunk reads most of it; the others read a quarter of the tile
+`..._503379.laz`, in chunks of 125 m where they are loaded.
+
+An allocator that counts found what was allocated at once, whatever the threads:
+
+| Run | Budget | Allocated at most | Held with 1, 4 and 16 threads |
+|---|---|---|---|
+| `write_las`, in chunks | 300 MiB | 99 MiB | 163, 464, 917 |
+| `classify_with_ivf`, in chunks | 600 MiB | 162 MiB | 306, 440, 884 |
+| `local_maximum`, in chunks | 600 MiB | 222 MiB | 342, 441, 768 |
+
+The highest of two runs in MiB, as glibc comes and with the arenas of D436:
+
+| Run | Budget | 8 threads | 16 threads | 36 threads |
+|---|---|---|---|---|
+| `write_las`, in chunks | 300 MiB | 620, 213 | 975, 215 | 1,554, 213 |
+| | 600 MiB | 670, 404 | 967, 373 | 1,252, 375 |
+| | 1 GiB | 756, 609 | 1,014, 700 | 1,112, 605 |
+| | 2 GiB | 1,011, as it comes | 1,365, 1,028 | 1,465, 1,279 |
+| | 4 GiB | 1,234, as it comes | 1,555, as it comes | 1,783, 1,516 |
+| `classify_with_ivf`, in chunks | 300 MiB | 652, 231 | 914, 236 | 1,390, 235 |
+| | 600 MiB | 658, 354 | 928, 375 | 1,285, 338 |
+| | 1 GiB | 729, 492 | 930, 475 | 1,407, 494 |
+| | 2 GiB | 933, as it comes | 1,113, 844 | 1,597, 841 |
+| | 4 GiB | 1,022, as it comes | 1,221, as it comes | 1,461, 1,318 |
+| `rasterize`, loaded | 300 MiB | 279, 155 | 369, 156 | 529, 179 |
+| | 600 MiB | 352, 289 | 442, 257 | 599, 260 |
+| | 1 GiB | 541, 505 | 543, 432 | 673, 376 |
+| | 2 GiB | 751, as it comes | 854, 768 | 854, 644 |
+| | 4 GiB | 765, as it comes | 960, as it comes | 977, 911 |
+
+The CPU time with these arenas against glibc as it comes, the median of five
+pairs, with 16 and with 36 threads:
+
+| Run | 300 MiB | 600 MiB | 1 GiB |
+|---|---|---|---|
+| `rasterize`, streaming | +4.1, +6.8 % | +3.3, +4.8 % | +3.8, +3.5 % |
+| `rasterize`, loaded | +4.1, +5.7 % | +3.6, +4.2 % | +2.9, +3.8 % |
+| `local_maximum` | +3.4, +3.3 % | +3.0, +2.8 % | +2.4, +2.9 % |
+| `classify_with_ivf` | +3.8, +5.1 % | +3.4, +5.0 % | +3.4, +3.7 % |
+| `write_las`, LAZ | +2.0, +3.4 % | +1.5, +2.6 % | +1.2, +1.4 % |
+
+The highest of all 150 pairs was +7.5 %.
+
+The other way is the threshold from which glibc takes a block from the system
+and gives it back when it is freed, here 64 KiB (`MALLOC_MMAP_THRESHOLD_`). The
+median of two or three pairs with 1, 8 and 36 threads, and the arenas in the same
+rounds with 8 and 36:
+
+| Run | Budget | Threshold | Arenas |
+|---|---|---|---|
+| `rasterize`, streaming | 600 MiB | +7.7, +8.5, +9.3 % | +3.8, +4.6 % |
+| `rasterize`, loaded | 600 MiB | +7.7, +7.6, +9.7 % | +2.4, +3.0 % |
+| `classify_with_csf` | 600 MiB | +5.3, +5.7, +6.9 % | +2.6, +3.1 % |
+| `write_las`, LAZ | 600 MiB | +6.5, +4.5, +4.8 % | +1.3, +2.1 % |
+| `write_las`, COPC | 600 MiB | +6.9, +7.2, +5.3 % | +1.3, -1.0 % |
+| `write_las`, in chunks | 300 MiB | +37.1, +34.1, +27.3 % | -3.8, -6.5 % |
+
+The last run had 3,900,000 page faults with the threshold, and 76,000 to 828,000
+as glibc comes.
+
+A raster in memory is few large blocks, so that a single thread keeps them too.
+`load_raster` and `write_cog` of 20,000 by 20,000 cells with a budget of 400 MiB,
+three rounds, the threshold here at 128 KiB:
+
+| Setting | 1 thread | CPU time | 8 threads | CPU time |
+|---|---|---|---|---|
+| As it comes | 404 to 463 MiB | 162 s | 449 to 481 MiB | 164 s |
+| Two arenas | as it comes | | 402 to 418 MiB | 163 s |
+| Threshold | 293 to 295 MiB | 171 s | 354 to 356 MiB | 174 s |
+| Both | | | 354 to 355 MiB | 174 s |
+
+Eight threads that share 2 arenas are what D436 gives them here. A first run with
+8 threads as glibc comes, before the rounds, held 556 MiB.
+
+With smaller budgets (D460): `load_raster` of 6,000 by 6,000 cells of noise and
+`write_cog`, in MiB, three to eight runs each. The CPU time was 16 to 17 s, and
+17 to 18 with the threshold.
+
+| Setting | 8 threads, 200 MiB | 1 thread, 100 MiB |
+|---|---|---|
+| As it comes | 326 to 348 | 153 to 185 |
+| Arenas of D436 | 186 to 217 | 141 to 182 |
+| And `malloc_trim` once, after the chunks | 186 to 192 | 137 to 148 |
+| And a threshold of 128 KiB | 165 to 183 | 82 to 84 |
+
+Higher thresholds beside the arenas, in one round: the CPU time against glibc as
+it comes, with 1 and with 8 threads:
+
+| Run | Budget | Arenas alone | 256 KiB | 1 MiB | 4 MiB |
+|---|---|---|---|---|---|
+| `load_raster`, COG | 200 MiB | +0.1, +0.7 % | +4.5, -1.0 % | +5.1, +2.2 % | +1.4, -2.1 % |
+| `rasterize`, COG | 200 MiB | 0.0, -0.6 % | +19.7, +23.3 % | +22.3, +21.9 % | +1.1, +1.7 % |
+| `write_las`, in chunks | 300 MiB | -1.8, +4.0 % | +35.6, +40.4 % | +20.9, +34.0 % | +2.0, +37.6 % |
+
+All figures above are from before the join with phase 6 and D459. After it, three
+runs each on 2026-12-25, one codegen unit, as glibc comes and with D436:
+
+| Run | Budget | As it comes | With D436 | CPU time, s |
+|---|---|---|---|---|
+| `load_raster`, COG, 8 threads | 200 MiB | 299 to 331 | 187 to 218 | 11.0 to 11.7, 11.0 to 11.4 |
+| `write_las`, in chunks, 16 threads | 300 MiB | 219 to 251 | 169 to 174 | 20.7 to 21.0, 20.1 to 20.4 |
+
+The second had held 917 to 975 MiB as glibc comes. Its input was made anew by
+the same rule, and the program has changed: which of them lowered the figure was
+not looked into.
+
 ## P6c-1: lasR's own tests
 
 `tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
@@ -6111,13 +6225,14 @@ turn. `classify_with_csf`, medians of five pairs each:
   so that it becomes vector code in either case, also where the function is kept
   apart from its caller (1.09 of the time).
 - All stages at 76f44a83, one unit by 16, one pair each: 0.81 and 0.76 for the
-  two settings of `classify_with_csf`, 0.90 to 1.04 for the others. Of those that
-  were run again, `neighborhood_metrics`, hard, had 1.05 (9 pairs) and
-  `classify_with_ptd`, hard, 1.05 (5 pairs). Single pairs scatter from 0.76 to
-  1.27, so that no other stage is clearly slower, and up to 5 % is not told apart.
+  two settings of `classify_with_csf`, 0.90 to 1.04 for the others. Run again,
+  `neighborhood_metrics`, hard, had 1.05 (9 pairs). Single pairs scatter from 0.76
+  to 1.27, so that no other stage is clearly slower, and up to 5 % is not told
+  apart.
 - With the new loop, at d111a971, one unit by 16 is 1.00 for the hard setting of
-  `classify_with_csf` (9 pairs), and 0.96 and 1.05 for `neighborhood_metrics`,
-  hard (9 pairs each). The setting is a safeguard from here on.
+  `classify_with_csf` (9 pairs), 0.96 and 1.05 for `neighborhood_metrics`, hard
+  (9 pairs each), and 1.05 for `classify_with_ptd`, hard (5 pairs). The setting
+  is a safeguard from here on.
 - A clean `cargo build --release -p lasr-cli -j 4` on the same 4 processors, once
   each at a load of 15 to 35: 164.5 s by the clock and 358 s of processor time
   with one unit, 99.5 and 372 with 16. The program has 21.8 MB in place of 26.0.

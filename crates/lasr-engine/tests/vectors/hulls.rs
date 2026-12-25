@@ -228,7 +228,7 @@ fn strips_that_overlap_write_each_triangle_once() {
         let mut corners = triangles.iter().flatten();
         assert!(corners.all(|c| points.contains(&c.map(|v| (v / 1000) as i32))));
         let report = format!("{:?}", ended.report);
-        assert!(!report.contains("makes them fewer"), "{report}");
+        assert!(!report.contains("wider than the gaps"), "{report}");
     }
 }
 
@@ -807,7 +807,10 @@ fn a_lake_at_an_edge_is_told() {
     let (few, report) = of(json!({}));
     assert!(few.1 < all.1 && few.0.len() < all.0.len());
     assert!(report.contains("triangles can be missing at "), "{report}");
-    assert!(report.contains("a `buffer` larger than 20 "), "{report}");
+    assert!(
+        report.contains("each chunk read the points up to 20 around it"),
+        "{report}"
+    );
     let (wide, report) = of(json!({"buffer": 200}));
     assert_eq!(wide, all);
     assert!(!report.contains("can be missing"), "{report}");
@@ -824,7 +827,7 @@ fn chunks_with_a_small_buffer_say_what_is_not_sure() {
     assert!(hulls.len() > 2, "{}", hulls.len());
     let report = format!("{:?}", ended.report);
     let told = report
-        .matches("a `buffer` larger than 20 makes them fewer")
+        .matches("each chunk read the points up to 20 around it")
         .count();
     assert_eq!(told, 2, "{report}");
 }

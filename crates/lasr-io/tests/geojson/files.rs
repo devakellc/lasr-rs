@@ -12,7 +12,9 @@
 
 use std::io::Cursor;
 
-use lasr_core::vector::{FieldType, FieldValue};
+use lasr_core::vector::{
+    Feature, Field, FieldType, FieldValue, Geometry, GeometryType, Layer, Position,
+};
 use lasr_io::Location;
 use lasr_io::geojson::{GeoJsonPlan, GeoJsonWriter};
 use serde_json::{Value, json};
@@ -20,18 +22,67 @@ use serde_json::{Value, json};
 use crate::golden;
 use crate::made::{Made, TYPES, bits, coordinates, made};
 
-/// The file of a layer, whose features have the numbers from 0.
-fn write(made: &Made) -> Vec<u8> {
+/// The layers, each with the number of its first feature, and the name and the type of the
+/// attribute that GDAL finds for the numbers.
+fn all() -> Vec<(Made, u64, [&'static str; 2])> {
+    let of = |name, fields: &[&str], values: &[&[i64]]| Made {
+        name,
+        layer: {
+            let fields = fields
+                .iter()
+                .map(|&name| Field::new(name, FieldType::Integer));
+            let layer = Layer::new("layer", GeometryType::Point, false, fields.collect(), None);
+            layer.unwrap()
+        },
+        features: (values.iter().enumerate())
+            .map(|(i, values)| Feature {
+                id: None,
+                geometry: Geometry::Point(Position::new(i as f64, 1.5)),
+                values: values.iter().map(|&v| FieldValue::Integer(v)).collect(),
+            })
+            .collect(),
+        codes: [Some(4326), None, None],
+    };
+    let small = ["id", "Integer"];
+    let mut all: Vec<_> = made().into_iter().map(|made| (made, 0, small)).collect();
+    // Numbers on both sides of 2³¹, up to the last but one (of an attribute with the last GDAL
+    // warns that it may be a larger one), and a layer that has the name already.
+    all.extend([
+        (
+            of("ids_large", &[], &[&[], &[], &[]]),
+            (1 << 31) - 1,
+            ["id", "Integer64"],
+        ),
+        (
+            of("ids_largest", &[], &[&[], &[]]),
+            i64::MAX as u64 - 2,
+            ["id", "Integer64"],
+        ),
+        (
+            of(
+                "ids_taken",
+                &["ID", "id_2"],
+                &[&[5 << 40, 6 << 40], &[1, 7]],
+            ),
+            0,
+            ["id_3", "Integer"],
+        ),
+    ]);
+    all
+}
+
+/// The file of a layer, whose features have the numbers from `start`.
+fn write(made: &Made, start: u64) -> Vec<u8> {
     let location = Location::local("a.geojson");
     let plan = GeoJsonPlan::new(&location, made.layer.clone());
     let mut writer = GeoJsonWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     // In two pieces.
     let (first, second) = made.features.split_at(made.features.len() / 2);
     writer
-        .write_numbered(&plan.encode(first).unwrap(), 0)
+        .write_numbered(&plan.encode(first).unwrap(), start)
         .unwrap();
     writer
-        .write_numbered(&plan.encode(second).unwrap(), first.len() as u64)
+        .write_numbered(&plan.encode(second).unwrap(), start + first.len() as u64)
         .unwrap();
     let (out, written) = writer.finish(made.features.len() as u64).unwrap();
     assert_eq!(out.get_ref().len() as u64, written.bytes);
@@ -47,27 +98,27 @@ fn path(name: &str) -> std::path::PathBuf {
 #[ignore = "writes tests/golden/geojson"]
 fn write_the_geojson_files() {
     std::fs::create_dir_all(path("")).unwrap();
-    for made in made() {
-        std::fs::write(path(&format!("{}.geojson", made.name)), write(&made)).unwrap();
+    for (made, start, _) in all() {
+        std::fs::write(path(&format!("{}.geojson", made.name)), write(&made, start)).unwrap();
     }
 }
 
 #[test]
 fn the_writer_writes_the_files_that_gdal_read() {
-    for made in made() {
+    for (made, start, _) in all() {
         let held = std::fs::read(path(&format!("{}.geojson", made.name))).unwrap();
-        assert!(held == write(&made), "{}", made.name);
+        assert!(held == write(&made, start), "{}", made.name);
     }
 }
 
 #[test]
 fn gdal_read_what_was_written() {
-    let all = golden::json(&path("gdal.json"));
-    let all = &all["files"];
-    assert_eq!(all.as_object().unwrap().len(), made().len());
-    for made in made() {
+    let gdal = golden::json(&path("gdal.json"));
+    let files = &gdal["files"];
+    assert_eq!(files.as_object().unwrap().len(), all().len());
+    for (made, start, number) in all() {
         let name = made.name;
-        let found = &all[format!("{name}.geojson")];
+        let found = &files[format!("{name}.geojson")];
         assert_eq!(found["messages"], json!([]), "{name}");
         assert_eq!(found["name"], made.layer.name(), "{name}");
         for (key, code) in ["epsg", "projected_epsg", "vertical_epsg"]
@@ -108,9 +159,12 @@ fn gdal_read_what_was_written() {
             };
             json!([field.name, of])
         });
+        // The number is a column too (D456).
+        let fields = fields.chain([json!(number)]);
         assert_eq!(found["fields"], fields.collect::<Value>(), "{name}");
         for (i, (found, feature)) in features.iter().zip(&made.features).enumerate() {
-            assert_eq!(found["id"], i, "{name}");
+            let number = start + i as u64;
+            assert_eq!(found["id"], number, "{name}");
             assert_eq!(found["valid"], true, "{name}");
             let [mut read, mut written] = [Vec::new(), Vec::new()];
             bits(&found["coordinates"], &mut read);
@@ -124,6 +178,7 @@ fn gdal_read_what_was_written() {
                 FieldValue::Text(value) => json!(value),
                 FieldValue::Missing => Value::Null,
             });
+            let values = values.chain([json!(number)]);
             assert_eq!(found["values"], values.collect::<Value>(), "{name}");
         }
     }

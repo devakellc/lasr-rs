@@ -500,6 +500,24 @@ fn a_cancel_after_reads_were_given_up() {
     assert_eq!((rig.scheduler.waiting(), cached(&rig)), (0, (0, 0)));
 }
 
+/// The end of a run waits for the workers of its scheduler (BN-5), here for one that
+/// takes its time to go.
+#[test]
+fn the_end_waits_for_the_workers() {
+    let rig = rig(1);
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let is_gone = Arc::new(AtomicBool::new(false));
+    let gone = Arc::clone(&is_gone);
+    let worker = move || {
+        thread::sleep(Duration::from_millis(100));
+        gone.store(true, Ordering::SeqCst);
+    };
+    let workers = &rig.scheduler.shared.threads;
+    workers.spawn("lasr-io", worker).unwrap();
+    sources.end(Duration::from_secs(1000));
+    assert!(is_gone.load(Ordering::SeqCst));
+}
+
 /// A panic while reads are withdrawn cancels the run with its message
 /// (D130), and the thread that dropped or gave up the reads goes on.
 ///

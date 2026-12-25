@@ -2700,6 +2700,44 @@
       "deviations": []
     },
     {
+      "id": "focal_load_raster",
+      "file": "tests/corpus/focal_load_raster.json",
+      "handwritten": false,
+      "description": "focal over a raster from a file, which goes on beside the file of points.",
+      "covers": "load_raster and focal in a run by file (ST-10, ST-15, EN-33)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "focal_load_raster_independent",
+      "file": "tests/corpus/focal_load_raster_independent.json",
+      "handwritten": false,
+      "description": "The raster of focal_load_raster with independent_files.",
+      "covers": "load_raster with independent_files (EN-33, D457)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V481"
+          ],
+          "touches": "cells whose window reaches beyond the file have the value of focal_load_raster",
+          "fields": [
+            "mean.tif#band:mean"
+          ]
+        }
+      ]
+    },
+    {
       "id": "focal_small_cells",
       "file": "tests/corpus/focal_small_cells.json",
       "handwritten": false,

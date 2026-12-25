@@ -120,8 +120,10 @@ impl<'p> Neighborhood<'p> {
                 // chunk.
                 found.sort_unstable_by_key(|neighbour| neighbour.point);
                 let points = found.iter().map(|neighbour| neighbour.point);
-                let is_open = (known.as_ref())
-                    .is_some_and(|k| !k.holds(of.place, kth.unwrap_or(f64::INFINITY)));
+                let is_open = (known.as_ref()).is_some_and(|k| {
+                    let distance = kth.unwrap_or(f64::INFINITY);
+                    self.beyond.is_open(k, of.place, distance)
+                });
                 (set.evaluate_points(cloud, points, sample), is_open)
             };
             let made = each(runner, some, of)?;
@@ -233,7 +235,8 @@ impl Execute for Neighborhood<'_> {
             None => {
                 let known = self.beyond.known(chunk.plan());
                 let is_open = |tree: &Tree| {
-                    (known.as_ref()).is_some_and(|known| !known.holds(tree.place, f64::INFINITY))
+                    (known.as_ref())
+                        .is_some_and(|known| self.beyond.is_open(known, tree.place, f64::INFINITY))
                 };
                 let owned = trees.owned().map(|(_, tree)| tree);
                 owned.filter(|t| is_open(t)).map(|t| t.key).collect()

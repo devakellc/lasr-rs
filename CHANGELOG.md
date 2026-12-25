@@ -14,7 +14,8 @@ macOS (arm64) and Windows (x86-64).
 
 - `lasr run` runs a pipeline, a JSON file as lasR writes it, on as many threads
   as asked for, and plans its chunks by a memory budget, which the process can
-  exceed. The result does not depend on the number of threads.
+  exceed, with a warning at the end. The result does not depend on the number of
+  threads.
 - `lasr plan` says what a run would read, and how, with estimates of points,
   bytes and memory, before anything is read. The memory for the raster of a run
   is named apart, and long, narrow rasters are counted in the whole tiles that
@@ -78,7 +79,8 @@ notices first:
   strategies of a pipeline are read and give that number.
 - With `independent_files` a large COPC file or EPT dataset gives what it gives
   whole, though it is run in pieces: these see the points of their own file
-  around them.
+  around them. And a raster from `load_raster` goes on beside each file, where
+  lasR cuts it at the edge.
 - No `.lax` file is written beside the sources, unless the pipeline has a
   `write_lax`.
 - `classify_with_ipf` looks as far as its `radius`, and `svd` and
@@ -95,4 +97,11 @@ notices first:
   warning.
 - `edit_attribute` keeps the fraction of a value; removing one flag leaves the
   others; `add_rgb` keeps the colours that are set after it.
+- A run in which a triangulation has no triangle, or a raster no value, for the
+  stages that take it says so in a warning, as when no point has the class that
+  a `filter` asks for.
+- `local_maximum` on a raster warns when its `ws` is too small for the cells, so
+  that two that touch can both be tops.
+- The trees in a GeoJSON file of `local_maximum` or `neighborhood_metrics` have
+  their number as the attribute `id` too, which GIS programs show as a column.
 - LAS 1.5 is refused.

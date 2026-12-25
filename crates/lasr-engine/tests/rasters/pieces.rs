@@ -183,7 +183,7 @@ fn unlike(a: &Given, b: &Given) -> Vec<String> {
 fn unsure(made: &Made) -> Vec<String> {
     let told = made.warnings.iter().filter(|w| w.contains("buffer"));
     let mut told: Vec<_> = told
-        .map(|w| w.replace(", without `independent_files`,", ""))
+        .map(|w| w.replace("without `independent_files`, ", ""))
         .collect();
     told.sort_unstable();
     told
@@ -250,6 +250,56 @@ fn check(seeds: impl IntoIterator<Item = u64>, dense: usize) -> [usize; 2] {
         seen[0] += 1;
     }
     seen
+}
+
+/// D457: a raster from a file is no neighbour of a file that is run alone: it goes on
+/// beside the file, cut or not, as in a run over that file.
+#[test]
+fn a_loaded_raster_goes_on_beside_a_file_that_is_run_alone() {
+    let mut inside = 0;
+    for seed in 0..4 {
+        let mut r = Rng(seed);
+        let dir = Dir::new();
+        let x = [0.0, -60.5][seed as usize % 2];
+        let tiles = [[x, 0.0], [x + 14.0, 3.0]].map(|[x, y]| [x, y, x + 14.0, y + 14.0]);
+        let files = copc(&dir, &tiles.map(|b| tile(&mut r, b, 150)));
+        // Over both files, so that it goes on beside each.
+        let res = [0.5, 1.0][seed as usize / 2];
+        let made = |to: &Dir| {
+            json!([{"algoname": "rasterize", "res": res, "window": 3, "method": "max",
+                "output": to.text("a.tif")}])
+        };
+        let (loaded, _) = cut(&files, &json!({}), &made, None);
+        std::fs::write(dir.0.join("loaded.tif"), &loaded.files["a.tif"]).unwrap();
+        let stages = |to: &Dir| {
+            json!([
+                {"algoname": "load_raster", "uid": "l", "file": dir.text("loaded.tif")},
+                {"algoname": "focal", "uid": "f", "connect": "l", "size": 7.0 * res,
+                    "fun": "mean", "output": to.text("f.tif")},
+                {"algoname": "pit_fill", "uid": "g", "connect": "f", "lap_size": 3,
+                    "med_size": 3, "output": to.text("g.tif")},
+                {"algoname": "local_maximum", "uid": "t", "connect": "g", "ws": 3.0 * res,
+                    "min_height": 1, "output": to.text("t.geojson")},
+                {"algoname": "region_growing", "connect1": "g", "connect2": "t",
+                    "th_tree": 1, "max_cr": 4.0 * res, "output": to.text("c.tif")},
+                {"algoname": "transform_with", "connect": "f", "operator": "-"},
+                {"algoname": "write_las", "output": to.text("p.las")},
+            ])
+        };
+        let alone = json!({"independent_files": true});
+        for file in &files {
+            let one = std::slice::from_ref(file);
+            let (plain, _) = cut(one, &json!({}), &stages, None);
+            for (files, target) in [(one, None), (one, Some(60))] {
+                let (made, _) = cut(files, &alone, &stages, target);
+                let unlike = unlike(&given(&made), &given(&plain));
+                assert!(unlike.is_empty(), "seed {seed}, {target:?}: {unlike:?}");
+                assert_eq!(unsure(&made), unsure(&plain));
+            }
+            inside += 1;
+        }
+    }
+    assert_eq!(inside, 8);
 }
 
 /// What is estimated of a piece counts the points around it, as in a run over its file.

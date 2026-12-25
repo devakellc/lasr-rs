@@ -65,7 +65,7 @@ use share::{Density, edges};
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
-pub(crate) use checks::{change, schemas};
+pub(crate) use checks::{change, rounded_up, schemas};
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use far::{FarSource, ReadWith};
@@ -710,6 +710,7 @@ impl<'c> ReadPlan<'c> {
             plan.close();
         }
         checks::rasters(&plan, &mut warnings)?;
+        warnings.extend(checks::windows(&plan));
         warnings.extend(plan.store_blocks());
         let (outputs, claims) = checks::outputs(&plan, inputs, &mut warnings)?;
         plan.outputs = outputs;
@@ -959,9 +960,10 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The part of the plane that a chunk needs of the raster of a `load_raster`: its
-    /// core region and its buffer, for every stage that takes it.
+    /// core region and its buffer, for every stage that takes it. A file that is run alone
+    /// has no buffer of points, but the cells around it as a run over it has (D457).
     fn raster_area(&self, stage: usize, chunk: &Chunk) -> Option<Area> {
-        let areas = self.raster_areas(stage, chunk, self.chunks.buffer_of(chunk).width());
+        let areas = self.raster_areas(stage, chunk, self.chunks.buffer_of_rasters().width());
         areas.reduce(|a, b| {
             [
                 a[0].min(b[0]),
@@ -2041,13 +2043,27 @@ mod tests {
 
     use super::{
         RasterFile, ReadPlan, ReadSettings, farthest_y, metres_of_height, needs, open_rasters,
-        whole_number,
+        rounded_up, whole_number,
     };
     use crate::describe::{BufferNeed, Description, describe};
     use crate::pipeline::{self, Pipeline, Query};
     use crate::runner::tests::Directory;
     use lasr_core::{BoundingBox, Crs};
     use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+
+    #[test]
+    fn a_size_is_rounded_up() {
+        for (number, size) in [
+            (14.21, "14.3"),
+            (14.2, "14.3"),
+            (0.000_123_4, "0.000124"),
+            (1234.0, "1240"),
+            (999.6, "1000"),
+            (1.0, "1.01"),
+        ] {
+            assert_eq!(rounded_up(number).to_string(), size);
+        }
+    }
 
     /// EN-24: the products of all stages stay until the chunk ends, whichever stage
     /// needs most beside the points.

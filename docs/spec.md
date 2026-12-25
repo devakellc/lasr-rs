@@ -270,7 +270,7 @@ with evidence; the step is named.
 | D220 | The longest unit that is asked for whole when no engine gives a memory budget | 4 GiB (`max_unit_bytes`, EN-42): neither a LAZ chunk nor a node of COPC can be longer, so that `lasr-io` used as a library refuses no sound file, and what arrives is still only what a server or a file really has. Answers OQ-156 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D221 | A node of a COPC file that is longer than the memory budget of the run | It ends the run, whatever `--allow-missing` and `--keep-going` say, as a LAZ chunk does (D217): the file may be sound, and a unit left out would make the result depend on the memory of the machine. Answers OQ-157 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D222 | What the I/O layer takes of a small memory budget | Half of it at most: a quarter for the bytes not decoded yet and an eighth for each of its two caches (`SchedulerSettings::with_budget`, EN-23). It costs a few requests more, 220 for 200 tiles at worst in what was measured, and never fails. Answers OQ-158 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D223 | Memory that the allocator of the system keeps after it was freed | Nothing yet. P2a-4f measures a whole run and holds it to its budget by what the system reports for the process (EN-22, EN-28), not by what lasr-rs counts. If that fails, glibc is told when to give blocks back, or to use two arenas. Answers OQ-159 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D223 | Memory that the allocator of the system keeps after it was freed | Replaced by D326 and then by D436. It said: nothing yet. P2a-4f measures a whole run and holds it to its budget by what the system reports for the process (EN-22, EN-28), not by what lasr-rs counts. If that fails, glibc is told when to give blocks back, or to use two arenas. Answers OQ-159 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D224 | For how many chunks the units are listed at a time | For a window of chunks that follow each other: up to 4,096 chunks, 128 open sources and 1,048,576 uses of a unit (EN-13). A unit that chunks of two windows need can be read twice. A limit on the whole run would refuse sound runs, and the whole list of a run of a million chunks takes more memory than the points. Answers OQ-176 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D225 | The chunk that gives a merged file its schema when the first chunks are not read | The first chunk whose points are read. It corrects D195, which names chunk 0: a chunk that `stop_if` stops before it is read gives the file no point, and so neither its attributes nor its scale. Answers OQ-177 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D226 | Pieces of an uncompressed LAS file | It is read by the million records, and the box of each piece is kept once its points were decoded, as for the chunks of a LAZ file (IO-49): 16 bytes for each, and later chunks leave out what lies beside them. Answers OQ-178 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -372,7 +372,7 @@ with evidence; the step is named.
 | D323 | The buffer of a stage of cells behind a matrix that turns | A need of whole cells or voxels, as those of `sampling_voxel`, `sampling_pixel`, `filter_grid` and `classify_with_ivf` are, grows by √2 where the matrices before the stage turn the points by another angle than a multiple of 90 degrees. A turn keeps distances, as D251 has it, but the buffer lies along the axes of what is read and the cells across them: `Topography.las` turned by 45 degrees in 36 chunks with cells and a buffer of 5 m had 78 cells with core points that lacked points, and none with 7.07 m. The need of a stage says whether it is one of cells. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D324 | The area of `summarise` behind a matrix | The area of the core regions times the absolute determinant of the part of the matrices that maps x and y: a scale changes the area and the densities, a turn neither, and one that tilts gives the area as seen from above. The box around the turned region, which lasR takes, holds places that were never read (V359). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D325 | The points on the outer edges of the cells of `spikefree` | The kernel takes the box of the run, not its corner alone, and a point on the south or east edge belongs to the last row or column, as in lasR and in a raster of the run (V287). The edges of a chunk change nothing, so that the cut does not matter. In a cell of its own such a point looks like sparse cover and freezes large triangles: 4 of 14,400 cells differed, by up to 5.7 m, with 48 points on these edges. Adds to D306 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D326 | What the allocator of the system keeps of freed memory beside the budget | Nothing for now, in place of what D223 foresaw. With a budget of 4 GiB, 12 runs over the four benchmark tiles by a grid of 250 m peaked at 1,579 to 2,572 MiB, far below the limit of QR-7. What is kept beside the budget grows with the threads and little with the budget: 337 to 652 MiB with 8 and 16 threads and 1 GiB, 522 to 1,128 MiB with 4 GiB; so a run goes beyond a small budget with many threads, by up to a third of 1 GiB, and the specification and the README say so. Thresholds of 128 KiB hold the budget and cost 3 to 12 % of the CPU time, `malloc_trim` each 100 ms doubles the system time, and half as many arenas as threads lower the peak by about an eighth with 16 threads and by nothing certain with 8. The machine was under a load of 46 to 150: the arenas are measured again on a quiet one, and taken up if they cost no time Answers OQ-296 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D326 | What the allocator of the system keeps of freed memory beside the budget | Replaced by D436: by the budget of a run the number of arenas is limited. It said: nothing for now, in place of what D223 foresaw. With a budget of 4 GiB, 12 runs over the four benchmark tiles by a grid of 250 m peaked at 1,579 to 2,572 MiB, far below the limit of QR-7. What is kept beside the budget grows with the threads and little with the budget: 337 to 652 MiB with 8 and 16 threads and 1 GiB, 522 to 1,128 MiB with 4 GiB; so a run goes beyond a small budget with many threads, by up to a third of 1 GiB, and the specification and the README say so. Thresholds of 128 KiB hold the budget and cost 3 to 12 % of the CPU time, `malloc_trim` each 100 ms doubles the system time, and half as many arenas as threads lower the peak by about an eighth with 16 threads and by nothing certain with 8. The machine was under a load of 46 to 150: the arenas are measured again on a quiet one, and taken up if they cost no time. Answers OQ-296 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D327 | A VRT after chunks failed with `--keep-going` | It lists the files of the other chunks, and a warning says which are missing. When no chunk has a file, no VRT is written and an earlier one stays. Answers OQ-318 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that a reader never finds a VRT that shows old and new files together. For that an older VRT of the same name is taken away before the first of the files that it may list is replaced: a run that is killed among the renames, or whose rename fails, then leaves no VRT, and in the second case the error says how many files are new. Where nothing was replaced yet, the older one is put back. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D329 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split | It is cut like others: with chunks of any kind the threshold is that of each, and a whole EPT dataset as one chunk may not fit in memory. The split target is a fixed number of points, so the classes are the same on every machine. The text on the stage for users says that the size of the chunks takes part in the threshold. Answers OQ-313 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -399,7 +399,7 @@ with evidence; the step is named.
 | D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it. For later stages the region of a `noprocess` source is no such gap (D440) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D358 | What a chunk counts with when stages that lead delete points (EN-26) | As if they deleted nothing, before the chunk and while it runs, as for a filter of the reader. The run stays within its budget, and where most points go fewer chunks run at once than would fit. If a run that matters is seen to wait for it, a chunk counts with less once its points are together, option (c). Answers OQ-314 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` with which every cell without a value is sure to have none: the `max_edge` and the diagonal of a cell, since the centre of a cell can lie beyond the core of its chunk. `max_edge` alone is not enough. It names none for a `focal` or a `pit_fill`, which reach further, behind a matrix, and behind stages that judge points. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D360 | Which of equal heights in one window is the tree top | One that has no equal before it in its window, in the order of the catalog, whether that one is a top or not (FX-30). The points in the window alone decide, so that threads and chunks change nothing. Of 3,743 tops of `Megaplot.las` with `ws` 3 it has 35 fewer than lasR and no other. Answers OQ-350 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D361 | The number of a tree | Its place among the features of the run, from 0, given at the end; the files of crowns get their names then (ST-30). Answers OQ-351 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D362 | The type of the cells of `region_growing` | `f32`, as every raster, and an error beyond 16,777,216 trees (ST-32); `i32` when a run needs it. Answers OQ-352 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -475,6 +475,7 @@ with evidence; the step is named.
 | D433 | The memory of a chunk when no stage needs points | Its cells are counted in the plan and in the run in this mode too, with the warning of EN-25 for a chunk that is over its share. The warning names a `chunk` with which the plan of the same run warns of none, or says that no such size was found. A chunk that `stop_if` stops before any stage has its points reads none either, and counts so in every run. The engine did not split such chunks; D438 changes that | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D434 | A limit on the size of files | `lasr` itself takes `SIGXFSZ`, in the way it takes `SIGTERM` (D216, EN-45), so that a write beyond the limit of `ulimit -f`, which batch systems set, fails with its error: the run then ends as on a full disk, with exit status 1, and leaves no temporary file. By default the signal ends a program at once. The library changes no signal of the program that uses it (phase 6) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D436 | What the allocator of the system keeps of freed memory, again | `lasr`, not the library, sets the number of arenas of glibc by the budget of the run, once it knows it and before it opens a source: as many as may keep a quarter of the budget at 50 MiB each, two at least; nothing where that is one for each thread, nor where the user set `MALLOC_ARENA_MAX` or the arenas in `GLIBC_TUNABLES`. So 300 MiB give 2, 1 GiB 5, and 4 GiB on 16 threads leave glibc as it comes. What glibc keeps grows with the arenas in use and not with the budget: runs that had allocated 99 to 222 MiB held 768 to 975 on 16 threads. With the rule no peak passed 79 % of a budget of 300 MiB to 4 GiB with 8, 16 and 36 threads in the runs that were compared so (`write_las` and `classify_with_ivf` in chunks, and a loaded `rasterize`), where up to 518 % were held before; a large raster can pass a small budget all the same, as a COG did with 402 to 418 MiB of 400 on 8 threads (EN-22); it costs 1 to 7 % more CPU time with 300 MiB to 1 GiB on 16 and 36 threads. A number for all runs costs that much everywhere. The threshold of mmap at 64 or 128 KiB holds the budget too, also of a run on one thread, but costs 5 to 10 % of the CPU time, and 27 to 37 % in one case. A run of `lasr` whose peak passed its budget says so at its end (EN-28). Through the library, `lasr_engine::api` and `lasr-capi`, neither is done: the allocator and the peak are those of the whole program, with its other work and runs (D432). Takes the place of D326, and answers OQ-159 and OQ-296 with option (c), by the budget. Measured on a busy machine (docs/benchmarks.md): the times are taken again with the long comparison | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D438 | How a run without points is split when the user names no `chunk` | The engine cuts them along the lines of the largest `chunk`, 1, 2 or 5 with zeros, with which the plan of the run has no chunk over its share (D433), where the result does not depend on it; `lasr plan` and the report say which was taken and why. The lines cut each file and not the box around all, so that the cells between files stay as they were (D431). Where the result would depend on the chunks, with a file name with `*`, `independent_files`, queries, a matrix, or a stage that shows them, nothing is split and the warning stays | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
@@ -489,7 +490,12 @@ with evidence; the step is named.
 | D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. Its trees are the same too, but their numbers may be others than in that run; the outputs of one run agree on them. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D453 | `unsafe` for the C interface | It is allowed in one new, separate crate, `lasr-capi`, and there for the C interface only (OQ-401 (a)). How that is held is not the owner's but the main session's, on the delegation of 2026-12-23: the crate has one module, `ffi`, that may hold it, with a `SAFETY` comment at each block; everywhere else the lints go on to forbid it, and a test of the workspace reads the sources for it; the unit tests of the crate run under Miri, and a program in C in continuous integration, on Linux under the address sanitizer too. AR-1 and QR-15 are changed for it | User, 2026-12-25; the main session for how it is held |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D455 | A stage that takes a triangulation without a triangle, or a raster without a value, in the whole run | The run goes on and ends well, and says it once, at its end: the stage that makes the triangulation, or the raster from points, names the later stages that get nothing, its filter and that of the reader, and `npoints_per_class` of `summarise` when one of these asks for a class. A triangulation of which `max_edge` leaves out every triangle has none, and a `spikefree` whose points make no triangle has no value. Only the first stage of a chain speaks. No warning when one chunk had a triangle or a value, nor when a chunk failed, which could have had one. When no point met the filter, or `max_edge` is no wider than the buffer and leaves out every triangle, and no query, `noprocess` or `stop_if` left out a part of the files, the warning of ST-11 is left out, since no `buffer` finds a point. `rasterize`, `hulls`, `focal`, `pit_fill`, `local_maximum`, `region_growing` and `write_cog` get nothing then; `transform_with` with `=` when no chunk has points on one line alone either, whose values it would take. Silent on purpose: `transform_with` with `-` or `+`, which has a warning of its own for the points that it deletes; a stage with an `output` that no other takes, whose file or result shows that nothing is in it; `neighborhood_metrics` without a tree, since a place without trees is no mistake; and what takes a `load_raster`, a file of the user. Before, a filter for a class that no point has gave an empty raster and no word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D456 | The number of a feature in a GeoJSON file, which is its member `id` as in lasR: GDAL makes the own number of the feature of it and shows it in no column, so that `ogr2ogr` to CSV gives empty rows and QGIS a layer of trees without an attribute | It is an attribute too, the last one, of every feature that has a number, those of `local_maximum` and `neighborhood_metrics`: `id`, or the next free name as in D411, so that both formats have the same attributes. The member stays as it is | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D457 | A `load_raster` with `independent_files` | A file that is run alone has the loaded raster beyond its edge too, as far as a run over that file alone has it: a raster that the user loads is no neighbouring file. So a file that was split (EN-12), one that was not and a plain run agree, as D442 has it. lasR has a buffer of 0 there and cuts the raster to the file: with a raster of 10 m that goes on beside `Topography.las` and a `focal` of 250 m 852 of its 900 cells differ from those without `independent_files`, all where the window reaches beyond the file (V481). Two exceptions. `transform_with` looks for the nearest cell with a value (D250) among those that a chunk has, so that a file that was split can keep fewer points than the whole one; it warns, and a plain run that is cut alike does the same. And a file that lies wholly beside the raster, but no farther than the buffer, takes the nearest cells, where a run over that file alone is refused | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D458 | A window of `local_maximum` that does not hold all cells around a cell of its raster | The tops stay those of lasR, and a warning before the run, which `lasr plan` shows too, names the window, the size of the cells and a `ws` with which no two cells that touch are tops. A cell at half the window is outside (FX-30), so that up to 2·`res` no cell beside one is compared, and up to 2·√2·`res` none at its corners. `Topography.las` with a `res` of 2: 951 of 2,051 tops with a `ws` of 5 touch another, and none with 6. Of a table the smallest window counts that a cell of `min_height` or more can have. The cells of a `load_raster` are known when the plan opened its file | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D459 | How a release is compiled | `codegen-units = 1` in `[profile.release]`. With the default of 16 a crate is cut into units by its size, and code that is added in one place decides whether a loop in another becomes vector code: `classify_with_csf` took a third longer in a build whose kernel had the same source. With one unit it is as fast as before, and no other stage is clearly slower: up to 5 % is within the scatter (`docs/benchmarks.md`). The loop of that stage has been rewritten since and is as fast with 16 units, so that the setting is a safeguard for the others. Link-time optimisation (`thin`) does not cure it and is not set. The price is the build, also for `cargo install` and the packages of a release: on 4 processors 165 s by the clock in place of 100, for about the same work. The dev and test profiles stay as they are; tests and examples with `--release` take it too | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D460 | A fixed threshold of mmap for glibc | None is set, neither by `lasr` nor by the library. With `MALLOC_MMAP_THRESHOLD_` glibc takes larger blocks from the system and gives them back when they are freed, so that a run holds little more than it has allocated: `load_raster` of 6,000 by 6,000 cells of noise and `write_cog` held 82 to 84 MiB of 100 on one thread, and 165 to 183 of 200 on 8, where they hold 141 to 182 and 186 to 218 with D436 alone. But every such block costs its page faults again: 20 to 40 % more CPU time in `write_las` in chunks and in `rasterize` with `write_cog` at 256 KiB and 1 MiB, one pair of runs each, and 27 to 37 % in the former at 64 KiB before. Who has one thread and a very small budget sets it (`docs/pipelines.md`). Two other ways were tried and not built: one `malloc_trim` when the chunks have ended took 3 to 9 ms and left 137 to 148 MiB on one thread, and buffers that the writer of COG files uses again did not help. Measured on a busy machine (docs/benchmarks.md) | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D461 | The strips and tiles of raster files in a run that reads no point (EN-23) | None are kept unpacked for a local file, although squares side by side (D438) unpack some again: to keep them gained little or no time. Measured with a `focal` over a local file of 8,000 × 8,000 cells, with 4 threads on a busy machine, without and with strips that are kept: in 25 squares at 150 MiB, 3.5 to 3.9 s and 3.7 s for a file in tiles, 6.7 to 7.6 s and 6.3 to 6.6 s for one in strips of a row; in 4 squares at 1 GiB, 3.1 to 3.2 s and 3.3 to 3.8 s, and 4.9 to 5.3 s and 4.1 to 4.8 s. The peak was some 20 to 95 MiB higher with them. With deflated strips of 64 rows it is otherwise: a `focal` over 6,208 × 6,208 cells on one thread took 8.3 s of processor time in one chunk, and 14.6 and 21.1 s in chunks of 100 and 50 m, where the same file without compression took 7.5 to 8.4 s. So they are to be kept for remote files, whose strips each square fetches again, and for compressed strips of several rows: a piece of work of its own, with a measurement of the time and of the bytes fetched. Until then none are kept there either | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -1924,7 +1930,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   and 8 MiB with a setting of 8 MiB and 64 bodies of 4 MiB. With 64 bodies
   without end that arrive together, of which 4 MiB are read at most, a run that
   reads them takes 38 MiB resident under a setting of 8 MiB, when freed memory
-  goes back to the system; what the allocator keeps of it comes on top (D223).
+  goes back to the system; what the allocator keeps of it comes on top (EN-22).
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
   `Content-Encoding` header other than `identity`, or with a transfer coding
@@ -4051,7 +4057,8 @@ needs no native code (section 12, V5).
   with a warning (D390).
 
   The file is one `FeatureCollection` with the `name` `layer`, as lasR's, and a
-  feature on each line, with its `id` when it has a number. A coordinate and a
+  feature on each line. One with a number has it as the member `id`, and as the
+  last of its attributes, whose name is that of IO-70 (D456). A coordinate and a
   real attribute are the shortest decimal that gives the same number back, of
   the type it was computed in: 27.569 for a cell of a raster, which is `f32`,
   and not 27.569000244. A missing attribute is `null`. Text is UTF-8, escaped
@@ -4582,10 +4589,20 @@ Before reading any point the planner decides what to read and how.
   the run says so at its end, once for each stage, and names `max_edge` as what
   makes them many; of a chunk that its estimate already told (EN-25), only when
   the sides alone need more than that memory. `lasr plan` then says that the
-  outline comes on top of what it names for a chunk, and not "at most". With a
-  budget of 1 GiB and loaded chunks a run on Linux took up to 1,337 MiB; in
-  those where it was counted, what was allocated at once was within the budget
-  (D326).
+  outline comes on top of what it names for a chunk, and not "at most".
+  glibc, the allocator of most Linux systems, gives nearly every thread an
+  arena, and each keeps some 50 MiB of what was freed in it, whatever the
+  budget: a run with 16 threads and a budget of 300 MiB held 917 to 975 MiB, of
+  which 99 were allocated at most. Therefore `lasr` has glibc share as many
+  arenas among all threads as may keep a quarter of the budget, and two at
+  least, once it knows the budget and before it opens a source. When that is one
+  for each thread or more, nothing is set, and neither where the user set
+  `MALLOC_ARENA_MAX`, or the arenas in `GLIBC_TUNABLES`. The library (BN-1) sets
+  nothing, since the allocator is that of the whole program: one that wants this
+  for a small budget sets the variable itself (D436). A run on few threads can
+  still pass a small budget: a COG of 20,000 by 20,000 cells took up to 463 MiB
+  of 400 on one thread, and 418 on 8. `MALLOC_MMAP_THRESHOLD_=131072` in the
+  environment held it at 295 and 356, for 5 to 8 % more CPU time.
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the memory of each raster store (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
@@ -4724,13 +4741,18 @@ Before reading any point the planner decides what to read and how.
   (D269). A LAZ file without a usable chunk
   table is read through a sequential cursor to be so (D44, IO-29).
 - **EN-28.** The engine measures the resident memory of the process during
-  the run, from the first chunk to the end of its stages, and reports the peak:
-  the one that the system keeps, when it rose during the run, and otherwise,
-  when the process held more before the run, the highest of what was seen every
-  50 ms. The program `lasr`, which makes one run, looks so while chunks run and
-  once at the end: what the end of its run took and freed is not in the figure
-  then. The figure is that of the whole process: of runs at once in one program
-  each has what all of them and the program held together.
+  the run and reports the peak: the one that the system keeps, when it rose
+  during the run, and otherwise, when the process held more before the run, the
+  highest of what was seen every 50 ms. The run lasts until its stages have
+  ended, which some do with much work after the last chunk. The program `lasr`,
+  which makes one run, looks so while chunks run and once at the end: what the end
+  of its run took and freed is not in the figure then. The figure is that of the
+  whole process: of runs at once in one program each has what all of them and the
+  program held together. When the peak of `lasr` is above the budget a warning at
+  the end gives both, whatever the estimates said: they count what is allocated,
+  and the allocator of the system can keep far more (EN-22). A run through the
+  library has no such warning, since the rest of the program is in the figure
+  (D436).
 
 ### 6.5 Stage contract
 
@@ -4892,7 +4914,9 @@ pub trait Execute: Sync {
   the file, so that the size of its cells counts in the needs of EN-15, and the
   estimate of a chunk (EN-24) has the bytes of its window and of reading it. The
   window is a product of the chunk: the cells that meet its core region with the
-  buffer of the run, and one more on each side. Where a matrix moved the points
+  buffer of the run, and one more on each side. A file that is run alone
+  (`independent_files`) has no buffer of points, but this window is that of a run
+  over it alone, split or not (D457). Where a matrix moved the points
   before a stage takes the raster, it is the box of the moved region, with the
   heights that the headers declare when the matrix tilts.
   It is read in parts of some 4 MiB, or of one row of strips or tiles, and the
@@ -6073,16 +6097,22 @@ needs are in their own requirements, and where the table names another.
   for a run of one chunk alone, no shape stays what it is: a place is then sure
   when the whole box of the catalog is covered, and else not. One warning for
   the run counts the cells and the points, each in the chunk that writes or owns
-  it, that are not sure, and names the option `buffer` (D250, D252). Of cells it
-  counts first those with a value, which another could take the place of, and
-  then those without, which could have one: where points are far apart most are
-  of the second kind, and stay without. With a `max_edge` that the buffer does
-  not have it names a `buffer` larger than that (D359). Each raster (ST-12)
-  and each that filters make of one (ST-21, ST-22) that is written, and of which
-  no other that is written is made, has a warning of its own, which names its
-  stage and counts its cells, one that a filter made of any cell that is not
-  sure among them: also when the raster before it has no file. One that a
-  `write_cog` takes counts as written, and its maker gives the warning (IO-60).
+  it, that are not sure, how far each chunk read, and what helps: a `buffer`
+  wider than the gaps in the points (D250, D252). The circle of a triangle has
+  no point in it, so that such a buffer reaches over all of them but at the
+  outer edge of all points, where they have no bound. The warning does not say
+  that a larger buffer leaves fewer: of four tiles of bcts 4,970 cells are not
+  sure with 21 m and 4,911 with 150 m, but those with a value among them are 145
+  and then 234, since others get one. Of cells it counts first those with a
+  value, which another could take the place of, and then those without, which
+  could have one: where points are far apart most are of the second kind, and
+  stay without. With a `max_edge` it names the `buffer` that settles those
+  without a value, where there is one (D359). Each raster (ST-12) and each that
+  filters make of one (ST-21, ST-22) that is written, and of which no other that
+  is written is made, has a warning of its own, which names its stage and counts
+  its cells, one that a filter made of any cell that is not sure among them:
+  also when the raster before it has no file. One that a `write_cog` takes
+  counts as written, and its maker gives the warning (IO-60).
 
   A stage that writes triangles says in one warning how many of them are not
   sure, and at how many points triangles can be missing: points that the chunk
@@ -6679,7 +6709,9 @@ vectors (DM-34, IO-61).
   - With `connect`, a `filter` (D374), whose error names `min_height`,
     `use_attribute` other than `Z`, `record_attributes` and `store_in_attribute`
     are errors, and so are a window, a table or a `min_height` that FX-31 or
-    `f64` does not allow.
+    `f64` does not allow. A window of 2·√2 times the size of the cells or less,
+    or twice their diagonal where they are no squares, has a warning: two cells
+    that touch can both be tops (D458).
   - The points of a chunk are stored with the scale of its first source (DM-14).
     Where sources have other scales or offsets, two chunks can therefore round a
     point apart by half a step, and heights that are equal within that, or a
@@ -6778,6 +6810,9 @@ vectors (DM-34, IO-61).
     farther than the edge of what the chunk read are counted in a warning;
     behind stages that judge points by their neighbours, than the edge of what
     is sure (D344).
+    The warning names a `buffer` that finds the neighbours of all, the farthest
+    distance to a `k`-th neighbour that was found, rounded up. It names none
+    behind such stages, nor where a chunk had fewer than `k` points.
     What lies beyond the box of the catalog is no edge, and a run with
     `independent_files` has none.
   - The points of the buffer get their values like those of the core. Points
@@ -7086,8 +7121,9 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %. Baseline: not measured in
   phase 0; points held as columns of scaled `i32` take 32 bytes each with
-  every attribute of point format 6, against 44 with `f64` coordinates. glibc
-  is not told to give freed blocks back for this (D326).
+  every attribute of point format 6, against 44 with `f64` coordinates. With
+  this budget glibc is told nothing up to 20 threads, and beyond them to share 20
+  arenas (EN-22, D436).
 
 ### 10.2 Robustness and portability
 
@@ -7592,6 +7628,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V430 | GDAL, through which lasR writes its vectors, takes the coordinates of a GeoJSON file for longitude and latitude of WGS 84, without a word, when the file has no member `crs`, a `null` in it, or a code that GDAL does not know, be it the vertical one of a compound CRS alone; and it writes no member for a CRS without a code. So lasR's file of points in metres without a code is one in degrees for whoever reads it. RFC 7946 knows WGS 84 alone, has removed the member of the format of 2008, and leaves other CRS to those who agree on them (section 4) (`tests/golden/geojson/gdal.json`, GDAL 3.8.4) | The forms of GDAL, with a warning for a file without the member that names what will be read; a vertical code that is known to be none is left out, and one of GeoTIFF 1.0 is written as that of EPSG (IO-62) | As GDAL, but not in silence |
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
+| V475 | The number of a tree in a GeoJSON file is the member `id` of its feature alone, of which GDAL makes the feature's own number and no attribute: a layer of `local_maximum` without `record_attributes` has none (`tests/golden/tops_raster`) | The attribute `id` holds it as well, or `id_2` or the next free name when the layer has that one (D456, IO-62): an attribute more than lasR, and nothing less | A program that shows a table has something to show, and a crown finds its tree there; a FlatGeobuf file has the same |
 | V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
 | V435 | In a raster written per chunk, a point on the south edge of the core region that lies on a cell line, or at negative coordinates on such an east edge, is in no file when the chunk has a buffer and no neighbour has the cell: 4 points and not 5 in a cell of `nw.las` of the L-shape (DM-33, run in the reference image) | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell (DM-29) | Defect: a point is lost, and by a stage that comes later |
 | V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
@@ -7614,6 +7651,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V471 | `write_cog` takes the crowns of `region_growing`, and its default, `bilinear`, makes overviews whose cells hold means of the numbers of trees (`writecog.cpp`, read; the pair runs in the reference image) | An error at plan time (IO-60, D435); `region_growing` writes the crowns as a GeoTIFF | A mean of two numbers is the number of another tree |
 | V472 | A `stop_if` between two stages that write triangles runs, and queries that overlap write the triangles that they share once each: `MixedConifer.las`, two rectangles, `triangulate` with an `output` before and after a `stop_if` that stops the first; the first file has 58,030 triangles, of which 45,233 differ, the second the 32,354 of the second query (run in the reference image) | An error at plan time (ST-33, D437): the `stop_if` stands before the first of them, or there are two runs | A file of the run has each triangle once (D420), and a point keeps one owner for all stages |
 | V473 | The sign of the directions of `svd`, in `coeff00` to `coeff22` and in the normal, is the one that the solver of Eigen happens to give, so that means of them, as in lasR's own tests, stand for nothing: `Example.las`, `k` 8, 30 points: the mean of `coeff02` is −0.048 in lasR and 0.437 here. The amounts of all 23 attributes are the same for each point, but for `lambda3`, by at most 5 × 10⁻¹⁰ (`svd.cpp`; run in the reference image) | The component of the largest amount is positive, and with `always_up` the Z of the normal is not negative (FX-35) | One rule for every point, thread and version of the solver |
+| V481 | With `independent_files` a raster from `load_raster` ends at the edge of the file of points: `Engine::need_buffer` gives 0 and `Raster::set_chunk` cuts the raster to the box of the chunk (read). A `focal` of 250 m over cells of 10 m then has only a part of its window there: 852 of 900 cells are not those of the same run without `independent_files` (`focal_load_raster_independent` against `focal_load_raster`, run in the reference image) | The raster goes on beside the file, as in a run over that file alone (D457): the cells of `focal_load_raster` in both | A raster that the user loads is no neighbouring file, and values from a part of a window are the worse ones |
+| V482 | The raster of a `focal` or `pit_fill` behind a `load_raster` has the extent of the whole loaded file, without data beyond the region of the points: 58 by 58 cells with values in 30 by 30 (`focal_load_raster`, run in the reference image) | The extent of the region alone (D431), 30 by 30 cells there, with the same values | The cells beyond never have data, and a loaded raster can be much larger than the files of points |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -7706,15 +7745,16 @@ cheap. What lasR's own front ends need was read in its sources and tried
   without them, but for those that a stop does not reach at once, which look up
   a name or open a connection, for which the end waits a second. The HTTP library
   looks a name up on one more thread, which nobody waits for: once it has given
-  its answer it can take a moment to go. An address needs none. The global pool
-  is made once for a process, so that a second run with another `ncores` would
-  keep the first number, and a process made by `fork` would have a pool without
-  threads. A panic is an error of the run (EN-20); its place is noted by a hook
-  that calls the one that was there. Several runs can go on at once, each with
-  its budget; by default a run is given 60 % of what those under way were not
-  (D432, EN-22). A process that was made by `fork` while no run went on has runs
-  of its own. Every stage computes on the pool of its run, since the global one,
-  once made, has no threads in such a process. After a `fork` while a run went
+  its answer it can take a moment to go, and one that has no answer stays until
+  the system gives it up. An address needs none. The global pool is made once for
+  a process, so that a second run with another `ncores` would keep the first
+  number, and a process made by `fork` would have a pool without threads. A panic
+  is an error of the run (EN-20); its place is noted by a hook that calls the one
+  that was there. Several runs can go on at once, each with its budget; by default
+  a run is given 60 % of what those under way were not (D432, EN-22). A process
+  that was made by `fork` while no run went on has runs of its own. Every stage
+  computes on the pool of its run, since the global one, once made, has no
+  threads in such a process. After a `fork` while a run went
   on, its budget counts in the child as given, for good. Runs at once are to
   write different files, in one program as in several: nothing looks for it. Of
   two that write one file both complete, and the file is whole and that of the
@@ -7907,7 +7947,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-156 | The longest read unit that is asked for whole on the word of a table, when no engine gives a memory budget (`max_unit_bytes`, EN-42): `lasr-io` used as a library. Options: (a) 4 GiB, as built: neither a LAZ chunk nor a node of COPC can be longer, so that no sound file is refused; what arrives is still only what a server or a file really has; (b) 1 GiB, which protects a small machine and refuses a LAZ file of one large chunk; (c) no limit. Recommendation: (a). Answered on 2026-12-24 (D220): (a) | Answered |
 | OQ-157 | What a unit longer than the memory budget means for the run (EN-42). Options: (a) it ends the run, whatever `--allow-missing` and `--keep-going` say, as built: the file may be sound, and leaving the unit out would make the result depend on the memory of the machine; the user raises the budget; (b) it is a unit that cannot be read (IO-17), so that `--allow-missing` leaves it out with a warning, which lets a run over many files go past a damaged table. Recommendation: (a). Answered on 2026-12-24 (D221): (a) | Answered |
 | OQ-158 | What the I/O layer takes of a small memory budget (EN-23). Its three limits are 1 GiB together with the defaults, more than all of a budget of 1 GiB. Options: (a) at most half of the budget, a quarter for the bytes not decoded yet and an eighth for each cache, as built (`SchedulerSettings::with_budget`): a small budget reads less ahead, fetches more units again, and never fails, but costs requests when tiles of uneven length are stopped (IO-14): 200 tiles of 1 MiB, some of 8 MiB, took 200 requests with 512 MiB for the bytes not decoded and 209 with 64 MiB, and 200 of 200 KiB, some of 4 MiB, 220 to 222 with 32 MiB; (b) the defaults whatever the budget, chunks then running alone (EN-24); (c) shares that the engine chooses from the plan, which knows how much its chunks share. Recommendation: (a), and (c) if QR-4 shows a need. Answered on 2026-12-24 (D222): (a) | Answered |
-| OQ-159 | Memory that the allocator of the system keeps after it was freed. The threads of glibc each keep what they freed: with 64 bodies without end, of up to 16 MiB each, under a setting of 32 MiB, a run took 749 and 809 MiB resident with glibc as it comes, 68 MiB when blocks of 128 KiB go back to the system, 80 MiB when those of 4 MiB do, and 133 MiB with two arenas (debug builds). The budget of a run is meant for the memory of the process (EN-22, EN-28), and what lasr-rs counts is only a part of it. Options: (a) nothing now: P2a-4f measures a whole run, holds it to its budget by what the system reports and not by what is counted, and takes one of the others if that fails; (b) `lasr` sets the size from which glibc gives blocks back when it starts (`MALLOC_MMAP_THRESHOLD_`, or `mallopt`, which needs `unsafe`), on Linux alone; (c) `lasr` sets the number of arenas in the same way (`MALLOC_ARENA_MAX=2`, or its `mallopt`); (d) another allocator, a dependency of native code. Recommendation: (a), then (b) if the measure shows it. Answered on 2026-12-24 (D223): (a) | Answered |
+| OQ-159 | Memory that the allocator of the system keeps after it was freed. The threads of glibc each keep what they freed: with 64 bodies without end, of up to 16 MiB each, under a setting of 32 MiB, a run took 749 and 809 MiB resident with glibc as it comes, 68 MiB when blocks of 128 KiB go back to the system, 80 MiB when those of 4 MiB do, and 133 MiB with two arenas (debug builds). The budget of a run is meant for the memory of the process (EN-22, EN-28), and what lasr-rs counts is only a part of it. Options: (a) nothing now: P2a-4f measures a whole run, holds it to its budget by what the system reports and not by what is counted, and takes one of the others if that fails; (b) `lasr` sets the size from which glibc gives blocks back when it starts (`MALLOC_MMAP_THRESHOLD_`, or `mallopt`, which needs `unsafe`), on Linux alone; (c) `lasr` sets the number of arenas in the same way (`MALLOC_ARENA_MAX=2`, or its `mallopt`); (d) another allocator, a dependency of native code. Recommendation: (a), then (b) if the measure shows it. Answered on 2026-12-24 (D223): (a), and again on 2026-12-25 (D436): (c), where the budget is small | Answered; built |
 | OQ-161 | A chunk of point formats 6 to 10, or the list of the chunks of a table, that takes more than a run may hold of a unit (EN-42), in a file that may be sound. Options: (a) an error that ends the run, `--keep-going` or not, and says the length and the limit, as built: nothing is lost in silence, and the same run gives the same points on a machine with more memory; (b) the chunk fails, and `--keep-going` leaves it out: what a run gives then depends on the memory of the machine; (c) each layer is streamed from its own range, so that no chunk is too long: up to 9 requests and more side by side for each chunk, and work inside the decoder of `laz`, for a chunk of more than 4 GiB by default, where ordinary writers put 50,000 points in one; (d) such a unit is read alone, with a warning, up to a fixed limit. Recommended: (a), with the whole memory budget of the run as the limit (EN-22). It covers (d): a unit up to the whole budget is read alone, with the warning of EN-25, and one beyond it could not be held. Answered on 2026-12-24 (D217): (a) | Answered |
 | OQ-162 | How much of a remote header the catalog keeps for the reader of the points (D74, IO-33). Options: (a) up to 16 KiB a file, as built: ordinary headers take 1 to 6 KB and cost no second request, one of 99 fixtures, with 45 KB, costs one, and 10,000 files hold 164 MB at the very most; (b) every header, up to 6 MB for a hostile one, so that no file costs a second request and a catalog has no useful bound; (c) up to a sum for the whole catalog, which spares more requests, and makes them depend on the order in which the files are read. Recommended: (a). Answered on 2026-12-24 (D218): (a) | Answered |
 | OQ-163 | A remote file that is replaced by another of the same length between the catalog and the read of its points. Before D74 its header was read again with the points; now the points are read with the header that the catalog kept, without a word. IO-1 promises only that another length is an error. Options: (a) the length only, as first built; (b) the catalog also keeps `ETag` and `Last-Modified`, and where one differs at the first answer for the points, the header is read again: one that is the same goes on, since servers behind a balancer give different tags for one file, and another one is the error that the file changed. It costs a request only where a tag differs. Recommended: (b), in P2a-4e. Answered on 2026-12-24 (D219): (b) | Answered |
@@ -7996,7 +8036,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 | OQ-294 | D240 holds the chunks that keep the points of a source back until its first units are decoded, all but the one that decodes them. Whether also where there is room for all points that they decode. Options: (a) no: such a chunk cannot take the run beyond its budget, whatever the box, as built; 10,000 files of 1,000 points with a buffer, each a unit, took the same time as without the wait, 9 s on a busy machine, and one file or four by a grid too; (b) yes, to the letter: the same files took 72 s in place of 10, since each chunk waits for the units of the one before it, and by a grid 6.3 s in place of 3.5. Recommendation: (a). Answered on 2026-12-24 (D304): (a) | Answered; built |
 | OQ-295 | How a file is judged that is in no order, but whose units each lie in less than half of what the first eight cover together, with a box that is too wide: such units are taken for those of a sorted file, whose other units lie elsewhere, and the box shows to be wrong only after more of them, one of N when it is N times too large. Chunks that start until then count too low. Options: (a) as built: what was let in is let in, what comes after counts right, and a chunk that keeps more than it was let in with still keeps others out (EN-24); (b) also decode X and Y of a few units spread over the file before others start, which costs each large file some units more, and a remote one a round trip. Recommendation: (a), until such a file is met. Answered on 2026-12-24 (D305): (a) | Answered; built |
-| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer. Answered on 2026-12-24 (D326): (a) | Answered; no code |
+| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer. Answered on 2026-12-24 (D326): (a), and again on 2026-12-25 (D436): (c), where the budget is small | Answered; built |
 | OQ-297 | NaN in a raster file whose no-data value is another number, or that has none (IO-59). lasR keeps the NaN, and a point there gets it as its value. Options: (a) it stays NaN, as in lasR, and as built; (b) it is no-data, so that a point there is treated as one outside the raster (D250). Recommendation: (a) for the reader, which gives what is in the file, and P3a-4 says what a stage does with a NaN. Answered on 2026-12-24 (D314): (a) | Answered; built |
 | OQ-298 | A valid cell of exactly −9999 in a file whose no-data value is another. In memory every raster marks no-data by −9999, so that the cell becomes no-data, silently, as in lasR. Options: (a) as built; (b) an error or a warning. Recommendation: (a): heights and other measures do not reach it. Answered on 2026-12-24 (D315): (a) | Answered; built |
 | OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a). Answered on 2026-12-24 (D316): (b) | Answered; built |
@@ -8076,6 +8116,8 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-418 | A file that cannot be indexed, for damaged points or a full disk, in a run that keeps going (EN-44). Options: (a) the run ends; (b) a warning, and the run goes on without that index: a run that only indexes would then end well with an index missing. Recommendation: (a). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
 | OQ-419 | Whether an index inside a LAZ file is used by every run, also of a pipeline without `write_lax`. Until now it was not (IO-48). Options: (a) yes, two more reads, of 60 and 4 bytes, for a local file whose LASzip record names a record; (b) only once a setting asks. Recommendation: (a): lasR reads them, and what `embedded` writes would be of no use. Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
 | OQ-445 | A `stop_if` that stops a query between two stages that write triangles, `triangulate` with an `output` or `hulls`, where queries share points. D424 asks for each stage which queries are stopped before it, and a point keeps one owner for all of them. Options: (a) an error at plan time that names the three stages; (b) an owner for each such stage, a byte more for each point and stage; (c) the owner of the first stage for all, by which triangles are missing from the file of the last. Built: (a). Recommendation: (a), as the pipeline is rare, two runs do the same, and nothing is lost in silence; undone by (b), which refuses nothing. Answered on 2026-12-24 (D437): (a) | Answered; built |
+| OQ-446 | The numbers of the trees of a file that `independent_files` runs alone and that was split (EN-12) can be others than in a plain run over it, cut alike (D452); the trees are the same, and the outputs of one run agree. In 10 of 60 random cases of a review they were. The cause is the rank of a cell, `ChunkCells::rank` in `raster/cells.rs`: where a cut lies on a line between cells, a plain run gives the tree to the earlier piece, and `independent_files`, which ranks the cells of a closed edge (DM-29) below those of the core, to the later one. Options: (a) as it is; (b) pieces of one file rank their cells as in a plain run. The rank also decides between files (DM-32), so that (b) must keep it there, and needs a review of its own. Built: (a). Recommendation: (b), after version 1, as nothing but numbers changes | Open |
+| OQ-460 | What a run of `load_raster` holds on one thread while its chunks run, beyond their estimates. With 6,000 by 6,000 cells of noise, `write_cog` and a budget of 100 MiB on one thread the plan gives the chunks 69 MiB, the largest of 9 needs 33, and the process held 115 and 146 MiB before the COG was begun, in the two runs that were followed. With a threshold of mmap at 128 KiB one whole run held 72 MiB beside its files, so that most of it is memory that was freed and that glibc keeps. Not known: which blocks they are, whether the estimate misses a part, and whether other rasters do the same. Options: (a) nothing, and the documents say it (D460); (b) find the blocks and use them again from chunk to chunk; (c) count them in the estimate. Recommendation: (b), when such small budgets matter to somebody. Until then (a) | Open |
 
 ## 15. References
 
@@ -10703,6 +10745,8 @@ P5b-2, `write_lax` (2026-12-24):
   passed over before, and the error of an index that the points show to be wrong
   (D191) names the stage. EN-8 has one message less.
 - New: V465 to V469, OQ-415 to OQ-419.
+- A file named `.lax` that is no index stays without `overwrite` (2026-12-25). New:
+  D444.
 
 P6-0, the plan of phase 6 (2026-12-24):
 
@@ -10730,10 +10774,16 @@ P6-0, the plan of phase 6 (2026-12-24):
 - D454: `new_files` has the files of finished chunks too (EN-49), which the report
   left out. EN-49 says what the points of the reader count.
 
-P6c-1, lasR's own tests (2026-12-25):
+What glibc keeps of freed memory (2026-12-25):
 
-- A file named `.lax` that is no index stays without `overwrite` (2026-12-25). New:
-  D444.
+- EN-22 says how many arenas `lasr` leaves glibc, by the budget of the run, and
+  by how much a run on few threads can pass a small budget; QR-7 what that is
+  with 4 GiB. New: D436, in place of D223 and D326.
+- EN-28: the peak is that of the whole run, its end included, and a run of
+  `lasr` whose peak passed its budget warns of it. A run through the library
+  leaves the allocator alone and has no such warning.
+- New: D460 and OQ-460, small budgets: no threshold of mmap is set, and what
+  `load_raster` holds on one thread is not explained yet.
 
 The name, and the relationship with lasR (2026-12-25, documents only):
 
@@ -10771,7 +10821,11 @@ Files that are run alone (2026-12-25):
   A warning about them advises a larger `buffer` without `independent_files`.
 - EN-17 and EN-49 have `buffer_of_pieces`, and EN-25 what makes smaller chunks of
   files that are run alone. The log of EN-48 says that buffer too.
-- New: D442, D452, the case `independent_files_filters`.
+- EN-33: a loaded raster goes on beside a file that is run alone, whether that was
+  split or not. Before, one that was not split saw one cell of it
+  on each side.
+- New: D442, D452, D457, V481, V482, OQ-446, the cases `independent_files_filters`,
+  `focal_load_raster` and `focal_load_raster_independent`.
 
 D433 and D438, the memory of runs that read no point (2026-12-25):
 
@@ -10779,6 +10833,18 @@ D433 and D438, the memory of runs that read no point (2026-12-25):
   the warning names a `chunk` with which none is too large.
 - EN-12: such a run cuts its chunks into squares itself where the files do not
   depend on it. EN-17 and EN-49 have the side of the squares.
+
+What warnings advise, and stages that get nothing (2026-12-25):
+
+- ST-11: the warnings of cells, triangles and points that are not sure say how
+  far each chunk read, and that a `buffer` wider than the gaps in the points
+  helps. They said that one larger than the buffer that was read makes them
+  fewer, which gave no size that helps. ST-35, and ST-36 with it, name the size
+  that finds all neighbours.
+- New: D455, one warning when a triangulation or a raster has nothing in the
+  whole run for the stages that take it.
+- New: D458, the warning of a window of `local_maximum` that does not hold the
+  cells around a cell (ST-31).
 
 The cloths of `classify_with_csf` and a terrain model (2026-12-25):
 
@@ -10798,3 +10864,8 @@ P6b-1, the C interface (2026-12-25):
   handles are shared between threads, never one thread's alone; events that
   nobody took stay after the end; and a panic in a function that makes a handle
   gives a handle with an error, not null.
+
+The number of a tree as an attribute (2026-12-25):
+
+- New: D456 and V475. IO-62: a feature with a number has it as the attribute `id`
+  too, as in a FlatGeobuf file.

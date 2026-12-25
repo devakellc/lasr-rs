@@ -86,23 +86,12 @@ pub(crate) struct LargerBuffer {
 }
 
 impl LargerBuffer {
-    /// One larger than this.
-    pub(crate) fn than(self, width: impl std::fmt::Display) -> String {
-        let tail = if self.is_alone {
-            ", without `independent_files`,"
-        } else {
-            ""
-        };
-        format!("a `buffer` larger than {width}{tail}")
-    }
-}
-
-impl std::fmt::Display for LargerBuffer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.is_alone && self.than == 0.0 {
-            return f.write_str("a `buffer`, without `independent_files`,");
+    /// What stands before the advice of a buffer.
+    pub(crate) fn without(self) -> &'static str {
+        match self.is_alone {
+            true => "without `independent_files`, ",
+            false => "",
         }
-        f.write_str(&self.than(self.than))
     }
 }
 

@@ -165,6 +165,16 @@ pub enum Warning {
         /// The memory for chunks.
         memory: u64,
     },
+    /// The process held more than the budget at some time of the run (EN-28), told at
+    /// the end, whatever the estimates said.
+    BeyondBudget {
+        /// The most that it held.
+        peak: u64,
+        /// The budget.
+        budget: u64,
+        /// Those of the run: with fewer it holds less.
+        threads: NonZeroUsize,
+    },
 }
 
 impl fmt::Display for Warning {
@@ -215,6 +225,20 @@ impl fmt::Display for Warning {
                  there were {} for chunks: each ran alone and may have exceeded the budget",
                 Bytes(*largest),
                 Bytes(*memory)
+            ),
+            Self::BeyondBudget {
+                peak,
+                budget,
+                threads,
+            } => write!(
+                f,
+                "the process held up to {} of memory, more than the budget of {}: {}",
+                Bytes(*peak),
+                Bytes(*budget),
+                match threads.get() {
+                    1 => "give a larger one (`--memory`)",
+                    _ => "a run with fewer threads (`--threads`) holds less",
+                }
             ),
         }
     }
@@ -299,7 +323,7 @@ impl Peak {
         })
     }
 
-    pub(crate) fn end(mut self) -> Option<u64> {
+    pub(crate) fn end(&mut self) -> Option<u64> {
         self.look();
         self.seen
     }
@@ -363,6 +387,24 @@ mod tests {
             "2 chunks, the first of them chunk 1, needed up to 3.0 GiB of memory, and there were \
              10 bytes for chunks: each ran alone and may have exceeded the budget"
         );
+    }
+
+    #[test]
+    fn a_peak_above_the_budget_is_told() {
+        for (threads, advice) in [
+            (2, "a run with fewer threads (`--threads`) holds less"),
+            // There are no fewer.
+            (1, "give a larger one (`--memory`)"),
+        ] {
+            let warning = Warning::BeyondBudget {
+                peak: 843 << 20,
+                budget: 600 << 20,
+                threads: NonZeroUsize::new(threads).unwrap(),
+            };
+            let text = "the process held up to 843.0 MiB of memory, more than the budget of \
+                        600.0 MiB: ";
+            assert_eq!(warning.to_string(), format!("{text}{advice}"));
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use lasr_algo::plane::Site;
 use lasr_core::vector::{Geometry, Polygon, Position};
 use rayon::prelude::*;
 
+use super::words::wider;
 use crate::engine::Needs;
 use crate::plan::{self, LargerBuffer};
 
@@ -206,7 +207,7 @@ impl Unsure {
         let all: Vec<String> = triangles.into_iter().chain(corners).collect();
         (!all.is_empty()).then(|| {
             let what = all.join(", and ");
-            format!("{what}; {larger} makes them fewer")
+            format!("{what}; {}", wider(larger, "the points"))
         })
     }
 }
@@ -289,7 +290,7 @@ mod tests {
         };
         let warning = |triangles, corners| Unsure { triangles, corners }.warning(larger);
         assert_eq!(warning(0, 0), None);
-        let tail = "; a `buffer` larger than 20 makes them fewer";
+        let tail = "outer edge of all points";
         let one = warning(1, 0).unwrap();
         assert!(one.starts_with("at least 1 triangle ") && one.ends_with(tail));
         let both = warning(2, 3).unwrap();

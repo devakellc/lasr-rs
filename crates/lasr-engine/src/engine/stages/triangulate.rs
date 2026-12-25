@@ -20,6 +20,7 @@ use lasr_core::{AttributeId, Owner, PointCloud, RasterView, Scaling, Whose};
 use rayon::prelude::*;
 
 use super::mesh::{self, Own, Unsure};
+use super::words::{Nothing, Seen};
 use super::{Refused, hulls};
 use crate::engine::{Connectable, Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
@@ -237,6 +238,16 @@ impl Triangulation {
     /// on one line.
     pub fn has_triangles(&self) -> bool {
         matches!(self.shape, Shape::Triangles(_))
+    }
+
+    /// Whether a triangle counts under the `max_edge`.
+    pub(super) fn keeps_any(&self) -> bool {
+        let Shape::Triangles(all) = &self.shape else {
+            return false;
+        };
+        let delaunay = all.locator.delaunay();
+        let each = (0..delaunay.len() as u32).into_par_iter();
+        each.any(|triangle| delaunay.keeps(triangle, self.max_edge))
     }
 
     /// The vertices, each with its X, its Y and its value: one for each place that has
@@ -635,6 +646,7 @@ pub(super) struct Triangulate<'p> {
     matrices: Vec<Matrix>,
     /// How far from the edge of what a chunk reads the points can be wrong.
     judged: f64,
+    nothing: Nothing<'p>,
 }
 
 impl<'p> Triangulate<'p> {
@@ -660,7 +672,13 @@ impl<'p> Triangulate<'p> {
                 .filter_map(|at| pipeline.moves_by(at).copied())
                 .collect(),
             judged: setup.plan().judged(setup.index()),
+            nothing: Nothing::new(setup),
         })
+    }
+
+    /// What its chunks see of the points.
+    pub(super) fn seen(&self) -> Arc<Seen> {
+        self.nothing.seen()
     }
 
     /// Whether anybody wants the triangles.
@@ -782,6 +800,8 @@ impl Execute for Triangulate<'_> {
         let written = vectors.map(|vectors| self.write(chunk, vectors, &made));
         let written = written.transpose()?;
         if self.is_taken {
+            let of = &made.triangulation;
+            chunk.runner().compute(|| self.nothing.triangles(of))?;
             chunk.give(made.triangulation)?;
         }
         Ok(written)
@@ -801,6 +821,7 @@ impl Execute for Triangulate<'_> {
         _: &plan::Chunk,
         output: Option<Self::Output>,
     ) -> Result<(), Error> {
+        self.nothing.ended(output.is_some());
         match &self.vectors {
             Some(vectors) => sum.join(run, vectors, output.flatten()),
             None => Ok(()),
@@ -808,6 +829,7 @@ impl Execute for Triangulate<'_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Self::Sum) -> Result<(), Error> {
+        self.nothing.warn(run);
         match &self.vectors {
             Some(vectors) => sum.finish(run, vectors),
             None => Ok(()),

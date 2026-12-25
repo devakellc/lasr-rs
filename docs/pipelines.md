@@ -263,10 +263,11 @@ seams. In one raster for the run,
 `rasterize` puts a point on the south or east edge of a file, where that is a line
 between cells, into the cell beyond. What `focal`, `pit_fill` and
 `region_growing` make has no value beyond the file: they take the point in its
-last row or column, so it is not lost. A raster from `load_raster` goes on beside
-a file: a crown at its edge whose top lies in the next file then has a number
-that no feature has, and in one raster for the run such a tree has two numbers,
-one on each side of the edge.
+last row or column, so it is not lost. A raster from `load_raster` is no
+neighbour, and goes on beside a file: the stages that take it see its cells
+beyond the edge, where lasR cuts it off. A crown at the edge whose top lies in
+the next file then has a number that no feature has, and in one raster for the
+run such a tree has two numbers, one on each side of the edge.
 
 Most stages share out the points of one chunk among all threads. `triangulate`,
 `spikefree` and `classify_with_ptd` sort them on all threads, but join them to
@@ -988,9 +989,11 @@ Z, and later stages can take them.
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
-order of the sources and of the points in them. The `id` of a top in the file is
-its number, from 0: by chunk, and in a chunk in the order of the points, or of
-the cells row by row from the north. The files for each chunk are therefore
+order of the sources and of the points in them. The attribute `id` of a top in
+the file is its number, from 0: by chunk, and in a chunk in the order of the
+points, or of the cells row by row from the north. It is `id_2` when an
+attribute of that name is recorded. In a `.geojson` file the number is the `id`
+of the feature itself too. The files for each chunk are therefore
 written one after the other, once the chunks before are done: many thousands of
 small files take as long as the disk needs to store them one by one.
 
@@ -1040,6 +1043,7 @@ Unlike lasR: which of several points of the same height is the top does not
 depend on threads or chunks, so there can be fewer tops than lasR finds on flat
 crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
 `Classification` and `ScanAngle` are those of the point, where lasR writes 0;
+the attribute `id` is there, where lasR has the number of a feature alone;
 and `filter` with `connect` is an error, where lasR filters the cells by X, Y
 and Z.
 
@@ -1059,8 +1063,8 @@ and writes them as points with an attribute for each metric.
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
-the tree, the top itself. The `id` of a feature is the number of its tree, the
-`id` that it has in the file of the tops.
+the tree, the top itself. The attribute `id` is the number of the tree, the one
+that it has in the file of the tops.
 
 A tree without a point near it has a `count` of 0 and no value for the other
 metrics. So has a metric that its points do not define, such as the deviation of
@@ -2249,8 +2253,20 @@ size of the chunks: `lasr plan` calls its mode `streaming`.
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
-up to a third more of 1 GiB in what was measured. Where a job is stopped at a
-limit, give a budget well below it.
+up to 463 MiB of 400 in what was measured, for a large raster on one thread. The
+smaller the budget, the larger that part can be: a raster of 6,000 by 6,000
+cells from a file, written by `write_cog`, took 186 to 218 MiB of 200 on 8
+threads, and 141 to 182 of 100 on one. A run that held more says so at its end.
+Where a job is stopped at a limit, give a budget well below it.
+
+On Linux with glibc the allocator keeps memory for each thread. When the budget
+is small for the number of threads, `lasr` lets the threads share fewer of its
+arenas, which costs 1 to 7 % more CPU time: with 1 GiB from 6 threads on, with 4
+GiB from 21. `MALLOC_ARENA_MAX` in the environment sets another number, and
+`MALLOC_MMAP_THRESHOLD_=131072` has it keep still less, for 5 to 10 % more CPU
+time and in some runs a third. It is what helps on one thread with a very small
+budget: the raster above then took 82 to 84 MiB of 100, for some 5 % more CPU
+time.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,

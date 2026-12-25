@@ -14,6 +14,7 @@ use lasr_core::{Crs, Grid, PointCloud, ReadTiles};
 use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan};
 
+use super::Making;
 use super::Triangulation;
 use super::crowns::{Crowns, Found, Numbered, Without, waiting_bytes};
 use super::filtered::Filtered;
@@ -22,6 +23,7 @@ use super::raster_files::{
     AUX, Files, Merged, memory_of_store, not_written, of_grid, of_output, while_running, write_aux,
 };
 use super::spikefree::{self, Spikefree};
+use super::words::{Nothing, Root};
 use crate::describe::{Description, cells_around};
 use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFiles, OutputPath};
@@ -32,7 +34,7 @@ use crate::raster::{
     Beyond, ChunkCells, Cloud, Complete, FileCells, Layout, Merge, MergedCells, Metrics, Moved,
     Patch, RasterWindow, Regions, Store,
 };
-use crate::reads::ReadPlan;
+use crate::reads::{self, ReadPlan};
 use crate::result::StageResult;
 use crate::runner::{Error, Pool};
 use crate::trees::Finals;
@@ -43,9 +45,9 @@ pub(super) struct Rasterize<'p, 'c> {
     index: usize,
     makes: Makes<'c>,
     crs: Option<Crs>,
-    /// The largest edge of the triangles that count, where it says which cells have no
-    /// value: above 0, and not behind stages that judge points.
-    max_edge: Option<f64>,
+    /// The buffer with which every cell without a value is sure to have none, when the
+    /// `max_edge` of its triangles gives one (D359).
+    enough: Option<f64>,
     /// The stage, where it says how many cells are not sure: it writes a raster of a
     /// triangulation, or one made of that, and no later stage one made of its own.
     says_unsure: Option<String>,
@@ -68,6 +70,10 @@ pub(super) struct Rasterize<'p, 'c> {
     merged: Option<Box<Merged>>,
     /// Of the values of a triangulation, which chunk writes which cell of it.
     neighbours: Option<Neighbours>,
+    /// Of values of points: whether there are any in the run.
+    nothing: Option<Nothing<'p>>,
+    /// What the triangles were made of.
+    root: Option<Root>,
     to: To,
 }
 
@@ -231,8 +237,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     /// `None` for a stage that writes nothing, and whose raster no later stage takes.
     pub(super) fn new(
         setup: &Setup<'p, 'c>,
-        warnings: &mut Vec<String>,
+        making: &mut Making<'_>,
     ) -> Result<Option<Self>, Refusal> {
+        let root = Root::of(setup, making);
+        let warnings = &mut making.warnings;
         let (plan, index, stage) = (setup.plan(), setup.index(), setup.stage());
         let at_end = plan.pipeline().taken_at_end(index);
         if stage.output().is_none() && !setup.is_taken() && at_end.is_none() {
@@ -454,20 +462,35 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let is_written = stage.output().is_some() || at_end.is_some();
         let is_last = is_written && !plan.pipeline().is_written_later(index);
         let says = is_of_triangles && is_last;
-        let made = plan
-            .pipeline()
-            .connection(maker, ConnectKey::Connect)
-            .filter(|_| is_of_triangles);
-        let max_edge = made.and_then(|made| match plan.pipeline().stages()[made].operation() {
-            // Behind stages that judge points a larger buffer does not say it.
-            Operation::Triangulate { max_edge, .. } if plan.judged(made) == 0.0 => Some(*max_edge),
+        // The corners of a triangle over the centre of a cell lie within `max_edge` of it, and
+        // the centre less than a cell from the core. A filter reaches over more cells; behind
+        // stages that judge points no buffer says it, and behind a matrix no such number.
+        let enough = match (&makes, plan.cell(index)) {
+            (Makes::Triangles(_), Some(res)) if moved.is_none() => plan
+                .pipeline()
+                .connection(maker, ConnectKey::Connect)
+                .and_then(|made| match plan.pipeline().stages()[made].operation() {
+                    Operation::Triangulate { max_edge, .. }
+                        if *max_edge > 0.0 && plan.judged(made) == 0.0 =>
+                    {
+                        Some(reads::rounded_up(max_edge + res.hypot(res)))
+                    }
+                    _ => None,
+                }),
             _ => None,
-        });
+        };
+        let is_of_points = matches!(makes, Makes::Metrics(..) | Makes::Surface(_));
+        let nothing = is_of_points.then(|| Nothing::new(setup));
+        making
+            .seen
+            .extend(nothing.iter().map(|nothing| (index, nothing.seen())));
         Ok(Some(Self {
             plan,
             index,
+            nothing,
+            root,
             makes,
-            max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
+            enough,
             says_unsure: says.then(|| setup.name().to_string()),
             crs,
             keep_going: false,
@@ -532,7 +555,11 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let (metrics, filter) = match values {
             Values::Metrics(metrics, filter) => (metrics, *filter),
             Values::Surface(surface) => {
-                return Ok(vec![spikefree::patch(surface, layout, cells, regions)]);
+                let (patch, has_value) = spikefree::patch(surface, layout, cells, regions);
+                if let (true, Some(nothing)) = (has_value, &self.nothing) {
+                    nothing.has_value();
+                }
+                return Ok(vec![patch]);
             }
         };
         let cloud = Cloud {
@@ -1247,6 +1274,10 @@ impl Execute for Rasterize<'_, '_> {
         if self.goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
             return Err(Error::Misused("points without the places of their sources"));
         }
+        if let Some(nothing) = &self.nothing {
+            let is_value = matches!(self.makes, Makes::Metrics(..));
+            nothing.points(&self.plan.pipeline().stages()[self.index], points, is_value);
+        }
         let check = || chunk.runner().check();
         let spare = chunk.spare();
         let cells = self.cells(chunk.plan())?;
@@ -1455,6 +1486,9 @@ impl Execute for Rasterize<'_, '_> {
         made: Option<Made>,
     ) -> Result<(), Error> {
         sum.chunks += 1;
+        if let Some(nothing) = &self.nothing {
+            nothing.ended(made.is_some());
+        }
         match made {
             Some(made) => {
                 sum.names.extend(made.name);
@@ -1474,10 +1508,15 @@ impl Execute for Rasterize<'_, '_> {
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         let larger = self.plan.chunks().larger_buffer();
-        let says = self.says_unsure.as_ref();
-        let warning = says.and_then(|stage| sum.unsure.warning(stage, larger, self.max_edge));
+        // Where the whole run has nothing no buffer finds more (D455).
+        let can_change = !self.root.as_ref().is_some_and(Root::is_nothing);
+        let says = self.says_unsure.as_ref().filter(|_| can_change);
+        let warning = says.and_then(|stage| sum.unsure.warning(stage, larger, self.enough));
         if let Some(warning) = warning {
             run.warn(warning);
+        }
+        if let Some(nothing) = &self.nothing {
+            nothing.warn(run);
         }
         let numbers = match &self.makes {
             Makes::Crowns(crowns) => {
@@ -1781,7 +1820,9 @@ pub(super) mod tests {
         for (queries, buffer, columns) in [(&two, 5.0, 2), (&two, 0.0, 1), (&one, 5.0, 1)] {
             planned_by(queries, buffer, &raster("max", &output), |plan| {
                 let setup = Setup::of(plan, 1);
-                let stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let stage = Rasterize::new(&setup, &mut Making::default())
+                    .unwrap()
+                    .unwrap();
                 let merged = stage.merged.as_ref().unwrap();
                 let layout =
                     Layout::new(*merged.layout.grid(), [("max", crate::raster::Merge::Max)]);
@@ -1807,7 +1848,9 @@ pub(super) mod tests {
             let mut found = [0; 2];
             planned(&stages, |plan| {
                 let setup = Setup::of(plan, 1);
-                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let mut stage = Rasterize::new(&setup, &mut Making::default())
+                    .unwrap()
+                    .unwrap();
                 stage.told(run);
                 let outlook = crate::engine::Outlook::new(plan, run, 4).unwrap();
                 found = [stage.needs(4).run, outlook.chunk_memory];
@@ -1832,7 +1875,9 @@ pub(super) mod tests {
             let output = std::env::temp_dir().join(name);
             planned(&raster("max", &output), |plan| {
                 let setup = Setup::of(plan, 1);
-                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let mut stage = Rasterize::new(&setup, &mut Making::default())
+                    .unwrap()
+                    .unwrap();
                 stage.told(RunKind {
                     budget: 1 << 30,
                     keep_going: false,
@@ -1948,7 +1993,7 @@ pub(super) mod tests {
             planned(&raster(method, &directory.0.join("a.tif")), |plan| {
                 let gathered = std::sync::atomic::AtomicBool::new(false);
                 let engine = Engine::with(plan, |setup| {
-                    let stage = Rasterize::new(setup, &mut Vec::new()).ok()??;
+                    let stage = Rasterize::new(setup, &mut Making::default()).ok()??;
                     Some(Own::new(Watched(stage, &gathered)))
                 });
                 let pool = Pool::separate(std::num::NonZeroUsize::new(2).unwrap()).unwrap();

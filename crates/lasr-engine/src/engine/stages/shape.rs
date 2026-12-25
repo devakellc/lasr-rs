@@ -72,7 +72,12 @@ pub(super) struct Beyond {
     /// How far from the edge of what a chunk read the points can be wrong, in the
     /// coordinates that were read (D344).
     judged: f64,
+    /// The largest step of the coordinates of the sources.
+    step: f64,
     larger: LargerBuffer,
+    /// The bits of the widest buffer that such a place needs, 0 without one: those of
+    /// numbers from 0 have the order of the numbers.
+    needed: AtomicU64,
 }
 
 impl Beyond {
@@ -85,7 +90,43 @@ impl Beyond {
             is_alone: plan.pipeline().catalog().independent_files,
             moved: setup.moved(),
             judged: plan.judged(setup.index()),
+            step: (plan.catalog().sources().iter())
+                .filter_map(|source| source.scaling())
+                .flat_map(|[x, y, _]| [x.scale(), y.scale()])
+                .fold(0.0, f64::max),
             larger: plan.chunks().larger_buffer(),
+            needed: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether what `known` says of a chunk leaves nearer neighbours of a place possible
+    /// than those within `distance`, the farthest that was found. Notes the buffer that
+    /// would show them all.
+    pub(super) fn is_open(&self, known: &Known, place: [f64; 3], distance: f64) -> bool {
+        let is_open = !known.holds(place, distance);
+        if is_open {
+            let needed = known.needs(place, distance).max(0.0);
+            self.needed.fetch_max(needed.to_bits(), Relaxed);
+        }
+        is_open
+    }
+
+    /// What helps. With a buffer of the farthest distance every place sees that far, and
+    /// its neighbours are no farther then: not behind stages that judge points, which may
+    /// take some of those away.
+    fn helps(&self) -> String {
+        let needed = f64::from_bits(self.needed.load(Relaxed));
+        let without = self.larger.without();
+        if self.judged > 0.0 {
+            format!("{without}a larger `buffer` can find them")
+        } else if needed.is_finite() {
+            let enough = crate::reads::rounded_up(needed);
+            format!("{without}a `buffer` of {enough} finds them")
+        } else {
+            format!(
+                "a chunk had fewer points than it looks for; {without}a `buffer` that brings \
+                 them helps"
+            )
         }
     }
 
@@ -105,6 +146,7 @@ impl Beyond {
             },
             back,
             judged: self.judged,
+            step: self.step,
         })
     }
 
@@ -115,13 +157,10 @@ impl Beyond {
             let what = if count == 1 { one } else { several };
             run.warn(format!(
                 "{}: {count} {what} may have nearer neighbours than those that were found, \
-                 beyond the {} around the chunk that are read; {} finds them",
+                 beyond the {} around the chunk that are read; {}",
                 run.name(),
                 self.larger.than,
-                match self.larger.is_alone {
-                    true => "a larger `buffer`, without `independent_files`,",
-                    false => "a larger `buffer`",
-                },
+                self.helps(),
             ));
         }
     }
@@ -138,6 +177,8 @@ pub(super) struct Known {
     /// How wide the strip along the edge of the region is where earlier stages may have
     /// left or removed other points than in one chunk, in the coordinates of both.
     judged: f64,
+    /// By how much the coordinates that a matrix gave can be rounded.
+    step: f64,
 }
 
 impl Known {
@@ -155,6 +196,27 @@ impl Known {
             }
         };
         self.holds_box([x - distance, y - distance, x + distance, y + distance])
+    }
+
+    /// The buffer with which every point within `distance` of a place of the chunk is known.
+    fn needs(&self, place: [f64; 3], distance: f64) -> f64 {
+        // A place that was moved can lie beyond the core by its rounding.
+        let distance = distance + self.back.map_or(0.0, |_| self.step);
+        let distance = match &self.back {
+            // Of a run of one query, whose one chunk has an edge too.
+            Some(back) if !back.keeps_distances() && distance.is_finite() => {
+                let [low, high] = [-distance, distance].map(|d| place.map(|v| v + d));
+                let ([low, high], at) = (back.bounds(low, high), back.point(place));
+                let axis = |k: usize| (at[k] - low[k]).max(high[k] - at[k]);
+                axis(0).max(axis(1))
+            }
+            _ => distance,
+        };
+        match self.region {
+            Region::Rectangle(_) => distance,
+            // The corners of the square around the place.
+            Region::Circle { .. } => distance * std::f64::consts::SQRT_2,
+        }
     }
 
     fn holds_box(&self, [x0, y0, x1, y1]: [f64; 4]) -> bool {
@@ -206,7 +268,11 @@ impl Shapes<'_> {
                 let point = around.point as usize;
                 if let Some(known) = &known
                     && flags[point] & BUFFERED == 0
-                    && !known.holds(coordinates.at(point), around.kth.unwrap_or(f64::INFINITY))
+                    && self.beyond.is_open(
+                        known,
+                        coordinates.at(point),
+                        around.kth.unwrap_or(f64::INFINITY),
+                    )
                 {
                     open.fetch_add(1, Relaxed);
                 }
@@ -325,6 +391,7 @@ mod tests {
             all: bounds(0.0, 0.0, 100.0, 100.0),
             back,
             judged: 0.0,
+            step: 0.0,
         };
         // On the west there is nothing beyond the box of all points.
         let west = Region::Rectangle(bounds(-10.0, 20.0, 60.0, 70.0));
@@ -445,11 +512,13 @@ mod tests {
                 all: None,
                 moved: None,
                 judged: 0.0,
+                step: 0.0,
                 is_alone: false,
                 larger: LargerBuffer {
                     than: 0.0,
                     is_alone: false,
                 },
+                needed: AtomicU64::new(0),
             },
         };
         for (k, points) in [(9, 1000), (1_000_000_000, 5000), (300, 20)] {
