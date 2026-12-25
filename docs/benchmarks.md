@@ -4895,6 +4895,58 @@ cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
 A test that always runs does the same with a circle in a small COPC file, and
 holds its requests and bytes to a bound.
 
+## P4-2: the memory of trees and vectors
+
+Whole runs of the stages of phase 4 on a cloud that a program makes, on
+2026-12-25 with 3a37c6d4, a release build. 16 million points on 1 km², so 16 on
+each square metre: 160,000 at random on 100 by 100 m, among them 400 cones for
+trees, and 100 copies of that side by side. **One run each, on a machine that
+others kept busy**: 36 logical CPUs with a load average of 80 to 145 before the
+runs and 46 after them. No tile was read, and lasR was not run beside it.
+
+```sh
+cargo build --release -p lasr-cli
+python3 tools/bench/trees_memory.py target/release/lasr DIR
+```
+
+The script makes the cloud, holds the pipelines and prints this table, in MiB.
+"Peak" is the largest resident memory that the system noted of the process, its
+end included. The peak in the report, which has the end of a run since 4bc7f4a3
+(EN-28), lies within 5 MiB of it.
+
+| Stages | Chunks | Threads | Budget | Plan of the largest chunk | Peak | Peak in the report | Peak / budget |
+|---|---|---|---|---|---|---|---|
+| Tops of cells, crowns | one | 8 | 8192 | 1019 | 469 | 469 | 6 % |
+| Tops of cells, crowns | 200 m | 8 | 1024 | 109 | 482 | 486 | 47 % |
+| Tops of cells, crowns | 200 m | 8 | 2048 | 109 | 490 | 495 | 24 % |
+| Tops of cells, crowns | 100 m | 4 | 1024 | 59 | 414 | 418 | 40 % |
+| Tops of points, crowns | one | 8 | 8192 | 1092 | 783 | 786 | 10 % |
+| Tops of points, crowns | 200 m | 8 | 1024 | 122 | 438 | 438 | 43 % |
+| Tops of points, crowns | 200 m | 8 | 2048 | 122 | 518 | 523 | 25 % |
+| Tops of points, crowns | 100 m | 4 | 1024 | 63 | 368 | 373 | 36 % |
+| Metrics around trees | one | 8 | 8192 | 895 | 763 | 763 | 9 % |
+| Metrics around trees | 200 m | 8 | 1024 | 108 | 425 | 425 | 42 % |
+| Metrics around trees | 200 m | 8 | 2048 | 108 | 487 | 492 | 24 % |
+| Metrics around trees | 100 m | 4 | 1024 | 58 | 335 | 338 | 33 % |
+| `svd`, `rasterize` | one | 8 | 8192 | 5818 | 3662 | 3662 | 45 % |
+| `svd`, `rasterize` | 200 m | 8 | 1024 | 393 | 628 | 633 | 61 % |
+| `svd`, `rasterize` | 200 m | 8 | 2048 | 393 | 868 | 873 | 42 % |
+| `svd`, `rasterize` | 100 m | 4 | 1024 | 125 | 501 | 506 | 49 % |
+| `triangulate`, `hulls` | 200 m | 8 | 2048 | 420 | 649 | 653 | 32 % |
+| `triangulate`, `hulls` | 100 m | 8 | 1024 | 335 | 548 | 551 | 54 % |
+
+- Every peak lies below its budget, at 6 to 61 % of it. QR-7 allows 115 %, for
+  the four benchmark tiles and a budget of 4 GiB; those were not run here.
+- In one chunk the peak is 46 to 85 % of the plan. In squares several chunks are
+  in memory at once, and the plan of one is no bound for the process.
+- **A run with `hulls` can take more than its plan.** The plan leaves out the
+  outline, whose size only the triangles tell (P4c-3). Here the hulls of
+  squares of 200 m have no hole. In the survey of the stages, a limit on edges of
+  0.3 m that leaves a great many holes took 26 % more than the plan on one
+  thread and 33 % on 8.
+- The cloud repeats itself and is even, and says nothing about dense strips or
+  points far from the others.
+
 ## P5b-1: FlatGeobuf
 
 2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
