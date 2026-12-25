@@ -74,6 +74,11 @@ impl Running {
         self.child.try_wait().unwrap().is_none()
     }
 
+    /// Whether its time is over.
+    pub fn is_late(&self) -> bool {
+        Instant::now() > self.end
+    }
+
     /// Waits until its standard error holds a text.
     pub fn says(&mut self, text: &str) {
         while !self.error().contains(text) {
@@ -108,7 +113,7 @@ impl Running {
     /// A step of a loop that waits for something, which ends the test when its time is
     /// over.
     pub fn wait_a_little(&mut self, what: &str) {
-        if Instant::now() > self.end {
+        if self.is_late() {
             let _ = self.child.kill();
             panic!(
                 "{what} within {LIMIT:?}; its standard error: {}",

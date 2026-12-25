@@ -934,6 +934,9 @@ fn a_reader_that_leaves_during_a_run() {
 
 /// A script that reads the pipe of the progress, the log or the timings to its end,
 /// and then that of the result, gets both (EN-48).
+///
+/// It hung once, on macOS on 2026-12-25, for a cause that is not known (section 13 of
+/// `docs/plan.md`): should it do so again, its message holds what is needed to find it.
 #[cfg(unix)]
 #[test]
 fn one_pipe_read_after_the_other() {
@@ -947,13 +950,49 @@ fn one_pipe_read_after_the_other() {
         let mut reader = Command::new("sh");
         let script = r#"test -n "$(cat "$0")" && cat "$1""#;
         set(&mut reader, &["-c", script, &first, &second]);
-        let read = running::output(&mut reader);
+        let mut reader = Running::of(reader.spawn().unwrap());
         // It does not come to the second when the first was empty, and `lasr` waits then.
-        assert!(!read.stdout.is_empty(), "{name}: the first pipe was empty");
+        while reader.runs() {
+            if reader.is_late() {
+                let state = state_of(&child, &scratch, &[&first, &second]);
+                panic!("{name}: the reader does not end\n{state}");
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let read = reader.end();
+        if read.stdout.is_empty() {
+            let state = state_of(&child, &scratch, &[&first, &second]);
+            panic!("{name}: the first pipe was empty\n{state}");
+        }
         assert_eq!(child.status().code(), Some(0), "{name}: {}", child.error());
         let result = serde_json::from_slice::<Value>(&read.stdout);
         assert!(result.is_ok(), "{name}: {result:?}");
     }
+}
+
+/// What `lasr` and those at the other end of its pipes are doing: the stacks of its
+/// threads, on macOS, the processes, and who has the pipes open.
+#[cfg(unix)]
+fn state_of(child: &Running, scratch: &Scratch, pipes: &[&str]) -> String {
+    let (id, stacks) = (child.id().to_string(), scratch.at("stacks"));
+    let run = |program: &str, arguments: &[&str]| {
+        let mut command = Command::new(program);
+        set(&mut command, arguments);
+        command.spawn().map(Running::of).map_or_else(
+            |error| format!("{program}: {error}"),
+            |read| String::from_utf8_lossy(&read.end().stdout).into_owned(),
+        )
+    };
+    if cfg!(target_os = "macos") {
+        run("sample", &[&id, "1", "-file", &stacks]);
+    }
+    let stacks = fs::read_to_string(&stacks).unwrap_or_default();
+    let all = run("ps", &["-axo", "pid,ppid,state,wchan,command"]);
+    let directory = scratch.at("");
+    let ours: Vec<&str> = all.lines().filter(|l| l.contains(&directory)).collect();
+    let (ours, open) = (ours.join("\n"), run("lsof", pipes));
+    let said = child.error();
+    format!("lasr is {id} and said: {said}\n{ours}\n{open}\n{stacks}")
 }
 
 /// The shell script runs before the program, which has its place as `$0`.
