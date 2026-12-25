@@ -711,7 +711,10 @@ impl<'c> LasOutputs<'c> {
         let buffer = BUFFER as u64;
         let mut chunk = 0;
         if self.merged.contains_key(&stage) {
-            run = run.saturating_add(WAITING_MEMORY + buffer);
+            run = run.saturating_add(buffer);
+            if waiting.copc.is_none() {
+                run = run.saturating_add(WAITING_MEMORY);
+            }
         } else {
             // What of the buffer was not written to takes no memory.
             chunk = buffer.min(waiting.most.saturating_mul(waiting.record));
@@ -719,17 +722,20 @@ impl<'c> LasOutputs<'c> {
         let mut point = waiting.bytes;
         let mut at_most = runs.min(waiting.most).saturating_mul(waiting.bytes);
         if let Some(copc) = &waiting.copc {
+            // The jobs take the points of a run through the first pass.
+            let pass = waiting.run.saturating_mul(copc.pass_memory());
+            run = run.saturating_add(threads.saturating_mul(pass));
             let is_merged = self.merged.contains_key(&stage);
             let share = CopcMemory::of(budget, is_merged);
             if is_merged {
                 let most = copc.expected.map(|expected| expected.points);
                 let (coming, _) = copc.memory(share, most);
-                // The rest is done after the last chunk, whose memory is free then, with
-                // what the budget leaves.
+                // The rest is done after the last chunk, whose memory is free then, as is
+                // that of the jobs of the chunks, with what the budget leaves.
                 let after = LEAST_MEMORY
                     .saturating_add(copc.encoding_memory(threads, most.unwrap_or(u64::MAX)));
+                run = run.max(after.saturating_sub(budget / 2));
                 run = run.saturating_add(coming);
-                run = run.saturating_add(after.saturating_sub(budget / 2));
             } else {
                 let (coming, sampling) = copc.memory(share, Some(waiting.most));
                 point = point.saturating_add(copc.point_memory());
@@ -752,8 +758,13 @@ fn sizes(file: &LasFile<'_>, width: u64) -> (u64, u64, u64, u64) {
     let run = file.plan.run_points() as u64;
     // The list of the points of a run that are taken, where not all are.
     let list = size_of::<usize>() as u64;
-    let encoding = file.plan.encoding_memory() + run * (width + list);
     let record = u64::from(file.plan.record_length());
+    let records = match file.copc {
+        // Compressed as nodes, once all points have come.
+        Some(_) => run * record,
+        None => file.plan.encoding_memory(),
+    };
+    let encoding = records + run * (width + list);
     (encoding, width + record, record, run)
 }
 

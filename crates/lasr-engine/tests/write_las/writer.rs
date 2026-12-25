@@ -55,12 +55,14 @@ fn in_chunk(
         let mut merged = outputs
             .merged(stage)
             .map(|file| MergedLas::create(file, &files).unwrap());
+        let of_run = merged.clone();
         let sink = merged
             .as_mut()
             .map(|merged| OrderedSink::new(merged, WAITING_MEMORY, None));
-        let to = sink
-            .as_ref()
-            .map_or(LasOutput::Chunk(&files), LasOutput::Run);
+        let to = of_run.as_ref().zip(sink.as_ref());
+        let to = to.map_or(LasOutput::Chunk(&files), |(file, sink)| {
+            LasOutput::Run(file, sink)
+        });
         let pool = Pool::separate(NonZeroUsize::MIN).unwrap();
         let mut runner = Runner::new(&pool, 1 << 30);
         runner.interrupted = interrupted;

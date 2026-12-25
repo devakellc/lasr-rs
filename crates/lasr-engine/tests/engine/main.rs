@@ -9,6 +9,7 @@
 //! - `late`: what is known once the last point is read: units left out, points beside
 //!   boxes, a server that sends something else;
 //! - `holds`: what holds chunks back: memory, a signal, an output;
+//! - `indexes`: the spatial indexes that a run makes before it reads;
 //! - `matrix`: points moved by a matrix, and what may follow;
 //! - `neighborhood`: the metrics of the points around trees;
 //! - `products`: what stages make for others, and the stages that connect to them;
@@ -33,6 +34,7 @@ mod contract;
 mod copc;
 mod ending;
 mod holds;
+mod indexes;
 mod info;
 mod late;
 mod leading;

@@ -5,8 +5,7 @@
 //! tag `v0.23` (Apache-2.0, (c) 2007-2022 rapidlasso GmbH): the reading of
 //! the file and the merging of intervals from `lasindex.cpp`,
 //! `lasquadtree.cpp` and `lasinterval.cpp` of `src/vendor/LASzip`, and
-//! `FileExtSet` of `mydefs.cpp`; the writing of an index is not ported
-//! (IO-51). See `THIRD_PARTY.md`.
+//! `FileExtSet` of `mydefs.cpp`; the writing of an index is in `writer`. See `THIRD_PARTY.md`.
 //!
 //! The file holds a quadtree over the box of the points and, for each cell
 //! that holds points, the intervals of the records that lie in it. An
@@ -39,7 +38,9 @@
 //! or height that lies on a cell line: LASlib gives the cell before the line,
 //! this module the one after it, where the points on the line are.
 
+mod embedded;
 mod quadtree;
+mod writer;
 
 use std::fmt;
 use std::io::ErrorKind;
@@ -49,7 +50,9 @@ use std::sync::Arc;
 use lasr_core::cloud::PointCloud;
 use lasr_core::schema::Schema;
 
+pub use self::embedded::LaxPlace;
 use self::quadtree::{Bounds, MAX_LEVELS, Place, Quadtree};
+pub use self::writer::{LaxBuilder, LaxCells, LaxPart};
 use super::coordinates::{Conversion, ROUNDINGS};
 use super::file::{LasFile, Selected};
 use super::laz::Unit;
@@ -105,6 +108,8 @@ pub struct LaxIndex {
     places: Vec<Place>,
     cells: Vec<Cell>,
     intervals: Vec<Interval>,
+    /// Whether it was inside its file, for the errors.
+    is_inside: bool,
 }
 
 /// What an index gives for a region: the intervals of records to read, and
@@ -120,6 +125,8 @@ pub struct Candidates {
     /// cells to be all those the region can take points from; `None` when
     /// they must not have changed at all.
     moved: [Option<f64>; 2],
+    /// That of the index.
+    is_inside: bool,
 }
 
 /// What to read at once of the records an index gave: those of one read unit
@@ -377,6 +384,7 @@ impl LaxIndex {
             places: found.iter().map(|c| c.0).collect(),
             cells: found.into_iter().map(|c| c.2).collect(),
             intervals,
+            is_inside: false,
         })
     }
 
@@ -425,29 +433,7 @@ impl LaxIndex {
                 "its cells count {counted} points, the file holds {points}"
             ));
         }
-        let root = self.tree.root().map(f64::from);
-        // LASlib rounds an edge to `f32` at most three times.
-        let largest = root.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        let slack = 4.0 * f64::from(f32::EPSILON) * largest;
-        for axis in 0..2 {
-            let (low, high) = (root[axis], root[axis + 2]);
-            if bounds[axis] < low - slack || bounds[axis + 2] > high + slack {
-                return fault(format!(
-                    "its quadtree covers {low} to {high} in {}, the header of the file declares \
-                     {} to {}",
-                    ["X", "Y"][axis],
-                    bounds[axis],
-                    bounds[axis + 2]
-                ));
-            }
-        }
-        let (width, height) = (root[2] - root[0], root[3] - root[1]);
-        if (width - height).abs() > 2.0 * slack {
-            return fault(format!(
-                "its quadtree is {width} by {height}, and that of LASlib is a square"
-            ));
-        }
-        Ok(())
+        self.tree.fits(bounds)
     }
 
     /// The records to read for a region, so that every point of the file
@@ -504,12 +490,14 @@ impl LaxIndex {
             members,
             bounds,
             moved,
+            is_inside: self.is_inside,
         }
     }
 }
 
 impl LasFile {
-    /// The index in the `.lax` file beside a local file, if there is one
+    /// The index in the `.lax` file beside a local file or, when there is none, that
+    /// inside a LAZ file (IO-71), if there is one
     /// that can be used, and otherwise the warning that says why it is not:
     /// it is not a regular file or cannot be read, is longer than an index of
     /// so many points can be, is malformed ([`LaxIndex::parse`]) or does not
@@ -524,7 +512,7 @@ impl LasFile {
         let path = path.renamed(|path| path.with_extension("lax"));
         // Opening a pipe would wait for someone to write to it.
         let bytes = match std::fs::metadata(path.on_disk()) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return (None, None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return self.index_inside(),
             Err(e) => Err(e.to_string()),
             Ok(m) if !m.is_file() => Err("it is not a regular file".to_owned()),
             Ok(_) => LocalFile::open_local(&path)
@@ -535,29 +523,70 @@ impl LasFile {
             self.fitting_index(&bytes)
                 .map_err(|fault| fault.to_string())
         });
+        self.index_or_warning(index, Location::Local(path))
+    }
+
+    /// The index, or the warning that the one at `at` is not used.
+    fn index_or_warning(
+        &self,
+        index: Result<LaxIndex, String>,
+        at: Location,
+    ) -> (Option<LaxIndex>, Option<Warning>) {
         match index {
             Ok(index) => (Some(index), None),
             Err(reason) => {
-                let kind = WarningKind::IndexNotUsed {
-                    index: Location::local(path),
-                    reason,
-                };
+                let kind = WarningKind::IndexNotUsed { index: at, reason };
                 let location = self.location().clone();
                 (None, Some(Warning { location, kind }))
             }
         }
     }
 
+    /// As [`lax_index`](Self::lax_index), for the index inside this file.
+    fn index_inside(&self) -> (Option<LaxIndex>, Option<Warning>) {
+        let bytes = match self.embedded_lax() {
+            Ok(None) => return (None, None),
+            Ok(Some(range)) => {
+                let length = range.end - range.start;
+                let most = self.most_index_bytes();
+                if length > most {
+                    Err(self.too_long(length, most))
+                } else {
+                    self.source().read(range).map_err(|e| e.to_string())
+                }
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        let index = bytes.and_then(|bytes| {
+            self.fitting_index(&bytes)
+                .map_err(|fault| fault.to_string())
+        });
+        let index = index.map(|index| LaxIndex {
+            is_inside: true,
+            ..index
+        });
+        self.index_or_warning(index, self.location().clone())
+    }
+
+    /// The most bytes of an index of this file: a cell of 16 bytes and an interval of
+    /// 16, the wider form, for each point.
+    fn most_index_bytes(&self) -> u64 {
+        self.point_count().saturating_mul(32).saturating_add(64)
+    }
+
+    fn too_long(&self, length: u64, most: u64) -> String {
+        format!(
+            "it holds {length} bytes, and an index of {} points holds at most {most}",
+            self.point_count()
+        )
+    }
+
     /// The bytes of a `.lax` file, when it is not longer than an index of
-    /// this file can be: a cell of 16 bytes and an interval of 16, the wider
-    /// form, for each point.
+    /// this file can be.
     fn index_bytes(&self, source: &LocalFile) -> Result<Vec<u8>, String> {
-        let most = self.point_count().saturating_mul(32).saturating_add(64);
+        let most = self.most_index_bytes();
         match source.length() {
-            Some(length) if length > most => Err(format!(
-                "it holds {length} bytes, and an index of {} points holds at most {most}",
-                self.point_count()
-            )),
+            Some(length) if length > most => Err(self.too_long(length, most)),
             _ => source.read_all(most).map_err(|e| e.to_string()),
         }
     }
@@ -769,6 +798,7 @@ impl LasFile {
                 record,
                 x,
                 y,
+                is_inside: candidates.is_inside,
             }),
         }
     }

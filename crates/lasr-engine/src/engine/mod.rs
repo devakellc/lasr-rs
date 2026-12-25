@@ -11,8 +11,9 @@ mod chunk;
 mod contract;
 mod dynamic;
 mod ended;
+mod indexing;
 mod join;
-mod outlook;
+pub(crate) mod outlook;
 mod stages;
 mod telling;
 
@@ -34,7 +35,7 @@ use crate::pipeline::ProductKind;
 use crate::platform::Signal;
 use crate::prepare::beside_others;
 use crate::progress::Step;
-use crate::reads::ReadPlan;
+use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
 use crate::runner::{
     Error, Failure, Ordered, OrderedSink, Pool, Runner, Warning, caught, note_places,
@@ -223,7 +224,9 @@ impl<'p, 'c> Engine<'p, 'c> {
         let of_run = |error| Failure { chunk: None, error };
         // Before anything is read (EN-10).
         let mut dirs = HashSet::new();
-        for output in plan.outputs().iter() {
+        let indexes = plan.outputs().indexes();
+        let of_indexes = (indexes.iter()).flat_map(|all| all.files.iter().map(|file| &file.output));
+        for output in plan.outputs().iter().chain(of_indexes) {
             if dirs.insert(output.target().parent())
                 && let Err(error) = settings.files.probe(output)
             {
@@ -265,15 +268,33 @@ impl<'p, 'c> Engine<'p, 'c> {
         let (_, warnings) = outlook::ending(plan, &self.stages, threads, for_chunks);
         warnings.into_iter().for_each(|text| telling.of_run(text));
         let waiting = join::memory(settings.budget);
+        // Whatever is read is read with them.
+        if let Some(indexes) = indexes
+            && let Err(error) = indexing::make(plan, indexes, settings, for_chunks)
+        {
+            let error = chunk::named(error, || contract::name(plan.pipeline(), indexes.stage));
+            return Some(of_run(error));
+        }
         let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;
         runner.interrupted = settings.interrupted;
+        let run_kind = RunKind {
+            budget: settings.budget,
+            keep_going: settings.keep_going,
+        };
         let others = beside_others(settings.given);
         let warn = |warning: Warning| {
+            // Where no point is read the plan knows which chunks are small enough (D433).
+            let such = match &warning {
+                Warning::ChunkTooLarge { cut: true, .. } => {
+                    outlook::smaller(plan, run_kind, threads)
+                }
+                _ => Smaller::Unknown,
+            };
             let is_large = matches!(warning, Warning::ChunkTooLarge { .. });
             let others = if is_large { &*others } else { "" };
-            telling.of_run(format!("{warning}{others}"));
+            telling.of_run(format!("{warning}{such}{others}"));
         };
         runner.warn = &warn;
         let ended = |place, result: Result<(), &Error>| telling.ended(place, result);

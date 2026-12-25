@@ -129,6 +129,8 @@ pub struct Claims {
     folders: HashMap<PathBuf, Folder>,
     /// Where relative names start, `None` for the current directory.
     directory: Option<Arc<Path>>,
+    /// The directories of [`named`](Self::named), without links.
+    named_dirs: HashMap<PathBuf, PathBuf>,
 }
 
 impl Claims {
@@ -158,6 +160,7 @@ impl Claims {
             tiles: None,
             folders: HashMap::new(),
             directory: None,
+            named_dirs: HashMap::new(),
         };
         for input in inputs {
             let Location::Local(path) = input else {
@@ -261,6 +264,46 @@ impl Claims {
         self.add(owner, Path::new(&format!("{}{end}", output.name)), None)
     }
 
+    /// Claims the file at `path`, which goes with an input of the run.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`claim`](Self::claim).
+    pub(crate) fn claim_file(
+        &mut self,
+        owner: &str,
+        path: &Path,
+    ) -> Result<OutputPath, OutputError> {
+        self.add(owner, path, None)
+    }
+
+    /// Claims an input of the run, which `owner` replaces before anything is read.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`claim`](Self::claim), but for being an input.
+    pub(crate) fn claim_input(
+        &mut self,
+        owner: &str,
+        path: &Path,
+    ) -> Result<OutputPath, OutputError> {
+        let target = resolve(&self.place(path)).map_err(|error| OutputError::File {
+            doing: "look at the input",
+            name: shown(path),
+            error,
+        })?;
+        let key = self.key(&target);
+        if matches!(self.files.get(&key), Some(Holder::Input)) {
+            self.files.remove(&key);
+            if let Some(id) = file_id(&target)
+                && matches!(self.ids.get(&id), Some(Holder::Input))
+            {
+                self.ids.remove(&id);
+            }
+        }
+        self.add(owner, path, None)
+    }
+
     /// Whether a file is one that the run reads or writes, be it under another name.
     /// One that cannot be looked at counts as one.
     pub fn holds(&mut self, path: &Path) -> bool {
@@ -275,6 +318,18 @@ impl Claims {
         };
         let asked = Asked { owner: "", path };
         self.check_id(asked, id, Holder::Input).is_err()
+    }
+
+    /// What tells the file at `path` from another by its name alone, be it there or not:
+    /// its directory without links, and the case folded where the system folds it. A link
+    /// that the file itself is counts as a file.
+    pub(crate) fn named(&mut self, path: &Path) -> Option<PathBuf> {
+        let (dir, name) = (path.parent()?, path.file_name()?);
+        if !self.named_dirs.contains_key(dir) {
+            let resolved = resolve(&self.place(dir)).ok()?;
+            self.named_dirs.insert(dir.to_owned(), resolved);
+        }
+        Some(self.key(&self.named_dirs[dir].join(name)))
     }
 
     fn add(

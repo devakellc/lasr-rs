@@ -53,7 +53,7 @@ pub enum SourceKind {
 pub enum SpatialIndex {
     /// None: the file is read whole and filtered by position (IO-49).
     None,
-    /// A `.lax` file beside a local file (IO-48).
+    /// A `.lax` file beside a local file (IO-48), or one inside a LAZ file (IO-71).
     Lax,
     /// The octree of a COPC file.
     Copc,
@@ -157,7 +157,7 @@ impl SourceHeader {
         };
         let index = match (kind, file.location()) {
             (SourceKind::Copc, _) => SpatialIndex::Copc,
-            (_, Location::Local(path)) if has_lax(path) => SpatialIndex::Lax,
+            (_, Location::Local(path)) if has_lax(path) || holds_lax(file) => SpatialIndex::Lax,
             _ => SpatialIndex::None,
         };
         Ok(Self {
@@ -643,6 +643,15 @@ fn has_lax(path: &LocalPath) -> bool {
         && LocalFile::open(path.on_disk())
             .and_then(|file| file.read(0..4))
             .is_ok_and(|start| start == b"LASX")
+}
+
+/// Whether a LAZ file holds an index itself (IO-71), which starts as one does.
+fn holds_lax(file: &LasFile) -> bool {
+    let start = file.embedded_lax().ok().flatten().map(|range| range.start);
+    start.is_some_and(|at| {
+        let start = file.source().read(at..at.saturating_add(4));
+        start.is_ok_and(|start| start == b"LASX")
+    })
 }
 
 #[cfg(all(test, unix, not(miri)))]

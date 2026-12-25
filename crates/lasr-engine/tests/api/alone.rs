@@ -476,6 +476,18 @@ fn a_program_may_leave_its_directory() {
         let plan = || Run::plan(Pipeline::from_text(&pipeline).unwrap(), options("{}"));
         let (outcome, said) = start(&plan);
         assert_eq!(outcome.kind(), Kind::Completed, "{said:?}");
+        // An index goes beside its file.
+        let index = text(
+            sources,
+            0.0,
+            r#"{"algoname": "write_lax", "overwrite": true}"#,
+        );
+        let job = || Run::start(Pipeline::from_text(&index).unwrap(), options("{}"));
+        let (outcome, said) = start(&job);
+        assert_eq!(outcome.kind(), Kind::Completed, "{said:?}");
+        for tile in ["west", "east"] {
+            std::fs::remove_file(home.join(format!("in/tiles/{tile}.lax"))).unwrap();
+        }
         let locations: Vec<_> = sources
             .iter()
             .map(|s| Location::parse(s).unwrap())

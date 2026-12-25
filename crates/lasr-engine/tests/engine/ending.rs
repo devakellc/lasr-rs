@@ -4,8 +4,9 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
 use lasr_engine::engine::{
@@ -591,6 +592,49 @@ fn an_interrupted_run_leaves_whole_files_alone() {
             }
             assert!(!left.iter().any(|name| name.ends_with(".part")), "{left:?}");
         }
+    }
+}
+
+/// EN-45: a chunk beside another, which run at once on one thread too, gives no file its name
+/// once there is a signal, however soon it is done. One that had its name before keeps it.
+#[test]
+fn a_chunk_beside_another_names_no_file_after_a_signal() {
+    for (at, is_named) in [("end", false), ("merge", true)] {
+        let dir = Dir::new();
+        let stages = json!([{"algoname": "filter", "filter": ["Z < 0"]},
+            {"algoname": "write_las", "output": dir.text("*_out.las")}]);
+        let input = Input::new(&tiles(), &json!({"chunk": 40}), &stages);
+        let plan = input.plan();
+        assert!(plan.chunks().len() > 2);
+        let has_signal = AtomicBool::new(false);
+        let named = Mutex::new(Vec::new());
+        let call = |call: &'static str, chunk: Option<&StageChunk<'_>>| {
+            let Some(chunk) = chunk else { return Ok(()) };
+            let place = chunk.plan().place();
+            if place == 1 && call == at {
+                has_signal.store(true, Ordering::SeqCst);
+            } else if place != 1 && call == "begin" {
+                // Only the second gets on.
+                let since = Instant::now();
+                while chunk.runner().check().is_ok() {
+                    assert!(since.elapsed() < Duration::from_secs(60), "no signal came");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            if call == "commit" {
+                named.lock().unwrap().push(place);
+            }
+            Ok(())
+        };
+        let interrupted = || (has_signal.load(Ordering::SeqCst)).then_some(Signal::Interrupt);
+        let engine = hooked(&plan, Needs::default(), &call);
+        let files = OutputFiles::new(false, None).unwrap();
+        let ended = run(engine, &pool(1), &files, |s| s.interrupted = &interrupted);
+        let error = ended.error.unwrap().error;
+        assert!(matches!(error, Error::Interrupted(_)), "{at}: {error:?}");
+        let wanted: &[usize] = if is_named { &[1] } else { &[] };
+        assert_eq!(*named.lock().unwrap(), wanted, "{at}");
+        assert_eq!(outputs(&dir).len(), wanted.len(), "{at}: {:?}", dir.names());
     }
 }
 

@@ -1,0 +1,170 @@
+//! Which spatial indexes a run makes before it reads (ST-37): one for each file of the
+//! catalog that has none, or for each with `overwrite`. What cannot be done is refused
+//! here, before anything is written.
+
+use std::collections::HashMap;
+
+use lasr_io::{Location, SourceKind, SpatialIndex, Warning, WarningKind};
+
+use super::checks::name;
+use super::error::{ReadError, ReadWarning};
+use super::{FilePiece, ReadPlan, pieces};
+use crate::output::{Claims, OutputPath};
+use crate::pipeline::{Operation, Pipeline, Stage};
+
+/// The indexes that a `write_lax` makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Indexes {
+    /// The place of the stage.
+    pub(crate) stage: usize,
+    /// The files without the ones that keep their index.
+    pub(crate) files: Vec<IndexOf>,
+}
+
+/// The index of one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexOf {
+    /// The place of the file in the catalog.
+    pub(crate) source: usize,
+    /// The `.lax` file, or the file itself when the index goes into it.
+    pub(crate) output: OutputPath,
+    pub(crate) is_embedded: bool,
+}
+
+/// The `write_lax` stages, with `embedded` and `overwrite`.
+fn stages(pipeline: &Pipeline) -> impl Iterator<Item = (usize, bool, bool)> {
+    let operations = pipeline.stages().iter().map(Stage::operation);
+    operations
+        .enumerate()
+        .filter_map(|(index, operation)| match operation {
+            Operation::WriteLax {
+                embedded,
+                overwrite,
+            } => Some((index, *embedded, *overwrite)),
+            _ => None,
+        })
+}
+
+/// Whether no index that is there now is used.
+pub(super) fn makes_anew(pipeline: &Pipeline) -> bool {
+    stages(pipeline).any(|(.., overwrite)| overwrite)
+}
+
+/// Whether this says that an index is not used.
+pub(super) fn is_of_index(warning: &ReadWarning) -> bool {
+    matches!(
+        warning,
+        ReadWarning::Source(Warning {
+            kind: WarningKind::IndexNotUsed { .. },
+            ..
+        })
+    )
+}
+
+/// The indexes to make, each file claimed. Warns of those that stay and cannot be used.
+pub(super) fn planned(
+    plan: &ReadPlan<'_>,
+    claims: &mut Claims,
+    warnings: &mut Vec<ReadWarning>,
+) -> Result<Option<Indexes>, ReadError> {
+    let mut asked = stages(plan.pipeline);
+    let Some((stage, embedded, overwrite)) = asked.next() else {
+        return Ok(None);
+    };
+    let of = |stage, reason| ReadError::Index {
+        stage: name(plan.pipeline, stage),
+        reason,
+    };
+    let refused = |reason| of(stage, reason);
+    if let Some((second, ..)) = asked.next() {
+        let reason = "the pipeline has a `write_lax` before it, and one makes the indexes of all \
+                      files";
+        return Err(of(second, reason.into()));
+    }
+    let owner = name(plan.pipeline, stage).to_string();
+    plan.catalog.fill_those(plan.sources, |_| true)?;
+    let mut files = Vec::new();
+    let paths: Vec<_> = (plan.catalog.sources().iter())
+        .map(|source| match source.location() {
+            Location::Local(path) => Some(path.renamed(|path| path.with_extension("lax"))),
+            _ => None,
+        })
+        .collect();
+    // A reader of either would take the `.lax` for its own, whatever is inside a file.
+    let names: Vec<_> = (paths.iter())
+        .map(|lax| lax.as_ref().and_then(|lax| claims.named(lax.given())))
+        .collect();
+    let mut sharing: HashMap<_, Vec<usize>> = HashMap::new();
+    for (index, name) in names.iter().enumerate() {
+        if let Some(name) = name {
+            sharing.entry(name).or_default().push(index);
+        }
+    }
+    for ((index, source), lax) in plan.catalog.sources().iter().enumerate().zip(&paths) {
+        let location = source.location();
+        if let Some(SourceKind::Copc | SourceKind::Ept) = source.kind() {
+            let reason = format!(
+                "{location} has an octree, which every reader uses instead of an index of \
+                     this kind: leave it out of the files, or the stage out of the pipeline"
+            );
+            return Err(refused(reason));
+        }
+        let (Location::Local(path), Some(lax)) = (location, lax) else {
+            let reason = format!("{location} is remote, and an index is written to a disk alone");
+            return Err(refused(reason));
+        };
+        if source.index() == Some(SpatialIndex::Lax) && !overwrite {
+            let file = plan.catalog.open(index, plan.sources)?;
+            let unused = file.lax_index().1.map(ReadWarning::Source);
+            // Reading the file says it too.
+            let unused =
+                unused.filter(|new| !super::lock(&plan.late).iter().any(|(_, w)| w == new));
+            warnings.extend(unused);
+            continue;
+        }
+        // No region asks for any of its points.
+        if source.point_count() == Some(0) {
+            continue;
+        }
+        let is_embedded = embedded && source.kind() == Some(SourceKind::Laz);
+        let output = if is_embedded {
+            if lax.on_disk().symlink_metadata().is_ok() {
+                let reason = format!(
+                    "{} lies beside {location}, and would be read instead of an index inside the \
+                     file: delete it, or leave `embedded` out",
+                    crate::output::shown(lax.given())
+                );
+                return Err(refused(reason));
+            }
+            let place = plan.catalog.open(index, plan.sources)?.lax_place();
+            place.map_err(|error| refused(error.to_string()))?;
+            claims.claim_input(&owner, path.given())?
+        } else {
+            let of_name = names[index].as_ref().and_then(|name| sharing.get(name));
+            let other = of_name.and_then(|all| all.iter().find(|&&other| other != index));
+            if let Some(&other) = other {
+                let reason = format!(
+                    "{} would be the index of {location} and of {}, whose points are others: put \
+                     them in two directories",
+                    crate::output::shown(lax.given()),
+                    plan.catalog.sources()[other].location()
+                );
+                return Err(refused(reason));
+            }
+            claims.claim_file(&owner, lax.given())?
+        };
+        files.push(IndexOf {
+            source: index,
+            output,
+            is_embedded,
+        });
+    }
+    Ok(Some(Indexes { stage, files }))
+}
+
+/// The pieces that a file is read in to index it.
+pub(crate) fn pieces_of(
+    file: &lasr_io::las::LasFile,
+) -> Result<std::sync::Arc<[FilePiece]>, lasr_io::Error> {
+    pieces::pieces(file)
+}
