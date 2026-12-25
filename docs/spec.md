@@ -263,7 +263,7 @@ with evidence; the step is named.
 | D213 | A panic in the work of a chunk with `--keep-going` | The chunk has failed, as after any error of it, and the others run; the message says that it is a defect to be reported, and the exit status is 1. The stages are shared and never changed, so that nothing of the panic is left. A panic of an output, or while a header is read (EN-44), ends the run. Answers OQ-152 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D214 | The numbers of the runner that nobody had set | At most two chunks at once for each thread of the pool; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at an ordered output; a budget of 1 GiB when the system does not tell its memory. None is measured: P2a-4f checks them on the benchmark tiles and on the replay of the remote query, and may change them. Answers OQ-153 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D215 | The limit of a control group that others share | At each level the limit, `memory.high` included, less what the group holds beyond its file cache, inactive and active, which the kernel takes back when memory is short: so that 'available' means the same as for the system (EN-22). Answers OQ-154 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D216 | Signals beside the interrupt | `SIGTERM` and `SIGHUP` cancel the run as the interrupt does (EN-45), with the exit statuses 143 and 129, so that a batch system or `docker stop` leaves no temporary file. Only a `SIGINT` that comes half a second or more after the first signal of any of the three ends the program at once: one signal often comes twice, as when a terminal is closed or from `timeout`. One that was ignored when the program started stays ignored. Answers OQ-155 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D216 | Signals beside the interrupt | `SIGTERM` and `SIGHUP` cancel the run as the interrupt does (EN-45), with the exit statuses 143 and 129, so that a batch system or `docker stop` leaves no temporary file. Only a `SIGINT` that comes half a second or more after the first signal of any of the three ends the program at once: one signal often comes twice, as when a terminal is closed or from `timeout`. One that was ignored when the program started stays ignored. Answers OQ-155 with option (b). `SIGXCPU` too: D439 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D217 | A chunk of a LAZ file, or the list of its chunks, that takes more than the whole memory budget | An error that ends the run and names the length and the limit, also with `--keep-going`, so that what a run gives does not depend on the memory of the machine. A unit up to the whole budget is read, alone and with the warning of EN-25. Answers OQ-161 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D218 | How much of a remote header the catalog keeps for the reader of the points | Up to 16 KiB a file: ordinary headers take 1 to 6 KB and cost no second request, and 10,000 files hold 164 MB at the very most (IO-33). A longer one is asked for again. Answers OQ-162 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D219 | A remote file replaced by another of the same length after the catalog read its header | The catalog keeps `ETag` and `Last-Modified` too. Where one differs at the first answer for the points, the header is read again: the same one goes on, since servers behind a balancer give different tags for one file, and another is the error that the file changed (IO-1). Answers OQ-163 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -462,6 +462,7 @@ with evidence; the step is named.
 | D434 | A limit on the size of files | `lasr` itself takes `SIGXFSZ`, in the way it takes `SIGTERM` (D216, EN-45), so that a write beyond the limit of `ulimit -f`, which batch systems set, fails with its error: the run then ends as on a full disk, with exit status 1, and leaves no temporary file. By default the signal ends a program at once. The library changes no signal of the program that uses it (phase 6) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
+| D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4966,38 +4967,44 @@ pub trait Execute: Sync {
   that file: its hierarchy is read whole before any of its points, so that no
   chunk was made from it, and each query finds the same. So is one whose
   hierarchy is damaged (D84).
-- **EN-45.** A signal that asks the program to stop cancels the run at once, the
-  chunks before a failed one included: no chunk is started, no piece of an
-  output is written and no request is made any more, and running chunks stop at
-  their next check. The signals are `SIGINT`, `SIGTERM` and `SIGHUP`, and Ctrl-C
-  and Ctrl-Break on Windows (D216). A `SIGINT`, or a Ctrl-C or Ctrl-Break, that
-  comes half a second or more after the first signal of any kind ends the
-  program at once, as if nobody listened, for a run that is stuck where nothing
-  is checked. Every other signal after the first is ignored: one often comes
-  twice, as when a terminal is closed, from `timeout`, or from a program that
-  passes a Ctrl-C on, and who sends `SIGTERM` or `SIGHUP` follows with `SIGKILL`
-  when it matters. A program that was started with one of them ignored, as by
-  `nohup` or by a shell that starts it in the background, goes on ignoring that
-  one. The error of the run is then the signal, the first that came, also when a
-  chunk had failed before, and the exit status is 130 for `SIGINT` and on
-  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1). A signal that comes
-  after the last chunk, while the stages finish, ends the run too, as long as no
+- **EN-45.** A signal that asks the program to stop cancels the run at once,
+  the chunks before a failed one included: no chunk is started, no piece of an
+  output is written and no request is made any more, and running chunks stop
+  at their next check. The signals are `SIGINT`, `SIGTERM` and `SIGHUP`
+  (D216), `SIGXCPU`, which comes when the soft limit on processor time is
+  passed (`ulimit -S -t`, D439), and Ctrl-C and Ctrl-Break on Windows. A
+  `SIGINT`, or a Ctrl-C or Ctrl-Break, that comes half a second or more after
+  the first signal of any kind ends the program at once, as if nobody
+  listened, for a run that is stuck where nothing is checked. Every other
+  signal after the first is ignored: one often comes twice, as when a terminal
+  is closed, from `timeout`, or from a program that passes a Ctrl-C on, and
+  who sends `SIGTERM` or `SIGHUP` follows with `SIGKILL` when it matters; and
+  `SIGXCPU` comes again for every second of processor time. A plain `ulimit
+  -t` sets the soft and the hard limit alike, and at the hard one Linux sends
+  `SIGKILL`, which no program can take: `lasr` then ends without a message and
+  leaves its temporary files. A program that was started with one of them
+  ignored, as by `nohup` or by a shell that starts it in the background, goes
+  on ignoring that one. The error of the run is then the signal, the first
+  that came, also when a chunk had failed before, and the exit status is 130
+  for `SIGINT` and on Windows, 143 for `SIGTERM`, 129 for `SIGHUP` and 152 for
+  `SIGXCPU`, whose message names the limit (CL-1). A signal that comes after
+  the last chunk, while the stages finish, ends the run too, as long as no
   file of the run has its name: first the contents of all of them go to the
-  disk, then the run is asked for the last time, and from the first name on they
-  all get theirs, and a signal changes nothing, unless something is left that
-  goes to standard output, a pipe or a device: the result, or a result or a
-  report whose file is one. Nobody may ever read it (OQ-230): the signal ends
-  the program at once with its status, and what is not written by then is not,
-  whether it came before the first byte or after it. When a name cannot be
-  given, the error says how many files are new and the first of them, and the
-  report lists them all, those of a chunk with the chunk. At the end the
-  directories in which files got names go to the disk too, where the system can
-  do that; an error there is a warning (D404). A run that a signal ended writes
-  no report to a pipe or a device. A log, a progress or a timings file that is a
-  pipe waits for its reader before the run starts, when a signal ends the
-  program too; one whose reader stops reading holds the run until the second
-  Ctrl-C. It is closed when the run has ended, before a result or a report goes
-  to a pipe, so that one script can read one after the other.
+  disk, then the run is asked for the last time, and from the first name on
+  they all get theirs, and a signal changes nothing, unless something is left
+  that goes to standard output, a pipe or a device: the result, or a result or
+  a report whose file is one. Nobody may ever read it (OQ-230): the signal
+  ends the program at once with its status, and what is not written by then is
+  not, whether it came before the first byte or after it. When a name cannot
+  be given, the error says how many files are new and the first of them, and
+  the report lists them all, those of a chunk with the chunk. At the end the
+  directories in which files got names go to the disk too, where the system
+  can do that; an error there is a warning (D404). A run that a signal ended
+  writes no report to a pipe or a device. A log, a progress or a timings file
+  that is a pipe waits for its reader before the run starts, when a signal
+  ends the program too; one whose reader stops reading holds the run until the
+  second Ctrl-C. It is closed when the run has ended, before a result or a
+  report goes to a pipe, so that one script can read one after the other.
   `SIGXFSZ`, which the system sends for a write that makes a file larger than
   `ulimit -f` allows, does not stop `lasr`: the program takes it when it starts,
   for every command, and the write fails with its error, as on a full disk
@@ -6647,19 +6654,18 @@ say when the result could not be written.
 
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
-  is invalid, which includes every refusal at plan time (EN-10); 130, 143 or 129
-  when a signal stopped the run (EN-45), which goes before the others. A file or
-  a directory that takes no result, report, log or output, found before the first
-  point is read, gives 1 (OQ-229). While a
-  run is planned a signal ends the program at once: nothing was written. For
-  `lasr run` and `lasr plan` a source that is missing or cannot be read is found
-  when the catalog is built, at plan time, and gives 2. `lasr info` has no plan:
-  it gives 1 when a source is missing or cannot be read or the inputs make no
-  catalog, and 2 only for what is wrong in the command line itself, before any
-  source is looked at (D101). A result that cannot be written whole to standard
-  output gives 1. A standard output that was closed before the program started
-  is the null device, on which Rust opens it, and what is written there is
-  written.
+  is invalid, which includes every refusal at plan time (EN-10); 130, 143, 129
+  or 152 when a signal stopped the run (EN-45), which goes before the others. A
+  file or a directory that takes no result, report, log or output, found before
+  the first point is read, gives 1 (OQ-229). While a run is planned a signal
+  ends the program at once: nothing was written. For `lasr run` and `lasr plan`
+  a source that is missing or cannot be read is found when the catalog is built,
+  at plan time, and gives 2. `lasr info` has no plan: it gives 1 when a source
+  is missing or cannot be read or the inputs make no catalog, and 2 only for
+  what is wrong in the command line itself, before any source is looked at
+  (D101). A result that cannot be written whole to standard output gives 1. A
+  standard output that was closed before the program started is the null device,
+  on which Rust opens it, and what is written there is written.
 - **CL-2.** Standard output carries what the command was asked for and nothing
   else: the result JSON of `lasr run`, the plan of `lasr plan`, the JSON or the
   text of `lasr info`, the text of `lasr version`, with `--licenses` too, and of
@@ -10317,3 +10323,7 @@ The limit on the size of files (2026-12-24):
 
 - EN-45 says what `lasr` does with `SIGXFSZ`, and that the library takes no
   signal by itself. New: D434.
+
+The limit on processor time (2026-12-25):
+
+- EN-45 and CL-1 have `SIGXCPU`, with the exit status 152. New: D439.

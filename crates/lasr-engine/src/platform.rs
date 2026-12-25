@@ -74,10 +74,19 @@ pub enum Signal {
     Terminate,
     /// `SIGHUP`, when the terminal is closed. Never on Windows.
     HangUp,
+    /// `SIGXCPU`, when the process has used the processor for as long as its soft limit
+    /// allows (`ulimit -S -t`), and for every second of its time after that. At the hard
+    /// limit the system sends `SIGKILL`. Never on Windows.
+    ProcessorTime,
 }
 
 impl Signal {
-    const ALL: [Self; 3] = [Self::Interrupt, Self::Terminate, Self::HangUp];
+    const ALL: [Self; 4] = [
+        Self::Interrupt,
+        Self::Terminate,
+        Self::HangUp,
+        Self::ProcessorTime,
+    ];
 
     /// The exit status of a program that it stopped, 128 and the number of the
     /// signal, as a shell gives it (CL-1).
@@ -86,10 +95,11 @@ impl Signal {
             Self::Interrupt => 130,
             Self::Terminate => 143,
             Self::HangUp => 129,
+            Self::ProcessorTime => 152,
         }
     }
 
-    /// Its number in [`First`], never 0.
+    /// Its number in [`First`], never 0 and in [`CODE_BITS`].
     const fn code(self) -> u64 {
         self as u64 + 1
     }
@@ -97,10 +107,13 @@ impl Signal {
 
 /// The first signal since [`Interrupt::listen`], and when it came. Both are in
 /// one number, so that a handler that comes in the middle of another finds both
-/// or none: the nanoseconds of a clock that never goes back, above the two bits
-/// of the code of the signal, and 0 before any came.
+/// or none: the nanoseconds of a clock that never goes back, above the bits of the
+/// code of the signal, and 0 before any came.
 #[derive(Debug)]
 struct First(AtomicU64);
+
+/// The bits of [`First`] that hold the code of a signal. The others hold 73 years.
+const CODE_BITS: u32 = 3;
 
 static FIRST: First = First(AtomicU64::new(0));
 
@@ -116,19 +129,19 @@ impl First {
     /// be called in a handler.
     fn note(&self, signal: Signal, now: Duration) -> bool {
         let now = now.as_nanos() as u64;
-        let new = (now << 2) | signal.code();
+        let new = (now << CODE_BITS) | signal.code();
         let (order, failed) = (Ordering::SeqCst, Ordering::SeqCst);
         match self.0.compare_exchange(0, new, order, failed) {
             Ok(_) => false,
             Err(first) => {
                 signal == Signal::Interrupt
-                    && now.saturating_sub(first >> 2) >= MEANT.as_nanos() as u64
+                    && now.saturating_sub(first >> CODE_BITS) >= MEANT.as_nanos() as u64
             }
         }
     }
 
     fn signal(&self) -> Option<Signal> {
-        let code = self.0.load(Ordering::SeqCst) & 3;
+        let code = self.0.load(Ordering::SeqCst) & ((1 << CODE_BITS) - 1);
         Signal::ALL.into_iter().find(|signal| signal.code() == code)
     }
 
@@ -144,7 +157,8 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 /// an error. An interrupt that comes half a second or more after it ends the
 /// program at once, as if nobody listened: the program may be stuck where
 /// nothing is checked. Any other that follows is ignored: one signal often comes
-/// twice, and who sends `SIGTERM` or `SIGHUP` sends `SIGKILL` when it matters.
+/// twice, who sends `SIGTERM` or `SIGHUP` sends `SIGKILL` when it matters, and
+/// `SIGXCPU` comes for every second of processor time.
 ///
 /// A program keeps this until it ends. Once it is dropped, a signal does what it
 /// did before, and the repeat of the one that stopped the run would cut off what
@@ -351,6 +365,7 @@ mod signal {
             Signal::Interrupt => libc::SIGINT,
             Signal::Terminate => libc::SIGTERM,
             Signal::HangUp => libc::SIGHUP,
+            Signal::ProcessorTime => libc::SIGXCPU,
         }
     }
 
@@ -990,6 +1005,7 @@ mod tests {
             if part != "ignored" {
                 signal::reset(Signal::Interrupt);
                 signal::reset(Signal::HangUp);
+                signal::reset(Signal::ProcessorTime);
             }
             let interrupt = Interrupt::listen().unwrap();
             assert!(Interrupt::listen().is_err());
@@ -1113,7 +1129,7 @@ mod tests {
                 let program = std::env::current_exe().unwrap();
                 let mut command = if part == "ignored" {
                     let mut shell = Command::new("sh");
-                    shell.args(["-c", "trap '' INT HUP; exec \"$0\" \"$@\""]);
+                    shell.args(["-c", "trap '' INT HUP XCPU; exec \"$0\" \"$@\""]);
                     shell.arg(program);
                     shell
                 } else {
@@ -1174,8 +1190,12 @@ mod tests {
         }
 
         /// The signals: how `kill` names them, their numbers and the statuses.
-        const SIGNALS: [(&str, i32, i32); 3] =
-            [("-INT", 2, 130), ("-TERM", 15, 143), ("-HUP", 1, 129)];
+        const SIGNALS: [(&str, i32, i32); 4] = [
+            ("-INT", 2, 130),
+            ("-TERM", 15, 143),
+            ("-HUP", 1, 129),
+            ("-XCPU", 24, 152),
+        ];
 
         #[test]
         fn a_signal_ends_a_run_with_its_status() {
@@ -1220,8 +1240,9 @@ mod tests {
                     playing.wait_for("ready");
                     playing.send(first);
                     playing.wait_for("noted");
-                    playing.send("-TERM");
-                    playing.send("-HUP");
+                    for signal in ["-TERM", "-HUP", "-XCPU", "-XCPU"] {
+                        playing.send(signal);
+                    }
                     if interrupted {
                         playing.send("-INT");
                         assert_eq!(playing.ended_by(), Some(2));
@@ -1232,19 +1253,20 @@ mod tests {
             }
         }
 
-        /// Of a program that ignores two of them, the third is noted, and the
-        /// two stay ignored after it.
+        /// Of a program that ignores all but one of them, that one is noted, and the
+        /// others stay ignored after it.
         #[test]
         fn what_was_ignored_stays_so() {
             let mut playing = Playing::start("ignored");
             playing.wait_for("ready");
-            playing.send("-INT");
-            playing.send("-HUP");
+            for signal in ["-INT", "-HUP", "-XCPU"] {
+                playing.send(signal);
+            }
             assert_eq!(playing.end().code(), Some(42));
 
             let mut playing = Playing::start("ignored");
             playing.wait_for("ready");
-            for signal in ["-INT", "-TERM", "-INT", "-HUP"] {
+            for signal in ["-INT", "-XCPU", "-TERM", "-INT", "-HUP"] {
                 playing.send(signal);
             }
             writeln!(playing.child.stdin.as_ref().unwrap()).unwrap();
