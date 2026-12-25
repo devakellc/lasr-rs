@@ -1,6 +1,7 @@
 //! That a run holds no more for the raster of a long, narrow chunk than its plan says
 //! (EN-13, EN-23), counted by the allocator of this program: a raster is held in whole
-//! tiles, of which such a chunk fills few. One test only: another would allocate meanwhile.
+//! tiles, of which such a chunk fills few. One test at a time: another would allocate
+//! meanwhile.
 
 #![cfg(not(miri))]
 
@@ -9,6 +10,8 @@ mod golden;
 #[allow(dead_code)]
 #[path = "engine/made.rs"]
 mod made;
+
+use std::sync::{Mutex, PoisonError};
 
 use lasr_engine::engine::{Engine, Outlook, RunKind};
 use lasr_engine::output::OutputFiles;
@@ -23,6 +26,9 @@ use made::{Dir, Input, pool, run};
 static ALLOCATOR: PeakAlloc = PeakAlloc;
 
 const BUDGET: u64 = 1 << 30;
+
+/// Held by the test that measures.
+static MEASURES: Mutex<()> = Mutex::new(());
 
 /// A LAS 1.2 file of points in centimetres, in a strip so many metres long and so many
 /// centimetres wide.
@@ -82,8 +88,37 @@ fn held(pool: &Pool, file: &str, stages: &Value) -> [u64; 2] {
     [most, said]
 }
 
+/// What a run takes beside its plan, such as its lists, which no plan counts.
+const BESIDE: u64 = 1 << 20;
+
+/// 512 rows of cells and one more for the edge that lies on a line, 2,560 columns and one
+/// more: two rows of six tiles, 1 MiB each.
 #[test]
-fn a_narrow_raster_holds_no_more_than_its_plan_says() {
+fn the_tiles_of_a_chunk_are_in_its_plan() {
+    let _measures = MEASURES.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Dir::new();
+    let file = dir.text("lines.las");
+    std::fs::write(&file, strip(640, 12_800)).unwrap();
+    let raster = |name: &str| {
+        json!([{"algoname": "rasterize", "res": 0.25, "method": "max",
+            "output": dir.text(name)}])
+    };
+    // Its thread takes a little when it first looks for work.
+    let pool = pool(1);
+    held(&pool, &file, &raster("first.tif"));
+    let [most, said] = held(&pool, &file, &raster("a_*.tif"));
+    println!("{most} of {said}");
+    assert!(most > 12 << 20, "{most}");
+    assert!(most <= said + BESIDE, "{most} of {said}");
+}
+
+/// The estimate of a chain with a `pit_fill` is nearly twice what it holds here: the cells
+/// that this looks at around a strip are many times its own, and are counted beside the
+/// tiles, which come after them.
+#[test]
+#[ignore = "takes long unoptimised"]
+fn large_fixtures_narrow_rasters_hold_no_more_than_their_plans_say() {
+    let _measures = MEASURES.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Dir::new();
     let file = dir.text("strip.las");
     // 40 tiles of 1 MiB in a row, of whose 512 rows a chunk has five.
@@ -94,6 +129,8 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
     };
     let mut plain = raster(json!("max"), "");
     plain.as_object_mut().unwrap().remove("output");
+    let mut both = plain.clone();
+    both["method"] = json!(["z_median", "z_mean"]);
     let mesh = json!({"algoname": "triangulate", "uid": "m", "max_edge": 0, "use_attribute": "Z"});
     let cases = [
         ("a run", json!([raster(json!("max"), "a.tif")])),
@@ -107,6 +144,17 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
             "focal",
             json!([plain, {"algoname": "focal", "connect": "r", "size": 3, "fun": "mean",
                 "output": dir.text("e_*.tif")}]),
+        ),
+        (
+            "focal of bands",
+            json!([both, {"algoname": "focal", "connect": "r", "size": 3, "fun": "mean",
+                "output": dir.text("m_*.tif")}]),
+        ),
+        (
+            "focal of triangles",
+            json!([mesh, {"algoname": "rasterize", "uid": "r", "connect": "m", "res": 0.25},
+                {"algoname": "focal", "connect": "r", "size": 3, "fun": "mean",
+                    "output": dir.text("n_*.tif")}]),
         ),
         (
             "a chain",
@@ -149,8 +197,7 @@ fn a_narrow_raster_holds_no_more_than_its_plan_says() {
         println!("{name}: {most} of {said}");
         // Each has the tiles.
         assert!(most > 40 << 20, "{name}: {most}");
-        // What a run takes beside, such as its lists, no plan counts.
-        if most > said + (1 << 20) {
+        if most > said + BESIDE {
             wrong.push(format!("{name}: {most} of {said}"));
         }
     }
