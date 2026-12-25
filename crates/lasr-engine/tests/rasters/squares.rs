@@ -3,7 +3,7 @@
 
 use lasr_engine::engine::{Engine, RunKind, split_to_fit};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::reads::{Mode, ReadPlan, ReadSettings, Squares};
+use lasr_engine::reads::{Mode, ReadPlan, ReadSettings, Squares, WindowLimits};
 use serde_json::{Value, json};
 
 use super::gaps::{tile, written};
@@ -222,6 +222,39 @@ fn chunks_are_split_by_the_largest_side_that_fits() {
             "{what}: {chunks}"
         );
     }
+}
+
+/// A filter lets go the raster that it writes for a chunk before the next one works, so its
+/// whole tiles count once in a chain. The file is 52 m wide in cells of 0.1 m: 270,400 of
+/// them, in four tiles of 262,144.
+#[test]
+fn the_tiles_of_a_chain_count_once() {
+    let from = Dir::new();
+    let sources = written(&from, &[tile(&mut Rng(3), [0.0, 0.0, 52.0, 52.0], 100)]);
+    let raster = json!([{"algoname": "rasterize", "res": 0.1, "method": ["max"],
+        "output": from.text("r.tif")}]);
+    let document = String::from_utf8(text(&sources, &json!({}), &raster)).unwrap();
+    made(&document, &from, WAYS[0], &|| false).well();
+    let estimate = |stages: usize, name: &str| {
+        let mut all = vec![json!({"algoname": "load_raster", "uid": "0",
+            "file": from.text("r.tif")})];
+        all.extend((1..=stages).map(|at| {
+            json!({"algoname": "focal", "connect": (at - 1).to_string(),
+                "uid": at.to_string(), "size": 0.3, "fun": "mean",
+                "output": from.text(&format!("{at}{name}.tif"))})
+        }));
+        let input = Input::new(&sources, &json!({}), &Value::from(all));
+        let plan = planned(&input, None);
+        let mut window = plan.window(0, WindowLimits::default()).unwrap();
+        window.chunks.remove(0).unwrap().1.memory
+    };
+    let more = |stages| estimate(stages, "_*") - estimate(stages, "");
+    let (cells, tiles) = (270_400, 4 * 262_144);
+    // With a file for each chunk a filter works in three rasters, one of them in tiles, and
+    // keeps none. For the raster of the run it works in one, and keeps one until the end.
+    assert_eq!(more(1), 4 * (2 * cells + tiles - 2 * cells));
+    assert_eq!(more(2), 4 * (2 * cells + tiles - 3 * cells));
+    assert_eq!(more(3), 4 * (2 * cells + tiles - 4 * cells));
 }
 
 /// Only what takes too much is cut, and nothing where the user would see it or it could

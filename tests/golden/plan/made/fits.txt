@@ -1,6 +1,7 @@
 mode         loaded, each chunk in memory at once
 threads      1
 memory       4.0 GiB, of which 3.7 GiB for chunks
+             2.0 MiB for what the stages keep for the run
              3.5 MiB to finish files, after the last chunk
 buffer       12
 sources      1

@@ -16,7 +16,9 @@ macOS (arm64) and Windows (x86-64).
   as asked for, and plans its chunks by a memory budget, which the process can
   exceed. The result does not depend on the number of threads.
 - `lasr plan` says what a run would read, and how, with estimates of points,
-  bytes and memory, before anything is read.
+  bytes and memory, before anything is read. The memory for the raster of a run
+  is named apart, and long, narrow rasters are counted in the whole tiles that
+  hold them.
 - `lasr info` prints the headers of the sources, as text or as JSON.
 - Sources: LAS 1.0 to 1.4 and LAZ with `.lax` indexes, COPC, EPT datasets, and
   virtual point clouds (`.vpc`), on this machine, over HTTP and HTTPS, and on

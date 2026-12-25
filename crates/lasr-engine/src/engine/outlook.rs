@@ -21,6 +21,9 @@ pub struct Outlook {
     pub warnings: Vec<String>,
     /// What is left of the budget for the chunks (EN-23), in bytes.
     pub chunk_memory: u64,
+    /// What the stages take for the whole run, which is taken off the budget before the
+    /// chunks: the raster of a run among it, in whole tiles.
+    pub run_memory: u64,
     /// What the stages take for a chunk beside its points.
     pub beside: Beside,
     /// What the stages take when the last chunk has ended: the memory of the one that
@@ -54,6 +57,7 @@ impl Outlook {
         Ok(Self {
             warnings: making.warnings,
             chunk_memory,
+            run_memory: needs.run,
             beside: needs.beside(),
             ending,
         })

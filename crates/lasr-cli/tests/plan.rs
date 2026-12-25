@@ -468,7 +468,7 @@ fn every_option_is_taken_and_nothing_is_written() {
     // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
     // I/O layer, which local files do not use (EN-23). The rest is for what waits at
     // the file.
-    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"scratch":0}"#;
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"run":3300000,"scratch":0}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }

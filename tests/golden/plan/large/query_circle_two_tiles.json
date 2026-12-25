@@ -6,7 +6,7 @@
   ],
   "estimate": {"bytes":2599313,"bytes_once":2599313,"chunks_over_memory":0,"largest_memory":9036936,"points_decoded":433100,"points_kept":9900},
   "kept_whole_by": "stage 3, 'write_las': it writes a file for each chunk",
-  "memory": {"budget":4294967296,"chunks":4014134688,"ending":0,"scratch":0},
+  "memory": {"budget":4294967296,"chunks":4014134688,"ending":0,"run":12397152,"scratch":0},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

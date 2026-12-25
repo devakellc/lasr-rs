@@ -1807,16 +1807,33 @@ impl<'c> ReadPlan<'c> {
         let memory = &self.descriptions[stage].memory;
         let of_window = memory.product_per_area + memory.taken_per_area;
         let mut cells = self.of_area(stage, chunk, memory.per_area);
+        if memory.working_per_area == 0.0 {
+            cells += self.beyond_cells(stage, chunk);
+        }
         if of_window > 0.0 {
             cells += of_window * self.product_area(stage, chunk);
         }
         cells
     }
 
-    /// The most that one of the stages before `stopped` works in for a chunk.
+    /// What the tiles of the raster of a stage take beyond its cells, where a chunk has a
+    /// file of its own.
+    fn beyond_cells(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let tiles = self.descriptions[stage].memory.in_tiles;
+        let of = tiles.zip(self.box_at(stage, chunk, 0.0));
+        of.map_or(0.0, |(tiles, core)| {
+            tiles.beyond_cells(&core, self.area_at(stage, chunk))
+        })
+    }
+
+    /// The most that one of the stages before `stopped` works in for a chunk, with the
+    /// tiles of a raster that it writes and lets go.
     fn working(&self, chunk: &Chunk, stopped: usize) -> f64 {
         let stages = self.descriptions.iter().enumerate().take(stopped);
-        let each = stages.map(|(at, d)| self.of_area(at, chunk, d.memory.working_per_area));
+        let works = stages.filter(|(_, d)| d.memory.working_per_area > 0.0);
+        let each = works.map(|(at, d)| {
+            self.of_area(at, chunk, d.memory.working_per_area) + self.beyond_cells(at, chunk)
+        });
         each.fold(0.0, f64::max)
     }
 

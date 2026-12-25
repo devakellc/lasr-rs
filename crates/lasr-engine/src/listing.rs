@@ -270,6 +270,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let memory = json!({
             "budget": settings.memory,
             "chunks": self.outlook.chunk_memory,
+            "run": self.outlook.run_memory,
             "ending": ending.memory,
             "scratch": ending.scratch,
         });
@@ -339,6 +340,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        if self.outlook.run_memory > 0 {
+            let run = size(self.outlook.run_memory);
+            writeln!(
+                out,
+                "             {run} for what the stages keep for the run"
+            )?;
+        }
         let ending = self.outlook.ending;
         if ending.memory > 0 {
             let most = size(ending.memory);
