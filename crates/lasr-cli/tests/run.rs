@@ -1125,6 +1125,12 @@ fn every_warning_is_told_once() {
         assert_eq!(held.count(), 1, "{text}: {report}");
     }
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
+    // What helps against that depends on the threads.
+    assert!(error.contains("a run with fewer threads"), "{error}");
+    let (_, _, error) = run(&["run", &file, "--threads=1", "--memory=1M", "--no-progress"]);
+    let advice = "more than the budget of 1.0 MiB: give a larger one (`--memory`)";
+    assert!(error.contains(advice), "{error}");
+    assert!(!error.contains("fewer threads"), "{error}");
 }
 
 /// A run with a small budget leaves glibc few arenas, which keep what each thread freed,

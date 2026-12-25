@@ -219,7 +219,13 @@ impl<'t, 'c> Closing<'t, 'c> {
         // of the run (D436).
         let is_program = !settings.pool.is_own();
         if let Some(peak) = peak.filter(|&peak| is_program && peak > budget) {
-            telling.of_run(Warning::BeyondBudget { peak, budget }.to_string());
+            let threads = settings.pool.threads();
+            let warning = Warning::BeyondBudget {
+                peak,
+                budget,
+                threads,
+            };
+            telling.of_run(warning.to_string());
         }
         if let Some(ran) = &ran {
             for (&source, strays) in &ran.strays {

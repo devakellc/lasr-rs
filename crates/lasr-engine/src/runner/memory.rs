@@ -172,6 +172,8 @@ pub enum Warning {
         peak: u64,
         /// The budget.
         budget: u64,
+        /// Those of the run: with fewer it holds less.
+        threads: NonZeroUsize,
     },
 }
 
@@ -224,12 +226,19 @@ impl fmt::Display for Warning {
                 Bytes(*largest),
                 Bytes(*memory)
             ),
-            Self::BeyondBudget { peak, budget } => write!(
+            Self::BeyondBudget {
+                peak,
+                budget,
+                threads,
+            } => write!(
                 f,
-                "the process held up to {} of memory, more than the budget of {}: a run with \
-                 fewer threads (`--threads`) holds less",
+                "the process held up to {} of memory, more than the budget of {}: {}",
                 Bytes(*peak),
-                Bytes(*budget)
+                Bytes(*budget),
+                match threads.get() {
+                    1 => "give a larger one (`--memory`)",
+                    _ => "a run with fewer threads (`--threads`) holds less",
+                }
             ),
         }
     }
@@ -382,15 +391,20 @@ mod tests {
 
     #[test]
     fn a_peak_above_the_budget_is_told() {
-        let warning = Warning::BeyondBudget {
-            peak: 843 << 20,
-            budget: 600 << 20,
-        };
-        assert_eq!(
-            warning.to_string(),
-            "the process held up to 843.0 MiB of memory, more than the budget of 600.0 MiB: a run \
-             with fewer threads (`--threads`) holds less"
-        );
+        for (threads, advice) in [
+            (2, "a run with fewer threads (`--threads`) holds less"),
+            // There are no fewer.
+            (1, "give a larger one (`--memory`)"),
+        ] {
+            let warning = Warning::BeyondBudget {
+                peak: 843 << 20,
+                budget: 600 << 20,
+                threads: NonZeroUsize::new(threads).unwrap(),
+            };
+            let text = "the process held up to 843.0 MiB of memory, more than the budget of \
+                        600.0 MiB: ";
+            assert_eq!(warning.to_string(), format!("{text}{advice}"));
+        }
     }
 
     #[test]
