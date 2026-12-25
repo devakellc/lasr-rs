@@ -117,9 +117,9 @@ The other 60:
 | `dsm`, `chm` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm`, of the first returns |
 | `normalize` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 | `hag` | [`triangulate`](#triangulate), [`add_attribute`](#add_attribute) and [`transform_with`](#transform_with) |
-| `write_copc` | `write_las` to a `.copc.laz` file, [not here yet](#stages-of-lasr-that-are-not-here) |
-| `local_maximum_raster` | `local_maximum`, [not here yet](#stages-of-lasr-that-are-not-here) |
-| `geometry_features` | `svd`, [not here yet](#stages-of-lasr-that-are-not-here) |
+| `write_copc` | [`write_las`](#write_las) to a `.copc.laz` file |
+| `local_maximum_raster` | [`local_maximum`](#local_maximum) with `connect` |
+| `geometry_features` | [`svd`](#svd) |
 | `temptif`, `templas`, `templaz`, `temppcd`, `tempgpkg`, `tempshp` | None: name the file |
 | `read_cloud`, `install_cmd_tools` | None: they serve R alone |
 
@@ -746,12 +746,13 @@ unchanged when the square root of twice the resolution is larger.
 
 ### `hulls`
 
-Writes the outline of what each chunk covers, as polygons in a GeoJSON file.
+Writes the outline of what each chunk covers, as polygons in a GeoJSON or a
+FlatGeobuf file.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
-| `output` | none | A `.geojson` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
 
 Without `connect` a chunk has its box, for a circle the box around it, and no
 point is read for that. With `connect` it has the outline of its triangles, with
@@ -950,7 +951,7 @@ Z, and later stages can take them.
 | `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
 | `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
 | `filter` | none | The points looked at: the others are no tops and hide none |
-| `output` | none | The file of the tops, `.geojson` or `.json`; with a `*` one for each chunk |
+| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk |
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
@@ -1021,7 +1022,7 @@ and writes them as points with an attribute for each metric.
 | `k` | 0 | How many of the nearest points count; 0 for all within `r` |
 | `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
 | `filter` | none | The points that count |
-| `output` | none | The file, `.geojson` or `.json`; with a `*` one for each chunk. Without it the stage does nothing |
+| `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk. Without it the stage does nothing |
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
@@ -1846,7 +1847,7 @@ whose corners a later stage reads heights or another value:
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
-| `output` | none | A `.geojson` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+| `output` | none | A `.geojson` or `.fgb` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
 
 It needs a reader before it, and reads by itself a buffer of 20 metres. Of
 several points at one place in x and y the highest counts. A chunk whose points
@@ -2253,8 +2254,7 @@ names end in `.part` stay behind.
 ## Stages of lasR that are not here
 
 A pipeline with one of these is refused before anything is read, with a message
-that names the stage. The phases are steps of the [plan](plan.md): each comes with
-a later version.
+that names the stage.
 
 | Stages | State |
 |---|---|
