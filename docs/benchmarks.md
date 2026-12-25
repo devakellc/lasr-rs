@@ -4,6 +4,9 @@ Measurements that a work package of the [plan](plan.md) records (plan 2.1),
 with the machine, the data and the commands. Numbers are wall time on one
 machine; compare them only with numbers taken the same way.
 
+Since D459 (2026-12-25) a release build of lasr-rs has one codegen unit. All
+figures before that are of builds with 16, unless a section says otherwise.
+
 The lasR figures of P0-4, P0-6 and P0-7 were measured with lasR at
 `d106d8a4`, the reference of phase 0. The reference moved to `v0.23` on
 2026-12-21; section P1-0 measures lasR's series of P0-4 again, at `v0.23`
@@ -6166,4 +6169,42 @@ python3 tools/bench/stages.py make /dev/shm/survey tile.laz
 python3 tools/bench/stages.py run /dev/shm/survey survey.log
 python3 tools/bench/stages.py tables survey.log
 rm -r /dev/shm/survey  # it is memory
+```
+
+## D459: one codegen unit
+
+Processor seconds of whole runs of `lasr run` on 2026-12-25, one thread on one
+processor, the 2 million points square of a benchmark tile, two programs in
+turn. `classify_with_csf`, medians of five pairs each:
+
+| Build | Hard setting | 8366da33 beside it | Default | 8366da33 beside it |
+|---|---|---|---|---|
+| 8366da33, one unit | 3.30 | 3.27 | 1.01 | 1.03 |
+| 118f74c0 (`main`), 16 units | 3.13 | 3.24 | 0.98 | 1.01 |
+| 70052023 (`main`), 16 units | 3.26 | 3.25 | 0.97 | 1.02 |
+| 76f44a83, 16 units | 4.32 | | 1.21 | |
+| 76f44a83, one unit | 3.26 | | 0.97 | |
+| 76f44a83, 16 units and thin LTO | 4.39 | 3.28 | 1.21 | 1.02 |
+| The new loop on e3d4bfcf, 16 units | 3.16 | 3.16 | 0.99 | 0.99 |
+
+- The machine code says why: at 76f44a83 most of the loop over the lanes of the
+  cloth worked on single numbers, at 8366da33 on two at a time. The kernel had
+  the same source; other parts of `lasr-algo` had grown. The loop is now written
+  so that it becomes vector code in either case, also where the function is kept
+  apart from its caller (1.09 of the time).
+- All stages at 76f44a83, one unit by 16, one pair each: 0.81 and 0.76 for the
+  two settings of `classify_with_csf`, 0.90 to 1.04 for the others. Of those that
+  were run again, `neighborhood_metrics`, hard, had 1.05 (9 pairs) and
+  `classify_with_ptd`, hard, 1.05 (5 pairs). Single pairs scatter from 0.76 to
+  1.27, so that no other stage is clearly slower, and up to 5 % is not told apart.
+- With the new loop, at d111a971, one unit by 16 is 1.00 for the hard setting of
+  `classify_with_csf` (9 pairs), and 0.96 and 1.05 for `neighborhood_metrics`,
+  hard (9 pairs each). The setting is a safeguard from here on.
+- A clean `cargo build --release -p lasr-cli -j 4` on the same 4 processors, once
+  each at a load of 15 to 35: 164.5 s by the clock and 358 s of processor time
+  with one unit, 99.5 and 372 with 16. The program has 21.8 MB in place of 26.0.
+  The jobs on GitHub were not timed.
+
+```sh
+python3 tools/bench/stages.py pairs DIRECTORY one/lasr other/lasr
 ```
