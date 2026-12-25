@@ -49,6 +49,7 @@ mod gaps;
 #[path = "../engine/made.rs"]
 mod made;
 mod model;
+mod pieces;
 mod random;
 mod runs;
 mod spikefree;

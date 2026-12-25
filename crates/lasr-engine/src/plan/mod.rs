@@ -371,6 +371,11 @@ impl Chunks {
         self.buffer
     }
 
+    /// The buffer of the pieces of files that are run alone; `None` in any other run.
+    pub(crate) fn buffer_of_pieces(&self) -> Option<Buffer> {
+        self.of_pieces
+    }
+
     /// The buffer of a chunk: that of the run, or that of a piece.
     pub fn buffer_of(&self, chunk: &Chunk) -> Buffer {
         self.buffer_at(chunk.piece().is_some())

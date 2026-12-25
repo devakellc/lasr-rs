@@ -425,17 +425,23 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
         };
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
-        // With `independent_files` each cell of a file that was not split is sure, with a
-        // value or without, and the others may have one where this has none: the ranks
-        // decide (DM-32).
+        // With `independent_files` only the pieces of a file are among each other: what a
+        // file has is sure, with a value or without, and other files may have one where
+        // this has none, so that the ranks decide between them (DM-32).
         let shares = match &makes {
             Makes::Triangles(_) => true,
             Makes::Filtered(filtered) => filtered.is_of_triangles(),
             _ => false,
         };
-        let is_shared = shares && moved.is_none() && !independent && merged.is_some();
+        let is_shared = shares && moved.is_none() && merged.is_some();
         let neighbours = is_shared
-            .then(|| Neighbours::new(chunks, |place| plan.gets_to(place, index)))
+            .then(|| {
+                let writes = |place| plan.gets_to(place, index);
+                match independent {
+                    true => Neighbours::of_trees(chunks, true, writes),
+                    false => Neighbours::new(chunks, writes),
+                }
+            })
             .flatten();
         let maker = plan.pipeline().maker(index);
         let is_of_triangles = matches!(

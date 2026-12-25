@@ -205,6 +205,8 @@ pub struct MergedCells {
     /// The regions of `noprocess` sources, in which it writes none of these (D383).
     left_out: Vec<Block>,
     buffer: Buffer,
+    /// That of the pieces of a file that is run alone (D452).
+    of_pieces: Buffer,
     independent: bool,
     /// Whether there are several chunks, the pieces of one that was split taken as one.
     has_several: bool,
@@ -227,6 +229,10 @@ impl MergedCells {
             unmoved_bounds: file,
             catalog: file,
             of_catalog: Some(grid),
+            buffer: match chunk.piece() {
+                Some(_) => self.of_pieces,
+                None => self.buffer,
+            },
             independent: false,
             has_several: false,
             ..self.clone()
@@ -281,6 +287,7 @@ impl MergedCells {
             reached: None,
             left_out: Vec::new(),
             buffer: chunks.buffer(),
+            of_pieces: chunks.buffer_of_pieces().unwrap_or(chunks.buffer()),
             independent: independent_files,
             has_several: chunks.has_several(),
         })
@@ -580,8 +587,8 @@ impl MergedCells {
     /// The cells of the [window](Self::around) of a chunk that have every point which
     /// they would have in a run of one chunk. The outermost ones may lack some, and where
     /// files are read alone without a buffer those where other files are. With
-    /// `independent_files` a file has no neighbour, and none lacks any but where the file
-    /// was cut into pieces, which have no buffer.
+    /// `independent_files` they are those of a run over the file alone: none lacks any but
+    /// around the pieces that it was cut into, beyond their buffer.
     ///
     /// `reach` is how far around a cell the points lie that its value goes by, beside
     /// those that count in it: 0 for `rasterize`.
@@ -590,10 +597,29 @@ impl MergedCells {
     ///
     /// Those of [`Grid::aligned`].
     pub fn complete(&self, chunks: &Chunks, chunk: &Chunk, reach: f64) -> Result<Complete, Error> {
+        if let Some(alone) = self.alone(chunk)? {
+            if chunk.piece().is_none() {
+                return Ok(Complete::from(&alone.around(chunk)?.hull));
+            }
+            return alone.complete_with(chunks, chunk, reach, Vec::new());
+        }
+        // Not further out than its cells may need.
+        let around = self.half + reach + 2.0 * self.grid.resolution();
+        let unread = chunks.unread(chunk, around);
+        self.complete_with(chunks, chunk, reach, unread)
+    }
+
+    /// The same where these files, near the chunk, were not read.
+    fn complete_with(
+        &self,
+        chunks: &Chunks,
+        chunk: &Chunk,
+        reach: f64,
+        unread: Vec<BoundingBox>,
+    ) -> Result<Complete, Error> {
         let window = self.around(chunk)?;
         let (all, grid) = (window.hull, window.grid);
-        let is_whole = self.independent && chunk.piece().is_none();
-        let Some(core) = chunk.core().bounds().filter(|_| !is_whole) else {
+        let Some(core) = chunk.core().bounds() else {
             return Ok(Complete::from(&all));
         };
         // Not further out than its points are kept (DM-23), which is a little more than
@@ -605,10 +631,6 @@ impl MergedCells {
             false => self.catalog,
         };
         let around = self.half + reach;
-        let unread = match self.independent {
-            true => Vec::new(),
-            false => chunks.unread(chunk, around + 2.0 * grid.resolution()),
-        };
         let known = [
             [core.xmin() - width, core.ymin() - width],
             [core.xmax() + width, core.ymax() + width],

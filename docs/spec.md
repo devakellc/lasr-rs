@@ -464,6 +464,7 @@ with evidence; the step is named.
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D442 | The raster that later stages of a file take with `independent_files` | That on the grid of the file itself, as in a run over it alone: a point on an edge of the file that lies on a line between cells is in the last row or column, whichever files are in the run beside it. So every file gives exactly what it gives alone: `focal`, `pit_fill`, tops, crowns and what `transform_with` takes from the raster. lasR does so too (the case `independent_files_filters`). The merged raster of `rasterize`, a triangulation or a `spikefree`, made from the points, stays as it is (DM-30, V21). That of `focal`, `pit_fill` and `region_growing` holds what the files give alone, and nothing in the row or column beyond a file: the point on the line counts in the last one of its file there, so that nothing is lost. In a cell that several files have, DM-32 decides as before | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells, trees and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -995,10 +996,10 @@ ymax' = round((ymax − r/2) / r) × r + r
   The test is made for each cell: for a circle against the disc grown by the
   buffer, and for chunks that read their file alone against the boxes of the
   others. With `independent_files` all are complete, since a file has no
-  neighbour there (ST-11, D442), but in the pieces of a file that was split
-  (EN-12): they have no buffer, so what looks around a cell differs along the
-  cuts from that of the whole file, and the cells that may lack points of
-  another piece are not complete. In a file written per chunk, only the cells of
+  neighbour there (ST-11, D442). The pieces of one that was split (EN-12) have
+  the points of each other in their buffers, and which of their cells are
+  complete is as in a run over that file alone (D452). In a file written per
+  chunk, only the cells of
   the aligned core region are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
@@ -4381,7 +4382,9 @@ Before reading any point the planner decides what to read and how.
   a distance around a point does not, such as that of `sampling_poisson`.
   The tolerance does not count in the cells of DM-30, nor in which chunks there
   are and how they are named (DM-18, DM-19). With `independent_files`
-  the buffer is 0, and the cells that chunks share may miss points.
+  the buffer is 0, and the cells that chunks share may miss points; but the pieces
+  of a file that was split (EN-12) have the one of a run over that file alone, of
+  its points and of no others (D452).
 - **EN-16.** A pipeline whose stages can all stream is run in streaming mode
   (6.4). A pipeline that reads no points (only headers) reads none.
 - **EN-17.** `lasr plan` prints the plan without executing it: chunks, buffer,
@@ -10349,8 +10352,9 @@ Files that are run alone (2026-12-25):
 - DM-30 says on which grid later stages take the raster of a file with
   `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
   edge of a file on a line of cells gave other filters, tops and crowns when
-  another file reached beyond it. All cells of such a file are complete but when
-  it was split, whose pieces have no buffer; so no
+  another file reached beyond it. All cells of such a file are complete, so no
   warning calls the value of a point not sure for the files beside it, and none
   advises a larger `buffer`, which `independent_files` excludes.
-- New: D442, the case `independent_files_filters`.
+- EN-15 gives the pieces of such a file a buffer from it, so that a file that was
+  split gives what it gives whole; DM-30 says which of their cells are complete.
+- New: D442, D452, the case `independent_files_filters`.

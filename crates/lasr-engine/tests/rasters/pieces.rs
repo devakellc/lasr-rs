@@ -1,0 +1,245 @@
+//! `independent_files` over files that a loaded run cuts into pieces (EN-12, D452): the
+//! pieces see the points of their file, and what they give is what the file gives whole.
+
+use std::collections::BTreeMap;
+
+use lasr_core::NODATA;
+use serde_json::{Value, json};
+
+use super::alone::copc;
+use super::gaps::tile;
+use super::made::{Dir, text};
+use super::random::Rng;
+use super::runs::{Made, WAYS, split_or_not};
+use super::woods::features;
+
+/// A run, the files of more points than `target` cut, and how many pieces it has.
+fn cut(
+    files: &[String],
+    catalog: &Value,
+    stages: &dyn Fn(&Dir) -> Value,
+    target: Option<u64>,
+) -> (Made, usize) {
+    let dir = Dir::new();
+    let text = String::from_utf8(text(files, catalog, &stages(&dir))).unwrap();
+    split_or_not(&text, &dir, WAYS[2], target)
+}
+
+/// Two files or three, apart, side by side or one over the other, at places of both signs.
+fn boxes(r: &mut Rng) -> Vec<[f64; 4]> {
+    let mut at = [0, 1].map(|_| r.pick(&[50.0, 80.0, -8.0, -60.0, -90.5]));
+    let mut all = Vec::new();
+    for _ in 0..1 + r.below(3) {
+        let side = [0, 1].map(|_| r.pick(&[18.0, 23.3, 30.0]));
+        all.push([at[0], at[1], at[0] + side[0], at[1] + side[1]]);
+        let axis = r.below(2) as usize;
+        let by = side[axis] + r.pick(&[-7.0, 0.0, 0.01, 0.6, 30.0]);
+        at[axis] += r.pick(&[by, -by]);
+    }
+    all
+}
+
+/// The makers of a raster: `rasterize`, a triangulation and `spikefree`.
+const MAKERS: usize = 3;
+
+/// The stages of a case, whose outputs are of the run.
+fn stages(r: &mut Rng, maker: usize) -> impl Fn(&Dir) -> Value + use<> {
+    let res = r.pick(&[0.5, 1.0, 2.0]);
+    let mut made = match maker {
+        1 => vec![
+            json!({"algoname": "triangulate", "uid": "m", "max_edge": 6, "use_attribute": "Z",
+                "output": "m.geojson"}),
+            json!({"algoname": "hulls", "connect": "m", "output": "h.geojson"}),
+            json!({"algoname": "rasterize", "connect": "m", "res": res}),
+        ],
+        2 => vec![json!({"algoname": "spikefree", "res": res, "freeze_distance": 2})],
+        _ => vec![json!({"algoname": "rasterize", "res": res,
+            "method": r.pick(&["max", "mean", "zq50", "count"]),
+            "window": res * r.pick(&[1.0, 2.0, 3.3])})],
+    };
+    let raster = made.last_mut().unwrap();
+    (raster["uid"], raster["output"]) = ("r".into(), "r.tif".into());
+    let mut last = "r";
+    for uid in ["f", "g"] {
+        let mut filter = match r.below(3) {
+            0 => continue,
+            1 => json!({"algoname": "focal", "size": 3.0 * res, "fun": "mean"}),
+            _ => json!({"algoname": "pit_fill", "lap_size": 3, "med_size": 3}),
+        };
+        filter["connect"] = last.into();
+        (filter["uid"], filter["output"]) = (uid.into(), format!("{uid}.tif").into());
+        made.push(filter);
+        last = uid;
+    }
+    made.push(
+        json!({"algoname": "local_maximum", "uid": "t", "ws": res * r.pick(&[3.0, 5.0]),
+        "min_height": 1, "connect": last, "output": "t.geojson"}),
+    );
+    made.push(
+        json!({"algoname": "region_growing", "connect1": last, "connect2": "t",
+        "th_tree": 1, "max_cr": 4.0 * res, "output": "c.tif"}),
+    );
+    made.push(json!({"algoname": "transform_with", "connect": last, "operator": "-"}));
+    made.push(json!({"algoname": "svd", "k": 0, "r": 1.5, "features": "s"}));
+    made.push(json!({"algoname": "write_las", "output": "p.las"}));
+    move |dir: &Dir| {
+        let mut all = made.clone();
+        for stage in &mut all {
+            if let Some(name) = stage.get("output").and_then(Value::as_str) {
+                stage["output"] = dir.text(name).into();
+            }
+        }
+        Value::Array(all)
+    }
+}
+
+/// What a run gives, whatever the order of its chunks and the numbers of its trees.
+#[derive(Default, PartialEq)]
+struct Given {
+    rasters: BTreeMap<String, Vec<Option<[u64; 3]>>>,
+    lines: BTreeMap<String, Vec<String>>,
+    points: Vec<Vec<u8>>,
+}
+
+fn given(made: &Made) -> Given {
+    let mut all = Given::default();
+    let places: BTreeMap<_, _> = features(&made.files["t.geojson"]).into_iter().collect();
+    for (name, bytes) in &made.files {
+        if name.ends_with(".tif") {
+            let cells = made.image(name).bands.remove(0).1.into_iter();
+            // A tree without a feature is one of the same kind as every other.
+            let of = |v: f32| match name.as_str() {
+                "c.tif" => places.get(&(v as usize)).copied().unwrap_or([u64::MAX; 3]),
+                _ => [v.to_bits().into(), 0, 0],
+            };
+            let cells = cells.map(|v| (v != NODATA).then(|| of(v))).collect();
+            all.rasters.insert(name.clone(), cells);
+        } else if name.ends_with(".geojson") {
+            let layer: Value = serde_json::from_slice(bytes).unwrap();
+            let mut lines: Vec<String> = match name.as_str() {
+                // Each triangle once; a chunk has a feature of many.
+                "m.geojson" => (layer["features"].as_array().unwrap().iter())
+                    .flat_map(|f| f["geometry"]["coordinates"].as_array().unwrap().clone())
+                    .map(|triangle| ring(&triangle[0]))
+                    .collect(),
+                "t.geojson" => features(bytes)
+                    .iter()
+                    .map(|(_, p)| format!("{p:?}"))
+                    .collect(),
+                // An outline for each chunk.
+                _ => continue,
+            };
+            lines.sort_unstable();
+            all.lines.insert(name.clone(), lines);
+        }
+    }
+    let las = &made.files["p.las"];
+    let first = u32::from_le_bytes(las[96..100].try_into().unwrap()) as usize;
+    let length = usize::from(u16::from_le_bytes(las[105..107].try_into().unwrap()));
+    all.points = las[first..].chunks(length).map(<[u8]>::to_vec).collect();
+    all.points.sort_unstable();
+    all
+}
+
+/// The corners of a triangle, from whichever it begins with.
+fn ring(ring: &Value) -> String {
+    let mut corners: Vec<String> = ring.as_array().unwrap()[1..]
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    corners.sort_unstable();
+    corners.join(" ")
+}
+
+/// What differs between two runs.
+fn unlike(a: &Given, b: &Given) -> Vec<String> {
+    let mut all = Vec::new();
+    for (name, cells) in &a.rasters {
+        let other = &b.rasters[name];
+        assert_eq!(cells.len(), other.len());
+        let count = cells.iter().zip(other).filter(|(a, b)| a != b).count();
+        if count > 0 {
+            all.push(format!("{count} of {} cells of {name}", cells.len()));
+        }
+    }
+    for (name, lines) in &a.lines {
+        if *lines != b.lines[name] {
+            all.push(format!("{name}: {} {}", lines.len(), b.lines[name].len()));
+        }
+    }
+    if a.points != b.points {
+        let count = a.points.iter().zip(&b.points).filter(|(a, b)| a != b);
+        all.push(format!("{} of {} points", count.count(), a.points.len()));
+    }
+    all
+}
+
+fn is_unsure(made: &Made) -> bool {
+    made.warnings
+        .iter()
+        .any(|w| w.contains("sure") || w.contains("buffer"))
+}
+
+/// Cut and uncut, and each file cut in a run of its own that is not told to be alone. Gives
+/// how many runs were like the uncut one, and how many said that they were not sure.
+fn check(seeds: impl IntoIterator<Item = u64>) -> [usize; 2] {
+    let mut seen = [0; 2];
+    for seed in seeds {
+        let mut r = Rng(seed);
+        let boxes = boxes(&mut r);
+        let points = boxes.iter().map(|&b| tile(&mut r, b, 700));
+        let points: Vec<_> = points.collect();
+        let stages = stages(&mut r, seed as usize % MAKERS);
+        let target = r.pick(&[60, 150, 400]);
+        let dir = Dir::new();
+        let files = copc(&dir, &points);
+        let alone = json!({"independent_files": true});
+        let (made, pieces) = cut(&files, &alone, &stages, Some(target));
+        assert!(pieces > files.len(), "{pieces}");
+        let told = |what: &str| {
+            format!(
+                "seed {seed}, {pieces} pieces of {boxes:?}: {what}\n{}\n{:?}",
+                stages(&dir),
+                made.warnings
+            )
+        };
+        // Whether the pieces are sure or not, they give what those of a plain run give.
+        for file in &files {
+            let one = std::slice::from_ref(file);
+            let (a, _) = cut(one, &alone, &stages, Some(target));
+            let (b, _) = cut(one, &json!({}), &stages, Some(target));
+            let unlike = unlike(&given(&a), &given(&b));
+            assert!(unlike.is_empty(), "{}", told(&format!("plain: {unlike:?}")));
+            assert_eq!(is_unsure(&a), is_unsure(&b), "{}", told("warnings"));
+        }
+        if is_unsure(&made) {
+            seen[1] += 1;
+            continue;
+        }
+        let (whole, none) = cut(&files, &alone, &stages, None);
+        assert_eq!(none, 0);
+        let unlike = unlike(&given(&made), &given(&whole));
+        assert!(unlike.is_empty(), "{}", told(&format!("whole: {unlike:?}")));
+        seen[0] += 1;
+    }
+    seen
+}
+
+#[test]
+fn pieces_give_what_their_file_gives() {
+    let seen = check(0..6);
+    assert!(seen[0] > 2, "{seen:?}");
+}
+
+/// More of them. The name is that of the tests that the nightly run takes.
+#[test]
+#[ignore = "takes minutes without optimizations"]
+fn large_fixtures_many_pieces_give_what_their_file_gives() {
+    let seen = std::thread::scope(|scope| {
+        let part = |from: u64| scope.spawn(move || check((from..240).step_by(4)));
+        let parts = [0, 1, 2, 3].map(part).map(|part| part.join().unwrap());
+        parts.iter().fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]])
+    });
+    println!("{seen:?}");
+    assert!(seen[0] > 100, "{seen:?}");
+}

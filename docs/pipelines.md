@@ -244,8 +244,9 @@ of a [`triangulate`](#triangulate) do.
 With `independent_files` there is none, and results have seams. Each file then
 gives what it gives alone, whatever other files are in the run: filters of a
 raster, tops, crowns and heights taken from a raster. A COPC or EPT source of more
-than 8 million points can be cut into pieces, and then has seams along the cuts
-too. In one raster for the run,
+than 8 million points can be cut into pieces. These read the points of their own
+file around them, as in a run over that file alone, so that the cuts leave no
+seams. In one raster for the run,
 `rasterize` puts a point on the south or east edge of a file, where that is a line
 between cells, into the cell beyond. What `focal`, `pit_fill` and
 `region_growing` make has no value beyond the file: they take the point in its
@@ -1760,8 +1761,8 @@ nearest cell that has one. In a run of several chunks that cell can be beyond
 what the chunk read, as can points that would change its triangles: a warning
 then counts the points whose value is not sure, and a larger `buffer` makes them
 fewer. A file that is run alone, with `independent_files`, is sure of all of
-them but where a raster from `load_raster` goes on beside it, and where a large
-COPC or EPT source is cut into pieces, which have no buffer then. When none of the
+them but where a raster from `load_raster` goes on beside it, or where a large
+COPC or EPT source is cut into pieces as in any run. When none of the
 cells that a chunk read has a value, its points get none, although a cell
 farther away may have one: `-` and `+` delete them, and `=` leaves them as they
 are. With `-` and `+` a warning names the chunk and counts the points that are
