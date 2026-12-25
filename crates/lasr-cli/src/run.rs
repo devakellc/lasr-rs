@@ -17,7 +17,7 @@ use lasr_engine::listing::Listing;
 use lasr_engine::output::{OutputPath, held_open, write_text};
 use lasr_engine::platform::{Interrupt, raise_open_files};
 use lasr_engine::prepare::{MAX_IO_CONCURRENCY, MIN_MEMORY, Planned, Prepared, RunOptions};
-use lasr_engine::report::MAX_LISTED;
+use lasr_engine::report::{MAX_LISTED, not_printed};
 use lasr_engine::result::to_json;
 use lasr_engine::runner::Pool;
 use lasr_engine::{Location, printable};
@@ -240,14 +240,6 @@ fn warn(told: &mut Vec<String>, warnings: impl IntoIterator<Item = String>) {
     }
 }
 
-/// Says how many warnings were not printed, as the engine does at the end of a run.
-fn others(told: &[String]) {
-    if told.len() > MAX_LISTED {
-        let others = told.len() - MAX_LISTED;
-        say(&format!("warning: {others} more warnings are not printed"));
-    }
-}
-
 /// What the engine tells while a run goes on, one message at a time.
 fn tell_of_run(message: Message<'_>) {
     match message {
@@ -302,7 +294,10 @@ fn planned(
             Err(refused(error))
         }
     };
-    others(&told);
+    // The engine has said it of a run.
+    if let Some(others) = not_printed(told.len() as u64, "warnings") {
+        say(&format!("warning: {others}"));
+    }
     done
 }
 

@@ -1101,7 +1101,8 @@ fn a_warning_of_an_index_is_told_once() {
 }
 
 /// Of many warnings `run` and `plan` print the first 1,000, those before the run counted
-/// with those during it, and then how many more there are (EN-49).
+/// with those during it, and then how many more there are (EN-49), also when the run
+/// does not begin.
 #[test]
 fn many_warnings_are_counted() {
     let scratch = Scratch::new();
@@ -1128,6 +1129,17 @@ fn many_warnings_are_counted() {
     let warnings = &json(Path::new(&report))["warnings"];
     assert_eq!(warnings["listed"].as_array().unwrap().len(), 1000);
     assert_eq!(warnings["others"], 4);
+    // A log that cannot be begun.
+    if cfg!(target_os = "linux") {
+        let text = fs::read_to_string(&pipeline).unwrap();
+        let mut text: Value = serde_json::from_str(&text).unwrap();
+        text["processing"]["log_file"] = "/dev/full".into();
+        fs::write(&pipeline, text.to_string()).unwrap();
+        let (status, _, error) = run(&["run", &pipeline, "--no-progress"]);
+        let end: Vec<&str> = error.lines().skip(1000).collect();
+        assert_eq!((status, end.len()), (Some(1), 2), "{end:?}");
+        assert!(end[0].ends_with("warning: 4 more warnings are not printed"));
+    }
 }
 
 /// `plan` names the buffer of the stages that find noise and `run` gives the points their

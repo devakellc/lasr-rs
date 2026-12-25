@@ -11,7 +11,7 @@ use super::contract::{Message, lock, name};
 use crate::output::OutputError;
 use crate::progress::{ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime};
 use crate::reads::{Mode, ReadPlan};
-use crate::report::{MAX_LISTED, RunReport, without_secrets};
+use crate::report::{MAX_LISTED, RunReport, not_printed, without_secrets};
 use crate::runner::Error;
 
 /// A chunk that runs.
@@ -284,9 +284,7 @@ impl<'t, 'c> Telling<'t, 'c> {
     pub(super) fn report(&self) -> RunReport {
         let state = &mut *lock(&self.state);
         for (told, what) in state.told.into_iter().zip(["warnings", "failed chunks"]) {
-            let others = told.saturating_sub(MAX_LISTED as u64);
-            if others > 0 {
-                let text = format!("{others} more {what} are not printed");
+            if let Some(text) = not_printed(told, what) {
                 self.say(state, Message::Warning(&text));
             }
         }
