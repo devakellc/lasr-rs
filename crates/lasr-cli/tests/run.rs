@@ -1277,6 +1277,63 @@ fn a_disk_that_is_full_at_the_end_of_a_run() {
     }
 }
 
+/// The same limit where a file of the user is to be replaced by a copy with its index
+/// (ST-37): it stays as it was, and one that is small enough has its index (D434).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_leaves_the_files_that_are_indexed() {
+    let scratch = Scratch::new();
+    let [a, b, points] = ["a.laz", "b.laz", "p.las"].map(|name| scratch.0.join(name));
+    fs::copy(data("lasr/Example.laz"), &a).unwrap();
+    fs::write(&points, many_points(100_000)).unwrap();
+    let stage = r#", {"algoname": "write_las", "output": OUTPUT}"#;
+    let file = scratch.pipeline(&[&points], &stage.replace("OUTPUT", &in_json(&b)));
+    let (status, _, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let before = [&a, &b].map(|path| fs::read(path).unwrap());
+    // More than the 64 blocks of 512 or 1,024 bytes.
+    assert!(before[1].len() > 1 << 16, "{}", before[1].len());
+    let names = scratch.names();
+    let file = scratch.pipeline(
+        &[&a, &b],
+        r#", {"algoname": "write_lax", "embedded": true}"#,
+    );
+    let script = r#"ulimit -f 64; exec "$0" "$@""#;
+    let mut shell = Command::new("sh");
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(
+        &mut shell,
+        &[
+            "-c",
+            script,
+            program,
+            "run",
+            &file,
+            "--threads=1",
+            "--keep-going",
+        ],
+    );
+    let (status, out, error) = ran(&mut shell);
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+    let told = error.lines().find(|line| line.starts_with("error: "));
+    let told = told.unwrap_or_else(|| panic!("{error}"));
+    assert!(
+        told.contains("b.laz") && told.contains("os error"),
+        "{told}"
+    );
+    assert!(fs::read(&b).unwrap() == before[1], "{told}");
+    // Whole without the index, or with it.
+    let first = fs::read(&a).unwrap();
+    assert!(first == before[0] || first.len() > before[0].len());
+    assert_eq!(scratch.names(), names, "{told}");
+    // Without the limit both have it.
+    let (status, _, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let lengths = [&a, &b].map(|path| fs::read(path).unwrap().len());
+    assert!(lengths[0] > before[0].len() && lengths[1] > before[1].len());
+    assert_eq!(scratch.names(), names);
+}
+
 /// The same limit where standard output is the file: an error, and no end by a signal
 /// (D434).
 #[cfg(unix)]
