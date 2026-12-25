@@ -414,7 +414,6 @@ def run(arguments):
     # The largest at last, each beside others of its kind.
     jobs = [(name, cloud, threads) for _ in range(arguments.rounds) for threads in arguments.threads
             for cloud in clouds for name in names]
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended by a signal"))
     with ThreadPoolExecutor(arguments.together) as pool:
         try:
             for done in [pool.submit(runs.one, *job) for job in jobs]:
@@ -434,11 +433,12 @@ def pairs(arguments):
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         subprocess.run([program, "run", work / "p.json", "--threads=1", "--memory=12G",
                         "--no-progress"], check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, text=True,
                        preexec_fn=lambda: os.sched_setaffinity(0, [processor]))
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         return after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
 
+    failed = False
     for name in arguments.stages or list(STAGES):
         times = [], []
         with tempfile.TemporaryDirectory(prefix="run-", dir=directory) as work:
@@ -446,12 +446,19 @@ def pairs(arguments):
                                        stages_of(name) + [stage("summarise")]))
             text = text.replace("@OUT@", str(Path(work) / "o"))
             text = text.replace("@RASTER@", str(directory / f"{cloud}.tif"))
-            for turn in range(arguments.rounds):
-                for which in (0, 1) if turn % 2 == 0 else (1, 0):
-                    program = Path(arguments.programs[which]).resolve()
-                    times[which].append(seconds(program, text, Path(work)))
+            try:
+                for turn in range(arguments.rounds):
+                    for which in (0, 1) if turn % 2 == 0 else (1, 0):
+                        program = Path(arguments.programs[which]).resolve()
+                        times[which].append(seconds(program, text, Path(work)))
+            except subprocess.CalledProcessError as error:
+                print(f"{name}: {program} failed: {error.stderr.strip()}", flush=True)
+                failed = True
+                continue
         one, two = map(median, times)
         print(f"{two / one:.2f}  {one:.2f}  {two:.2f}  {name}", flush=True)
+    if failed:
+        sys.exit(1)
 
 
 def exponent(small, large, points):
@@ -568,6 +575,8 @@ def main():
     one.add_argument("--stages", nargs="+")
     one.add_argument("--rounds", type=int, default=5)
     arguments = parser.parse_args()
+    # As Ctrl-C: what runs is ended, and its directory removed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended by a signal"))
     {"make": make, "run": run, "tables": tables, "pairs": pairs}[arguments.what](arguments)
 
 

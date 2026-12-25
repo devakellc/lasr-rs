@@ -5975,11 +5975,11 @@ out.
   mended since ("The triangulation (P3b-1)"): these runs are from before.
 - `classify_with_csf`, hard, grows with 1.22 (1.17 to 1.26 with the least and the
   most of its three runs) because a larger square of this tile has more relief:
-  the cloth falls farther and needs 71 iterations at 2 million points and 102 at
-  8, and the work in each is the same per particle. That is the method, which
-  lasR has too.
-- The same stage took a third more time on 76f44a83 than in this table, hard 4.0
-  and 22.1 s at 2 and 8 million points, with the same source: `lasr-algo` had
+  the cloth falls farther and needs more iterations, and the work in each is the
+  same per particle. That is the method, which lasR has too.
+- The same stage, hard, took 41 % more time on 76f44a83 than in this table, 4.0
+  and 22.1 s at 2 and 8 million points, and a third more when the two programs
+  were run in turn at 2 million. The source is the same: `lasr-algo` had
   grown, the compiler cut it into other units, and no longer worked on the lanes
   of the cloth side by side. Built as one unit both commits are equal. Of the
   stages that both have no other differs by more than 10 %, one pair of runs
@@ -6057,7 +6057,7 @@ middle:
 - No stage grew as the square of its points on any cloud of which both sizes
   ended. Seven exponents of the table are above 1.2. They were looked into on
   76f44a83 with 4 million points too, three runs each; the second number is from
-  1 to 4 million. No search or walk gets longer:
+  1 to 4 million. For the same density no search or walk gets longer:
   - `classify_with_ptd`, on `even` 1.25 and 1.19, hard 1.33 and 1.17; on `same`
     1.29 and 1.21, hard 1.29 and 1.16. Passes (4, hard 5), looks and steps for
     each point and turned sides for each vertex are the same on random points
