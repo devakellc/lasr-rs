@@ -981,11 +981,13 @@ fn a_reader_that_leaves_during_a_run() {
 /// A script that reads the pipe of the progress, the log or the timings to its end,
 /// and then that of the result, gets both (EN-48).
 ///
-/// It hung once, on macOS on 2026-12-25, for a cause that is not known (section 13 of
-/// `docs/plan.md`): should it do so again, its message holds what is needed to find it.
+/// macOS sometimes does not tell a reader that the last writer has closed the pipe, without
+/// `lasr` too (section 13 of `docs/plan.md`). That state alone is passed there, and printed.
 #[cfg(unix)]
 #[test]
 fn one_pipe_read_after_the_other() {
+    use std::io::Write;
+
     for name in ["progress_file", "log_file", "profile_file"] {
         let scratch = Scratch::new();
         let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
@@ -998,7 +1000,15 @@ fn one_pipe_read_after_the_other() {
         set(&mut reader, &["-c", script, &first, &second]);
         let mut reader = Running::of(reader.spawn().unwrap());
         // It does not come to the second when the first was empty, and `lasr` waits then.
+        let start = std::time::Instant::now();
+        let mut lost = cfg!(target_os = "macos").then_some(Duration::from_secs(120));
         while reader.runs() {
+            if lost.take_if(|after| start.elapsed() > *after).is_some() {
+                let state = state_of(&child, &scratch, &[&first, &second]);
+                let ended = end_again(&first);
+                // Not by `eprintln`, which a test that passes keeps to itself.
+                let _ = writeln!(std::io::stderr(), "{name}: {ended}\n{state}");
+            }
             if reader.is_late() {
                 let state = state_of(&child, &scratch, &[&first, &second]);
                 panic!("{name}: the reader does not end\n{state}");
@@ -1014,6 +1024,17 @@ fn one_pipe_read_after_the_other() {
         let result = serde_json::from_slice::<Value>(&read.stdout);
         assert!(result.is_ok(), "{name}: {result:?}");
     }
+}
+
+/// Opens a pipe to write and closes it, so that a reader that missed its end sees it. One
+/// whose writer still has it open goes on waiting, and to one that has read nothing the
+/// pipe is empty, so that nothing but the lost end is mended.
+#[cfg(unix)]
+fn end_again(pipe: &str) -> String {
+    let mut again = Command::new("sh");
+    set(&mut again, &["-c", r#": >>"$0""#, pipe]);
+    let status = running::output(&mut again).status;
+    format!("the reader still waits, and the pipe was opened and closed for it: {status}")
 }
 
 /// What `lasr` and those at the other end of its pipes are doing: the stacks of its
