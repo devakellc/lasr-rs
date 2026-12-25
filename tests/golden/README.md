@@ -11,7 +11,7 @@ not edit them by hand.
 They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 40 KB,
-`crowns/` 0.7 MB, `geojson/` 30 kB.
+`crowns/` 0.7 MB, `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
 
 ## Layout
 
@@ -73,6 +73,8 @@ tests/golden/
   geotiff_read/gdal.json   how, and what GDAL reads from it
   geojson/<name>.geojson   vectors that the writer of lasr-rs wrote
   geojson/gdal.json        what GDAL reads from them (geojson.py)
+  flatgeobuf/<name>.fgb    the same layers and a few more, in FlatGeobuf
+  flatgeobuf/gdal.json     what GDAL reads from them (flatgeobuf.py)
 ```
 
 A vector file is read as JSON, not by GDAL, which changes a number that two
@@ -131,8 +133,9 @@ system has, which the script gives them. `past_4_gib.head` and
 `past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
 4.3 GB.
 
-Nor are those of `geojson/`: a test of `lasr-io`
-([files.rs](../../crates/lasr-io/tests/geojson/files.rs)) writes them, as above.
+Nor are those of `geojson/` and `flatgeobuf/`: tests of `lasr-io`
+([one](../../crates/lasr-io/tests/geojson/files.rs),
+[the other](../../crates/lasr-io/tests/flatgeobuf/files.rs)) write them, as above.
 
 Nor is `outline/outlines.txt`: a test of `lasr-algo`
 ([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,

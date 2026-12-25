@@ -26,7 +26,7 @@ pub(super) fn push(to: &mut String, text: &str) {
 
 /// The text of a WKT, which a LAS file may hold in another encoding than
 /// UTF-8: then each byte is the character of its number, as in Latin-1.
-pub(super) fn text(bytes: &[u8]) -> Cow<'_, str> {
+pub(crate) fn text(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
         Ok(text) => Cow::Borrowed(text),
         Err(_) => Cow::Owned(bytes.iter().map(|&b| char::from(b)).collect()),

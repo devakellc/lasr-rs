@@ -46,10 +46,11 @@ const MOST_OF_GDAL: u64 = 200 << 20;
 
 /// The format of a vector output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum VectorFormat {
     /// GeoJSON, `.geojson`.
     GeoJson,
+    /// FlatGeobuf, `.fgb` ([`flatgeobuf`](crate::flatgeobuf)).
+    FlatGeobuf,
 }
 
 impl VectorFormat {
@@ -78,11 +79,13 @@ impl VectorFormat {
             .map(|extension| extension.to_string_lossy().to_lowercase());
         let found = match extension.as_deref() {
             Some("geojson") => return Ok(Self::GeoJson),
-            Some("fgb") => "FlatGeobuf, .fgb, is planned and not built yet".into(),
+            Some("fgb") => return Ok(Self::FlatGeobuf),
             Some(other) => format!(".{other} is no format of vector outputs"),
             None => "its name has no extension, which says the format".into(),
         };
-        Err(format!("{found}: write .geojson (GeoJSON)"))
+        Err(format!(
+            "{found}: write .geojson (GeoJSON) or .fgb (FlatGeobuf)"
+        ))
     }
 }
 
