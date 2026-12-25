@@ -9,7 +9,7 @@ use lasr_io::las::Region;
 use super::complete::Complete;
 
 use crate::pipeline::{Matrix, Query};
-use crate::plan::{Buffer, Chunk, Chunks, Core};
+use crate::plan::{Buffer, Chunk, Chunks, Core, Earlier, Share};
 
 use super::gaps;
 
@@ -206,6 +206,8 @@ pub struct MergedCells {
     left_out: Vec<Block>,
     buffer: Buffer,
     independent: bool,
+    /// Whether there are several chunks, the pieces of one that was split taken as one.
+    has_several: bool,
 }
 
 impl MergedCells {
@@ -258,7 +260,22 @@ impl MergedCells {
             left_out: Vec::new(),
             buffer: chunks.buffer(),
             independent: independent_files,
+            has_several: chunks.has_several(),
         })
+    }
+
+    /// Whether the metrics that stream take the points of the buffer too, and each query
+    /// for itself (DM-32): with queries, which no neighbour completes, and a buffer. Behind
+    /// a matrix only cells with a point of the core are written, and which these are a
+    /// batch does not know.
+    fn takes_buffer(&self) -> bool {
+        self.by_query && self.moved.is_none() && self.buffer.width() > 0.0
+    }
+
+    /// Whether a cell of a metric that streams is that of one query, so that the store of
+    /// the raster has to know of which ([`Layout::of_queries`](super::Layout::of_queries)).
+    pub fn tells_queries(&self) -> bool {
+        self.takes_buffer() && self.has_several
     }
 
     /// The same, of a stage that makes them of the cells of another raster (ST-21, ST-22),
@@ -371,8 +388,18 @@ impl MergedCells {
                 parts.closed = Block::default();
             }
         }
+        let taken = match self.takes_buffer() {
+            true => Taken::Read(chunk.share()),
+            false => Taken::Core(Earlier::default()),
+        };
         Ok(ChunkCells {
             place: chunk.place(),
+            query_index: if self.tells_queries() {
+                chunk.index()
+            } else {
+                0
+            },
+            taken,
             grid,
             frame: grid,
             origin: [0; 2],
@@ -381,6 +408,8 @@ impl MergedCells {
             near: Moved::near(self.moved.as_ref(), grid.resolution()),
             of_core: is_moved,
             query: self.query(chunk),
+            whole: None,
+            beside: None,
             hull,
             parts,
             ranked: self.independent,
@@ -458,6 +487,8 @@ impl MergedCells {
         };
         let mut cells = ChunkCells {
             place: chunk.place(),
+            query_index: 0,
+            taken: Taken::All,
             grid,
             frame,
             origin: origin_in(&grid, &frame),
@@ -466,6 +497,8 @@ impl MergedCells {
             near: Moved::near(self.moved.as_ref(), grid.resolution()),
             of_core: false,
             query: None,
+            whole: self.whole(chunk, &grid)?,
+            beside: None,
             hull: Block::default(),
             parts: Parts::default(),
             ranked: false,
@@ -501,6 +534,18 @@ impl MergedCells {
         cells.parts.aligned = hull.clone();
         cells.hull = hull;
         Ok(cells)
+    }
+
+    /// The query that a chunk is, or was cut from, and the cells of its aligned region
+    /// in the grid of the windows. `None` without a query.
+    fn whole(&self, chunk: &Chunk, grid: &Grid) -> Result<Option<(Region, Block)>, Error> {
+        let core = chunk.core().bounds();
+        let (Some(core), Some(query)) = (core, self.query(chunk)) else {
+            return Ok(None);
+        };
+        let region = chunk.piece().map_or(core, |piece| piece.whole);
+        let aligned = Grid::aligned(&region, grid.resolution())?;
+        Ok(Some((query, block_of(grid, &aligned))))
     }
 
     /// The cells of the [window](Self::around) of a chunk that have every point which
@@ -676,6 +721,11 @@ impl FileCells {
         Self { moved, ..self }
     }
 
+    /// The side of a cell.
+    pub(crate) fn resolution(&self) -> f64 {
+        self.res
+    }
+
     /// The core region of a chunk, where its points are.
     fn core(&self, chunk: &Chunk) -> Result<Option<BoundingBox>, Error> {
         let core = chunk.core().bounds();
@@ -699,12 +749,15 @@ impl FileCells {
     /// The cells of a chunk on the grid of its file; `None` when it has none.
     /// Its points, core and buffer, are placed on the window that lasR gives
     /// the chunk, with its cells for the buffer, and a cell of the buffer is
-    /// none of the file.
+    /// none of the file. A point on an edge of the file is in its last row or column
+    /// all the same, unless the file of one of `others` has the cell beyond and its
+    /// chunk reads the point (DM-29): the chunks around this one that read the points of
+    /// each other.
     ///
     /// # Errors
     ///
     /// Those of [`Grid::aligned`].
-    pub fn of(&self, chunk: &Chunk) -> Result<Option<ChunkCells>, Error> {
+    pub fn of(&self, chunk: &Chunk, others: &[Chunk]) -> Result<Option<ChunkCells>, Error> {
         let (Some(grid), Some(core)) = (self.grid(chunk)?, self.core(chunk)?) else {
             return Ok(None);
         };
@@ -713,8 +766,27 @@ impl FileCells {
             rows: 0..grid.nrows(),
             cols: 0..grid.ncols(),
         };
+        let beside = |other: &Chunk| -> Result<Option<Beside>, Error> {
+            let (Some(grid), Some(core)) = (self.grid(other)?, self.core(other)?) else {
+                return Ok(None);
+            };
+            Ok(Some(Beside {
+                cells: Region::Rectangle(BoundingBox::new(
+                    grid.xmin(),
+                    grid.ymin(),
+                    grid.xmax(),
+                    grid.ymax(),
+                )?),
+                reads: Region::Rectangle(grown(&core, self.buffer.width())?),
+            }))
+        };
+        // Without cells for the buffer the edges are those of the window.
+        let around = (margin > 0).then(|| others.iter().filter_map(|o| beside(o).transpose()));
+        let query = chunk.query().filter(|_| self.moved.is_none());
         Ok(Some(ChunkCells {
             place: chunk.place(),
+            query_index: 0,
+            taken: Taken::All,
             grid,
             frame: Grid::aligned_with_margin(&core, self.res, margin)?,
             origin: [-i64::from(margin); 2],
@@ -722,7 +794,10 @@ impl FileCells {
             half: self.half,
             near: Moved::near(self.moved.as_ref(), grid.resolution()),
             of_core: self.moved.is_some(),
-            query: None,
+            // Without cells for the buffer every point on an edge is one of the file.
+            query: query.filter(|_| margin > 0).map(|query| region(&query)),
+            whole: None,
+            beside: around.map(Iterator::collect).transpose()?,
             hull: all.clone(),
             parts: Parts {
                 aligned: all,
@@ -749,10 +824,38 @@ enum Edge {
     Open,
 }
 
+/// The file of a chunk beside another.
+#[derive(Clone, Copy, Debug)]
+struct Beside {
+    /// The box of its cells.
+    cells: Region,
+    /// That in which the chunk reads points.
+    reads: Region,
+}
+
+/// Which points a metric that streams takes, and in which cells.
+#[derive(Clone, Debug)]
+enum Taken {
+    /// Those of the core that none of these queries owns, in every cell (DM-32).
+    Core(Earlier),
+    /// All that the chunk read, in every cell: a file of the chunk (DM-33), or the window
+    /// for later stages.
+    All,
+    /// All that the chunk of a query read, but of the buffer of a piece only those that no
+    /// other piece takes, in the cells that the chunk writes for the other metrics. Those
+    /// of a piece hold all cells of the query that such a point can lie in: it is beside
+    /// the piece, in its rows or in its columns, or beyond a corner of both.
+    Read(Option<Share>),
+}
+
 /// The cells of a chunk in a raster.
 #[derive(Clone, Debug)]
 pub struct ChunkCells {
     place: usize,
+    /// The query whose value a cell of a metric that streams takes, or 0 when the values of
+    /// all chunks are put together.
+    query_index: usize,
+    taken: Taken,
     /// The raster that is written.
     grid: Grid,
     /// The grid on which points are placed: that of the raster, for a file of the
@@ -766,8 +869,13 @@ pub struct ChunkCells {
     /// How far beyond an outer edge of the raster a point is still on it.
     near: f64,
     of_core: bool,
-    /// The query of the chunk, the whole one, for a merged raster.
+    /// The query of the chunk, the whole one.
     query: Option<Region>,
+    /// In a window, the whole query and the cells of its aligned region: there the last
+    /// line of a query is no edge.
+    whole: Option<(Region, Block)>,
+    /// For a file whose window has cells for the buffer, the files around it.
+    beside: Option<Vec<Beside>>,
     /// Around every cell that it writes.
     hull: Block,
     parts: Parts,
@@ -777,6 +885,25 @@ pub struct ChunkCells {
 }
 
 impl ChunkCells {
+    /// The same, for a metric that streams, where a point that several queries own counts
+    /// for the first of them alone (D403): `chunks` are those of the run, and `takes` says
+    /// by its place whether one gets to the raster and is not stopped (D424). It changes
+    /// nothing where only one query gives a cell its value ([`query_of`](Self::query_of)).
+    /// Behind a matrix, where a point no longer lies in the query that owns it, a run has
+    /// one chunk (D251).
+    #[must_use]
+    pub fn counted_once(
+        mut self,
+        chunks: &Chunks,
+        chunk: &Chunk,
+        takes: impl Fn(usize) -> bool,
+    ) -> Self {
+        if let Taken::Core(earlier) = &mut self.taken {
+            *earlier = chunks.earlier(chunk, takes);
+        }
+        self
+    }
+
     /// The grid of the raster: the whole one, or that of the file of the chunk.
     pub fn grid(&self) -> &Grid {
         &self.grid
@@ -811,14 +938,41 @@ impl ChunkCells {
         })
     }
 
+    /// How the chunk writes a cell for a metric that streams, in a merged raster: the
+    /// number of the query that the value is of, and the one with the lowest wins
+    /// (DM-32). It is 0 where the values of all chunks are put together. `None` when it
+    /// does not write the cell (DM-30, DM-31).
+    pub fn query_of(&self, cell: Cell) -> Option<usize> {
+        let is_written = match &self.taken {
+            Taken::Read(_) => self.parts.contains(cell),
+            Taken::Core(_) | Taken::All => true,
+        };
+        (is_written && !self.is_blank(cell)).then_some(self.query_index)
+    }
+
+    /// Whether a metric that streams takes the points of the buffer.
+    pub(super) fn takes_buffer(&self) -> bool {
+        !self.of_core && !matches!(self.taken, Taken::Core(_))
+    }
+
+    /// Whether a metric that streams takes a point, by the coordinates that its source
+    /// gives; one of the buffer only where it takes [any](Self::takes_buffer).
+    #[inline]
+    pub(super) fn takes(&self, is_buffered: bool, x: f64, y: f64) -> bool {
+        match &self.taken {
+            Taken::Read(Some(share)) => !is_buffered || share.holds(x, y),
+            Taken::Core(earlier) => earlier.is_empty() || !earlier.own(x, y),
+            Taken::Read(None) | Taken::All => true,
+        }
+    }
+
     /// Whether a cell is one of the aligned core region of the chunk, or of the window
     /// that later stages see.
     pub fn is_aligned(&self, cell: Cell) -> bool {
         self.parts.aligned.contains(cell)
     }
 
-    /// Whether the mask of a circle blanks a cell (DM-31): the only cells that a
-    /// metric that streams does not write in a merged raster (DM-30).
+    /// Whether the mask of a circle blanks a cell (DM-31).
     pub fn is_blank(&self, cell: Cell) -> bool {
         self.mask.is_some_and(|mask| mask.blanks(cell))
     }
@@ -848,6 +1002,10 @@ impl ChunkCells {
             }
             None => return None,
         };
+        let [row, col] = match &self.beside {
+            Some(files) if !is_beside => self.onto_file(files, [x, y], [row, col])?,
+            _ => [row, col],
+        };
         let on_grid = |at: i64, origin: i64, count: u32| {
             let at = at.saturating_add(origin);
             u32::try_from(at).ok().filter(|&at| at < count)
@@ -856,6 +1014,70 @@ impl ChunkCells {
             row: on_grid(row, self.origin[0], self.grid.nrows())?,
             col: on_grid(col, self.origin[1], self.grid.ncols())?,
         })
+    }
+
+    /// The row and the column of `frame` for a point of the window of a file: those that
+    /// it has there, but on an edge of the file the last ones of the file, where no other
+    /// file has the cell beyond. `None` when another has it.
+    fn onto_file(&self, files: &[Beside], [x, y]: [f64; 2], at: [i64; 2]) -> Option<[i64; 2]> {
+        let (grid, near) = (&self.grid, self.near);
+        let first = -self.origin[0];
+        let onto = |at: i64, count: u32, is_on: [bool; 2]| {
+            let last = first + i64::from(count) - 1;
+            match is_on {
+                [true, _] if at == first - 1 => first,
+                [_, true] if at == last + 1 => last,
+                _ => at,
+            }
+        };
+        let [row, col] = at;
+        let is_on = [grid.ymax() + near > y, y > grid.ymin() - near];
+        let row_onto = onto(row, grid.nrows(), is_on);
+        let is_on = [x > grid.xmin() - near, grid.xmax() + near > x];
+        let col_onto = onto(col, grid.ncols(), is_on);
+        if [row_onto, col_onto] == at {
+            return Some(at);
+        }
+        let res = grid.resolution();
+        let has = |[row, col]: [i64; 2]| {
+            let centre = |at: i64| (at as f64 + 0.5) * res;
+            let (east, north) = (
+                self.frame.xmin() + centre(col),
+                self.frame.ymax() - centre(row),
+            );
+            let of = |file: &Beside| file.cells.contains(east, north) && file.reads.contains(x, y);
+            files.iter().any(of)
+        };
+        // A point on the outer edge of all files, and on a line between two of them, is in
+        // the last column of the one that has its row.
+        let beyond = [at, [row, col_onto], [row_onto, col]];
+        let is_ours = beyond
+            .iter()
+            .all(|&at| at == [row_onto, col_onto] || !has(at));
+        is_ours.then_some([row_onto, col_onto])
+    }
+
+    /// The cell of a point of the query that lies in one beyond the aligned region of the
+    /// query, as one on a south or an east edge can. `None` for any other, and for cells
+    /// that are not those of a window.
+    #[inline]
+    pub(super) fn beyond(&self, x: f64, y: f64) -> Option<Cell> {
+        let (query, whole) = self.whole.as_ref()?;
+        let cell = query.contains(x, y).then(|| self.cell(x, y)).flatten();
+        cell.filter(|&cell| self.hull.contains(cell) && !whole.contains(cell))
+    }
+
+    /// Whether these are the cells of the window of a query.
+    pub(super) fn has_region(&self) -> bool {
+        self.whole.is_some()
+    }
+
+    /// Whether a cell of a window is one of the aligned region of the query; so is every
+    /// one without a query.
+    pub(super) fn is_of_region(&self, cell: Cell) -> bool {
+        self.whole
+            .as_ref()
+            .is_none_or(|(_, whole)| whole.contains(cell))
     }
 
     /// The cells that a point counts in with a window larger than a cell: those

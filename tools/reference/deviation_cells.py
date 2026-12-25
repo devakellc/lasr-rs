@@ -54,6 +54,8 @@ TOPO = [DATA / "lasr" / "Topography.las"]
 CELL_LINES = [TESTDATA / "synthetic" / "edges" / "cell_lines.las"]
 SCALES = [TESTDATA / "synthetic" / "edges" / "scales" / n
           for n in ("coarse.las", "fine.las")]
+# Two rectangles of Megaplot.las, whose lower edge is that of the raster.
+RIM = [(684850.0, 5017900.0, 684860.5, 5017919.0), (684860.5, 5017900.0, 684870.0, 5017919.0)]
 CONIFER = [DATA / "lasr" / "MixedConifer.las"]
 FOCAL_QUERY = (481280.0, 3812940.0, 481287.0, 3812947.0)
 WINDOW = [TESTDATA / "synthetic" / "edges" / "window.las"]
@@ -136,6 +138,17 @@ CASES = {
         "l_shape_window_queries.tif", L_SHAPE, {"z_mean": []},
         ("rectangles", 15.0, [(1011.0, 2023.0, 1014.0, 2031.0),
                               (1026.0, 2004.0, 1034.0, 2012.0)])),
+    # Rectangles with a buffer of 10 m: the points of the queries on the south
+    # edge of the raster are in its last row (DM-29), and lasR loses them.
+    "rasterize_rectangles_rim": [
+        ("rectangles_rim.tif", [DATA / "lasr" / "Megaplot.las"],
+         {"max": ["V21"], "min": ["V21"], "count": ["V21"]}, ("rectangles", 1.0, RIM)),
+        ("rectangles_rim_mean.tif", [DATA / "lasr" / "Megaplot.las"],
+         {"z_mean": ["V21"]}, ("rectangles", 1.0, RIM))],
+    "rasterize_rectangles_rim_streaming": (
+        "rectangles_rim.tif", [DATA / "lasr" / "Megaplot.las"],
+        {"max": ["V21"], "min": [], "count": ["V21"]},
+        ("rectangles", 1.0, RIM, "first")),
     # A rectangle with a point of its buffer on the south line of its raster:
     # that point is in the cell beyond (DM-29).
     "rasterize_l_shape_query_edge": (
@@ -213,8 +226,8 @@ def holds_clipped_box(circle, box) -> bool:
 
 
 def points(paths: list, scratch: Path) -> dict:
-    """x, y, z, intensity, classification of every point of the files."""
-    cols = {k: [] for k in ("x", "y", "z", "i", "c")}
+    """x, y, z, intensity, classification, return number of every point of the files."""
+    cols = {k: [] for k in ("x", "y", "z", "i", "c", "r")}
     for path in paths:
         data = path.read_bytes()
         h = golden.las_header(data)
@@ -237,6 +250,7 @@ def points(paths: list, scratch: Path) -> dict:
         cols["z"].append(of[2] + sc[2] * u["Z"].astype(np.float64))
         cols["i"].append(u["Intensity"].astype(np.float64))
         cols["c"].append(u["Classification"].astype(np.float64))
+        cols["r"].append(u["ReturnNumber"].astype(np.float64))
     return {k: np.concatenate(v) for k, v in cols.items()}
 
 
@@ -465,6 +479,8 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
         circle = rule if kind == "circle" else None
         if circle and holds_clipped_box(circle, catalog_box(inputs)):
             circle = None  # the clipped box, a rectangle: no mask (DM-19)
+        if rule[3:] == ("first",):  # the filter keep_first() of the stage
+            pts = {k: v[pts["r"] == 1] for k, v in pts.items()}
         if kind == "rectangles":
             # The buffer that holds every point of the cells written is read.
             box = catalog_box(inputs)

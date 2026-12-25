@@ -2,7 +2,8 @@
 
 use std::sync::Mutex;
 
-use lasr_engine::engine::{Ended, Engine, Needs, Outlook};
+use lasr_engine::engine::{Ended, Engine, Needs, Outlook, RunKind};
+use lasr_engine::reads::ReadPlan;
 use lasr_engine::result::StageResult;
 use serde_json::{Value, json};
 
@@ -391,6 +392,136 @@ fn queries_that_overlap_write_each_triangle_once() {
     }
 }
 
+/// D424: a query that is stopped before the triangles are written owns none of them: those
+/// that it shares are of the first query that is not stopped, and none is lost.
+#[test]
+fn a_stopped_query_leaves_its_triangles_to_the_others() {
+    let mut r = Random::new(424);
+    let dir = Dir::new();
+    let points: Vec<_> = (0..1500)
+        .map(|_| [r.below(10_001), r.below(10_001), r.below(500)].map(|v| v as i32))
+        .collect();
+    let file = [write_las(&dir, "all.las", &points)];
+    is_well(&ran_over(&file, &json!({}), &both(&dir, 0.0, "Z"), 2));
+    let all = read(&dir).0;
+    let queries = [
+        [20.005, 20.005, 60.005, 70.005],
+        [40.005, 30.005, 80.005, 80.005],
+        [30.005, 10.005, 70.005, 60.005],
+    ];
+    let of = |k: usize| queries.map(|b| b[k]);
+    let reader = json!({"algoname": "reader",
+        "xmin": of(0), "ymin": of(1), "xmax": of(2), "ymax": of(3)});
+    let holds = |query: usize, corner: &[i64; 3]| {
+        let [x, y] = [0, 1].map(|k| corner[k] as f64 * 1e-5);
+        let [west, south, east, north] = queries[query];
+        west <= x && x <= east && south <= y && y <= north
+    };
+    // The first query is stopped, the first two, and none.
+    for stopped in [1, 2, 0] {
+        let has = |t: &&Vec<[i64; 3]>| {
+            t.iter()
+                .any(|corner| (stopped..3).any(|query| holds(query, corner)))
+        };
+        let expected: Vec<_> = all.iter().filter(has).collect();
+        let shared = expected
+            .iter()
+            .filter(|t| t.iter().any(|corner| holds(0, corner)));
+        assert!(shared.count() > 100);
+        let mut document = vec![
+            json!({"algoname": "build_catalog", "files": file, "buffer": 200}),
+            reader.clone(),
+            json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": stopped + 1}),
+        ];
+        document.extend(both(&dir, 0.0, "Z").as_array().unwrap().iter().cloned());
+        let input = Input::of(json!({ "pipeline": document }).to_string().as_bytes());
+        let plan = input.plan();
+        for threads in [1, 4] {
+            let files = no_files();
+            let engine = Engine::new(&plan).unwrap();
+            is_well(&run(engine, &pool(threads), &files, |_| {}));
+            let (found, of_mesh, of_hulls) = read(&dir);
+            assert!(
+                found.iter().eq(expected.iter().copied()),
+                "{stopped}: {} of {}",
+                found.len(),
+                expected.len()
+            );
+            assert_eq!(of_mesh, of_hulls);
+        }
+    }
+}
+
+/// D437: a stop between two stages that write triangles would need two owners of a point,
+/// and is refused where queries share points.
+#[test]
+fn a_stop_between_two_writers_of_triangles_is_refused() {
+    let error = stopped_run(&rectangles(0.0), "", 2, 1).unwrap_err();
+    for part in [
+        "stops a query between",
+        "triangulate",
+        "hulls",
+        "put it before",
+        "two runs",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+    // It stops no query, and each query has files of its own.
+    stopped_run(&rectangles(0.0), "", 1, 1).unwrap();
+    stopped_run(&rectangles(0.0), "*", 2, 1).unwrap();
+}
+
+/// D437: queries that share no point run, those whose boxes alone overlap among them.
+#[test]
+fn a_stop_between_two_writers_runs_where_queries_share_no_point() {
+    let circles = |apart: f64| {
+        json!({"algoname": "reader", "xcenter": [0, apart], "ycenter": [0, apart],
+            "radius": [1000, 1000]})
+    };
+    stopped_run(&rectangles(1.5e7), "", 2, 1).unwrap();
+    stopped_run(&circles(1500.0), "", 2, 1).unwrap();
+    stopped_run(&circles(1400.0), "", 2, 1).unwrap_err();
+}
+
+/// D437: a stop before the first stage that writes triangles, or behind the last, is none
+/// between them.
+#[test]
+fn a_stop_beside_the_writers_of_triangles_runs() {
+    stopped_run(&rectangles(0.0), "", 2, 0).unwrap();
+    stopped_run(&rectangles(0.0), "", 2, 2).unwrap();
+}
+
+/// Two queries, the second from this X on.
+fn rectangles(east: f64) -> Value {
+    json!({"algoname": "reader", "xmin": [-1e7, east], "ymin": [-1e7, -1e7],
+        "xmax": [1e7, 2e7], "ymax": [1e7, 1e7]})
+}
+
+/// Plans a run that writes triangles twice, to files whose names end so, with a stop of the
+/// queries below an index at this place among the stages that write.
+fn stopped_run(reader: &Value, ending: &str, below: i64, at: usize) -> Result<(), String> {
+    let dir = Dir::new();
+    let points = [
+        [0, 0, 0],
+        [100, 0, 0],
+        [0, 100, 0],
+        [1_900_000_000, 200_000, 5],
+    ];
+    let file = write_las(&dir, "few.las", &points);
+    let mut stages = both(&dir, 0.0, "Z").as_array().unwrap().clone();
+    for (stage, name) in stages.iter_mut().zip(["mesh", "hulls"]) {
+        stage["output"] = dir.text(&format!("{name}{ending}.geojson")).into();
+    }
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": below});
+    stages.insert(at, stop);
+    let catalog = json!({"algoname": "build_catalog", "files": [file], "buffer": 2000});
+    stages.splice(0..0, [catalog, reader.clone()]);
+    let input = Input::of(json!({ "pipeline": stages }).to_string().as_bytes());
+    let plan = input.try_plan().map_err(|e| e.to_string())?;
+    assert_eq!(plan.chunks().len(), 2);
+    Ok(())
+}
+
 /// A lake at the edge of two files: the triangles across it have corners that a chunk does
 /// not read with a small buffer, and are missing. The warning says so, and with the buffer
 /// that it asks for all are there (ST-11).
@@ -523,7 +654,7 @@ fn an_outline_beyond_the_memory_is_told() {
         let [before, after] = counted.into_inner().unwrap()[..] else {
             panic!("two stages end")
         };
-        let memory = Outlook::new(&plan, budget, 1).unwrap().chunk_memory;
+        let memory = outlook(&plan, budget).chunk_memory;
         (before, after, memory, format!("{:?}", ended.report))
     };
     let told = "the outline of the triangles took chunk 0 to ";
@@ -534,7 +665,7 @@ fn an_outline_beyond_the_memory_is_told() {
     // The budget that leaves room for the chunk and for half of its outline.
     let small = input(1.5);
     let plan = small.plan();
-    let left = |budget| Outlook::new(&plan, budget, 1).unwrap().chunk_memory;
+    let left = |budget| outlook(&plan, budget).chunk_memory;
     let (mut less, mut budget) = (0_u64, 1 << 32);
     while budget - less > 1 {
         let middle = u64::midpoint(less, budget);
@@ -686,4 +817,13 @@ fn large_fixtures_the_triangles_are_those_of_lasr() {
     let others = chunks.iter().filter(|t| one.binary_search(t).is_err());
     let others = others.count();
     assert!(others <= 33, "{others} of {}", chunks.len());
+}
+
+/// What a run with this budget would have.
+fn outlook(plan: &ReadPlan<'_>, budget: u64) -> Outlook {
+    let run = RunKind {
+        budget,
+        keep_going: false,
+    };
+    Outlook::new(plan, run, 1).unwrap()
 }

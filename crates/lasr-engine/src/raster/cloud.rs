@@ -195,12 +195,14 @@ impl Cloud<'_> {
     }
 
     /// The patches of a raster that streams, one for each part of the points, on the
-    /// pool of rayon. `of_core` leaves the points of the buffer out: those of a merged
-    /// raster (DM-32), not those of a file of the chunk (DM-33). No patch is larger
-    /// than one of the single cells of its points.
-    pub fn streamed(&self, of_core: bool) -> Vec<Patch> {
-        let of_core = of_core || self.cells.of_core();
-        let gone = if of_core { BUFFERED | REMOVED } else { REMOVED };
+    /// pool of rayon. The cells say whether those of the buffer count: not in a merged
+    /// raster, but for that of queries (DM-32), and in a file of the chunk (DM-33). No
+    /// patch is larger than one of the single cells of its points.
+    pub fn streamed(&self) -> Vec<Patch> {
+        let gone = match self.cells.takes_buffer() {
+            true => REMOVED,
+            false => BUFFERED | REMOVED,
+        };
         let passing = self.passing();
         let flags = self.points.flags();
         let part = |part: usize| {
@@ -210,6 +212,52 @@ impl Cloud<'_> {
         };
         let parts = (0..self.points.len().div_ceil(POINTS)).into_par_iter();
         parts.filter_map(part).collect()
+    }
+
+    /// The cells of a window beyond the aligned region of its query that are the query's:
+    /// a point of it lies in them, on an edge of the query, and where the raster streams
+    /// such points give them the value of the first band, that of the raster of the run.
+    /// Each comes once. `all` are the patches of the window.
+    pub fn beyond(&self, all: &[Patch]) -> Vec<Cell> {
+        if !self.cells.has_region() {
+            return Vec::new();
+        }
+        let passing = self.passing();
+        let flags = self.points.flags();
+        let bands = self.metrics.set.metrics();
+        let values = bands[0].operand().of(self.points);
+        let part = |part: usize| {
+            let points = part * POINTS..self.points.len().min((part + 1) * POINTS);
+            let mut found = Vec::new();
+            self.points.for_each_place(points, |i, x, y| {
+                if flags[i] & REMOVED == 0 && passing.contains(i) {
+                    let cell = self.cells.beyond(x, y);
+                    found.extend(cell.map(|cell| (cell, values.point(i) as f32)));
+                }
+            });
+            found
+        };
+        let parts = (0..self.points.len().div_ceil(POINTS)).into_par_iter();
+        let found: Vec<(Cell, f32)> = parts.flat_map_iter(part).collect();
+        let cells: Vec<Cell> = found.iter().map(|&(cell, _)| cell).collect();
+        let empty = || Patch::of_cells(self.layout, cells.clone());
+        let mut own = empty();
+        if self.metrics.streams() {
+            for &(cell, value) in &found {
+                if let Some(slot) = own.slot(cell) {
+                    own.add(0, slot, value);
+                }
+            }
+            let of_window = all.iter().fold(empty(), |mut to, patch| {
+                to.absorb(self.layout, patch);
+                to
+            });
+            let pairs = own.bits(0).iter().zip(of_window.bits(0));
+            let is_own: Vec<bool> = pairs.map(|(own, all)| own == all).collect();
+            return own.which(&is_own);
+        }
+        let count = own.bits(0).len();
+        own.which(&vec![true; count])
     }
 
     fn of_part(&self, points: Range<usize>, counts: impl Fn(usize) -> bool) -> Option<Patch> {
@@ -222,7 +270,11 @@ impl Cloud<'_> {
             if !counts(i) {
                 return;
             }
-            if let Some(cell) = self.cells.cell(x, y) {
+            if !self.cells.takes(self.points.is_buffered(i), x, y) {
+                return;
+            }
+            let cell = self.cells.cell(x, y);
+            if let Some(cell) = cell.filter(|&cell| self.cells.query_of(cell).is_some()) {
                 placed.push((cell, values.point(i) as f32));
                 let Cell { row, col } = cell;
                 let [top, bottom, left, right] = hull.unwrap_or([row, row, col, col]);

@@ -6,6 +6,7 @@ use lasr_algo::spikefree::{self, Parameters, Surface};
 use lasr_algo::{Mask, StageFilter};
 use lasr_core::{BoundingBox, PointCloud, Scaling};
 
+use super::densify;
 use crate::describe::SURFACE_BUFFER;
 use crate::engine::{Setup, StageChunk};
 use crate::plan::Chunk;
@@ -108,6 +109,15 @@ impl<'c> Spikefree<'c> {
     ) -> Result<Surface, Error> {
         let filter = self.filter.filter(|filter| !filter.is_empty());
         let mask: Option<Mask> = filter.map(|filter| filter.evaluate(points));
+        // The points can lie beyond the box that their source declares, by which the chunk
+        // was let in.
+        if let Some(bounds) = densify::around(points) {
+            let sides = [bounds.xmax() - bounds.xmin(), bounds.ymax() - bounds.ymin()];
+            let count = mask.as_ref().map_or(points.len(), Mask::count);
+            let bytes = Surface::memory(count as u64, sides, &self.parameters);
+            let more = bytes.saturating_sub(chunk.laid());
+            chunk.runner().needs_more(more);
+        }
         let stop = || chunk.runner().check().is_err();
         let surface = |columns, scaling| {
             let (mask, run) = (mask.as_ref(), Some(self.run));

@@ -5,6 +5,8 @@
 //! has values there. In a run by file no chunk has the cells of the gap: they stay
 //! without data (D354).
 
+mod heights;
+
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -26,6 +28,8 @@ use crate::plan::{self, Known};
 use crate::result::StageResult;
 use crate::runner::{Error, Ordered};
 use crate::vectors::{ChunkVectors, VectorOutput, VectorsOfChunk};
+
+pub use heights::Heights;
 
 /// The triangles of the points of a chunk with the values of its points: the product of
 /// `triangulate`, one type whichever stage makes it. [`Triangulation::lookup`] finds the
@@ -239,19 +243,7 @@ impl Triangulation {
     /// points, the highest of them (D249, D336), in no order that means something. Those of a
     /// chunk without triangles are here too.
     pub fn vertices(&self) -> impl ExactSizeIterator<Item = [f64; 3]> + '_ {
-        let (plane, sites, values): (Option<&Plane>, &[Site], &[f64]) = match &self.shape {
-            Shape::NoPoint => (None, &[], &[]),
-            Shape::NoTriangle {
-                plane,
-                sites,
-                values,
-                ..
-            } => (Some(plane), sites, values),
-            Shape::Triangles(all) => {
-                let delaunay = all.locator.delaunay();
-                (Some(delaunay.plane()), delaunay.kept(), &all.values)
-            }
-        };
+        let (plane, sites, values) = self.places();
         sites.iter().zip(values).map(move |(&site, &value)| {
             let [x, y] = plane.map_or([f64::NAN; 2], |plane| plane.coordinates(site));
             [x, y, value]

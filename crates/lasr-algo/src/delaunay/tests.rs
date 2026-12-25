@@ -792,6 +792,34 @@ fn max_edge_and_the_border_of_what_it_keeps() {
     }
 }
 
+/// Centres of cells on the outline, and on the sides of a hole that `max_edge` leaves, are
+/// in the triangles beside them: 139 cells are empty in lasR's raster too, of these points
+/// (`triangulate` with 3 m and `rasterize` with 1 m, run in the reference image).
+#[test]
+fn a_hole_has_no_place_on_its_sides() {
+    let lattice = (0..=30).flat_map(|x| (0..=25).map(move |y| [200 * x, 200 * y]));
+    let is_there = |&[x, y]: &Site| !((1000..=2000).contains(&x) && (2000..=2800).contains(&y));
+    let sites: Vec<Site> = lattice.filter(is_there).collect();
+    let d = of(&sites).unwrap();
+    let locator = Locator::new(&d, &|| false).unwrap();
+    let mut cursor = locator.cursor();
+    let mut is_empty = |x: i32, y: i32| {
+        let position = cursor.find([100 * x, 100 * y].into());
+        d.holds(position, |t| d.keeps(t, 3.0)).is_none()
+    };
+    let mut empty = 0;
+    for x in 0..=60 {
+        for y in 0..=50 {
+            let is_within = (9..=21).contains(&x) && (19..=29).contains(&y);
+            // The triangles in its corners have no longer side than those of the squares.
+            let is_corner = [9, 21].contains(&x) && [19, 29].contains(&y);
+            assert_eq!(is_empty(x, y), is_within && !is_corner, "{x} {y}");
+            empty += usize::from(is_within && !is_corner);
+        }
+    }
+    assert_eq!(empty, 139);
+}
+
 /// What the walk says of a place outside, and of those sides of the hull beyond which
 /// it lies, is what each side says for itself.
 #[test]

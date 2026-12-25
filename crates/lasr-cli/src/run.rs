@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use lasr_engine::ending::{EndedBy, Ending};
-use lasr_engine::engine::{Ended, Engine, Message, Outlook, Settings};
+use lasr_engine::engine::{Ended, Engine, Message, Outlook, RunKind, Settings};
 use lasr_engine::listing::Listing;
 use lasr_engine::output::{OutputPath, held_open, write_text};
 use lasr_engine::platform::{Interrupt, raise_open_files};
@@ -299,7 +299,11 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
         let (warnings, of_catalog) = planned.first_warnings();
         warn(&mut told, warnings);
         let settings = &planned.prepared.settings;
-        let outlook = Outlook::new(&planned.reads, settings.memory, settings.threads.get());
+        let run = RunKind {
+            budget: settings.memory,
+            keep_going: settings.keep_going,
+        };
+        let outlook = Outlook::new(&planned.reads, run, settings.threads.get());
         let outlook = outlook.map_err(refused)?;
         warn(&mut told, outlook.warnings.iter().cloned());
         let listing = Listing::new(planned, &outlook);

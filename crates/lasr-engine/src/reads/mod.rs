@@ -38,6 +38,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_algo::spikefree::Surface;
 use lasr_algo::{csf, ptd};
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Crs, CrsKind, Owner, Schema, SourcePlaces};
@@ -53,7 +54,7 @@ use crate::output::Claims;
 use crate::pipeline::{
     ConnectKey, Matrix, Operation, Pipeline, ProductKind, Query, Stage, StageName, StopCondition,
 };
-use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Owners, Source, Split, add_up};
 use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use crate::runner::at_once;
@@ -634,6 +635,7 @@ impl<'c> ReadPlan<'c> {
             }
             checks::after_matrix(&plan)?;
             checks::crowns(&plan)?;
+            checks::triangles(&plan)?;
             // Before what reads as 0 because of such a name.
             checks::names(&plan, &mut warnings);
             checks::chunks(&plan, &mut warnings)?;
@@ -1277,23 +1279,39 @@ impl<'c> ReadPlan<'c> {
         }) && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
+    /// The stages that write the triangles that a chunk owns (ST-33, ST-34).
+    pub(crate) fn writers_of_triangles(&self) -> impl Iterator<Item = usize> + '_ {
+        let writes = |(index, stage): (usize, &Stage)| {
+            let writes = match stage.operation() {
+                Operation::Triangulate { .. } => stage.output().is_some(),
+                Operation::Hulls => {
+                    let of = self.pipeline.connection(index, ConnectKey::Connect);
+                    of.is_some()
+                }
+                _ => false,
+            };
+            writes.then_some(index)
+        };
+        self.pipeline.stages().iter().enumerate().filter_map(writes)
+    }
+
     /// Whether the points of a chunk keep which chunk owns them
     /// ([`PointCloud::owners`](lasr_core::PointCloud::owners)): a stage writes the
-    /// triangles that the chunk owns (ST-33, ST-34), and it is one of several.
+    /// triangles that the chunk owns, and it is one of several.
     pub fn keeps_owners(&self, chunk: &Chunk) -> bool {
-        let stages = self.pipeline.stages();
         let to = self.stopped_at(chunk).unwrap_or(usize::MAX);
-        let writes = |(index, stage): (usize, &Stage)| match stage.operation() {
-            Operation::Triangulate { .. } => stage.output().is_some(),
-            Operation::Hulls => self
-                .pipeline
-                .connection(index, ConnectKey::Connect)
-                .is_some(),
-            _ => false,
-        };
         self.chunks().len() > 1
             && !self.pipeline.catalog().independent_files
-            && stages.iter().enumerate().take(to).any(writes)
+            && self.writers_of_triangles().any(|writer| writer < to)
+    }
+
+    /// Who owns the points that a chunk reads, when they keep it: of the chunks that get to
+    /// the stages that write triangles (D424), which are the same for all of them.
+    pub(crate) fn owners(&self, chunk: &Chunk) -> Option<Owners<'_>> {
+        let writer = self.writers_of_triangles().next()?;
+        let counts = |place| self.gets_to(place, writer);
+        self.keeps_owners(chunk)
+            .then(|| Owners::new(self.chunks(), chunk, counts))
     }
 
     /// Whether a stage writes the points of the run to one file.
@@ -1516,9 +1534,14 @@ impl<'c> ReadPlan<'c> {
         self.units_of_heights.get(stage).copied().unwrap_or(1.0)
     }
 
-    /// The bytes that finding the ground at a stage among so many points of a chunk and
-    /// its buffer takes (ST-19), where a matrix has moved them included.
-    fn densified(&self, stage: usize, chunk: &Chunk, points: f64, of: &ptd::Parameters) -> u64 {
+    /// The bytes of the triangulation that a stage makes of so many points of a chunk and
+    /// its buffer for itself alone: one that finds the ground (ST-19), or the surface of a
+    /// `spikefree` (AL-9). Where a matrix has moved the points included.
+    fn triangulated(&self, stage: usize, chunk: &Chunk, points: f64) -> u64 {
+        let memory = &self.descriptions[stage].memory;
+        if memory.densification.is_none() && memory.surface.is_none() {
+            return 0;
+        }
         let moved = self.pipeline.moved_before(stage);
         let moved = moved.and_then(|_| self.box_at(stage, chunk, 0.0));
         let core = moved.unwrap_or(chunk.frame());
@@ -1530,7 +1553,12 @@ impl<'c> ReadPlan<'c> {
             core.ymax() + reach,
         );
         let points = whole_number(points);
-        bounds.map_or(u64::MAX, |bounds| ptd::memory(points, &bounds, of))
+        let Ok(bounds) = bounds else { return u64::MAX };
+        let ground = memory.densification.as_ref();
+        let ground = ground.map_or(0, |of| ptd::memory(points, &bounds, of));
+        let sides = [bounds.xmax() - bounds.xmin(), bounds.ymax() - bounds.ymin()];
+        let surface = memory.surface.as_ref();
+        ground.max(surface.map_or(0, |of| Surface::memory(points, sides, of)))
     }
 
     /// The bytes that the estimate of a chunk has for its cloths (ST-18): those of the
@@ -1656,8 +1684,10 @@ impl<'c> ReadPlan<'c> {
         let leading = leading.start..leading.end.min(stopped);
         if self.mode == Mode::Loaded && !leading.is_empty() {
             // The stages that lead hold a unit beside what they left of the others: the
-            // points come together, a column at a time, as they leave them. How many
-            // they delete is not known before.
+            // points come together, a batch after the other, as they leave them. How many
+            // they delete is not known before. A column more is there where the points of
+            // the sources are put in another order (D345), and is counted for all, as it is
+            // for the reader where no stage leads.
             let of_units = stages.clone().take(leading.end).skip(leading.start);
             in_unit = of_units.map(with_stage).fold(in_unit, f64::max) + beside;
             let left = schemas.get(leading.end).unwrap_or(schema.schema());
@@ -1672,7 +1702,7 @@ impl<'c> ReadPlan<'c> {
         }
         let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
         let mut products = 0.0;
-        let mut densified = 0;
+        let mut triangulated = 0;
         for (index, d) in self.descriptions.iter().enumerate().take(stopped) {
             // The area of a region without end is none too.
             let of_area = |bytes: f64| {
@@ -1699,9 +1729,7 @@ impl<'c> ReadPlan<'c> {
                 cells += all;
             }
             products += d.memory.product_per_point;
-            let of = d.memory.densification;
-            densified =
-                densified.max(of.map_or(0, |of| self.densified(index, chunk, reads.kept, &of)));
+            triangulated = triangulated.max(self.triangulated(index, chunk, reads.kept));
         }
         // Products stay, whichever stage needs most.
         per_point += held + products + beside;
@@ -1722,7 +1750,7 @@ impl<'c> ReadPlan<'c> {
         }
         let batch = points * per_point + decoding;
         // Each goes with its stage: two are never there together.
-        let laid = self.cloth_memory(chunk).max(densified);
+        let laid = self.cloth_memory(chunk).max(triangulated);
         let read = windows as f64 + reading as f64;
         let memory = batch + cells + read + laid as f64;
         Ok(ChunkEstimate {

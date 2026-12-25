@@ -77,7 +77,7 @@ fn document(id: &str, dir: &Scratch, out: &Scratch, change: impl Fn(String) -> S
 /// `tests/golden/README.md`: none of a `rasterize`, whose deviations are named.
 fn one_in(id: &str) -> Option<usize> {
     match id {
-        "spikefree_mixed" | "spikefree_adaptive" => Some(200),
+        "spikefree_mixed" | "spikefree_adaptive" | "spikefree_megaplot" => Some(200),
         _ => id.starts_with("spikefree_").then_some(10_000),
     }
 }
@@ -86,6 +86,10 @@ fn one_in(id: &str) -> Option<usize> {
 /// that lasR does not read, whose buffer is 2 m and not 20 (D307, D330), and how many
 /// cells may differ there: 145 did when this was written.
 const AT_THE_EDGE: (i64, usize) = (7, 150);
+
+/// The cells of the first row of `spikefree_megaplot` whose centres are on the outline
+/// of the points and to which lasR gives a value (V341): it leaves 393 more empty.
+const ON_THE_OUTLINE: usize = 8;
 
 /// Compares the cells of a file with those of lasR, but for those that a deviation
 /// names: the tests of `lasr-engine` say what these are.
@@ -143,13 +147,21 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
         let field = format!("{name}#band:{of}");
         let skipped = named.iter().filter_map(|d| d["cells"][&field].as_array());
         let skipped: Vec<_> = skipped.flatten().collect();
-        let (mut others, mut at_the_edge) = (0, 0);
+        let (mut others, mut at_the_edge, mut on_the_outline) = (0, 0, 0);
         for (i, (&ours, &lasr)) in bands[band].iter().zip(golden).enumerate() {
             let near = (ours - lasr).abs() <= 1e-5 * lasr.abs();
             if near {
                 continue;
             }
             if one_in(id).is_some() {
+                if id == "spikefree_megaplot" && (ours == -9999.0 || lasr == -9999.0) {
+                    assert!(
+                        i < ncols && ours == -9999.0,
+                        "{id}: {ours} in cell {i}, lasR {lasr}"
+                    );
+                    on_the_outline += 1;
+                    continue;
+                }
                 // The first row and the last column lie beyond the query of this case.
                 let [row, col, nrows, ncols] =
                     [i / ncols, i % ncols, nrows, ncols].map(|n| n as i64);
@@ -177,6 +189,12 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
                 at_the_edge <= AT_THE_EDGE.1,
                 "{id}: {at_the_edge} at the edge"
             );
+            let outline = if id == "spikefree_megaplot" {
+                ON_THE_OUTLINE
+            } else {
+                0
+            };
+            assert_eq!(on_the_outline, outline, "{id}");
             let most = (golden.len() / share).max(1);
             assert!(others <= most, "{id}: {others} cells, {most} may");
             assert!(golden.iter().any(|&v| v != -9999.0), "{id}");

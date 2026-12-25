@@ -26,12 +26,13 @@ pub(super) struct Interpolated {
 }
 
 impl Interpolated {
-    /// Those of a block of cells of a grid, of which the chunk writes some.
+    /// Those of a block of cells of a grid, of which the chunk writes some, and gives
+    /// others what is sure.
     pub(super) fn new(
         made: &Triangulation,
         grid: &Grid,
         block: &Block,
-        writes: impl Fn(Cell) -> bool + Sync,
+        share: impl Fn(Cell) -> Share + Sync,
         check: impl Fn() -> Result<(), Error> + Sync,
     ) -> Result<Self, Error> {
         let count = usize::try_from(block.len());
@@ -48,12 +49,17 @@ impl Interpolated {
                     row: block.rows.start + (at / across) as u32,
                     col: block.cols.start + (at % across) as u32,
                 };
-                if !writes(cell) {
+                let share = share(cell);
+                if share == Share::Nothing {
                     continue;
                 }
                 let [x, y] = grid.centre(cell);
                 let found = lookup.find(x, y);
-                *sure = found.is_sure;
+                if share == Share::Writes {
+                    *sure = found.is_sure;
+                } else if !found.is_sure {
+                    continue;
+                }
                 if let Some(found) = found.value.map(|v| v as f32).filter(|v| v.is_finite()) {
                     *value = found;
                 }
@@ -164,9 +170,10 @@ impl Neighbours {
         })
     }
 
-    /// Those that share trees out (D408): a query and a file run alone have all of
-    /// their own, whatever others have, so that only the pieces that one was cut into
-    /// (EN-12) are among each other.
+    /// Those whose chunks have the points of each other in their buffers and share out what
+    /// is there, as trees (D408) and points on the edges of files: a query and a file run
+    /// alone have all of their own, whatever others have, so that only the pieces that
+    /// one was cut into (EN-12) are among each other.
     pub(super) fn of_trees(
         chunks: &plan::Chunks,
         independent_files: bool,
@@ -256,7 +263,7 @@ impl Writer {
     }
 
     /// How far a place is from the core region.
-    fn away(&self, [x, y]: [f64; 2]) -> f64 {
+    pub(super) fn away(&self, [x, y]: [f64; 2]) -> f64 {
         match self.core {
             Core::Rectangle(b) => {
                 let away = |v: f64, low: f64, high: f64| (low - v).max(v - high).max(0.0);
@@ -284,6 +291,19 @@ impl Writer {
             .then(self.cells.place().cmp(&other.cells.place()))
             .is_lt()
     }
+}
+
+/// What a chunk has to do with a cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Share {
+    /// It writes and counts it.
+    Writes,
+    /// Another chunk does, which may have no value where this one is sure of one: a value
+    /// wins over no data (DM-32). One that is not sure stays away, since the other may be
+    /// sure that there is none.
+    IfSure,
+    /// Not one of its cells.
+    Nothing,
 }
 
 /// The cells that a chunk writes. Regions grown to whole cells overlap, and no point says
@@ -320,16 +340,26 @@ impl<'a> Writes<'a> {
         self.of.away([x, y]) <= *half
     }
 
-    pub(super) fn has(&self, cell: Cell) -> bool {
+    pub(super) fn share(&self, cell: Cell) -> Share {
         if !self.of.can(cell) {
-            return false;
+            return Share::Nothing;
         }
         if self.back.is_some() {
-            return self.touches(cell);
+            return match self.touches(cell) {
+                true => Share::Writes,
+                false => Share::Nothing,
+            };
         }
         let centre = self.of.cells.grid().centre(cell);
         let is_before = |other: &Writer| other.is_before(self.of, centre) && other.can(cell);
-        !self.others.iter().any(is_before)
+        match self.others.iter().any(is_before) {
+            true => Share::IfSure,
+            false => Share::Writes,
+        }
+    }
+
+    pub(super) fn has(&self, cell: Cell) -> bool {
+        self.share(cell) == Share::Writes
     }
 }
 

@@ -3540,7 +3540,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "added.laz#records",
+            "added.laz#header:global_encoding",
+            "added.laz#header:number_of_vlrs",
+            "added.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_attribute",
@@ -3554,7 +3567,42 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "the last digits of the heights of the ground, by less than 10^-9 m but for one point, 0.09 mm beside a triangle whose plane lasR takes, by 5 * 10^-6 m",
+          "fields": [
+            "hag.laz#attribute:ground",
+            "hag.laz#extra_bytes",
+            "hag.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "hag.laz#records",
+            "hag.laz#header:global_encoding",
+            "hag.laz#header:number_of_vlrs",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "hag.laz#header:version",
+            "hag.laz#header:header_size",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_bcts_chunks",
@@ -3568,7 +3616,30 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "one height that lies halfway between two steps of the file",
+          "fields": [
+            "strip.laz#attribute:Z",
+            "strip.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_collinear",
@@ -3582,7 +3653,18 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "line.las#header:guid",
+            "line.las#header:file_source_id"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_max_edge",
@@ -3596,7 +3678,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_max_edge.laz#records",
+            "normalized_max_edge.laz#header:global_encoding",
+            "normalized_max_edge.laz#header:number_of_vlrs",
+            "normalized_max_edge.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_no_ground",
@@ -3610,7 +3705,31 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "kept.las#records",
+            "kept.las#header:global_encoding",
+            "kept.las#header:number_of_vlrs",
+            "kept.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "kept.las#header:version",
+            "kept.las#header:header_size",
+            "kept.las#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_one_point",
@@ -3749,7 +3868,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized.laz#records",
+            "normalized.laz#header:global_encoding",
+            "normalized.laz#header:number_of_vlrs",
+            "normalized.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_two_points",
@@ -4212,6 +4344,34 @@
       "deviations": []
     },
     {
+      "id": "rasterize_circle_rim",
+      "file": "tests/corpus/rasterize_circle_rim.json",
+      "handwritten": false,
+      "description": "max, min, count and z_mean at 1 m on a circle of Megaplot.las with a buffer of 10 m, in two rasters.",
+      "covers": "metrics that stream take the points of the buffer in a query (DM-30 to DM-32, D394), beside one that does not",
+      "shows": "the cells with a value are the same in both rasters. With the points of the disc alone the first would miss some at the rim, and others would have another value",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "rasterize_circle_rim_streaming",
+      "file": "tests/corpus/rasterize_circle_rim_streaming.json",
+      "handwritten": false,
+      "description": "max, min and count at 1 m on a circle of Megaplot.las with a buffer of 10 m, with nothing that needs the points loaded.",
+      "covers": "streaming mode (EN-27, FX-13) with a query and a buffer (DM-32, D394)",
+      "shows": "the cells of rasterize_circle_rim",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "rasterize_circles_buffer",
       "file": "tests/corpus/rasterize_circles_buffer.json",
       "handwritten": false,
@@ -4615,6 +4775,58 @@
           "touches": "the result, which lists bcts_1_high.tif and three empty strings instead of the four files",
           "fields": [
             "/0/rasterize"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_rectangles_rim",
+      "file": "tests/corpus/rasterize_rectangles_rim.json",
+      "handwritten": false,
+      "description": "max, min, count and z_mean at 1 m on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m, in two rasters.",
+      "covers": "metrics that stream take the points of the buffer in a query (DM-30 to DM-32, D394), beside one that does not; cells that two queries write",
+      "shows": "a cell on the common edge counts each of its points once, although both queries read them all",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose points on the south edge y = 5017900 are lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:min",
+            "rectangles_rim.tif#band:count",
+            "rectangles_rim_mean.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_rectangles_rim_streaming",
+      "file": "tests/corpus/rasterize_rectangles_rim_streaming.json",
+      "handwritten": false,
+      "description": "max, min and count at 1 m, of first returns alone, on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m.",
+      "covers": "streaming mode (EN-27, FX-13) with queries, a buffer and the filter of the stage (DM-32, D394); cells that two queries write",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the last cell of a column whose point on the south edge y = 5017900 is lost by lasR",
+          "fields": [
+            "rectangles_rim.tif#band:max",
+            "rectangles_rim.tif#band:count"
           ]
         }
       ]
@@ -5572,6 +5784,30 @@
         "outcome": "ok"
       },
       "deviations": []
+    },
+    {
+      "id": "spikefree_megaplot",
+      "file": "tests/corpus/spikefree_megaplot.json",
+      "handwritten": false,
+      "description": "spikefree() of 3 m on Megaplot.las, with the options of a test of lasR's own (test-spikefree.R). The outline of the points runs through the centres of 401 cells of the first row, and most points share their height with another.",
+      "covers": "spikefree (ST-16), an outline through the centres of cells (V341)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V341"
+          ],
+          "touches": "8 of the 401 cells on the north side of the outline, to which lasR gives a value",
+          "fields": [
+            "megaplot_spikefree.tif"
+          ]
+        }
+      ]
     },
     {
       "id": "spikefree_mixed",
@@ -7416,7 +7652,19 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V404"
+          ],
+          "touches": "the area of the circles, by 6 * 10^-9 of 1,199 square metres, and the densities by it",
+          "fields": [
+            "/1/summary/area",
+            "/1/summary/density",
+            "/1/summary/pulse_density"
+          ]
+        }
+      ]
     },
     {
       "id": "user_products",
@@ -7430,7 +7678,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V403"
+          ],
+          "touches": "the terrain model, made after the normalisation, is 0 everywhere in lasR, which takes the heights that the points have by then, and the terrain in lasr-rs",
+          "fields": [
+            "dtm.tif"
+          ]
+        }
+      ]
     },
     {
       "id": "write_las_buffer_only_chunk",

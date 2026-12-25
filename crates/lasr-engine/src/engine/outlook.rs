@@ -27,29 +27,26 @@ pub struct Outlook {
 }
 
 impl Outlook {
-    /// That of a run with this budget and so many threads. It makes the stages, reads
+    /// That of a run of this kind on so many threads. It makes the stages, reads
     /// the headers that they need, and creates nothing.
     ///
     /// # Errors
     ///
     /// What a stage refuses before a point is read (EN-10).
-    pub fn new(plan: &ReadPlan<'_>, budget: u64, threads: usize) -> Result<Self, Refused> {
-        let mut making = Making::to_look();
+    pub fn new(plan: &ReadPlan<'_>, run: RunKind, threads: usize) -> Result<Self, Refused> {
+        let mut making = Making::default();
         let mut needs = Needs::default();
         let mut stages = Vec::new();
         for index in 0..plan.pipeline().stages().len() {
             let mut stage = made(&Setup::of(plan, index), &mut making)?;
             if let Some(stage) = &mut stage {
-                stage.told(RunKind {
-                    budget,
-                    // It changes when they work, and not what they need.
-                    keep_going: false,
-                });
+                // Before it is asked, as in a run.
+                stage.told(run);
                 needs = needs.and(stage.needs(threads));
             }
             stages.push(stage);
         }
-        let chunk_memory = memory(plan, budget, needs).1;
+        let chunk_memory = memory(plan, run.budget, needs).1;
         let (ending, warnings) = ending(plan, &stages, threads, chunk_memory);
         making.warnings.extend(warnings);
         Ok(Self {
