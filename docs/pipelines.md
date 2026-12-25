@@ -124,7 +124,7 @@ why it ended.
 |---|---|
 | Know what is in the files | `lasr info`, [`summarise`](#summarise) |
 | Find noise, and leave it out | [`classify_with_sor`](#classify_with_sor), [`classify_with_ivf`](#classify_with_ivf) or [`classify_with_ipf`](#classify_with_ipf), then [`filter`](#filter) |
-| Find the ground | [`classify_with_ptd`](#classify_with_ptd) or, quicker, [`classify_with_csf`](#classify_with_csf). Most delivered tiles have it classified already: [how to see it](#from-points-to-a-terrain-model), and [the recipe](#when-the-ground-is-not-classified) |
+| Find the ground | [`classify_with_ptd`](#classify_with_ptd) or [`classify_with_csf`](#classify_with_csf). Most delivered tiles have it classified already: [how to see it](#from-points-to-a-terrain-model), and [the recipe](#when-the-ground-is-not-classified) |
 | A terrain, a surface or a canopy height model | [From points to a terrain model](#from-points-to-a-terrain-model) |
 | Heights above the ground in place of altitudes | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 | Terrain, canopy and trees together | [The recipe](#terrain-heights-and-trees-in-one-run) |
@@ -236,8 +236,9 @@ from which the other recipes can then read:
   as many points on three files.
 - [`classify_with_ptd`](#classify_with_ptd) finds the ground, and sets the
   points of class 2 to 1 first: a ground that the files have is lost, and water,
-  class 9, can become ground. [`classify_with_csf`](#classify_with_csf) takes
-  about a fifth of the time.
+  class 9, can become ground. [`classify_with_csf`](#classify_with_csf) is
+  quicker on dense points, with about a quarter of the time at 14 points for
+  each square metre, and slower on sparse ones.
 
 **The ground that is found depends on what is in a chunk**, and the terrain
 model with it. On three sets of real tiles, by files or squares against one
@@ -285,9 +286,9 @@ points with their heights above the ground:
 - `ws` and `max_cr` are the size of the crowns that you expect. Make `ws` at
   least three times the `res`, or a cell is not compared with those at its
   corners, and one tree has several tops: on a file with a `res` of 2 a `ws` of
-  5 found 2,059, and one of 6 found 1,228. - `trees.geojson` has a point for
-  each top, whose Z is the height of the tree, with the number of the tree in
-  the attribute `id`. The numbers start at 0.
+  5 found 2,059, and one of 6 found 1,228.
+- `trees.geojson` has a point for each top, whose Z is the height of the tree,
+  with the number of the tree in the attribute `id`. The numbers start at 0.
 - `crowns.tif` is a raster whose cells hold the number of their tree. For
   polygons, `gdal_polygonize.py crowns.tif crowns.geojson`, a program of GDAL,
   makes one or more of each crown.
@@ -2672,6 +2673,7 @@ number and the name of the stage that they are about, counted from 1 with
 | `has no effect` | A key is there that changes nothing in this pipeline | Remove it |
 | `it reads as 0` | A filter or a metric names an attribute that the points do not have | The stage [`info`](#info) lists the names |
 | `it runs alone and may exceed the budget` | A chunk needs more than the memory | A `chunk`, or a smaller one, or more `--memory` |
+| `the process held up to` | The run took more memory than its budget. The files are right | Fewer `--threads`, or a larger `--memory` if the machine has it |
 | `nothing is converted` | A raster and the points have different CRS | Bring one to that of the other with another program |
 | `are read and unpacked again` | A compressed raster of `load_raster` does not fit in its part of the memory. The result is right, but takes longer | The `--memory` that the warning names |
 | `it seems to be cut short, as by a broken download` | The LAZ file is damaged | Fetch it again |
