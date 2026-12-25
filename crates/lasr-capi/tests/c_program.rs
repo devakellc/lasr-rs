@@ -211,6 +211,18 @@ fn damaged(dir: &Path, laz: &Path) -> PathBuf {
     path
 }
 
+/// Python, which the binding of the documents needs from 3.8 on. On Windows `python3` can
+/// be a stand-in that only offers to install it.
+fn python() -> &'static str {
+    let is_new_enough = |name: &&str| {
+        let code = "import sys; sys.exit(sys.version_info < (3, 8))";
+        let output = Command::new(name).args(["-c", code]).output();
+        output.is_ok_and(|output| output.status.success())
+    };
+    let found = ["python3", "python"].into_iter().find(is_new_enough);
+    found.expect("this test needs Python 3.8 or newer, as `python3` or `python` on the PATH")
+}
+
 /// The binding that `docs/c-interface.md` shows runs as it stands there.
 #[test]
 fn the_binding_of_the_documents_runs() {
@@ -223,7 +235,7 @@ fn the_binding_of_the_documents_runs() {
     fs::write(&binding, code.split_once("```").unwrap().0).unwrap();
     // One with other features does the same here.
     let library = &libraries()[0];
-    let python = if cfg!(windows) { "python" } else { "python3" };
+    let python = python();
     let run = |cloud: &Path| {
         let pipeline = dir.0.join("pipeline.json");
         let stages = serde_json::json!([

@@ -234,6 +234,7 @@ race rests on the test under Miri, `threads_ask_at_once`, whose run is made up
 and has ended; between a stop and the end of a run that goes on no tool looks
 for one.
 
-A machine without a C compiler fails these tests: none is passed over. Only the
+A machine without a C compiler, or without Python 3.8 or newer, fails these tests:
+none is passed over. Only the
 sanitizers and `fork` are left out where they are not to be had, by the system and
 not by what is installed.

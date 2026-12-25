@@ -135,6 +135,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check               # needs cargo-deny 0.22
 ```
 
+The tests need a C compiler, also without network access, and Python 3.8 or
+newer: they compile a program that uses the C interface, and run the binding in
+Python that its documentation shows. A test fails when one of the two is missing.
+
 Continuous integration runs these on Linux, macOS and Windows; see
 [.github/workflows/ci.yml](.github/workflows/ci.yml). The long jobs (the corpus
 through lasR, reads from an S3 server, Miri, the fuzz targets) and one that
