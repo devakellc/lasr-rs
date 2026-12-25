@@ -11,6 +11,8 @@
 //! - `ends`: runs that fail, are interrupted, or keep going;
 //! - `stage`: what only the engine does: every kind of source, both modes, other
 //!   stages, and ends in the middle;
+//! - `exit`: the exit of phase 2a: files with a spatial index, and the bytes of
+//!   everything that a run writes;
 //! - `memory`: what a run takes beside its budget.
 
 // Miri isolates the tests from the file system.
@@ -33,6 +35,7 @@ mod copc;
 mod corpus;
 mod ends;
 mod engine;
+mod exit;
 #[path = "../chunks/made.rs"]
 #[allow(dead_code)]
 mod made;
