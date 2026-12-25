@@ -8,14 +8,14 @@ mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 #[cfg(unix)]
 use running::Running;
@@ -23,7 +23,7 @@ use serde_json::Value;
 
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (166, 39);
+const LEAST: (usize, usize) = (178, 49);
 const LEAST_LARGE: (usize, usize) = (173, 30);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
@@ -37,6 +37,85 @@ const REFUSED: [&str; 8] = [
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
+
+/// Copies the files of `tests/data` that a case names under `@COPY@`, with the `.lax`
+/// beside each, for a case that changes its inputs. Gives those that hold points.
+fn copies_of(text: &str, to: &Path) -> Vec<PathBuf> {
+    let mut clouds = Vec::new();
+    for name in text.split("\"@COPY@/").skip(1) {
+        let name = name.split('"').next().unwrap();
+        let from = data(name);
+        let path = to.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, fs::read(&from).unwrap()).unwrap();
+        if let Ok(index) = fs::read(from.with_extension("lax")) {
+            fs::write(path.with_extension("lax"), index).unwrap();
+        }
+        clouds.push(path);
+    }
+    clouds
+}
+
+/// Whether an index lies beside a file or in it.
+fn has_index(file: &Path) -> bool {
+    let holds = |bytes: &[u8]| bytes.windows(4).any(|four| four == b"LASX");
+    file.with_extension("lax").is_file() || holds(&fs::read(file).unwrap())
+}
+
+/// The files below a directory with their lengths and times: a run of the corpus
+/// changes none of the fixtures, also when a case fails (IO-51).
+struct Untouched(PathBuf, BTreeMap<PathBuf, (u64, SystemTime)>);
+
+impl Untouched {
+    fn new(dir: &Path) -> Self {
+        Self(dir.to_owned(), files_below(dir))
+    }
+}
+
+impl Drop for Untouched {
+    fn drop(&mut self) {
+        let after = files_below(&self.0);
+        let of = |file: &PathBuf| after.get(file) != self.1.get(file);
+        let changed: Vec<_> = after
+            .keys()
+            .chain(self.1.keys())
+            .filter(|f| of(f))
+            .collect();
+        if !changed.is_empty() {
+            println!("the corpus changed {changed:?}");
+        }
+        // A second panic would hide the first.
+        assert!(changed.is_empty() || std::thread::panicking());
+    }
+}
+
+#[test]
+fn a_changed_fixture_is_seen() {
+    let scratch = Scratch::new();
+    fs::write(scratch.at("t.las"), "points").unwrap();
+    drop(Untouched::new(&scratch.0));
+    let change = |name: &str| {
+        let _fixtures = Untouched::new(&scratch.0);
+        fs::write(scratch.at(name), "an index").unwrap();
+    };
+    for name in ["t.lax", "t.las"] {
+        let changed = std::panic::AssertUnwindSafe(|| change(name));
+        assert!(std::panic::catch_unwind(changed).is_err(), "{name}");
+    }
+}
+
+fn files_below(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap().map(Result::unwrap) {
+        let of = entry.metadata().unwrap();
+        if of.is_dir() {
+            found.extend(files_below(&entry.path()));
+        } else {
+            found.insert(entry.path(), (of.len(), of.modified().unwrap()));
+        }
+    }
+    found
+}
 
 /// The cases whose files agree with lasR's within a tolerance and not to the byte, which
 /// the tests of the engine compare (`points::shape`).
@@ -312,11 +391,14 @@ impl Case<'_> {
         fs::create_dir(&out).unwrap();
         // As JSON writes a path of Windows.
         let within = |path: &Path| in_json(path).trim_matches('"').to_owned();
+        let copies = scratch.0.join("copy");
+        let copied = copies_of(text, &copies);
         let text = text
+            .replace("@COPY@", &within(&copies))
             .replace("@TESTDATA@", &within(&data("")))
             .replace("@OUT@", &within(&out));
         let pipeline = scratch.at("p.json");
-        fs::write(&pipeline, text).unwrap();
+        fs::write(&pipeline, &text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
@@ -359,6 +441,15 @@ impl Case<'_> {
             let last = error.lines().last().unwrap_or_default();
             assert!(last.starts_with("error: "), "{id}: {error}");
         }
+        if text.contains(r#""write_lax""#) {
+            assert!(
+                !copied.is_empty(),
+                "{id}: write_lax on files that are no copies"
+            );
+            for file in copied {
+                assert!(has_index(&file), "{id}: {}", file.display());
+            }
+        }
         let left = fs::read_dir(&out).unwrap();
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
@@ -375,6 +466,8 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
     let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let _fixtures = Untouched::new(&data(""));
+    let _large = large.map(|dir| Untouched::new(&dir.join("lasr")));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let name = |of: &Value| of["id"].as_str().unwrap().to_owned();
     cases::each(cases, threads, name, |of| {
@@ -417,6 +510,99 @@ fn large_fixtures_the_corpus_gives_what_lasr_gives() {
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
     );
+}
+
+/// The directories of `tests/data/indexes` with what lasr-rs writes, and whether the
+/// index is inside the LAZ file.
+const OWN: [(&str, bool); 2] = [("own_beside", false), ("own_inside", true)];
+
+/// Indexes the plain files of `tests/data/indexes`, and gives every file with its name.
+fn indexed(embedded: bool) -> BTreeMap<String, Vec<u8>> {
+    let scratch = Scratch::new();
+    let dir = scratch.0.join("files");
+    fs::create_dir(&dir).unwrap();
+    let files = ["dense.laz", "sparse.las"].map(|name| {
+        let file = dir.join(name);
+        fs::write(
+            &file,
+            fs::read(data(&format!("indexes/plain/{name}"))).unwrap(),
+        )
+        .unwrap();
+        file
+    });
+    let stage = format!(r#", {{"algoname": "write_lax", "embedded": {embedded}}}"#);
+    let pipeline = scratch.pipeline(&[&files[0], &files[1]], &stage);
+    let (status, _, error) = run(&["run", &pipeline]);
+    assert_eq!(status, Some(0), "{error}");
+    files_in(&dir)
+}
+
+fn files_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+    let files = files_below(dir).into_keys();
+    files.map(|f| (name(&f), fs::read(&f).unwrap())).collect()
+}
+
+/// The files that lasR reads in the cases `lax_of_lasr_rs` and
+/// `lax_of_lasr_rs_embedded` are what the program writes.
+#[test]
+fn the_indexes_that_lasr_read_are_those_of_the_program() {
+    for (name, embedded) in OWN {
+        let found = indexed(embedded);
+        let kept = files_in(&data(&format!("indexes/{name}")));
+        assert!(found.keys().eq(kept.keys()), "{name}: {:?}", found.keys());
+        for (file, bytes) in &found {
+            assert!(*bytes == kept[file], "{name}/{file}");
+        }
+    }
+}
+
+/// `cargo test -p lasr-cli --test run -- --ignored write_the_indexes`, then
+/// `tools/reference/run.sh run` and `golden`.
+#[test]
+#[ignore = "writes tests/data/indexes"]
+fn write_the_indexes() {
+    for (name, embedded) in OWN {
+        let dir = data(&format!("indexes/{name}"));
+        fs::create_dir_all(&dir).unwrap();
+        for (file, bytes) in indexed(embedded) {
+            fs::write(dir.join(file), bytes).unwrap();
+        }
+    }
+}
+
+/// A wrong index costs a warning and no point: the results are those of the case that
+/// makes the indexes anew, where lasR loses points (V86).
+#[test]
+fn a_wrong_index_loses_no_point() {
+    for case in ["write_lax_wrong", "write_lax_wrong_embedded"] {
+        let scratch = Scratch::new();
+        let file = repository().join(format!("tests/corpus/{case}.json"));
+        let text = fs::read_to_string(file).unwrap();
+        let within = |path: &Path| in_json(path).trim_matches('"').to_owned();
+        let copies = scratch.0.join("copy");
+        copies_of(&text, &copies);
+        let text = text.replace("@COPY@", &within(&copies));
+        let pipeline = scratch.at("p.json");
+        fs::write(&pipeline, text.replace("@OUT@", &within(&scratch.0))).unwrap();
+        let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
+        assert_eq!(status, Some(0), "{case}: {error}");
+        assert_eq!(error.matches("`overwrite`").count(), 2, "{case}: {error}");
+        let golden = repository().join("tests/golden/write_lax_overwrite");
+        let found: Value = serde_json::from_str(&printed).unwrap();
+        let count = |of: &Value| of[0]["summary"]["npoints"].as_u64().unwrap();
+        assert_eq!(
+            count(&found),
+            count(&json(&golden.join("result.json"))),
+            "{case}"
+        );
+        let of = Case {
+            id: "write_lax_overwrite",
+            of: &Value::Null,
+            deviations: &[],
+        };
+        assert!(of.compare_points(&scratch.0.join("points.las")), "{case}");
+    }
 }
 
 /// The texts of `info` go to standard error, in the order of the chunks, and an

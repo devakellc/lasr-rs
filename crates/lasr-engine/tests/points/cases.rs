@@ -109,7 +109,11 @@ const LARGE: [(&str, &[&str]); 40] = [
 
 /// The cases that only the engine runs: chunks that own points by several files,
 /// and sources that are read by units or listed by another file.
-const ENGINE: [(&str, &[&str]); 14] = [
+const ENGINE: [(&str, &[&str]); 18] = [
+    ("lax_of_lasr", &[]),
+    ("lax_of_lasr_embedded", &[]),
+    ("lax_of_lasr_rs", &[]),
+    ("lax_of_lasr_rs_embedded", &[]),
     ("reader_copc_depth", &[]),
     ("reader_ept_depth", &["V33"]),
     ("reader_head_ept", &["V61"]),
