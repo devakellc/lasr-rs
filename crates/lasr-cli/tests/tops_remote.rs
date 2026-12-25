@@ -2,7 +2,8 @@
 //! test server (the exit of phase 4, section 9 of the plan): `triangulate` of the ground,
 //! `transform_with`, `rasterize` with `max` at 1 m and `local_maximum` with `ws` 5 to
 //! GeoJSON. The tops are those of the same query on the local file, and what it asks for
-//! and holds stays within bounds. How long it takes is printed, and nothing goes by it.
+//! and holds stays within bounds. How long it takes is printed, and nothing goes by it but
+//! the end of a run that hangs.
 
 #![cfg(all(unix, feature = "remote"))]
 
@@ -14,13 +15,22 @@ mod running;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use running::Running;
 use serde_json::{Value, json};
 use test_server::TestServer;
 
+/// When a run on the recording counts as one that hangs. The longest took four minutes on
+/// a busy machine; that is no measure of time.
+const LIMIT: Duration = Duration::from_secs(1800);
+
 /// A directory of a test, removed when it is dropped.
-struct Scratch(PathBuf);
+struct Scratch {
+    dir: PathBuf,
+    /// Of its runs, when it is not that of [`Running`].
+    limit: Option<Duration>,
+}
 
 impl Scratch {
     fn new() -> Self {
@@ -29,11 +39,11 @@ impl Scratch {
         let name = format!("lasr-tops-remote-{}-{n}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         std::fs::create_dir(&dir).unwrap();
-        Self(dir)
+        Self { dir, limit: None }
     }
 
     fn path(&self, name: &str) -> String {
-        self.0.join(name).to_str().unwrap().to_owned()
+        self.dir.join(name).to_str().unwrap().to_owned()
     }
 
     /// Runs stages over files; gives the report of the run.
@@ -56,7 +66,11 @@ impl Scratch {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn();
-        let ended = Running::of(child.unwrap()).end();
+        let mut running = Running::of(child.unwrap());
+        if let Some(limit) = self.limit {
+            running = running.within(limit);
+        }
+        let ended = running.end();
         let error = String::from_utf8_lossy(&ended.stderr).into_owned();
         assert!(ended.status.success(), "{error}");
         serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap()
@@ -85,7 +99,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -127,8 +141,10 @@ fn cost(server: &TestServer, report: &Value) -> Cost {
     Cost { requests, bytes }
 }
 
-/// A circle at one end of a COPC file: of the nodes only those are fetched that touch the
-/// circle grown by the buffer, each once.
+/// A circle at one end of a COPC file: the nodes that touch the circle grown by the buffer
+/// are asked for, each once, and what lies between them in the file and is small is fetched
+/// along with them. So a circle that is a few metres larger takes the same bytes, and one
+/// node more beyond the gaps takes more.
 #[test]
 fn the_tops_of_a_circle_in_a_remote_file() {
     let scratch = Scratch::new();
@@ -158,10 +174,10 @@ fn the_tops_of_a_circle_in_a_remote_file() {
     let (found, report) = scratch.tops(&server.url("/forest.copc.laz"), &query, &options);
     assert_eq!(found, expected);
     let cost = cost(&server, &report);
-    // 4 requests and 46 % when this was written: two for the header and the hierarchy, and
-    // what lies between two nodes and is small is fetched with them.
+    // 272,676 bytes of 594,564 when this was written, of which the nodes have 105,474. One
+    // node more made it 279,704. Two of the requests are for the header and the hierarchy.
     assert!(
-        cost.requests <= 6 && cost.bytes < whole / 2,
+        cost.requests == 4 && cost.bytes < 275_000,
         "{cost:?} of {whole}"
     );
 }
@@ -174,7 +190,8 @@ const WHOLE: u64 = 390_893_192;
 fn replay(query: &Value, with_local: bool) -> (Vec<Value>, Cost) {
     let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
     let recording = Path::new(&data).join("replay/AZ_BrawleyRillito_TL_2018");
-    let (server, scratch) = (TestServer::start(), Scratch::new());
+    let (server, mut scratch) = (TestServer::start(), Scratch::new());
+    scratch.limit = Some(LIMIT);
     server.serve_dir(&recording);
     let options = ["--memory=8G", "--threads=8"];
     let (found, report) = scratch.tops(&server.url("/ept.json"), query, &options);

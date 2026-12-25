@@ -4975,8 +4975,9 @@ query asks for no more tiles than without one.
 
 One run each of `lasr run` with `--threads 8` and `--memory 8G`, release build,
 on 2026-12-25. **The machine was busy**: 36 logical CPUs with a load average of
-250 to 290. The seconds are recorded and say nothing about the speed; requests
-and bytes do not depend on the load.
+250 to 290. The seconds are recorded and say nothing about the speed: a second run of the
+rectangle, at a load average of about 170, took 94 s, with a peak of 2,162 MiB.
+Its requests, bytes and tops were the same.
 
 | Query | Chunks | Requests | Bytes | Tiles asked for again | Peak memory, MiB | Seconds | Tops |
 |---|---|---|---|---|---|---|---|
