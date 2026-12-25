@@ -2251,7 +2251,7 @@ The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
 up to 463 MiB of 400 in what was measured, for a large raster on one thread. The
 smaller the budget, the larger that part can be: a raster of 6,000 by 6,000
-cells from a file, written by `write_cog`, took 186 to 217 MiB of 200 on 8
+cells from a file, written by `write_cog`, took 186 to 218 MiB of 200 on 8
 threads, and 141 to 182 of 100 on one. A run that held more says so at its end.
 Where a job is stopped at a limit, give a budget well below it.
 

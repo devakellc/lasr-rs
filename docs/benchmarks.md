@@ -5255,6 +5255,18 @@ it comes, with 1 and with 8 threads:
 | `rasterize`, COG | 200 MiB | 0.0, -0.6 % | +19.7, +23.3 % | +22.3, +21.9 % | +1.1, +1.7 % |
 | `write_las`, in chunks | 300 MiB | -1.8, +4.0 % | +35.6, +40.4 % | +20.9, +34.0 % | +2.0, +37.6 % |
 
+All figures above are from before the join with phase 6 and D459. After it, three
+runs each on 2026-12-25, one codegen unit, as glibc comes and with D436:
+
+| Run | Budget | As it comes | With D436 | CPU time, s |
+|---|---|---|---|---|
+| `load_raster`, COG, 8 threads | 200 MiB | 299 to 331 | 187 to 218 | 11.0 to 11.7, 11.0 to 11.4 |
+| `write_las`, in chunks, 16 threads | 300 MiB | 219 to 251 | 169 to 174 | 20.7 to 21.0, 20.1 to 20.4 |
+
+The second had held 917 to 975 MiB as glibc comes. Its input was made anew by
+the same rule, and the program has changed: which of them lowered the figure was
+not looked into.
+
 ## P6c-1: lasR's own tests
 
 `tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
