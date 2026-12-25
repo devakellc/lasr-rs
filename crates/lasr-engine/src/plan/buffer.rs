@@ -158,6 +158,7 @@ impl Buffer {
 /// What a plan and a log say after the buffer of a run, of that of the pieces of files
 /// that are run alone ([`Chunks::width_of_pieces`](super::Chunks::width_of_pieces)).
 pub(crate) fn of_pieces(width: Option<f64>) -> String {
+    let width = width.filter(|width| *width > 0.0);
     width.map_or(String::new(), |width| {
         format!(", and {width} for the pieces of a file, from that file")
     })

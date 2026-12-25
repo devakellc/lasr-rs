@@ -264,10 +264,12 @@ fn the_estimates_of_pieces_count_their_buffers() {
     ]);
     let of = |catalog: Value| -> Vec<ChunkEstimate> {
         let input = Input::of(&text(&files, &catalog, &stages));
-        let mut settings = ReadSettings::default();
-        settings.split = Split {
-            target: 100,
-            max_depth: 3,
+        let settings = ReadSettings {
+            split: Split {
+                target: 100,
+                max_depth: 3,
+            },
+            ..ReadSettings::default()
         };
         let plan = ReadPlan::new(
             &input.pipeline,

@@ -150,7 +150,7 @@ fn a_file_has_a_line_for_each_tenth() {
 #[test]
 fn the_log_has_the_buffer_of_pieces() {
     let dir = Dir::new();
-    let run = Processing {
+    let mut run = Processing {
         reads_points: true,
         is_streaming: false,
         buffer: 0.0,
@@ -163,6 +163,10 @@ fn the_log_has_the_buffer_of_pieces() {
     LogFile::create(&text(&dir, "log.txt"), &run).unwrap();
     let said = "\n  Buffer: 0.0, and 11.25 for the pieces of a file, from that file\n";
     assert!(dir.read("log.txt").contains(said));
+    // One of 0 is none.
+    run.buffer_of_pieces = Some(0.0);
+    LogFile::create(&text(&dir, "none.txt"), &run).unwrap();
+    assert!(dir.read("none.txt").contains("\n  Buffer: 0.0\n"));
 }
 
 #[test]

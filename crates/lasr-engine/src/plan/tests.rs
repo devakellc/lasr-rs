@@ -724,7 +724,8 @@ fn the_pieces_of_a_file_alone_are_those_of_a_run_over_it() {
         result.unwrap();
         chunks
     };
-    let buffer = asked(3.0);
+    // Wider than a piece, so that the points of others than the next ones are in it.
+    let buffer = asked(11.0);
     let of_run = Chunks::new(sources(&boxes), &Cutting::default()).unwrap();
     let all = cut(of_run.with_buffer_of_pieces(buffer));
     let scaling = [Scaling::new(0.01, 0.0).unwrap(); 2];
@@ -760,12 +761,24 @@ fn the_pieces_of_a_file_alone_are_those_of_a_run_over_it() {
                 assert_eq!(width, 0.0);
                 continue;
             }
-            assert_eq!(width, 3.0);
+            assert_eq!(width, 11.0);
             assert_eq!(chunk.kept(), other.kept());
             assert_eq!(chunk.region(source), other.region(0));
             let found = places(&chunk, source);
             assert!(found.contains(&Place::Buffer));
             assert!(found == places(&other, 0));
+            // Whose each point of the buffer is, which counts for triangles.
+            let owners = Owners::new(&all, &chunk, |_| true);
+            let of_other = Owners::new(&alone, &other, |_| true);
+            for (at, _) in found
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| **p == Place::Buffer)
+            {
+                let [x, y] = [at / 66, at % 66].map(|at| at as f64 - 2.0);
+                let whose = owners.whose(source, x, y);
+                assert_eq!(whose, of_other.whose(0, x, y), "{x} {y}");
+            }
         }
     }
     assert_eq!(at, all.len());
