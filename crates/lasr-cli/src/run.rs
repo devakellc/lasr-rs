@@ -14,7 +14,7 @@ use lasr_engine::ending::{EndedBy, Ending};
 use lasr_engine::engine::{Ended, Engine, Message, Outlook, RunKind, Settings};
 use lasr_engine::listing::Listing;
 use lasr_engine::output::{OutputPath, held_open, write_text};
-use lasr_engine::platform::{Interrupt, raise_open_files};
+use lasr_engine::platform::{Interrupt, limit_arenas, raise_open_files};
 use lasr_engine::prepare::{MAX_IO_CONCURRENCY, MIN_MEMORY, Planned, Prepared, RunOptions};
 use lasr_engine::result::to_json;
 use lasr_engine::runner::Pool;
@@ -279,6 +279,8 @@ fn planned(
 ) -> Result<(), Failure> {
     let mut told = Vec::new();
     let prepared = Prepared::read(pipeline, options).map_err(refused)?;
+    // The budget is known, and no thread was started for the files of the catalog.
+    limit_arenas(prepared.settings.memory, prepared.settings.threads);
     warn(&mut told, prepared.warnings().iter().cloned());
     let catalog = prepared.catalog().map_err(refused)?;
     match prepared.plan(&catalog) {

@@ -8,6 +8,8 @@
 //! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
 //! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
 //!   what `File::sync_all` does not fall back to (EN-37);
+//! - [`limit_arenas`] is for a program that knows its budget: how much of what was
+//!   freed the allocator of Linux may keep (EN-22, D436);
 //! - [`raise_open_files`] and [`outlive_file_size_limit`] are for a program that
 //!   starts, about the limits it was given (D230, D434).
 //!
@@ -334,6 +336,51 @@ pub fn raise_open_files() {
 pub fn outlive_file_size_limit() {
     #[cfg(unix)]
     signal::take_file_size();
+}
+
+/// About what an arena of glibc keeps of the memory that a run freed: 35 to 60 MiB in
+/// what was measured (docs/benchmarks.md, D436).
+const KEPT_BY_ARENA: u64 = 50 << 20;
+
+/// The arenas for a run with this budget and so many threads: as many as may keep a
+/// quarter of the budget, and two at least; `None` where that is one for each thread.
+fn arenas(budget: u64, threads: usize) -> Option<i32> {
+    let arenas = (budget / 4 / KEPT_BY_ARENA).max(2);
+    let is_fewer = usize::try_from(arenas).is_ok_and(|arenas| arenas < threads);
+    i32::try_from(arenas).ok().filter(|_| is_fewer)
+}
+
+/// Has glibc share so few arenas among the threads of a run that what they keep stays
+/// small beside its budget (EN-22, D436). Where glibc is not the allocator it does
+/// nothing.
+///
+/// glibc gives nearly every thread an arena of its own, and each keeps what was freed
+/// in it. The points of a run are made and freed on whichever thread is free, so that
+/// a run on 16 threads held three times a budget of 300 MiB, and nine times what it
+/// had allocated.
+///
+/// For a program, once it knows the budget and before it starts the threads of the
+/// run: an arena that is there stays. A library leaves the allocator to the process
+/// that calls it: a program that embeds this crate and gives a run a small budget calls
+/// this itself, or sets `MALLOC_ARENA_MAX`. Whoever set that variable, or the arenas in
+/// `GLIBC_TUNABLES`, is obeyed.
+pub fn limit_arenas(budget: u64, threads: std::num::NonZeroUsize) {
+    let Some(arenas) = arenas(budget, threads.get()) else {
+        return;
+    };
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let tunables = std::env::var_os("GLIBC_TUNABLES").unwrap_or_default();
+        let is_told = std::env::var_os("MALLOC_ARENA_MAX").is_some()
+            || tunables.to_string_lossy().contains("glibc.malloc.arena_");
+        if !is_told {
+            // SAFETY: the call takes two numbers and no pointer, and locks what it
+            // changes. That it fails, which it says, leaves glibc as it was.
+            unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas) };
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = arenas;
 }
 
 /// The handler of the signals of Unix.
@@ -891,6 +938,22 @@ mod system {
 // How the numbers fit the system is in tests/platform.rs, a process of its own.
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn arenas_go_by_the_budget() {
+        let of = |mib: u64, threads| super::arenas(mib << 20, threads);
+        // Two at least, however small the budget is.
+        assert_eq!([0, 300, 599].map(|mib| of(mib, 16)), [Some(2); 3]);
+        let budgets = [600, 1024, 2048, 4096];
+        assert_eq!(budgets.map(|mib| of(mib, 36)), [3, 5, 10, 20].map(Some));
+        // As many as there are threads is what glibc does.
+        assert_eq!(
+            [(4096, 16), (1024, 5), (300, 2), (0, 1)].map(|(m, t)| of(m, t)),
+            [None; 4]
+        );
+        assert_eq!(of(1024, 6), Some(5));
+        assert_eq!(super::arenas(u64::MAX, usize::MAX), None);
+    }
+
     #[test]
     fn only_a_late_interrupt_ends_the_program() {
         use std::time::Duration;
