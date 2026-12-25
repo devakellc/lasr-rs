@@ -67,8 +67,17 @@ fn held(columns: &[Vec<i32>; 3], freeze_distance: f64) -> [u64; 2] {
 
 #[test]
 fn it_holds_no_more_than_it_says() {
-    // The threads and what they keep come before.
-    held(&cloud(20, 10), 0.5);
+    // A thread of rayon takes about 4 KB when it first looks for work, whenever that is. So
+    // there are few, all of them there and asked before the measurement.
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4);
+    pool.build().unwrap().install(|| {
+        rayon::broadcast(|_| ());
+        held(&cloud(20, 10), 0.5);
+        check();
+    });
+}
+
+fn check() {
     // Just beyond a power of two, where a list has doubled.
     let rows = [16_500, 132_000];
     for &points in &rows[..if cfg!(debug_assertions) { 1 } else { 2 }] {
