@@ -3562,7 +3562,8 @@ a neighbour, or the area of a query.
   to select the point intervals to decode. The LAX reader is a port of the
   index code vendored in lasR (`lasindex`, `lasquadtree`, `lasinterval`,
   Apache-2.0). A remote source is not probed for a `.lax` file, and no setting
-  asks for it (D183). Indexes embedded in a LAZ file are not used.
+  asks for it (D183). A local LAZ file without one is looked into for an index
+  of its own (IO-71), which is used in the same way.
   - The index is asked for a rectangle or a circle, its edge included, the
     two kinds lasR asks for. The intervals it gives are those of the cells
     the region touches, joined when at most 999 records lie between them, as
@@ -3658,7 +3659,7 @@ a neighbour, or the area of a query.
   way: a file decodes its own pieces and gives its neighbours their strips
   (OQ-9, OQ-192).
 - **IO-51.** The engine never writes index files next to the inputs unless
-  the pipeline contains `write_lax` (section 12, V4).
+  the pipeline contains `write_lax` (ST-37, section 12, V4).
 
 A file is decoded once per run even with buffers as long as the edge strips of
 the running chunks fit what waits (IO-50) and its neighbours are of one window
@@ -3666,6 +3667,32 @@ of the plan: 4,096 chunks, 128 sources (OQ-9).
 
 A cache of the edge strips of every decoded file, with which each file would be
 decoded once per run even with buffers, saves little (OQ-9).
+
+- **IO-71.** *Making an index.* A port of `LASio::write_lax`, `LASindex` and
+  `LASinterval` as lasR has them. The cells have a side of 10 when the box of the
+  header is below 1,000 wide and high, 100 below 10,000 and so on; four cells
+  with fewer than 100,000 points together become the one above them, again and
+  again; a cell starts with an interval for each run of records with fewer than
+  1,000 others between them, and the smallest gaps are closed until there are at
+  most 20 intervals for each cell of the index, all together.
+  - The cells, their counts and the number of intervals are lasR's. Among gaps of
+    one length lasR closes them in the order of its hash table, which differs
+    between builds; here the first are closed. The order of the cells in the file
+    is by their number.
+  - While the points are read at most two million intervals are held, 32 MB: when
+    there are more the smallest gaps are closed early. Files whose points lie in
+    the order of their flight or in tiles stay far below that. The points may be
+    counted in parts on any thread, which are put together in their order.
+  - *Inside a LAZ file* the index is an extended record at the end, of the user
+    `LAStools` with the number 30, that the LASzip record names by a number and
+    a place and that the header does not count. LASlib's readers find it so. One
+    that lies about its place is not used, with the warning of IO-48. A `.lax`
+    file beside the LAZ file comes first, as in LASlib, but LASlib takes the one
+    inside when the one beside is damaged, and lasr-rs reads the file without
+    (V469).
+  - A LAZ file whose last 8 bytes are the place of its chunk table, as programs
+    that cannot seek write it, and one whose LASzip record names other records,
+    cannot hold an index and are refused.
 
 ### 5.10 Writing point clouds
 
@@ -4172,8 +4199,7 @@ and optional connections to earlier stages by identifier.
   `stage 3, 'triangulate'`, the place counted from 1 among the elements of
   `pipeline`, and goes on, by the phase of the stage in section 8:
   - a phase of the plan: "is not supported yet: it is planned for phase 3 of
-    lasr-rs", or for `write_lax` "is not supported: it is optional in phase
-    5 of lasr-rs". What of the stage is meant is said when it is not all of
+    lasr-rs". What of the stage is meant is said when it is not all of
     it: "with `connect`" for `rasterize`;
   - deferred: "is not supported: it is deferred to a later version", with the
     reason;
@@ -5599,7 +5625,7 @@ this document says otherwise.
 | `neighborhood_metrics` | internal | 4 | |
 | `write_las` with `.copc.laz` | `write_copc` | 5 | |
 | `write_cog` | `write_cog` | 5 | Built |
-| `write_lax` | `write_lax` | 5 | Optional |
+| `write_lax` | `write_lax` | 5 | Built |
 | `write_vpc` | `write_vpc` | Deferred | Needs footprints in WGS 84 (OQ-12) |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
 | `aggregate`, `callback`, `xptr`, data-frame reader | same | Not planned | They run R or Python code |
@@ -6172,6 +6198,40 @@ needs are in their own requirements, and where the table names another.
   D253: 164.04 feet, where lasR has 15.24 (V316, which P3c-1a writes). A stage
   after it sees the new order; ordinals (EN-21) are those after the sort. The CRS
   is the one that the points have at its place, after a `set_crs` before it.
+- **ST-37.** `write_lax` makes the spatial index (IO-71) of every local LAS and
+  LAZ file of the catalog, those that are `noprocess` or that no query meets too,
+  and gives no result. It takes no `filter`, `output` or `connect` and needs no
+  points. It runs before the first chunk wherever it stands, as in lasR, so that
+  the same run reads with what it made.
+  - A file with an index, beside or inside, is passed over. When that index
+    cannot be used a warning says so and names `overwrite`, with which every index
+    is made anew. A file without points gets none.
+  - The index is the `.lax` file beside the file, by the name that the source was
+    given with. With `embedded` that of a LAZ file goes into it, and that of an
+    uncompressed file beside it, as in lasR.
+  - A file that takes its index inside is replaced by a copy (EN-37): written
+    beside it under another name, on the disk, opened again and looked at, and
+    only then renamed. It keeps its mode, and not its owner, its access lists,
+    its hard links or its time. At most as many copies as files are indexed at
+    once need room on the disk. Before a file is replaced, and before a `.lax`
+    gets its name, the source must be the file that was read, by its identity,
+    its length and its times, else the run ends. Before a rename that look is
+    the last step, after all that takes time. What another program puts there
+    between these two calls of the system is lost: no other program may write
+    the files during the run.
+  - Refused with the plan, `lasr plan` included, before anything is written: a
+    remote source; a COPC file or an EPT dataset (OQ-415); two sources with one
+    `.lax` that the run would write, such as `a.las` and `a.laz`, also with
+    `embedded`: a reader takes it before an index inside; `embedded` with
+    `overwrite` where a `.lax` lies beside the LAZ file and would win over the
+    one inside (OQ-416); a file that cannot hold an index (IO-71) or that the
+    user may not write to; a second `write_lax`.
+  - An error in a file ends the run, also one that keeps going (EN-44), since what
+    follows may be read with the indexes (OQ-418). The files that were done keep
+    theirs, which are right.
+  - Files are indexed side by side as the budget allows (EN-24). One needs, for
+    each thread and one more, the compressed bytes of a chunk and 40 bytes for
+    each of its points, and at most 160 MB for the index.
 - **ST-23.** `sampling_voxel`, `sampling_pixel` and `sampling_poisson` have the
   seed of their place (EN-41), and `sampling_pixel` with `max` or `min` reads an
   attribute that a cloud lacks as 0, with the warning of DM-6. In the order of
@@ -7427,6 +7487,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V461 | GDAL takes the CRS of a FlatGeobuf file from its code when it has one. When it does not know the code, the CRS is one without a name and without a word, even with a sound WKT beside it; and it does not read two codes, `32617+5703`, in `code_string` (GDAL 3.8.4; `tests/golden/flatgeobuf/gdal.json` has a code alone and a WKT alone) | A code stands beside a WKT only when the EPSG table has it (IO-70) | The CRS of the source is not lost |
 | V462 | The Rust library of FlatGeobuf (7.2.0) refuses a file with a header or a feature of more than 10 MiB; GDAL 3.8.4 opened one with a header of 256 MiB | A header above 10 MiB is an error, a feature above it a warning (IO-70) | A header is long only by thousands of names; GDAL and QGIS read the features |
 | V463 | Of a FlatGeobuf file without an index GDAL offers neither a fast spatial filter nor a feature by its place: in a file of a million points, 0.7 s for a window of 99 points and 0.5 s for one feature, and with the index 0.8 ms and 0.01 ms. QGIS reads such files through GDAL (run in the reference image) | Every file with a feature has the index (IO-70) | - |
+| V465 | `write_lax` passes over a COPC file without a word, and indexes the others | Refused, with a message that names the file (ST-37, OQ-415) | The user asked for an index that is not made |
+| V466 | `write_lax` with `embedded` and `overwrite` on a LAZ file that holds an index writes the new one over the old and then two numbers over bytes 69 to 84 of the header, a part of the name of the program that made the file: `LASindex::append` has no place of the record then (read in the source) | The old index is replaced, and nothing else of the file changes (IO-71) | The header is not damaged |
+| V467 | `write_lax` with `embedded` on a LAZ file whose chunk table is found by its last 8 bytes puts the index behind them, after which no reader finds the table (read in the source) | Refused (IO-71) | The file stays readable |
+| V468 | `write_lax` with `embedded` changes the file in its place, so that a run which is stopped then leaves a damaged file; one with `embedded` and `overwrite` leaves a `.lax` beside it, which every reader takes before the new index | The file is replaced by a copy once that is complete; a `.lax` beside it is refused (ST-37, OQ-416) | The inputs are the data of the user |
+| V469 | LASlib reads the index inside a LAZ file when the `.lax` beside it cannot be read | The file is read without an index, with the warning of IO-48 (IO-71) | One rule: the first index that is there counts, and the warning says how to make it anew |
 | V470 | `spikefree` takes the middle of the box of the points, rounded to a whole number, off every coordinate in double precision (`Spikefree.cpp`; read). The coordinates are rounded before that, at Y 4,379,000 to 2⁻³⁰, some 10⁻⁹. Its tests are exact, but on these numbers: a point that the file has on a side comes to lie beside it, in one triangle or the other, and four points on one circle no longer do. The noise of V296 has no part in it, and the same file gives the same raster. On a strip of a benchmark tile, 425,858 points, lasR's code changes 37 of 33,000 cells of 0.5 m when it gets the stored whole numbers instead. Of the 185 cells there that are more than 1 mm from those of lasr-rs, 18 go by this alone. Exact numbers in the test of the circle alone change 2 cells: nearly all of it is points on a side (lasR's code compiled alone, whose raster is that of the reference image in every cell) | Every test is on the whole numbers that are stored (AL-1, AL-6): a point on a side is on it, and one rule says which triangle is asked (AL-7) | EN-40; `docs/benchmarks.md`, P3b-3b |
 | V471 | `write_cog` takes the crowns of `region_growing`, and its default, `bilinear`, makes overviews whose cells hold means of the numbers of trees (`writecog.cpp`, read; the pair runs in the reference image) | An error at plan time (IO-60, D435); `region_growing` writes the crowns as a GeoTIFF | A mean of two numbers is the number of another tree |
 | V472 | A `stop_if` between two stages that write triangles runs, and queries that overlap write the triangles that they share once each: `MixedConifer.las`, two rectangles, `triangulate` with an `output` before and after a `stop_if` that stops the first; the first file has 58,030 triangles, of which 45,233 differ, the second the 32,354 of the second query (run in the reference image) | An error at plan time (ST-33, D437): the `stop_if` stands before the first of them, or there are two runs | A file of the run has each triangle once (D420), and a point keeps one owner for all stages |
@@ -7737,6 +7802,11 @@ they stay cheap:
 | OQ-398 | A COPC file whose hierarchy has more entries than lasr-rs reads, 8,388,608 (D87): only a deep octree of few points in a node comes to that. Options: (a) the writer refuses it, after the points were sampled and written; (b) it writes the file, which other readers may take and lasr-rs does not; (c) the bound of the reader is raised for all files, 268 MB of entries being its cost now. Built: (a). Recommendation: (a), as no run should write what the next one refuses; undone by taking out one check. Answered on 2026-12-24 (D425): (a) | Answered; built |
 | OQ-399 | The order of the entries in a page of the hierarchy, and the density of the cube, which COPC 1.0 leaves free. The files of lasR, and some of PDAL, have the entries in no order. Options: (a) by depth, X, Y and Z in each page, and `spacing` the side of the cube over `density`, both asserted of our files (section 10a of the plan, 14 and 15) and asked of no file that is read; (b) free, and not asserted. Built: (a). Recommendation: (a): the same points give the same bytes (IO-67). Answered on 2026-12-24 (D426): (a) | Answered; built |
 | OQ-412 | The values of a triangulation when a stage between `triangulate` and the stage that takes it has changed them, such as `transform_with` with `-`. lasR reads them anew, so that a terrain model asked for after the normalisation is 0 everywhere (V403). Options: (a) those at the place of `triangulate`; (b) as lasR. Recommendation: (a): it gives the terrain model that whoever writes the stages in this order wants. For (b) the stages that take a triangulation would read the cloud again. Answered on 2026-12-24 (D422): (a) | Answered; built |
+| OQ-415 | What `write_lax` does with a COPC file or an EPT dataset, which has an octree. lasR passes over a COPC file without a word (V465). Options: (a) the run is refused; (b) the file is passed over with a warning, so that a directory of mixed files can be indexed; (c) as lasR. Recommendation: (a), as the most careful; (b) is a change of a few lines. Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
+| OQ-416 | `embedded` with `overwrite` where a `.lax` lies beside the LAZ file. Every reader takes that one first, so that the new index would never be used. Options: (a) refused, with the advice to delete it; (b) the run deletes it once the new index is in its place; (c) as lasR, both stay (V468). Recommendation: (a), since a run deletes no file that it did not make (D206). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
+| OQ-417 | When the files that take their index inside are replaced. Options: (a) before the chunks, each by a complete copy, as lasR orders it; (b) at the end of the run, with the other outputs, the indexes held in memory until then. With (b) a run with `overwrite` would read with the old index, which may be the wrong one that the user replaces; with (a) a run that fails later has changed its inputs, though only by a right index. Recommendation: (a). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
+| OQ-418 | A file that cannot be indexed, for damaged points or a full disk, in a run that keeps going (EN-44). Options: (a) the run ends; (b) a warning, and the run goes on without that index: a run that only indexes would then end well with an index missing. Recommendation: (a). Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
+| OQ-419 | Whether an index inside a LAZ file is used by every run, also of a pipeline without `write_lax`. Until now it was not (IO-48). Options: (a) yes, two more reads, of 60 and 4 bytes, for a local file whose LASzip record names a record; (b) only once a setting asks. Recommendation: (a): lasR reads them, and what `embedded` writes would be of no use. Answered on 2026-12-24 by the main session, on the owner's delegation of 2026-12-23: (a) | Answered; built by P5b-2 |
 | OQ-445 | A `stop_if` that stops a query between two stages that write triangles, `triangulate` with an `output` or `hulls`, where queries share points. D424 asks for each stage which queries are stopped before it, and a point keeps one owner for all of them. Options: (a) an error at plan time that names the three stages; (b) an owner for each such stage, a byte more for each point and stage; (c) the owner of the first stage for all, by which triangles are missing from the file of the last. Built: (a). Recommendation: (a), as the pipeline is rare, two runs do the same, and nothing is lost in silence; undone by (b), which refuses nothing. Answered on 2026-12-24 (D437): (a) | Answered; built |
 
 ## 15. References
@@ -7865,7 +7935,7 @@ its stage's parameter needs (phase 3 onwards).
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `experimental_writer` | boolean |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `embedded`, `overwrite`, `experimental_writer` | boolean |
 | `matrix`, `ws_lut`, `bbox` | array of numbers |
 | `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
 | `svd`, `neighborhood_metrics`: `r` | number |
@@ -10350,3 +10420,11 @@ The limit on the size of files (2026-12-24):
 The limit on processor time (2026-12-25):
 
 - EN-45 and CL-1 have `SIGXCPU`, with the exit status 152. New: D439.
+
+P5b-2, `write_lax` (2026-12-24):
+
+- IO-71 says how an index is made and where it lies inside a LAZ file, and ST-37
+  what the stage does. IO-48 now reads an index inside a local LAZ file, which it
+  passed over before, and the error of an index that the points show to be wrong
+  (D191) names the stage. EN-8 has one message less.
+- New: V465 to V469, OQ-415 to OQ-419.

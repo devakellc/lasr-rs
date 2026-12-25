@@ -2063,6 +2063,55 @@ the tiles are compressed with Deflate, not with Zstandard; each band has tiles
 of its own; a cell that holds NaN does not spread through the overviews; and an
 old `.ovr` beside the file is removed.
 
+### `write_lax`
+
+Makes the spatial index (LAX) of every LAS and LAZ file of `build_catalog`, with
+which a query or a buffer reads only the parts of a file that it needs. lasR and
+LAStools read the same indexes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `embedded` | `false` | `true` puts the index into each LAZ file; an uncompressed file gets it beside, all the same |
+| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over |
+
+It takes neither `filter` nor `output`, and may stand before the reader, which
+every pipeline has. Wherever it stands, the indexes are made first, of all files,
+before any point is read for the other stages: these already use them. During that
+time the progress stays at 0.
+
+Without `embedded` the index of `a.laz` is `a.lax` in the same directory, and
+the file itself is not touched. **With `embedded` your LAZ files are replaced**,
+each by a copy with the index at its end, once that copy is complete; its points
+and its header stay as they are. There must be room on the disk for the copies
+of the files in work, up to two for each thread. A copy has the mode of the old
+file, but not its owner nor its hard links. A run that fails or is stopped
+leaves every file whole, with an index or without. **No other program may write
+these files during the run**: one that changed is found and left as it is, and
+the run ends, but not when the change comes in the very moment in which the copy
+takes the name of the file.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "write_lax"}
+  ]
+}
+```
+
+These are refused before anything is written: files on a server; COPC files and
+EPT datasets, which have an index of their own; `a.las` beside `a.laz`, also
+with `embedded`, since `a.lax` would be read for both; and `embedded` with
+`overwrite` for a file that has a `.lax` beside it, which every program would
+read first: delete it before.
+
+When a run ends with the error that an index is not that of its file, or warns
+that one is not used, `"overwrite": true` puts it right.
+
+Unlike lasR: COPC files are refused and not passed over, and a LAZ file is never
+changed in its place.
+
 ## From points to a terrain model
 
 The stages above in one pipeline: noise is found and deleted, the ground is
@@ -2208,7 +2257,6 @@ a later version.
 
 | Stages | State |
 |---|---|
-| `write_lax` | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 
@@ -2226,7 +2274,8 @@ What a user can notice, beside the "Unlike lasR" of the stages:
   `--allow-missing` is given. lasR goes on with a hole.
 - The files of a directory are read in the order of their names on every
   machine.
-- No `.lax` file is written beside the sources. One that is there is used.
+- No `.lax` file is written beside the sources, unless the pipeline has a
+  `write_lax`. One that is there is used.
 - LAS 1.5 is refused.
 - A file that is given twice is refused, not read twice.
 - `skew`, `kurt` and `mode` can differ from lasR's in cases where lasR's depend

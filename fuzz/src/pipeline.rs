@@ -267,6 +267,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
             | Operation::Sort { .. }
+            | Operation::WriteLax { .. }
             | Operation::LoadRaster { .. }
             | Operation::WriteCog { .. }
             | Operation::LoadMatrix { .. }
@@ -579,6 +580,15 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*res, ["res_x", "res_y", "res_z"].map(|k| number(k, all)));
             assert_eq!(f64::from(*n), number("n", 6.0));
             assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::WriteLax {
+            embedded,
+            overwrite,
+        } => {
+            assert_eq!(
+                [*embedded, *overwrite],
+                ["embedded", "overwrite"].map(boolean)
+            );
         }
         Operation::Sort { spatial } => {
             assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));

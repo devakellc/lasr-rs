@@ -533,6 +533,13 @@ pub enum Operation {
         /// Whether they are put in that order.
         spatial: bool,
     },
+    /// `write_lax` (ST-37): the spatial indexes of the files of the run.
+    WriteLax {
+        /// Whether that of a LAZ file goes into the file.
+        embedded: bool,
+        /// Whether an index that is there is made anew.
+        overwrite: bool,
+    },
     /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
     /// simulation finds.
     ClassifyWithCsf {
@@ -706,6 +713,7 @@ impl Operation {
             Self::FilterGrid { .. } => "filter_grid",
             Self::ClassifyWithIvf { .. } => "classify_with_ivf",
             Self::Sort { .. } => "sort",
+            Self::WriteLax { .. } => "write_lax",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
@@ -735,6 +743,7 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::WriteLax { .. }
             | Self::Focal { .. }
             | Self::PitFill { .. }
             | Self::LoadRaster { .. }

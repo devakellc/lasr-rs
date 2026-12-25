@@ -97,11 +97,12 @@ pub(super) fn made<'p, 'c: 'p>(
 ) -> Result<Slot<'p>, Refused> {
     let operation = setup.stage().operation();
     Ok(match operation {
-        // Done by the reading, by the plan and by `StageRun::crs`. A `nothing` has the
+        // Done by the reading, by the plan, by `StageRun::crs` and before the chunks. A `nothing` has the
         // points read by its description, and costs nothing here (QR-1).
         Operation::Reader(_)
         | Operation::StopIf(_)
         | Operation::SetCrs { .. }
+        | Operation::WriteLax { .. }
         | Operation::Nothing { .. } => None,
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),

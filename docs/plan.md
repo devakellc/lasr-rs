@@ -1588,9 +1588,9 @@ Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
 IO-69) and `write_cog` (IO-60; P5a-2, built).
 
-Part 5b needs the vector model of phase 4: FlatGeobuf (P5b-1, built: IO-70);
-optionally `write_lax`. The EPT forms of OQ-14 wait for a dataset that needs them
-(D416).
+Part 5b needed the vector model of phase 4 for FlatGeobuf (P5b-1, built: IO-70),
+and nothing for `write_lax` (P5b-2, built: ST-37). The EPT forms of OQ-14 wait
+for a dataset that needs them (D416).
 
 What D414, D415 and D417 ask for:
 
