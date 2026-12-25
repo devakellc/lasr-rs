@@ -477,6 +477,7 @@ with evidence; the step is named.
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D441 | The signals that a write can bring to a program that has a run | The threads that the library starts for a run block `SIGPIPE` and `SIGXFSZ`. On Linux both go to the thread that writes, so that the write fails with `EPIPE` or `EFBIG`; on macOS, which sends them to the process, a pipe that a run opens is told to send none; and the handlers and the threads of the program stay untouched (BN-5). Nothing is written on the thread of the caller | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D443 | Which signal ended a run, in the report | A member of its own, `signal`: `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGXCPU` when one ended the run, with the same names on Windows, else null. So it is null too when the program that has lasr-rs inside stopped the run. `error` stays null unless the run failed, as the documentation has promised. It only adds to the format | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5135,17 +5136,20 @@ pub trait Execute: Sync {
   have the outputs, which is in that of no stage, that of chunks side by side
   added up; the I/O counters of IO-13; the peak memory; the plan estimates
   beside the measured values; skipped units (IO-17), failed chunks (EN-44),
-  points outside declared bounds (DM-24), the warnings, the partial outputs that
-  were kept (EN-39) and the files that a failed run had given their names
-  (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
-  and 1,000 tiles, the first in the order of the chunks or of the catalog, and
-  counts the others. Of warnings and of failed chunks no more than these are
-  printed either. The time of a stage that gets batches (EN-26, EN-27) is the
-  sum over them, several of which run at once. The points of a stage are those
-  of the chunks that did not fail. A value that is not known is `null`: the
-  bytes read when a source is local (OQ-213), and what a chunk took in truth.
-  The report is the same for any number of threads, but for times, memory and
-  what depends on time by its nature, such as the counters of IO-13.
+  points outside declared bounds (DM-24), the warnings, the partial outputs
+  that were kept (EN-39) and the files that a run which failed or was
+  interrupted had given their names: of the chunks that were done and of the
+  end of the run (D454, EN-45), those of a chunk that failed with the chunk.
+  Each list names 1,000 entries at most, of skipped units 1,000 pages and 1,000
+  tiles, the first in the order of the chunks or of the catalog, and counts the
+  others. Of warnings and of failed chunks no more than these are printed
+  either. The time of a stage that gets batches (EN-26, EN-27) is the sum over
+  them, several of which run at once. The points of a stage are those of the
+  chunks that did not fail; those that come into the reader are all that it
+  decoded, since chunks can share what is decoded. A value that is not known is
+  `null`: the bytes read when a source is local (OQ-213), and what a chunk took
+  in truth. The report is the same for any number of threads, but for times,
+  memory and what depends on time by its nature, such as the counters of IO-13.
 
 ## 7. Filters, metrics and spatial indexes
 
@@ -10632,6 +10636,8 @@ P6-0, the plan of phase 6 (2026-12-24):
   where queries overlap, come with the branch `query-rim`. The figures are in
   `docs/benchmarks.md`, P6-0.
 - D443: the report names the signal that ended a run (EN-49).
+- D454: `new_files` has the files of finished chunks too (EN-49), which the report
+  left out. EN-49 says what the points of the reader count.
 
 P6c-1, lasR's own tests (2026-12-25):
 

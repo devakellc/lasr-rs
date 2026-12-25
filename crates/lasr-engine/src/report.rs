@@ -277,10 +277,16 @@ impl RunReport {
         self.kept.push(number, file.to_string_lossy().into_owned());
     }
 
-    /// Adds an output of a run that failed when it had given this one its name.
+    /// Adds an output that has its name, and is whole, of a run that failed or was
+    /// interrupted: those of chunks first, in the order of these.
     pub fn new_file(&mut self, name: &str) {
         let number = self.new.named.len() as u64 + self.new.others;
         self.new.push(number, name.to_owned());
+    }
+
+    /// Counts more outputs of that kind, which are not named.
+    pub fn other_new_files(&mut self, count: usize) {
+        self.new.others += count as u64;
     }
 
     /// The report as JSON, with a line end at its end. A number that is not

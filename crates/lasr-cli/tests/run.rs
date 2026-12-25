@@ -598,6 +598,52 @@ fn a_run_that_fails() {
     assert_eq!(told["failed_chunks"]["listed"][0]["index"], 0);
 }
 
+/// The report of a run that failed names every file that is there (D454): those of a
+/// chunk that failed are with the chunk, and here it has none.
+#[test]
+fn the_files_that_a_failed_run_leaves_are_told() {
+    for option in ["", r#""independent_files": true"#] {
+        for keep_going in [false, true] {
+            let scratch = Scratch::new();
+            let damaged = damaged(&scratch);
+            let [west, east] =
+                ["west", "east"].map(|name| data(&format!("synthetic/edges/tiles/{name}.las")));
+            let outputs = ["o/*.tif", "o/*.laz"].map(|name| in_json(Path::new(&scratch.at(name))));
+            let stages = format!(
+                r#", {{"algoname": "rasterize", "res": 20, "method": "max", "output": {}}},
+                   {{"algoname": "write_las", "output": {}}}"#,
+                outputs[0], outputs[1]
+            );
+            let file = scratch.pipeline(&[&west, &east, &damaged], &stages);
+            if !option.is_empty() {
+                let text = fs::read_to_string(&file).unwrap();
+                let with = format!(r#""algoname": "build_catalog", {option},"#);
+                let text = text.replacen(r#""algoname": "build_catalog","#, &with, 1);
+                assert!(text.contains(option));
+                fs::write(&file, text).unwrap();
+            }
+            let report = scratch.at("report.json");
+            let mut arguments = vec!["run", &file, "--report", &report];
+            arguments.extend(keep_going.then_some("--keep-going"));
+            let (status, _, error) = run(&arguments);
+            assert_eq!(status, Some(1), "{error}");
+            let told = report_at(&report);
+            let expected: &[&str] = match keep_going {
+                // The result names them.
+                true => &[],
+                false => &["west.tif", "west.laz", "east.tif", "east.laz"],
+            };
+            let of_run = &told["new_files"];
+            let names = of_run["listed"].as_array().unwrap().iter();
+            let names: Vec<_> = names.map(|n| Path::new(n.as_str().unwrap())).collect();
+            assert!(names.iter().all(|name| name.is_file()), "{names:?}");
+            let names: Vec<_> = names.iter().map(|n| n.file_name().unwrap()).collect();
+            assert_eq!(names, expected, "{told}");
+            assert_eq!(of_run["others"], 0);
+        }
+    }
+}
+
 /// Whoever reads the result may stop, and the disk of a redirection may be full:
 /// no panic, and a status that says that the result is not whole.
 #[cfg(target_os = "linux")]

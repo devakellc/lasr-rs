@@ -1,6 +1,7 @@
 //! The end of a run: what it gives, its last warnings, and its report (EN-9,
 //! EN-49).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Instant;
 
@@ -241,7 +242,9 @@ impl<'t, 'c> Closing<'t, 'c> {
             let named = files.filter(|file| settings.files.is_named(file));
             named.map(|file| file.name().to_owned()).collect()
         };
+        let mut of_failed = BTreeSet::new();
         let failed = failed.into_iter().flatten().filter_map(|(place, error)| {
+            of_failed.insert(place);
             let chunk = plan.chunks().get(place)?;
             Some(FailedChunk {
                 index: chunk.index(),
@@ -255,7 +258,21 @@ impl<'t, 'c> Closing<'t, 'c> {
             report.failed_chunk(chunk.index, &chunk.name, &chunk.error, &chunk.files);
         }
         if let Some(failure) = &error {
-            // What the run gave names to before it ended is there, and in no result.
+            // What the run gave names to before it ended is there, and in no result (D454).
+            // The files of a chunk that failed are with the chunk.
+            of_failed.extend(failure.chunk);
+            let first = settings.files.first_of_chunks();
+            let places = plan.chunks().iter().map(|chunk| chunk.place());
+            for place in places.filter(|place| !of_failed.contains(place)) {
+                for stage in stages.clone() {
+                    if let Some(file) = plan.outputs().of_chunk(stage, place)
+                        && (first.contains(&(place, stage)) || settings.files.is_named(file))
+                    {
+                        report.new_file(file.name());
+                    }
+                }
+            }
+            report.other_new_files(settings.files.of_chunks() - first.len());
             let chunk = failure.chunk.and_then(|place| plan.chunks().get(place));
             if let Some(chunk) = chunk {
                 let files = files_of(chunk.place());

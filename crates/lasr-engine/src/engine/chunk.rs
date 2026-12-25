@@ -705,7 +705,11 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let made = OfChunk::new(outputs, held, owned, counted, warnings);
         chunk.runner().push(self.joined, made)?;
         // Last: the entry of a chunk that fails names the files that it committed.
-        of_stages().for_each(|file| self.files.settle(file));
+        for stage in 0..until {
+            if let Some(file) = self.plan.outputs().of_chunk(stage, place) {
+                self.files.settle(file, place, stage);
+            }
+        }
         Ok(())
     }
 }

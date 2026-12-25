@@ -36,6 +36,11 @@ where a number is not finite. Some parsers take these words all the same, as
 Python's `json` does unless it is told otherwise, so to accept one from here is
 to accept a defect.
 
+Integers can be larger than 2^53, up to 2^64 - 1, such as a `bin` of very narrow
+bins: R and JavaScript, which read a number as a double, then round them. A name
+that is not UTF-8 is shown with U+FFFD for what is not. The file that a run
+writes has that very name, while the `location` of such a source opens nothing.
+
 The texts of errors, warnings and events are for people and can change with any
 version, and so can the order of the warnings. So can the order of the keys in
 an object, which has no meaning in JSON; the order of a list has one where it is
@@ -263,6 +268,7 @@ widths of the bins and the `uid` from the pipeline.
 | lost chunks, under `--keep-going` | 1 | yes, without them | `incomplete` | `null` | `null` |
 | failed | 1 | no | `failed` | a text | `null` |
 | was ended by a signal | 130, 143, 129, 152 | no | `interrupted` | `null` | its name |
+| did all, and a signal came while the result was being printed, or written to a pipe or a device | 130, 143, 129, 152 | no, or a part of it | `completed` | `null` | `null` |
 | was stopped by the program that has lasr-rs inside | | no | `interrupted` | `null` | `null` |
 | was refused, or ended before its plan was made | 2, or that of the signal | no | no report | | |
 
@@ -271,6 +277,10 @@ standard error says why. The files that an earlier run wrote to the names of
 `--report` and `--result` stay there as they were. **So a program looks at the
 exit status first**, and reads the files after that. When the file of `--result`
 cannot be written, a warning in the report names it.
+
+After a signal no report goes to a pipe or a device, but one that goes to a file
+is written. A second Ctrl-C, half a second or more after the first signal, ends
+the program at once, and then there may be no report at all.
 
 A program that has lasr-rs inside goes on after a run that it stopped, and a run
 that reads from a server can leave something there for a while:
@@ -296,14 +306,14 @@ can start beside them. The program `lasr` ends without waiting for them.
 | `threads` | integer | The threads that computed |
 | `memory` | object | `budget`, and `peak`, which is `null` where the system does not tell it, in bytes |
 | `plan` | object | Below |
-| `stages` | array | Of each stage `number`, its place in the pipeline, from 1 and with `build_catalog`, so that the reader after one is 2, `stage`, its name, `seconds`, `points_in` and `points_out`. Points are those of the chunks that did not fail; the seconds of all threads are added |
+| `stages` | array | Of each stage `number`, its place in the pipeline, from 1 and with `build_catalog`, so that the reader after one is 2, `stage`, its name, `seconds`, `points_in` and `points_out`. Points are those of the chunks that did not fail, but for the `points_in` of the reader, which counts what it read, for failed chunks too; the seconds of all threads are added |
 | `io` | object | Below |
-| `failed_chunks` | list | `index` of the chunk, from 0, its `name`, the `error`, and the `files` that it had written whole |
+| `failed_chunks` | list | `index` of the chunk, from 0, its `name`, the `error`, and the `files` that it had written whole, which are there and are named nowhere else |
 | `skipped_units` | object | Parts of COPC files and EPT datasets that `--allow-missing` left out: `pages` and `tiles`, each a list of `location`, `key`, `points`, `null` when it is not known, and `reason`. `other_points` of `tiles` are the points of the tiles that are not listed |
 | `outside_bounds` | list | Files with points outside the box that their header declares: `location`, `points`, and `without_owner`, those that belong to no chunk and were left out. `points` and `without_owner` beside the list are the sums |
 | `warnings` | list | Every warning |
 | `partial_files` | list | Incomplete files that `--keep-partial` kept |
-| `new_files` | list | Of a run that failed or was interrupted: the outputs that it had written whole by then, which are there and in no result |
+| `new_files` | list | Of a run that failed or was interrupted: every other output that it had written whole by then, and that is there under its name, those of chunks first and in the order of these. The files of a chunk that failed are with it in `failed_chunks` alone. Empty with the outcomes `completed` and `incomplete`, where the result names them |
 
 A *list* is an object with `listed`, an array with the first 1,000 entries, and
 `others`, the number of those that are left out.

@@ -569,6 +569,7 @@ fn files_of_failed(call: Call<'_>, failed: &[&str], whole: &[&str]) {
 /// EN-45, at every call in turn.
 #[test]
 fn an_interrupted_run_leaves_whole_files_alone() {
+    let mut interrupted_with_files = 0;
     for merged in [false, true] {
         for after in 1..14 {
             let dir = Dir::new();
@@ -584,7 +585,16 @@ fn an_interrupted_run_leaves_whole_files_alone() {
                     matches!(error.error, Error::Interrupted(_)),
                     "{after}: {error:?}"
                 );
-                assert_eq!(report(&dir)["outcome"], "interrupted", "{after}");
+                let report = report(&dir);
+                assert_eq!(report["outcome"], "interrupted", "{after}");
+                // D454: what is there, and nothing else.
+                let there = left.iter().filter(|name| name.ends_with(".las"));
+                let mut there: Vec<String> = there.map(|name| dir.text(name)).collect();
+                // Those of `west` come first.
+                there.reverse();
+                let new = json!({"listed": there, "others": 0});
+                assert_eq!(report["new_files"], new, "{after}");
+                interrupted_with_files += usize::from(!there.is_empty());
                 assert_ne!(dir.read("progress"), "100", "{after}");
                 assert!(!merged || left.is_empty(), "{after}: {left:?}");
             } else {
@@ -593,6 +603,37 @@ fn an_interrupted_run_leaves_whole_files_alone() {
             assert!(!left.iter().any(|name| name.ends_with(".part")), "{left:?}");
         }
     }
+    assert!(interrupted_with_files > 0);
+}
+
+/// D454: of a run that failed the report names the files of the chunks that were done,
+/// 1,000 at most, those of the first chunks whatever thread was the first to end one,
+/// and counts the others.
+#[test]
+fn the_first_of_many_new_files_are_told() {
+    let stages = json!([
+        {"algoname": "hulls", "output": "@/a/*.geojson"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"}
+    ]);
+    let dir = Dir::new();
+    let taken = dir.0.join("b.tif").join("in");
+    let disk = move |_: &std::path::Path| std::fs::create_dir_all(&taken);
+    let small = json!({"chunk": 4.5});
+    let (ended, _, report) = on_a_disk((&small, &stages), &dir, false, disk);
+    let message = ended.message.unwrap();
+    assert!(message.contains("cannot give its name to"), "{message}");
+    let there = std::fs::read_dir(dir.0.join("a")).unwrap().count();
+    assert!(there > 1000, "{there}");
+    let new = &report["new_files"];
+    assert_eq!(new["others"], there - 1000);
+    let listed = new["listed"].as_array().unwrap();
+    assert_eq!(listed.len(), 1000);
+    // The number of the chunk is the last thing in the name.
+    let numbers = listed.iter().map(|name| {
+        let name = name.as_str().unwrap().strip_suffix(".geojson").unwrap();
+        name.rsplit_once('_').unwrap().1.parse::<usize>().unwrap()
+    });
+    assert!(numbers.eq(0..1000), "{listed:?}");
 }
 
 /// EN-45: a chunk beside another, which run at once on one thread too, gives no file its name
@@ -874,6 +915,8 @@ fn files_that_are_new_when_a_later_name_cannot_be_given_are_told() {
                 assert_eq!(chunks.len(), 1, "{report}");
                 assert_eq!(chunks[0]["name"], "west_0");
                 assert!(listed(&chunks[0]["files"]), "{report}");
+                // In one place alone (D454).
+                assert_eq!(report["new_files"], json!({"listed": [], "others": 0}));
             } else {
                 assert!(
                     chunks.is_empty() && listed(&report["new_files"]["listed"]),
