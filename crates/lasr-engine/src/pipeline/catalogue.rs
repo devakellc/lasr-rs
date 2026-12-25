@@ -9,8 +9,6 @@ use std::fmt;
 pub enum Unsupported {
     /// Planned: the phase of the plan that delivers it.
     Planned(u8),
-    /// Planned if there is room for it: the phase that may deliver it.
-    Optional(u8),
     /// Left to a later version than the first.
     Deferred(&'static str),
     /// Not planned at all.
@@ -25,10 +23,6 @@ impl fmt::Display for Unsupported {
             Self::Planned(phase) => write!(
                 f,
                 "is not supported yet: it is planned for phase {phase} of lasr-rs"
-            ),
-            Self::Optional(phase) => write!(
-                f,
-                "is not supported: it is optional in phase {phase} of lasr-rs"
             ),
             Self::Deferred(why) => {
                 write!(
