@@ -76,7 +76,7 @@ impl Source for OfRaster {
         _: &PointCloud,
     ) -> Result<Box<dyn Values + 'c>, Error> {
         // Asked for with the points: it has their cells beside the window (D346).
-        let raster = chunk.connected_raster()?;
+        let raster = chunk.connected_raster(crate::pipeline::ConnectKey::Connect)?;
         Ok(Box::new(Lookup::new(raster, self.bilinear)))
     }
 

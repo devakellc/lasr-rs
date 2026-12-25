@@ -1,0 +1,52 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 50.0,
+      "files": [
+        "@DATA@/lasr/Megaplot.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "789e2433bbb2"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "3841585dd409"
+    },
+    {
+      "algoname": "local_maximum",
+      "filter": [
+        ""
+      ],
+      "min_height": 2.0,
+      "output": "@OUT@/tops.geojson",
+      "record_attributes": false,
+      "store_in_attribute": "",
+      "uid": "5ba500c0451e",
+      "use_attribute": "Z",
+      "ws": 3.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 50.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

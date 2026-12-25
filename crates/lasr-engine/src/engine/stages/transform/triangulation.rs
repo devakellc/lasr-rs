@@ -7,6 +7,7 @@ use lasr_core::PointCloud;
 
 use super::{Source, Values};
 use crate::engine::{Heights, StageChunk, Triangulation};
+use crate::pipeline::ConnectKey;
 use crate::runner::Error;
 
 /// A triangulation of the chunk.
@@ -18,7 +19,7 @@ impl Source for OfTriangulation {
         chunk: &StageChunk<'c>,
         _: &PointCloud,
     ) -> Result<Box<dyn Values + 'c>, Error> {
-        let of: &Triangulation = chunk.connected()?;
+        let of: &Triangulation = chunk.connected(ConnectKey::Connect)?;
         let runner = chunk.runner();
         let heights = Heights::new(of, &|| runner.is_stopped());
         let heights = heights.map_err(|error| Error::Stage(Box::new(error)))?;

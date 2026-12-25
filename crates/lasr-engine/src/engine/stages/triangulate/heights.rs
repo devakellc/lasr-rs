@@ -117,6 +117,7 @@ impl Triangulation {
                 plane,
                 sites,
                 values,
+                owned: _,
             } => (Some(plane), sites, values),
             Shape::Triangles(all) => {
                 let delaunay = all.locator.delaunay();

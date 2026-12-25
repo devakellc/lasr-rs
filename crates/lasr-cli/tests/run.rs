@@ -1,10 +1,9 @@
 //! `lasr run` as a user runs it (section 9, EN-9, EN-39, EN-44, EN-45): the corpus
 //! against what lasR returned, the exit statuses, what goes to which stream, and
 //! what is left on the disk.
-//!
-//! A case with a stage that this version does not have yet is refused with a
-//! message that says so, and is left out here; it joins once the stage is there.
 
+mod cases;
+mod features;
 mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
@@ -22,8 +21,6 @@ use std::time::Instant;
 use running::Running;
 use serde_json::Value;
 
-/// No phase before the third has the stage.
-const NOT_YET: &str = "is planned for phase 3";
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
 const LEAST: (usize, usize) = (162, 39);
@@ -39,6 +36,34 @@ const REFUSED: [&str; 8] = [
     "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
+];
+
+/// The cases whose files agree with lasR's within a tolerance and not to the byte, which
+/// the tests of the engine compare (`points::shape`).
+const WITHIN: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
+
+/// Records of `labels.laz` of `crowns_label` with the numbers that lasR stores in them:
+/// each point lies exactly as near to a cell of one tree as to one of another (V447).
+const TIES: [(usize, i32); 12] = [
+    (3841, 9400),
+    (3991, 3300),
+    (4510, 900),
+    (9798, 9900),
+    (12578, 1600),
+    (19264, 15200),
+    (24807, 13700),
+    (28290, 9400),
+    (28583, 900),
+    (30196, 15200),
+    (30453, 15200),
+    (36829, 5300),
 ];
 
 fn repository() -> PathBuf {
@@ -213,10 +238,11 @@ impl Case<'_> {
 
     /// Compares the point records of a written file with what lasR wrote, and says
     /// whether it did: where a deviation names the points it is left to the tests of
-    /// the engine, which compare each attribute that no deviation names.
+    /// the engine, which compare each attribute that no deviation names, and so are the
+    /// cases of [`WITHIN`].
     fn compare_points(&self, path: &Path) -> bool {
         let name = path.file_name().unwrap().to_str().unwrap();
-        if self.names(name, "points") {
+        if self.names(name, "points") || WITHIN.contains(&self.id) {
             return false;
         }
         let id = self.id;
@@ -246,6 +272,14 @@ impl Case<'_> {
         assert_eq!(counted, count, "{id}: {name}");
         let start = number(96) as usize;
         let mut records = bytes[start..start + count as usize * length].to_vec();
+        if id == "crowns_label" {
+            // The number of the tree ends a record. With these every byte is that of lasR.
+            for (record, number) in TIES {
+                let place = &mut records[(record + 1) * length - 4..][..4];
+                assert_ne!(place, number.to_le_bytes(), "{id}: {name}: {record}");
+                place.copy_from_slice(&number.to_le_bytes());
+            }
+        }
         let mut key = "records_sha256";
         if self.names(name, "order") {
             let mut sorted: Vec<&[u8]> = records.chunks_exact(length).collect();
@@ -258,9 +292,19 @@ impl Case<'_> {
         true
     }
 
-    /// Runs the case, and says whether this version has its stages, and of how many
-    /// files it compared the points.
-    fn runs(&self, text: &str) -> Option<usize> {
+    /// Compares the features of a written file with those that lasR wrote, but for what
+    /// deviations name.
+    fn compare_features(&self, path: &Path) {
+        let (id, name) = (self.id, path.file_name().unwrap().to_str().unwrap());
+        let golden = repository().join("tests/golden").join(id);
+        let golden = json(&golden.join(format!("{name}.json")));
+        let is_named = |field: &str| self.names(name, field);
+        let compared = features::compare(&fs::read_to_string(path).unwrap(), &golden, &is_named);
+        compared.unwrap_or_else(|difference| panic!("{id}: {name}: {difference}"));
+    }
+
+    /// Runs the case, and says of how many files it compared the points.
+    fn runs(&self, text: &str) -> usize {
         let id = self.id;
         let mut compared = 0;
         let scratch = Scratch::new();
@@ -274,10 +318,6 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if error.contains(NOT_YET) {
-            assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
-            return None;
-        }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
         assert_eq!(once.len(), lines.len(), "{id}: told twice: {error}");
@@ -302,6 +342,10 @@ impl Case<'_> {
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
+                    let is_vector = file.extension().is_some_and(|e| e == "geojson");
+                    if is_vector && self.of["expect"]["outcome"] == "ok" {
+                        self.compare_features(file);
+                    }
                     let is_cloud = file.extension().is_some_and(|e| e == "las" || e == "laz");
                     if is_cloud && self.of["expect"]["outcome"] == "ok" {
                         compared += usize::from(self.compare_points(file));
@@ -319,47 +363,39 @@ impl Case<'_> {
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
         assert!(part.is_empty(), "{id}: {part:?}");
-        Some(compared)
+        compared
     }
 }
 
 /// Runs the cases of the corpus, those on the data directory or the others,
-/// several at a time, and gives how many this version has the stages for, and of how
-/// many files the points were compared.
+/// several at a time, and gives how many, and of how many files the points were
+/// compared.
 fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
-    let next = AtomicUsize::new(0);
     let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                while let Some(of) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let file = repository().join(of["file"].as_str().unwrap());
-                    let mut text = fs::read_to_string(file).unwrap();
-                    if text.contains("@DATA@") != large.is_some() {
-                        continue;
-                    }
-                    if let Some(dir) = large {
-                        text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
-                    }
-                    let id = of["id"].as_str().unwrap();
-                    let of_manifest = manifest["cases"][id]["deviations"].as_array();
-                    let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
-                    let case = Case { id, of, deviations };
-                    // Of a run that does not end only the first line is there.
-                    println!("{id} starts");
-                    let start = Instant::now();
-                    if let Some(files) = case.runs(&text) {
-                        done.fetch_add(1, Ordering::Relaxed);
-                        compared.fetch_add(files, Ordering::Relaxed);
-                    }
-                    println!("{id} took {:.1?}", start.elapsed());
-                }
-            });
+    let name = |of: &Value| of["id"].as_str().unwrap().to_owned();
+    cases::each(cases, threads, name, |of| {
+        let file = repository().join(of["file"].as_str().unwrap());
+        let mut text = fs::read_to_string(file).unwrap();
+        if text.contains("@DATA@") != large.is_some() {
+            return;
         }
+        if let Some(dir) = large {
+            text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
+        }
+        let id = of["id"].as_str().unwrap();
+        let of_manifest = manifest["cases"][id]["deviations"].as_array();
+        let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
+        let case = Case { id, of, deviations };
+        // Of a run that does not end only the first line is there.
+        println!("{id} starts");
+        let start = Instant::now();
+        compared.fetch_add(case.runs(&text), Ordering::Relaxed);
+        done.fetch_add(1, Ordering::Relaxed);
+        println!("{id} took {:.1?}", start.elapsed());
     });
     (done.into_inner(), compared.into_inner())
 }
@@ -367,7 +403,7 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
-    println!("{done:?}");
+    println!("{done:?} ran and compared");
     assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
@@ -376,7 +412,7 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
-    println!("{done:?}");
+    println!("{done:?} ran and compared");
     assert!(
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
@@ -1067,10 +1103,10 @@ fn a_signal_ends_a_run_that_triangulates() {
 }
 
 /// A disk that is full in the middle of the file of a chunk, which a limit on the size of
-/// a file plays: the run ends with its error, not by the signal of the limit (D434), says
-/// which file it was and leaves nothing of it, but what had that name before. The files of
-/// other chunks are whole or not there: how far these are when the run ends is up to the
-/// machine.
+/// a file plays: the run ends, also with `--keep-going` (D419). It ends with its error, not
+/// by the signal of the limit (D434), says which file it was and leaves nothing of it, but
+/// what had that name before. The files of other chunks are whole or not there: how far
+/// these are when the run ends is up to the machine.
 #[cfg(unix)]
 #[test]
 fn a_disk_that_is_full_during_a_run() {
@@ -1087,6 +1123,11 @@ fn a_disk_that_is_full_during_a_run() {
             "*_x.tif",
             r#", {"algoname": "rasterize", "res": 1, "method": "max", "output": OUTPUT}"#,
         ),
+        (
+            "*_x.geojson",
+            r#", {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "output": OUTPUT}"#,
+        ),
     ] {
         let scratch = Scratch::new();
         let sources = ["a.las", "b.las", "c.las"].map(|name| scratch.0.join(name));
@@ -1096,7 +1137,7 @@ fn a_disk_that_is_full_during_a_run() {
         let files: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
         let output = in_json(&scratch.0.join(name));
         let file = scratch.pipeline(&files, &stage.replace("OUTPUT", &output));
-        let arguments = ["run", &file, "--threads=1"];
+        let arguments = ["run", &file, "--threads=1", "--keep-going"];
         let [first, refused, last] = ["a", "b", "c"].map(|chunk| name.replace('*', chunk));
         let (status, _, error) = ran(&mut lasr(&arguments));
         assert_eq!(status, Some(0), "{error}");
@@ -1118,7 +1159,7 @@ fn a_disk_that_is_full_during_a_run() {
         assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
         let told = error.lines().find(|line| line.starts_with("error: "));
         let told = told.unwrap_or_else(|| panic!("{error}"));
-        for part in ["chunk 1, b: ", &refused, "os error"] {
+        for part in ["chunk 1, b: ", &refused, "os error", "; the run ends, and "] {
             assert!(told.contains(part), "{part}: {told}");
         }
         let left = fs::read(scratch.0.join(&refused)).unwrap();

@@ -31,8 +31,13 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
-/// The stages of phase 3 that are read.
-pub(super) const OF_PHASE_3: [&str; 18] = [
+/// The stages of the phases after 2 that are read.
+pub(super) const OF_LATER: [&str; 24] = [
+    "write_cog",
+    "hulls",
+    "local_maximum",
+    "region_growing",
+    "svd",
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",
@@ -41,6 +46,7 @@ pub(super) const OF_PHASE_3: [&str; 18] = [
     "pit_fill",
     "spikefree",
     "transform_with",
+    "triangulate",
     "classify_with_sor",
     "classify_with_ipf",
     "classify_with_ivf",
@@ -50,11 +56,8 @@ pub(super) const OF_PHASE_3: [&str; 18] = [
     "sampling_poisson",
     "sort",
     "rasterize",
-    "triangulate",
+    "neighborhood_metrics",
 ];
-
-/// The stages of phase 5 that are read.
-const OF_PHASE_5: [&str; 1] = ["write_cog"];
 
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
@@ -72,10 +75,14 @@ pub(super) fn least(algoname: &str) -> Value {
         "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
         "sampling_poisson" => json!({"distance": 1}),
         "load_raster" => json!({"file": "a.tif"}),
+        "svd" => json!({"k": 8}),
+        "neighborhood_metrics" => json!({"k": 8, "metrics": ["count"]}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
         "transform_with" | "pit_fill" => json!({"connect": "m"}),
+        "local_maximum" => json!({"ws": 5}),
+        "region_growing" => json!({"connect1": "r", "connect2": "t"}),
         "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         "focal" => json!({"connect": "m", "size": 3}),
         "write_cog" => json!({"connect": "m", "output": "a.tif"}),
@@ -98,6 +105,21 @@ pub(super) fn with(stage: Value) -> Value {
             let mut maker = least(maker);
             maker["uid"] = "m".into();
             document(json!([{"algoname": "reader"}, maker, stage]))
+        }
+        "region_growing" => {
+            let of = |algoname, uid: &str| {
+                let mut stage = least(algoname);
+                stage["uid"] = uid.into();
+                stage
+            };
+            let (raster, trees) = (of("rasterize", "r"), of("local_maximum", "t"));
+            document(json!([{"algoname": "reader"}, raster, trees, stage]))
+        }
+        "neighborhood_metrics" => {
+            let (mut trees, mut stage) = (least("local_maximum"), stage);
+            trees["uid"] = "t".into();
+            stage["connect"] = "t".into();
+            document(json!([{"algoname": "reader"}, trees, stage]))
         }
         "rasterize" if stage.get("connect").is_some() => {
             let mut triangulate = least("triangulate");
@@ -139,8 +161,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         for name in names {
             // A `write_las` of phase 5 is one to a COPC file.
             let is_copc = form["output"] == "a.copc.laz";
-            let is_read = OF_PHASE_3.contains(&name) || OF_PHASE_5.contains(&name);
-            if phase == "2" || is_read || is_copc {
+            if phase == "2" || OF_LATER.contains(&name) || is_copc {
                 if cell == "`rasterize` with `connect`" {
                     let mut stage = form.clone();
                     stage["algoname"] = name.into();
@@ -180,22 +201,17 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 38,
-        "of phase 2, eighteen of phase 3 and two of phase 5"
+        supported, 43,
+        "of phase 2, eighteen of phase 3, five of phase 4 and two of phase 5"
     );
-    assert_eq!(refused.len(), 11, "{refused:?}");
+    assert_eq!(refused.len(), 6, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "hulls",
-        "local_maximum",
-        "neighborhood_metrics",
-        "svd",
         "write_vpc",
         "write_pcd",
         "write_lax",
-        "region_growing",
         "aggregate",
         "callback",
         "xptr",
@@ -208,8 +224,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
-        refused(json!({"algoname": "hulls"})),
-        "stage 2, 'hulls' is not supported yet: it is planned for phase 4 of lasr-rs"
+        refused(json!({"algoname": "write_lax"})),
+        "stage 2, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs"
     );
     for (key, value) in [
         ("window", json!(2)),
@@ -224,13 +240,6 @@ fn what_the_messages_of_unsupported_stages_say() {
         assert!(message.contains(&format!("`{key}`")), "{message}");
         assert!(!message.contains("change every point"), "{message}");
     }
-    let mut stage = least("triangulate");
-    stage["output"] = "a.gpkg".into();
-    assert_eq!(
-        refused(stage),
-        "stage 2, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 \
-         of lasr-rs"
-    );
     assert_eq!(
         refused(json!({"algoname": "write_vpc"})),
         "stage 2, 'write_vpc' is not supported: it is deferred to a later version (it needs the \
@@ -252,7 +261,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "hulls"}]))).contains("phase 4"));
+    assert!(refusal(&document(json!([{"algoname": "write_lax"}]))).contains("phase 5"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are
@@ -298,8 +307,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            let of_later = [&OF_PHASE_3[..], &OF_PHASE_5].concat();
-            if !phase2.contains(&stage) && !of_later.contains(&stage) {
+            if !phase2.contains(&stage) && !OF_LATER.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();
@@ -339,7 +347,9 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
                 let expected = match least(stage)["connect"].is_string() {
                     true => expected.replace("stage 2", "stage 3"),
-                    false => expected,
+                    false => expected
+                        .replace("2, 'region", "4, 'region")
+                        .replace("2, 'neighborhood", "3, 'neighborhood"),
                 };
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }

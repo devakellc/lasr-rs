@@ -4769,3 +4769,146 @@ the exit allows 157: of lasr-rs, and of one more run of lasR.
   Nothing else was different: one thread, the same points, the same raster of
   lasr-rs, and runs that follow each other are no nearer to each other than
   others.
+
+## P4-0: trees and vectors
+
+What lasR's stages of phase 4 do, `spikes/trees/run.sh` in the reference image
+on 2026-12-24, on the machine of P3-0 under load: counts only, no times.
+Results: [p4-0-lasr.log](../spikes/results/p4-0-lasr.log). Runs with more than
+one thread give other counts each time. The largest that were seen stand here.
+
+Tops of `local_maximum` on points, `min_height` 2, on `Topography.las` 800, and
+how many others there are than in one chunk on one thread, which repeats itself:
+
+| Cloud, `ws` | Tops | 8 threads | Points in another order | Chunks of 37 and 50 m |
+|---|---|---|---|---|
+| `MixedConifer.las`, 3 | 297 | 1 | 3 to 5 | 0 |
+| `MixedConifer.las`, 5 | 177 | 1 | 1 to 3 | 0 |
+| `Megaplot.las`, 3 | 3,743 | 4 | 16 to 20 | 4 to 7 twice |
+| `Megaplot.las`, 5 | 1,007 | 2 | 3 to 5 | 2 twice |
+| `Topography.las`, 3 | 7,604 | 0 | 2 to 4 | 0 |
+| `Topography.las`, 5 | 2,390 | 0 | 2 to 4 | 0 |
+| Two `bcts` tiles, 5, above 330 | 2,234 | 13 | | |
+
+Tops by the rule of lasR and by that of FX-30. The second are always among the
+first:
+
+| `ws` | 2 | 3 | 5 | 10 |
+|---|---|---|---|---|
+| `MixedConifer.las`, points | 771, 765 | 297, 294 | 177, 175 | 70, 70 |
+| `Megaplot.las`, points | 10,171, 10,120 | 3,743, 3,708 | 1,007, 1,002 | 301, 300 |
+| `Topography.las`, points | | 7,604, 7,599 | 2,390, 2,388 | |
+| `MixedConifer.las`, highest Z at 1 m | | 258, 256 | 169, 169 | 75, 75 |
+| `Megaplot.las`, highest Z at 1 m | | 2,804, 2,771 | 954, 947 | 339, 337 |
+
+Crowns of `region_growing` at 1 m, seeds of points, cells that have another tree
+than in one chunk (OQ-354). Chunks of 50 m:
+
+| Cloud, `ws`, `max_cr` | Cells | Buffer 10, lasR's | 20 | 30 | 40 | 60 |
+|---|---|---|---|---|---|---|
+| `MixedConifer.las`, 5, 20 | 6,244 | 1 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 5, 20 | 35,951 | 4 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 5, 40 | 35,977 | 4 | 0 | 0 | 0 | 0 |
+| `MixedConifer.las`, 10, 40 | 6,071 | 44 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 10, 40 | 35,188 | 258 | 4 | 0 | 0 | 0 |
+| `Megaplot.las`, 10, 60 | 35,189 | 258 | 4 | 0 | 0 | 0 |
+
+- With 8 threads up to 33 cells of `MixedConifer.las` and 87 of `Megaplot.las`
+  have another tree, since the tops are others.
+- FX-33 in Python (`spikes/trees/i.py`), from lasR's tops of the raster, gives
+  lasR's crowns in every cell of both clouds; with both limits instead of the
+  lower one 118 of 6,236 and 975 of 35,886 cells differ. From the tops of FX-30
+  it gives the same on `MixedConifer.las`, and 205 other cells on
+  `Megaplot.las`.
+
+`svd` with `k` 10 on `MixedConifer.las`, points whose features differ from those
+of one chunk, chunks of 50 m: buffer 0 2,181 of 37,657, 1 m 323, 2 m 41, 5 m and
+more 1. That point has its tenth and eleventh neighbour equally far. The
+formulas of FX-35 in numpy give every one of the ten scalar features within 6 ×
+10⁻⁸ relative of lasR's, `f32`, and the normal and the inclination up to the
+sign, on the 37,641 points without such a tie.
+
+On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
+each of their crowns has cells whose centre is beyond the box of the file
+(V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
+4,383 by file and 4,514 in one chunk (V381).
+
+## P4a-3: the crowns of trees
+
+2026-12-24, the machine of 36 processors while other work ran on it, at a load
+of some 120: the figures are rough, and the two programs ran one after the
+other, not side by side. `crates/lasr-algo/examples/crowns.rs` makes rasters of
+2,000 by 2,000 cells and grows the crowns with `lasr_algo::crowns::grow`; lasR's
+class `LASRregiongrowing` grew them from the same file in the reference image
+(`crown_cases time`). Both work on one thread. The least of five runs in
+milliseconds, with the default parameters:
+
+| Raster | Trees | Cells in crowns | lasR | lasr-rs |
+|---|---|---|---|---|
+| trees 6 cells apart | 111,556 | 3,999,999 | 4,629 | 473 |
+| trees 12 cells apart, rough | 27,889 | 3,914,918 | 6,508 | 522 |
+| one crown over noise, `max_cr` 10⁶ | 1 | 1,875,880 | not run | 13,588 (one run) |
+
+- The labels of the first two are those of lasR in all 8,000,000 cells.
+- lasR goes over every cell of every region in each round. Here a region is left
+  out once a round added nothing to it, and a cell once no neighbour of it can
+  join.
+- The third is no forest, and shows what a hard case costs: one crown over noise
+  has a long border for as many rounds as it is wide. The caller can stop it.
+  The review of the kernel, on the same busy machine: 3.6 s for such a crown of
+  0.72 million cells and 25.6 s for one of 2.87 million, so that the time grows
+  as the power 1.4 of the cells, not as their square. `max_cr` bounds it.
+- Memory: at most 40 bytes a cell, 104 a crown and 12 a tree (`crowns::bytes`,
+  held by a test).
+
+## P4a-2: tops of trees
+
+2026-12-24, the machine of 36 processors, while other work ran on it: a load of
+110 to 145. The figures are rough for that; ours were run twice and differed by
+up to a third.
+
+The benchmark tile `503379`, 44,847,974 points, as an uncompressed file, every
+point counting (`min_height` 0 on heights above the sea). Seconds of the kernel,
+FX-30, and of lasR's `local_maximum`, which is what its run took beyond one of
+`summarise` (29.6 with one thread, 14.2 with 8):
+
+| `ws` | Threads | lasr-rs | lasR | Tops, lasr-rs | lasR |
+|---|---|---|---|---|---|
+| 3 | 1 | 10.9, 14.8 | 167 | 41,739 | 42,250 |
+| 3 | 8 | 3.6, 4.5 | 21 | 41,739 | 42,250 |
+| 5 | 1 | 11.6, 13.9 | 128 | 17,525 | 17,675 |
+| 5 | 8 | 4.6, 4.2 | 14 | 17,525 | 17,675 |
+
+- lasR has more tops since it asks for an equal height that is a top already
+  (OQ-350). That each of ours is one of lasR's is tested on lasR's own two clouds.
+- At most 42 bytes a point, most of them while the partition is built.
+- A search through all points takes some 0.2 s for one of them, or 100 days for
+  all.
+
+```sh
+export RAYON_NUM_THREADS=8
+cargo run --release -p lasr-algo --example tops_speed -- t.las 5 0
+```
+
+## P4c-3: the memory of outlines and triangles
+
+What `hulls` with `connect` and `triangulate` with `output` take beside the
+triangulation, counted by the allocator on 2026-12-24: 2,000 to 300,000 points,
+random, on a shaken lattice and in a strip of two rows, with `max_edge` from 0.8
+times the spacing up, just above it where most holes are, below 0 and 0.
+Coordinates had two decimals. A small form is a test of `lasr-engine`,
+`outlines_take_what_is_counted`, which fails when less is counted than taken.
+
+| What | Measured at most | Counted |
+|---|---|---|
+| Which triangles a chunk owns | 2.07 bytes a point | 2 |
+| The numbers of these triangles, for `triangulate` | 8.07 bytes a point | 8 |
+| Making an outline, its places as positions included | 71 bytes a side | 156 |
+| An outline as a feature, and its text | 146 bytes a side | 220 |
+| A feature of 50,000 triangles, and its text | 26 MB | 36 MB on one thread, more on others |
+| The same in a chunk of fewer triangles | 1,144 bytes a point | 1,212 |
+
+The sides of an outline are up to 0.97 a point, most where `max_edge` is just
+above the spacing. No plan knows them: they are counted when the triangles are
+there. A side counts more than was measured since a coordinate can have 20
+characters. A chunk that was planned at 304 MB so took 686 MB at its peak.

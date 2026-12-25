@@ -744,6 +744,56 @@ Unlike lasR: near the edge the cells beyond the raster of the run are never
 used, and a small `size` is a circle too, where lasR gives the raster back
 unchanged when the square root of twice the resolution is larger.
 
+### `hulls`
+
+Writes the outline of what each chunk covers, as polygons in a GeoJSON file.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
+| `output` | none | A `.geojson` file for the run, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
+
+Without `connect` a chunk has its box, for a circle the box around it, and no
+point is read for that. With `connect` it has the outline of its triangles, with
+their parts and holes. Give `triangulate` a `max_edge`, or the outline is the
+convex hull of the points.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 15,
+     "use_attribute": "Z"},
+    {"algoname": "hulls", "connect": "mesh", "output": "hulls.geojson"}
+  ]
+}
+```
+
+The outline takes some 120 to 150 bytes of memory for each of its sides, beside
+what `lasr plan` names for a chunk: how many sides there are goes by the points
+on it, and is not known before the run. With a `max_edge` that is just above the
+distance between the points there is almost one side for each point. The run says
+so when that takes a chunk beyond the memory that it was given.
+
+GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
+bytes for each point on it. Of a run in several chunks it is in pieces, one
+feature for each chunk with triangles: for one outline join them in the program
+that opens the file, or give the [reader](#reader) one rectangle around all
+points, which is one chunk, as far as the memory allows.
+
+Each triangle belongs to one chunk, so that the polygons of neighbouring chunks
+do not overlap, but meet along the sides of triangles and not at the edge of the
+chunk. Where queries overlap it belongs to the first of them; a file for each
+query has all triangles that the query has alone. A warning counts the triangles
+that points outside the buffer could change, and the points at which triangles
+can be missing, as at a lake that lies across the edge of a file and is wider
+than the buffer: a larger `buffer` makes both fewer. Behind a matrix `hulls`
+needs a `connect`.
+
+Unlike lasR: the polygons are valid, with a hole in the part that has it, and
+leave out the triangles of the buffer; a chunk without a triangle has no polygon.
+
 ### `info`
 
 Prints a description of the source of each chunk to standard error: its extent,
@@ -823,8 +873,9 @@ It is in the result as four rows, without the name of the stage:
 ### `load_raster`
 
 Gives one band of a raster file, such as a terrain model, to a later stage that
-names it in `connect`: [`transform_with`](#transform_with), `focal`, `pit_fill`
-or `write_cog`. When none does, it only checks the file.
+names it in `connect`: [`transform_with`](#transform_with),
+[`local_maximum`](#local_maximum), `focal`, `pit_fill` or `write_cog`. When none
+does, it only checks the file.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -881,6 +932,126 @@ The first of these pipelines makes a raster, and the second loads it:
 
 Unlike lasR: a cell that holds NaN is one without data, also when the file does
 not say so.
+
+### `local_maximum`
+
+Finds the tops of trees: the points, or the cells of a raster, that are the
+highest in a round window around them. They are written as points with X, Y and
+Z, and later stages can take them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ws` | none | The diameter of the window, in the unit of the coordinates. Required without `ws_lut` |
+| `min_height` | `2` | Nothing lower is a top, in the unit of Z or of `use_attribute` |
+| `ws_lut` | none | Windows that depend on the height: those at the heights `ws_lut_min`, `ws_lut_min` + `ws_lut_step` and so on. Between two of them the window is interpolated; below and above the table the first and the last hold. It wins over `ws` |
+| `ws_lut_min` | `0` | The height of the first window of the table |
+| `ws_lut_step` | `0.5` | How far apart the heights of the table are |
+| `use_attribute` | `"Z"` | The attribute whose highest values are the tops |
+| `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
+| `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
+| `filter` | none | The points looked at: the others are no tops and hide none |
+| `output` | none | The file of the tops, `.geojson` or `.json`; with a `*` one for each chunk |
+| `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
+
+Of several points of the same height in one window the first is the top, in the
+order of the sources and of the points in them. The `id` of a top in the file is
+its number, from 0: by chunk, and in a chunk in the order of the points, or of
+the cells row by row from the north. The files for each chunk are therefore
+written one after the other, once the chunks before are done: many thousands of
+small files take as long as the disk needs to store them one by one.
+
+It needs a buffer of half the largest window, and with `connect` a cell and the
+buffer of the raster more, which the run adds. So a tree at the edge of a chunk
+is found once, and tops do not depend on the chunks. One thing does: a chunk
+stores the coordinates of all its points with the scale of its first source, so
+where sources have different scales, points of nearly the same height, or at
+nearly half the window, can come out otherwise in other chunks.
+
+A run finds the tops of the regions of its chunks. So of the raster of a file,
+which can have cells where no source is, it finds those between the sources only
+where a chunk lies over them: run one chunk, with a `chunk` larger than the
+whole area, or a query over all of it.
+
+With `connect` there are no points to filter or to record: `filter`,
+`record_attributes`, `store_in_attribute` and another `use_attribute` than `Z`
+are errors. `min_height` leaves out the low cells.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "local_maximum", "ws": 5, "min_height": 3,
+     "record_attributes": true, "output": "tops.geojson"}
+  ]
+}
+```
+
+The tops of a raster, with wider windows for higher trees, 3 m at a height of 5
+and 6 m at 25 and above:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "chm", "res": 1, "method": ["max"]},
+    {"algoname": "local_maximum", "connect": "chm", "ws_lut": [3, 6],
+     "ws_lut_min": 5, "ws_lut_step": 20, "output": "trees.geojson"}
+  ]
+}
+```
+
+Unlike lasR: which of several points of the same height is the top does not
+depend on threads or chunks, so there can be fewer tops than lasR finds on flat
+crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
+`Classification` and `ScanAngle` are those of the point, where lasR writes 0;
+and `filter` with `connect` is an error, where lasR filters the cells by X, Y
+and Z.
+
+### `neighborhood_metrics`
+
+Computes metrics of the points around each tree that a `local_maximum` found,
+and writes them as points with an attribute for each metric.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that finds the trees |
+| `metrics` | required | The metrics, those of [`rasterize`](#rasterize), such as `z_mean` or `count`; none of them twice |
+| `k` | 0 | How many of the nearest points count; 0 for all within `r` |
+| `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
+| `filter` | none | The points that count |
+| `output` | none | The file, `.geojson` or `.json`; with a `*` one for each chunk. Without it the stage does nothing |
+
+It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
+nearest `k` of those within `r`. The distance is that in space from the place of
+the tree, the top itself. The `id` of a feature is the number of its tree, the
+`id` that it has in the file of the tops.
+
+A tree without a point near it has a `count` of 0 and no value for the other
+metrics. So has a metric that its points do not define, such as the deviation of
+one point.
+
+It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
+there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
+warning counts the trees; a larger `buffer` helps.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "local_maximum", "uid": "trees", "ws": 5, "min_height": 3},
+    {"algoname": "neighborhood_metrics", "connect": "trees", "k": 20,
+     "metrics": ["z_mean", "z_sd", "i_mean"], "output": "around.geojson"}
+  ]
+}
+```
+
+Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
+square root, features have numbers, a tree at the edge of a chunk has its
+neighbours, and one without any has a `count` of 0, where lasR writes -9999 for
+all metrics.
 
 ### `nothing`
 
@@ -1059,6 +1230,73 @@ Unlike lasR: one raster for the run does not depend on how it is cut into chunks
 where lasR loses or changes cells along the edges; with `connect` that holds for
 all cells but those of the warning, and those in a gap between files (see
 [`triangulate`](#triangulate)). Other formats of GDAL are not written.
+
+### `region_growing`
+
+Finds the crowns of trees in a raster of heights. From the top of each tree, one
+of an earlier `local_maximum`, a crown takes in one cell after the other. It
+writes a raster whose cells hold the number of their tree, the `id` that the tree
+has among the features of `local_maximum`. Cells without a crown are no-data.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect1` | required | The `uid` of the stage with the raster of heights, such as [`rasterize`](#rasterize); its first band counts |
+| `connect2` | required | The `uid` of the `local_maximum` with the trees |
+| `th_tree` | 2 | A cell of a crown is above this height |
+| `th_seed`, `th_cr` | 0.45, 0.55 | A cell of a crown is above one of two heights at least: `th_seed` times that of the top, or `th_cr` times the mean of the crown so far |
+| `max_cr` | 20 | The largest diameter of a crown: the centre of its cells is nearer to the top than half of it |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt`, as for [`rasterize`](#rasterize) |
+
+It needs a reader before it, and reads by itself a buffer of `max_cr`. A crown
+hangs on those beside it, so that a chunk can differ in a few cells from a run in
+one: with a smaller `max_cr` than the crowns have more do. `max_cr` also bounds
+the work: a crown of twice the cells takes more than twice the time, which is
+felt from some hundred thousand cells in one crown on. All files, also those of
+each chunk, get their names when the run ends, for the numbers are known then.
+
+The trees should come from the same raster: a warning says when they are those of
+points or of another one. Of two trees in one cell the higher has the crown, and
+one in a cell without data has none. A warning counts the trees without a crown.
+There can be 16,777,216 trees in a run, the most whose numbers a raster can hold.
+
+With queries and a file for each chunk, a tree in the row of cells just south of
+a query can be in its file of tops and in none of its rasters, which end at the
+query; the crowns of the run in one file have it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "heights", "res": 5, "method": "max"},
+    {"algoname": "local_maximum", "uid": "trees", "connect": "heights",
+     "ws": 15},
+    {"algoname": "region_growing", "connect1": "heights", "connect2": "trees",
+     "max_cr": 30, "output": "crowns.tif"}
+  ]
+}
+```
+
+To label points with the number of their tree, connect `transform_with` to this
+stage, with `"operator": "="` and the name of an attribute in
+`store_in_attribute`:
+
+- `bilinear` must be `false` then, which is not its default in lasR's R function:
+  a mean of two numbers is that of a third tree.
+- A point in a cell without a crown gets the number of the nearest tree, as in
+  lasR. Who wants only the points under a crown removes the low ones before, with
+  [`filter`](#filter).
+- The run must have one chunk. With several, write the crowns in one run and take
+  them in a second with [`load_raster`](#load_raster).
+
+No other operator and no other stage takes these crowns, `write_cog` neither:
+write them with `output`.
+
+Unlike lasR: the numbers are those of the features in a run of several chunks
+too, where lasR's have gaps and doubles; a tree whose cell has no data has no
+crown, where lasR gives it one of all that is above `th_tree`; and a cell at half
+of `max_cr` is always outside. As in lasR, and not as its manual says, the lower
+of the two heights of `th_seed` and `th_cr` counts.
 
 ### `remove_attribute`
 
@@ -1329,6 +1567,10 @@ of 2:
 }
 ```
 
+Between two stages that write triangles, `triangulate` with an `output` or
+[`hulls`](#hulls), it cannot stop a query that overlaps another one when they write
+one file for the run. Put it before the first of them, or use two runs.
+
 Unlike lasR: it works in every pipeline, also in one that streams.
 
 ### `summarise`
@@ -1398,6 +1640,64 @@ gives, on two tiles without a CRS:
 | `z_histogram`, `i_histogram` | The bins that hold points: bin `b` of width `w` goes from `b` × `w` to (`b` + 1) × `w` |
 | `metrics` | For each metric an array with a value for each chunk, in the order of the chunks |
 | `crs` | The EPSG code, 0 when there is none, and the WKT, empty when there is none |
+
+### `svd`
+
+Gives each point attributes for the shape that its neighbours have: a line, a
+plane, a cloud. They come from the three eigenvalues of the covariance of the
+places of the neighbours, λ1 ≥ λ2 ≥ λ3, and from their directions. lasR's
+function for it is `geometry_features()`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `k` | 0 | How many of the nearest points are the neighbours, the point itself among them; 0 for all within `r` |
+| `r` | 0 | How near a neighbour is, in the units of the coordinates; 0 for any distance |
+| `features` | none | What is recorded: the letters of the next table in any order, or `*` for all |
+| `always_up` | `false` | Turns `normalX`, `normalY` and `normalZ` so that they never point down |
+| `filter` | none | The points that count as neighbours and that get the values |
+
+| Letter | Attributes |
+|---|---|
+| `C` | `coeff00` to `coeff22`: the first digit is the axis, X, Y or Z, the second the direction, of λ1, λ2 or λ3 |
+| `E` | `lambda1`, `lambda2`, `lambda3` |
+| `a` | `anisotropy`, (λ1 - λ3) / λ1 |
+| `p` | `planarity`, (λ2 - λ3) / λ1 |
+| `s` | `sphericity`, λ3 / λ1 |
+| `l` | `linearity`, (λ1 - λ2) / λ1 |
+| `o` | `omnivariance`, the cube root of λ1 λ2 λ3 |
+| `c` | `curvature`, λ3 / (λ1 + λ2 + λ3) |
+| `e` | `eigensum`, λ1 + λ2 + λ3 |
+| `i` | `inclination`, the angle between the normal and the vertical, 0 to 90 degrees |
+| `n` | `normalX`, `normalY`, `normalZ`: the direction of λ3 |
+
+It needs a reader before it, and `k`, `r` or both: with both, the nearest `k` of
+those within `r`. Without `features` it does nothing. The attributes are 32-bit
+numbers with a decimal point. Points that the filter leaves out have 0, or what
+an earlier `svd` gave them. An attribute of the same name and another type is an
+error.
+
+It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
+there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
+warning counts them; a larger `buffer` helps.
+
+With fewer than three neighbours, or all at one place, there is no shape: λ1 to
+λ3, `omnivariance` and `eigensum` are 0, and the others are not a number. The
+sign of a direction has no meaning: its largest component is positive.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "svd", "k": 10, "features": "pin", "always_up": true},
+    {"algoname": "write_las", "output": "shapes.laz"}
+  ]
+}
+```
+
+Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
+square root, points at the edge of a chunk have their neighbours, and a point
+without a shape does not get the normal of a wall.
 
 ### `transform_with`
 
@@ -1521,15 +1821,17 @@ deletes its points; and coordinates moved by a matrix are rounded, not cut off.
 ### `triangulate`
 
 Joins the points of a chunk to triangles (a Delaunay triangulation), between
-whose corners a later stage reads heights or another value. By itself it gives
-nothing: [`rasterize`](#rasterize) with `connect` makes a raster of it, and
-[`transform_with`](#transform_with) gives the points heights above it.
+whose corners a later stage reads heights or another value:
+[`rasterize`](#rasterize) with `connect` makes a raster of it,
+[`transform_with`](#transform_with) gives the points heights above it, and
+[`hulls`](#hulls) writes its outline. With an `output` it writes the triangles.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
+| `output` | none | A `.geojson` file for the triangles, or [one for each chunk](#chunks-and-the-buffer) with a `*` in its name |
 
 It needs a reader before it, and reads by itself a buffer of 20 metres. Of
 several points at one place in x and y the highest counts. A chunk whose points
@@ -1570,11 +1872,20 @@ The triangles keep the values that the points have at this place of the pipeline
 A terrain model can so be made of them after `transform_with` has taken the ground
 from the heights.
 
+The `output` has the triangles as polygons with the heights of their corners,
+whatever `use_attribute` is, up to 50,000 in one feature, so that GDAL, and with
+it QGIS, R and Python, opens the file. Each is of the chunk that has its first
+corner from the west, as for [`hulls`](#hulls). A million points make two million
+triangles and a file of about 250 MB: filter the points first, to those of the
+ground for one, or write one file for each chunk.
+
 Unlike lasR: values that points outside the buffer could change are counted in a
-warning, nothing is made when no later stage takes the triangles, and later
-changes of the points do not change their values. In lasR a terrain model that is
-made after the heights were normalised is 0 everywhere; a pipeline that for this
-reason makes it before gives the same here.
+warning, nothing is made when no later stage takes the triangles and there is no
+`output`, and later changes of the points do not change the values of the
+triangles. In lasR a terrain model that is made after the heights were normalised
+is 0 everywhere; a pipeline that for this reason makes it before gives the same
+here. A chunk without triangles writes none, where lasR ends with a crash, and a
+triangle at the edge of two chunks is written by one.
 
 ### `write_las`
 
@@ -1721,10 +2032,14 @@ gives the name of the file:
 [{"write_cog": ["top_cog.tif"]}]
 ```
 
-Unlike lasR: the other stage may be without a file; the tiles are compressed with
-Deflate, not with Zstandard; each band has tiles of its own; a cell that holds
-NaN does not spread through the overviews; and an old `.ovr` beside the file is
-removed.
+The crowns of `region_growing` cannot be its raster yet: their numbers are known
+when the run ends, and most ways to make overviews would mix them. The `output`
+of that stage writes them as a GeoTIFF.
+
+Unlike lasR: the other stage may be without a file, and not a `region_growing`;
+the tiles are compressed with Deflate, not with Zstandard; each band has tiles
+of its own; a cell that holds NaN does not spread through the overviews; and an
+old `.ovr` beside the file is removed.
 
 ## From points to a terrain model
 
@@ -1801,7 +2116,7 @@ say. `run` and `plan` take these options:
 | `--io-concurrency N` | 64 | The most requests in flight to servers, 1 to 1024 |
 | `--temp-dir DIR` | beside the outputs | The directory of scratch files |
 | `--allow-missing` | off | Leaves out, with a warning, parts of COPC files and EPT datasets that are missing or damaged |
-| `--keep-going` | off | Goes on after a chunk that failed |
+| `--keep-going` | off | Goes on after a chunk that failed. A file that cannot be written ends the run, that of a chunk too; the files that are there stay |
 | `--keep-partial` | off | Keeps incomplete outputs after a failure |
 | `--report FILE` | none | Writes a report of the run, as JSON |
 | `--result FILE` | standard output | Writes the result to a file |
@@ -1821,10 +2136,10 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: `load_matrix`, `rasterize`,
-`spikefree`, `focal`, `pit_fill`, `summarise`, `write_cog` and `write_las`. A
-pipeline without such a stage gives `[]`. Progress, warnings, errors and the text
-of `info` go to standard error.
+something, in the order of the pipeline: `load_matrix`, `local_maximum`,
+`rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `summarise`,
+`write_cog` and `write_las`. A pipeline without such a stage gives `[]`.
+Progress, warnings, errors and the text of `info` go to standard error.
 
 **The report** says how the run went:
 
@@ -1864,7 +2179,6 @@ a later version.
 
 | Stages | State |
 |---|---|
-| `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_lax` | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |

@@ -1,0 +1,11 @@
+{
+"type":"FeatureCollection",
+"name":"a \"b\" é",
+"crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::32617"}},
+"features":[
+{"type":"Feature","id":0,"properties":{"Intensity":115,"z max":16.0,"text \"é\\\" 🌲":"a \"b\" \\ / \n\t\u0001 é   🌲 </script>"},"geometry":{"type":"Point","coordinates":[0.0,0.0,27.5]}},
+{"type":"Feature","id":1,"properties":{"Intensity":-9007199254740993,"z max":27.569,"text \"é\\\" 🌲":""},"geometry":{"type":"Point","coordinates":[1.0,0.1,27.5]}},
+{"type":"Feature","id":2,"properties":{"Intensity":null,"z max":null,"text \"é\\\" 🌲":null},"geometry":{"type":"Point","coordinates":[2.0,0.2,27.5]}},
+{"type":"Feature","id":3,"properties":{"Intensity":0,"z max":null,"text \"é\\\" 🌲":"null"},"geometry":{"type":"Point","coordinates":[3.0,0.30000000000000004,27.5]}}
+]
+}

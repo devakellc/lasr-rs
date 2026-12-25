@@ -563,12 +563,73 @@ fn values_that_are_refused() {
             "`radius` must be a number above 0",
         ),
         (
+            json!({"algoname": "neighborhood_metrics", "connect": "t", "k": 3}),
+            "`metrics` must name at least one metric",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 3, "metrics": ["count", "z_max", "count"]}),
+            "`metrics` has 'count' twice, and a feature cannot have two attributes of one name",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "metrics": "count"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 1, "metrics": "count"}),
+            "`connect`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
+            json!({"algoname": "svd", "features": "n"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": -1}),
+            "`k` must be a number of neighbours from 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": 8, "r": -1}),
+            "`r` must be a number from 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": 8, "features": "nA"}),
+            "`features` must hold letters of `CEapslocein`, or `*` for all: no feature has the \
+             letter 'A'",
+        ),
+        (
             json!({"algoname": "classify_with_ipf", "n": -1}),
             "`n` must be a number of points from 0",
         ),
         (
             json!({"algoname": "classify_with_ipf", "class": 256}),
             "`class` must be a class from 0 to 255",
+        ),
+        (
+            json!({"algoname": "local_maximum"}),
+            "the key `ws` is missing",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws_lut": []}),
+            "the key `ws` is missing",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws": 0}),
+            "`ws` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws_lut": [2, -1]}),
+            "`ws_lut` must hold numbers above 0",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws_lut": [2], "ws_lut_step": 0}),
+            "`ws_lut_step` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws": 5, "use_attribute": ""}),
+            "`use_attribute`, the name of the attribute that is the highest at a top, is empty",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws": 5, "store_in_attribute": "Z"}),
+            "editing the coordinates of points is not allowed",
         ),
         (
             json!({"algoname": "edit_attribute", "value": 1}),

@@ -3,9 +3,10 @@
 use lasr_core::Crs;
 
 use super::chunk::{Counted, OfChunk, Slot, named, partly_named};
-use super::contract::{Message, StageRun, name};
+use super::contract::{Message, OfTrees, StageRun, name};
 use super::dynamic::InRun;
 use crate::output::OutputFiles;
+use crate::pipeline::ConnectKey;
 use crate::platform::Signal;
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
@@ -43,6 +44,7 @@ pub(super) struct OfRun<'e> {
     pub(super) pool: &'e Pool,
     pub(super) files: &'e OutputFiles,
     pub(super) tell: &'e (dyn Fn(Message<'_>) + Sync),
+    pub(super) numbers: &'e OfTrees,
     pub(super) spare: u64,
 }
 
@@ -76,6 +78,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            numbers,
             spare,
         } = self.run;
         StageRun {
@@ -86,6 +89,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            numbers,
             spare,
             raster: None,
         }
@@ -104,7 +108,9 @@ impl<'e, 'c> Joined<'e, 'c> {
             let (before, from_here) = self.sums.split_at_mut(stage);
             if let Some(Some(sum)) = from_here.first_mut() {
                 let at_end = pipeline.stages()[stage].operation().links().at_end;
-                let from = pipeline.connection(stage).filter(|_| at_end);
+                let from = pipeline
+                    .connection(stage, ConnectKey::Connect)
+                    .filter(|_| at_end);
                 let from = from.and_then(|from| before.get(from)?.as_ref());
                 let run = StageRun {
                     raster: from.and_then(|from| from.raster()),
@@ -162,6 +168,13 @@ impl Commit<OfChunk> for Joined<'_, '_> {
             }
             for warning in &held.warnings {
                 (self.run.tell)(Message::Warning(warning));
+            }
+            // Before the stages, which may ask for numbers.
+            for (stage, keys) in &held.owned {
+                if let Some(numbers) = &self.run.numbers[*stage] {
+                    let joined = numbers.join(place, keys);
+                    joined.map_err(|error| named(error, || self.of(*stage).name()))?;
+                }
             }
             outputs = held.outputs;
         }

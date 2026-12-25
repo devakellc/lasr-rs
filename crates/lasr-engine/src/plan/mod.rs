@@ -25,6 +25,7 @@ mod owner;
 pub(crate) mod random;
 mod split;
 mod squares;
+mod whose;
 
 use std::sync::OnceLock;
 
@@ -45,6 +46,7 @@ pub use error::{PlanError, QueryMissed};
 pub use known::Known;
 pub use owner::{Place, PointTest};
 pub use split::Split;
+pub(crate) use whose::Owners;
 
 /// The most chunks that a run by grid may have, and the most pieces that the
 /// split of its chunks may make (EN-42): a chunk size given in the wrong unit
@@ -425,6 +427,16 @@ impl Chunks {
         };
         let earlier = earlier.filter(|index| place(index).is_some_and(&takes));
         Earlier::new(earlier.map(|index| queries[index]).collect())
+    }
+
+    /// Whether a query, by its number, owns a point at this place of a source of this box;
+    /// `false` when the chunks are no queries.
+    fn query_holds(&self, index: u32, [x, y]: [f64; 2], bounds: Edges) -> bool {
+        let Cut::Query { queries, .. } = &self.cut else {
+            return false;
+        };
+        let query = &queries[index as usize];
+        chunk::shape_of(query).contains(x, y) && self.query_reads(query, bounds)
     }
 
     /// Whether the chunk of a query reads a source of this box.

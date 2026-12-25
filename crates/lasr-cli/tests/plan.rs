@@ -482,7 +482,7 @@ fn refusals_of_plan_time() {
     let write = |name: &str, text: String| scratch.write(name, text);
     let to_itself = format!(r#", {{"algoname": "write_las", "output": {WEST}}}"#);
     let text = scratch.write("no.json", "{");
-    let stage = write("a.json", pipeline(WEST, r#", {"algoname": "hulls"}"#));
+    let stage = write("a.json", pipeline(WEST, r#", {"algoname": "write_vpc"}"#));
     let source = write("b.json", pipeline(r#""no/such.las""#, SUMMARISE));
     let input = write("c.json", pipeline(WEST, &to_itself));
     let damaged = r#""synthetic/defects/truncated_last_record.las""#;
@@ -500,7 +500,7 @@ fn refusals_of_plan_time() {
         (&["no/such.json"][..], "cannot open no/such.json"),
         (&[directory], ""),
         (&[&text], "cannot read the pipeline: it is not JSON"),
-        (&[&stage], "stage 3, 'hulls' is not supported"),
+        (&[&stage], "stage 3, 'write_vpc' is not supported"),
         (&[&source], "no/such.las"),
         (&[&input], "it is an input of the run"),
         (&[&damaged], "the last point record is cut"),
@@ -722,6 +722,36 @@ fn a_run_takes_the_memory_that_its_plan_says() {
     assert!(found[3].0 > found[0].0, "{found:?}");
 }
 
+/// EN-22: the memory of a chunk is no upper limit where the outline of triangles comes on
+/// top, and the plan says so.
+#[test]
+fn an_outline_is_on_top_of_the_memory() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("hulls.geojson");
+    let mesh = r#", {"algoname": "triangulate", "uid": "t", "max_edge": 9, "use_attribute": "Z"}"#;
+    let hulls = |connect: &str| {
+        let output = serde_json::to_string(output.to_str().unwrap()).unwrap();
+        format!(r#"{mesh}, {{"algoname": "hulls"{connect}, "output": {output}}}"#)
+    };
+    for (stages, is_on_top) in [
+        (hulls(r#", "connect": "t""#), true),
+        (hulls("").replace(r#""uid": "t""#, r#""uid": "u""#), false),
+    ] {
+        let file = scratch.write("p.json", pipeline(WEST, &stages));
+        let (status, plan, error) = run(&[&["plan", &file], &MACHINE[..]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        let memory = plan.lines().find(|line| line.starts_with("  memory  "));
+        let memory = memory.unwrap_or_else(|| panic!("{plan}"));
+        assert_eq!(
+            memory.contains(" at most for a chunk, "),
+            !is_on_top,
+            "{memory}"
+        );
+        let on_top = ", and the outline of `hulls` on top, which goes by the points on it";
+        assert_eq!(memory.contains(on_top), is_on_top, "{memory}");
+    }
+}
+
 /// EN-17, EN-23: what the run takes when the chunks are gone, to write its rasters, and
 /// what they take on the disk are in the plan, and both follow the budget.
 #[test]
@@ -741,7 +771,12 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
         assert_eq!((status, error.as_str()), (Some(0), ""));
         out
     };
+    let crowns = r#", {"algoname": "local_maximum", "uid": "t", "connect": "r", "ws": 3},
+        {"algoname": "region_growing", "connect1": "r", "connect2": "t",
+         "output": "never-made/*_c.tif"}"#;
     for (stages, ends, spills) in [
+        // The cells of each file wait for the numbers of the trees.
+        (raster(1.0, "") + crowns, true, true),
         (raster(1.0, "never-made/*_a.tif"), false, false),
         (raster(1.0, "never-made/a.tif"), true, false),
         (raster(1.0, "") + cog, true, false),
