@@ -464,6 +464,8 @@ with evidence; the step is named.
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
+| D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the rest: main session, 2026-12-25 |
 
 ## 2. Terms
 
@@ -7526,8 +7528,8 @@ they stay cheap:
 
 | ID | Question | Needed by |
 |---|---|---|
-| OQ-1 | Name. `lasr` is taken on crates.io, and that crate installs a binary of the same name; `lasr-rs`, `lasr-core` and `lasr-io` were free on 2026-12-11. Nothing in version 1 requires publishing | Before any release |
-| OQ-2 | Relationship with the lasR project: when to open the repository, shared issue tracker and test data | Before the first release |
+| OQ-1 | Name. `lasr` is taken on crates.io, and that crate installs a binary of the same name; `lasr-rs`, `lasr-core` and `lasr-io` were free on 2026-12-11. Nothing in version 1 requires publishing. Answered on 2026-12-25 (D450): the project is `lasr-rs`, the program `lasr` | Answered |
+| OQ-2 | Relationship with the lasR project: when to open the repository, shared issue tracker and test data. Answered on 2026-12-25 (D451): a rewrite of lasR in Rust, in a public repository; nothing shared was proposed | Answered |
 | OQ-3 | Embed an EPSG table (code to WKT) so that `set_crs` with a code can feed COPC and LAS 1.4 writers. The `crs-definitions` crate (CC0) has about 6,000 horizontal definitions and no vertical ones. Answered on 2026-12-12 (D19): the table is embedded in phase 1 (DM-40, P1-1) | Answered |
 | OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index. Neither, as built: a writer of our own with the index (IO-70). The crate (7.2.0) keeps every box in memory, 636 MiB at the end for 10 million points against 62 MiB (`docs/benchmarks.md`, P5b-1); waits in a file of its own in the directory for temporary files, not the one that EN-37 asks for; cannot take a chunk back (D212); and brings 16 crates that the workspace did not have, a licence to add to `deny.toml` (BSD-2-Clause) and the `unsafe` code of FlatBuffers. The index costs 43 bytes a feature, and without it GDAL finds neither a window nor a feature by its place except by reading from the start (V463). Recommendation: as built. To be undone, `lasr_io::flatgeobuf` is one module | Proposed; built (P5b-1) |
 | OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? Answered on 2026-12-12: refused in version 1 (D14) | Answered |
@@ -10440,3 +10442,7 @@ P5b-2, `write_lax` (2026-12-24):
   passed over before, and the error of an index that the points show to be wrong
   (D191) names the stage. EN-8 has one message less.
 - New: V465 to V469, OQ-415 to OQ-419.
+
+The name, and the relationship with lasR (2026-12-25, documents only):
+
+- New: D450 and D451, which answer OQ-1 and OQ-2.

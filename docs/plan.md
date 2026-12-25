@@ -1272,8 +1272,8 @@ State on 2026-12-25: not met.
 |---|---|
 | Conformance | Held by the corpus: `run.rs` and `rasters.rs` of `lasr-cli`, and `rasters/corpus.rs`, `rasters/runs.rs`, `points/cases.rs` and `write_las/corpus.rs` of `lasr-engine`, with their large fixtures |
 | QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`; `docs/benchmarks.md`, "QR-4 through the engine" |
-| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR |
-| Version 0.1.0 | Waits for these numbers, and for the owner: the second host of OQ-6, the name (OQ-1), the relationship with lasR (OQ-2) and the publishing. P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
+| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR, which runs on the owner's PC once the work has moved there (User, 2026-12-25), and not before the owner says so |
+| Version 0.1.0 | Waits for these numbers, and for the owner: the second host of OQ-6 and the publishing. The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
 
 ## 8. Phase 3: terrain
 
@@ -1769,7 +1769,8 @@ against lasR's baselines are left to the comparison with lasR.
 
 Work: a stable library interface; the C function of BN-1; documented schemas
 of the result and report JSON. A trial in the lasR repository runs its R and
-Python test suites through this engine for the supported stages.
+Python test suites through this engine for the supported stages. Work of this
+phase may be merged (User, 2026-12-25).
 
 **Exit.** The trial runs, and the list of failing tests is the list of
 unsupported stages and listed deviations, nothing else.

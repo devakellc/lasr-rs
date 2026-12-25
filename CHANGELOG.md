@@ -6,8 +6,9 @@ when something that worked changes.
 
 ## 0.1.0 (unreleased)
 
-The first version: pipelines of lasR, run by one program that needs nothing else
-installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
+The first version of lasr-rs, a rewrite of lasR in Rust: pipelines of lasR, run
+by one program that needs nothing else installed, on Linux (x86-64 and arm64),
+macOS (arm64) and Windows (x86-64).
 
 ### What it has
 
