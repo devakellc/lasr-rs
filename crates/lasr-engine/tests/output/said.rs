@@ -311,7 +311,8 @@ fn the_report_holds_what_en_49_asks_for() {
     // Nothing that acts on a terminal.
     assert!(!report.to_json().contains('\u{9b}'));
 
-    // The schema refuses a report without one of its keys, or with one of another type.
+    // The schema refuses a report without one of its keys, with one that has another
+    // name, or with one of another type.
     let of_report = schema::schema("report");
     let mut keys = 0;
     let mut open = vec![String::new()];
@@ -323,11 +324,16 @@ fn the_report_holds_what_en_49_asks_for() {
             continue;
         };
         for key in members.keys().filter(|_| parent != "/io/hosts") {
-            for another in [None, Some(value!({"of": "another type"}))] {
+            let old = made.pointer(&format!("{parent}/{key}")).unwrap();
+            for another in [
+                None,
+                Some((format!("{key}_"), old.clone())),
+                Some((key.clone(), value!({"of": "another type"}))),
+            ] {
                 let mut wrong = made.clone();
                 let members = wrong.pointer_mut(&parent).unwrap().as_object_mut().unwrap();
                 members.remove(key);
-                members.extend(another.map(|value| (key.clone(), value)));
+                members.extend(another);
                 assert!(
                     !schema::errors(&of_report, &wrong).is_empty(),
                     "{parent}/{key}"
@@ -342,7 +348,10 @@ fn the_report_holds_what_en_49_asks_for() {
     }
     assert!(keys > 60, "{keys}");
     for (at, value) in [
+        ("/format", value!(2)),
         ("/outcome", value!("failed")),
+        ("/error", value!("why")),
+        ("/signal", value!("SIGINT")),
         ("/seconds", value!(-1.0)),
         ("/stages/0/number", value!(0)),
     ] {
