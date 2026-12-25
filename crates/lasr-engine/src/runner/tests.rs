@@ -69,7 +69,8 @@ pub(super) fn hear(chunk: &Chunk<'_>) {
     };
     let questions = lock(&QUESTIONS).iter().find_map(of_run);
     let Some(questions) = questions else { return };
-    if questions.asked.fetch_add(1, SeqCst) + 1 == questions.at {
+    // Each later one too: the thread of this one may be held up before it has told the run.
+    if questions.asked.fetch_add(1, SeqCst) + 1 >= questions.at {
         chunk.interrupt(Signal::Terminate);
     }
 }

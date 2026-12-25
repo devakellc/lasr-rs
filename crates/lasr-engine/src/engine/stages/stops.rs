@@ -71,7 +71,8 @@ fn run(file: &str, stage: &Value, threads: usize, at: u64) -> (u64, bool, Option
     (asked, is_through.into_inner(), ended.error.map(|e| e.error))
 }
 
-/// The stage asks so many questions at least, and ends at any of them: at one soon after it
+/// The stage asks so many questions at least, with the 5 or, for a triangulation, 15 that
+/// are not of the kernel, and ends at any of them: at one soon after it
 /// began, one in the middle and one near its end.
 fn stops(file: &str, stage: &Value, least: u64) {
     // The many points take seconds without optimization, and go in on one thread.
@@ -79,7 +80,6 @@ fn stops(file: &str, stage: &Value, least: u64) {
     for &threads in threads {
         let (all, is_through, error) = run(file, stage, threads, u64::MAX);
         assert!(is_through && error.is_none(), "{stage}: {error:?}");
-        // The engine asks a few times too.
         assert!(all >= least, "{stage}: {all} questions");
         for eighth in [1, 4, 7] {
             let at = all * eighth / 8;
@@ -122,7 +122,7 @@ fn a_signal_stops_a_cloth() {
     stops(
         FEW,
         &json!({"algoname": "classify_with_csf", "cloth_resolution": 0.25}),
-        20,
+        200,
     );
 }
 
@@ -142,6 +142,6 @@ fn a_signal_stops_a_triangulation() {
     stops(
         MANY,
         &json!({"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"}),
-        20,
+        25,
     );
 }
