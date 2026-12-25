@@ -111,6 +111,7 @@ is the outline of what was covered:
   "pipeline": [
     {"algoname": "build_catalog", "files": "tiles/"},
     {"algoname": "reader"},
+    {"algoname": "set_crs", "epsg": 26917},
     {"algoname": "rasterize", "uid": "chm", "res": 5, "method": "max"},
     {"algoname": "local_maximum", "connect": "chm", "uid": "tops", "ws": 15,
      "min_height": 2, "output": "tops.geojson"},

@@ -270,11 +270,7 @@ fn members(value: &Value, at: &str, found: &mut Vec<String>) {
 fn golden_results_are_as_the_schema_says() {
     let schema = schema::schema("result");
     let mut keys = std::collections::BTreeSet::new();
-    for (name, text) in golden() {
-        // A stage of a later phase adds its key when it is built.
-        if super::fuzz_pipeline::waits(&name) {
-            continue;
-        }
+    for (_, text) in golden() {
         let result: Value = serde_json::from_str(&text).unwrap();
         schema::assert_valid("result", &result);
         let mut paths = Vec::new();
@@ -282,12 +278,12 @@ fn golden_results_are_as_the_schema_says() {
         for path in paths {
             let (parent, key) = path.rsplit_once('/').unwrap();
             // The names of the metrics are the user's.
-            if !parent.ends_with("/metrics") && key != "metrics" && keys.insert(key.to_owned()) {
+            if !parent.ends_with("/metrics") && keys.insert(key.to_owned()) {
                 spoilt(&schema, &result, parent, key);
             }
         }
     }
-    assert!(keys.len() >= 22, "{keys:?}");
+    assert!(keys.len() >= 28, "{keys:?}");
     let count = "/0/summary/npoints_per_class/0/1";
     let mut results =
         (golden().into_iter()).map(|(_, text)| serde_json::from_str::<Value>(&text).unwrap());
@@ -299,7 +295,7 @@ fn golden_results_are_as_the_schema_says() {
 }
 
 /// Takes a key away, renames it and gives it another type, each of which the schema
-/// must refuse.
+/// must refuse, but for the one key that need not be there.
 fn spoilt(schema: &Value, valid: &Value, parent: &str, key: &str) {
     for how in ["taken away", "renamed", "of another type"] {
         let mut wrong = valid.clone();
@@ -310,7 +306,9 @@ fn spoilt(schema: &Value, valid: &Value, parent: &str, key: &str) {
             "of another type" => drop(members.insert(key.to_owned(), Value::Bool(false))),
             _ => {}
         }
+        // A summary without metrics has no such key.
+        let is_valid = (key, how) == ("metrics", "taken away");
         let found = schema::errors(schema, &wrong);
-        assert!(!found.is_empty(), "{parent}/{key} {how}");
+        assert_eq!(found.is_empty(), is_valid, "{parent}/{key} {how}");
     }
 }
