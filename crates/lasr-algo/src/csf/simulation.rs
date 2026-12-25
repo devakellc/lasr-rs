@@ -613,9 +613,38 @@ mod tests {
         }
     }
 
+    /// A thread that is woken before the band is ready sleeps on: it would draw on heights
+    /// that are not there yet.
+    #[test]
+    fn a_thread_that_is_woken_too_early_sleeps_on() {
+        let (progress, returned) = (Progress::new(), AtomicUsize::new(0));
+        let early = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                progress.wait(1);
+                returned.store(1, Ordering::SeqCst);
+            });
+            while progress.wanted.load(Ordering::SeqCst) == usize::MAX
+                && returned.load(Ordering::SeqCst) == 0
+            {
+                std::thread::yield_now();
+            }
+            for _ in 0..50 {
+                drop(progress.lock.lock().unwrap());
+                progress.woken.notify_one();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let early = returned.load(Ordering::SeqCst);
+            // Before the assertion, which must not leave the thread asleep.
+            progress.reach(usize::MAX);
+            early
+        });
+        assert_eq!(early, 0, "it went on before the band was ready");
+    }
+
     /// A band can end at any moment while the thread behind it falls asleep: no call is
-    /// lost. A run that passes proves little: a signal before the count is stored was
-    /// caught in 10 of 10 runs, one that does not take the lock in 5 of 10.
+    /// lost, and the last one, for `usize::MAX`, is always made. A run that passes proves
+    /// little: a signal before the count is stored was caught in 20 of 20 runs, one that
+    /// does not take the lock in 12 of 20.
     #[test]
     fn a_thread_that_falls_asleep_is_woken() {
         const ROUNDS: usize = 50_000;
