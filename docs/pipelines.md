@@ -2165,6 +2165,7 @@ Progress, warnings, errors and the text of `info` go to standard error.
 | 1 | the run failed, or a chunk of it with `--keep-going`, or the result could not be written |
 | 2 | the command line, the pipeline or a source was refused, and nothing was read |
 | 130, 143, 129 | Ctrl-C, `SIGTERM` or `SIGHUP` stopped it |
+| 152 | it reached the limit of the system on its processor time (`ulimit -t`) |
 
 Ctrl-C ends a run and leaves no incomplete file, unless `--keep-partial` asks
 for them; a second one, half a second later or more, ends the program at once. A

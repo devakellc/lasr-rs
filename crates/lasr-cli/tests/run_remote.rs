@@ -113,6 +113,12 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
         ("INT", 130, "--keep-partial", "was interrupted"),
         ("TERM", 143, "--keep-going", "was told to terminate"),
         ("HUP", 129, "--allow-missing", "was stopped"),
+        (
+            "XCPU",
+            152,
+            "--keep-going",
+            "was stopped, since it reached the limit",
+        ),
     ] {
         let Some(program) = heeding(signal, LASR) else {
             continue;

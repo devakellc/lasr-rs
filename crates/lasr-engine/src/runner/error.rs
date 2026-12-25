@@ -110,6 +110,10 @@ impl fmt::Display for Error {
                 Signal::Interrupt => "the run was interrupted",
                 Signal::Terminate => "the run was told to terminate",
                 Signal::HangUp => "the run was stopped, since its terminal was closed",
+                Signal::ProcessorTime => {
+                    "the run was stopped, since it reached the limit of the system on its \
+                     processor time (`ulimit -t`)"
+                }
             }),
             Self::Stopped => f.write_str("the chunk was stopped, since the run ends"),
         }

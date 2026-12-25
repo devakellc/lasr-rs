@@ -765,21 +765,23 @@ fn stages_that_find_noise() {
 #[cfg(unix)]
 #[test]
 fn a_signal_while_nobody_reads_the_result() {
-    let Some(mut command) = running::heeding("TERM", env!("CARGO_BIN_EXE_lasr")) else {
-        return;
-    };
-    let scratch = Scratch::new();
-    let source = data("synthetic/edges/tiles/west.las");
-    // More than a pipe holds.
-    let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
-    set(&mut command, &["run", &file, "--threads=1"]);
-    let mut child = command.spawn().unwrap();
-    let unread = child.stdout.take();
-    let mut child = Running::of(child);
-    child.says("100 %");
-    child.kill("TERM");
-    assert_eq!(child.status().code(), Some(143), "{}", child.error());
-    drop(unread);
+    for (signal, expected) in [("TERM", 143), ("XCPU", 152)] {
+        let Some(mut command) = running::heeding(signal, env!("CARGO_BIN_EXE_lasr")) else {
+            continue;
+        };
+        let scratch = Scratch::new();
+        let source = data("synthetic/edges/tiles/west.las");
+        // More than a pipe holds.
+        let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
+        set(&mut command, &["run", &file, "--threads=1"]);
+        let mut child = command.spawn().unwrap();
+        let unread = child.stdout.take();
+        let mut child = Running::of(child);
+        child.says("100 %");
+        child.kill(signal);
+        assert_eq!(child.status().code(), Some(expected), "{}", child.error());
+        drop(unread);
+    }
 }
 
 #[cfg(unix)]
@@ -1100,6 +1102,51 @@ fn a_signal_ends_a_run_that_triangulates() {
         let names = ["many.las", "p.json"].map(String::from);
         assert_eq!(scratch.names(), BTreeSet::from(names), "{signal}");
     }
+}
+
+/// A run that needs more processor time than it may have (`ulimit -t`) ends as one that is
+/// told to, with a message that says why, and leaves nothing (D439).
+#[cfg(unix)]
+#[test]
+fn a_limit_on_processor_time_ends_a_run() {
+    let Some(mut shell) = running::heeding("XCPU", "sh") else {
+        return;
+    };
+    let scratch = Scratch::new();
+    let (source, output) = (scratch.0.join("many.las"), scratch.0.join("a.las"));
+    fs::write(&source, many_points(500_000)).unwrap();
+    fs::write(&output, "of before").unwrap();
+    // Many times what the limit lets it do, also when it is optimized.
+    let mut stages: String = (0..20)
+        .map(|k| {
+            format!(
+                r#", {{"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+                "uid": "t{k}"}}, {{"algoname": "rasterize", "connect": "t{k}", "res": 100,
+                "output": ""}}"#
+            )
+        })
+        .collect();
+    let written = in_json(&output);
+    stages += &format!(r#", {{"algoname": "write_las", "output": {written}}}"#);
+    let file = scratch.pipeline(&[&source], &stages);
+    // The soft limit alone: at the hard one the system ends the program.
+    let script = r#"ulimit -S -t 1; exec "$0" "$@""#;
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(
+        &mut shell,
+        &["-c", script, program, "run", &file, "--threads=1"],
+    );
+    let (status, out, error) = ran(&mut shell);
+    assert_eq!((status, out.as_str()), (Some(152), ""), "{error}");
+    let told = error.lines().filter(|line| line.starts_with("error: "));
+    let told: Vec<&str> = told.collect();
+    assert!(
+        told.len() == 1 && told[0].contains("processor time") && told[0].contains("ulimit -t"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&output).unwrap(), b"of before", "{error}");
+    let names = ["many.las", "a.las", "p.json"].map(String::from);
+    assert_eq!(scratch.names(), BTreeSet::from(names), "{error}");
 }
 
 /// A disk that is full in the middle of the file of a chunk, which a limit on the size of
