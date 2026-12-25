@@ -127,6 +127,9 @@
 //! its parent has no threads there: it is not to be used, nor dropped, and what it was
 //! given counts there as given.
 //!
+//! Several runs can go on at once, and are to write different files: nothing looks for
+//! that. A file that two of them write is whole, and that of the run that ended last.
+//!
 //! # Errors
 //!
 //! What stands in the way of a run is no `Err` but its outcome, so that a front end has

@@ -602,6 +602,59 @@ mod tests {
         }
     }
 
+    /// The events of a caller that takes none until the run has ended.
+    #[test]
+    fn progress_is_kept_for_each_tenth_of_the_chunks() {
+        let run = Run::with(None, None, |shared| {
+            for chunks in 0..=200 {
+                shared.tell(Event::Progress(Progress {
+                    percent: 0.0,
+                    chunks,
+                    of: 200,
+                    points: 0,
+                    bytes: 0,
+                    is_last: chunks == 200,
+                }));
+            }
+            Outcome::of(Kind::Completed, 0, None)
+        });
+        while !run.has_ended() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut kept = Vec::new();
+        run.wait_with(|event| {
+            if let Event::Progress(progress) = event {
+                kept.push(progress.chunks);
+            }
+        });
+        let last_of_each = (0..10).map(|tenth| tenth * 20 + 19).chain([200]);
+        assert_eq!(kept, Vec::from_iter(last_of_each));
+    }
+
+    /// Whoever has the outcome may call `fork`: the thread is gone, and not only done.
+    #[test]
+    fn the_outcome_waits_for_the_thread() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static IS_GONE: AtomicBool = AtomicBool::new(false);
+        struct Slow;
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                thread::sleep(Duration::from_millis(300));
+                IS_GONE.store(true, Ordering::SeqCst);
+            }
+        }
+        thread_local!(static LAST: Slow = const { Slow });
+
+        let run = Run::with(None, None, |_| {
+            // It is dropped when the thread ends.
+            LAST.with(|_| {});
+            Outcome::of(Kind::Completed, 0, None)
+        });
+        assert_eq!(run.outcome().kind(), Kind::Completed);
+        assert!(IS_GONE.load(Ordering::SeqCst));
+    }
+
     /// A write that fails ends its run and not the program that has it, where `SIGPIPE`
     /// and `SIGXFSZ` end a program (D441). In a process of its own, since they do so to
     /// all of its threads.

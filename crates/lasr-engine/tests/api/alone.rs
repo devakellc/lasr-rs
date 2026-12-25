@@ -181,7 +181,46 @@ fn runs_at_once_share_the_memory() {
     let (least, said) = run("{}");
     assert_eq!((least, said.len()), (1 << 20, 1), "{said:?}");
     assert!(said[0].contains("give each run a `memory`"), "{said:?}");
+    // The sum of two is more than 64 bits hold, and still right when one ends.
+    let most = stands(&format!(r#"{{"memory": {}}}"#, u64::MAX));
+    ends(most);
+    assert_eq!(run("{}").0, 1 << 20);
     ends(all);
+    let (after, said) = run("{}");
+    assert!(
+        after as f64 / whole as f64 > 0.7 && said.is_empty(),
+        "{after}, {whole}: {said:?}"
+    );
+}
+
+/// A plan reads and writes nothing, and takes no memory from the runs beside it.
+#[cfg(feature = "remote")]
+#[test]
+fn a_plan_counts_as_given_nothing() {
+    if !is_alone("a_plan_counts_as_given_nothing") {
+        return;
+    }
+    let server = server::Server::start();
+    let tile = std::fs::read(data("edges/tiles/west.las")).unwrap();
+    server.put("/a.las", tile);
+    server.delay(Duration::from_secs(60));
+    let summary = r#"{"algoname": "summarise"}"#;
+    let pipeline = |file: &str| Pipeline::from_text(&text(&[file], 0.0, summary)).unwrap();
+    let most = options(&format!(r#"{{"memory": {}}}"#, u64::MAX >> 11));
+    let plan = Run::plan(pipeline(&server.url("/a.las")), most);
+    while server.asked().is_empty() {
+        thread::sleep(Duration::from_millis(1));
+    }
+    let run = Run::start(
+        pipeline(&data("edges/tiles/west.las")),
+        Options::from_json("{}").unwrap(),
+    );
+    let outcome = run.wait();
+    assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
+    // The least that there is, had the plan counted.
+    assert!(budget(&outcome) > 1 << 20, "{}", budget(&outcome));
+    plan.stop();
+    assert_eq!(plan.wait().kind(), Kind::Stopped);
 }
 
 /// Runs at once, with other numbers of threads and other budgets, give what each gives
@@ -224,6 +263,35 @@ fn runs_at_once_do_not_mix() {
         for (n, run) in runs.into_iter().enumerate() {
             assert!(end(&dirs[n], run) == alone[n], "{n}");
         }
+    }
+}
+
+/// Nothing looks for two runs that write one file: it is that of one of them, and whole.
+#[test]
+fn runs_at_once_into_one_file() {
+    let run = |scratch: &Scratch, metric: &str| {
+        let stage = format!(
+            r#"{{"algoname": "rasterize", "res": 5, "window": 5, "method": ["{metric}"],
+                "output": "{}"}}"#,
+            scratch.name("a.tif")
+        );
+        let text = text(&[&data("pdrf6/dataset.las")], 20.0, &stage);
+        Run::start(Pipeline::from_text(&text).unwrap(), options("{}"))
+    };
+    let alone = ["max", "min"].map(|metric| {
+        let scratch = Scratch::new();
+        assert_eq!(run(&scratch, metric).wait().kind(), Kind::Completed);
+        std::fs::read(scratch.name("a.tif")).unwrap()
+    });
+    assert_ne!(alone[0], alone[1]);
+    for _ in 0..20 {
+        let scratch = Scratch::new();
+        for run in ["max", "min"].map(|metric| run(&scratch, metric)) {
+            let outcome = run.wait();
+            assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
+        }
+        assert_eq!(scratch.files(), ["a.tif"]);
+        assert!(alone.contains(&std::fs::read(scratch.name("a.tif")).unwrap()));
     }
 }
 

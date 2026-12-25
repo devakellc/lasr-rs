@@ -32,8 +32,9 @@ pub fn default_budget(available: Option<u64>, given: u64, least: u64) -> (u64, O
     (whole.saturating_sub(share(given)).max(least), warning)
 }
 
-/// What the runs under way in this process were given.
-static GIVEN: Mutex<u64> = Mutex::new(0);
+/// What the runs under way in this process were given. A sum of budgets, each of which can
+/// be the largest that there is.
+static GIVEN: Mutex<u128> = Mutex::new(0);
 
 /// The budget of a run under way, given back when it is dropped.
 #[derive(Debug)]
@@ -44,8 +45,8 @@ impl Given {
     /// else it makes. No other run chooses meanwhile.
     pub fn take<T>(choose: impl FnOnce(u64) -> (u64, T)) -> (Self, T) {
         let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
-        let (budget, made) = choose(*given);
-        *given = given.saturating_add(budget);
+        let (budget, made) = choose(u64::try_from(*given).unwrap_or(u64::MAX));
+        *given += u128::from(budget);
         (Self(budget), made)
     }
 }
@@ -53,7 +54,7 @@ impl Given {
 impl Drop for Given {
     fn drop(&mut self) {
         let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
-        *given = given.saturating_sub(self.0);
+        *given -= u128::from(self.0);
     }
 }
 

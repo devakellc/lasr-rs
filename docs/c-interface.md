@@ -99,7 +99,9 @@ void lasr_run_free(lasr_run *run);
   named.
 - **A text that the library gives** belongs to its handle: it stays as it is
   until the handle is freed, but for the event of `lasr_run_next`, which stays
-  until the next call. Events can be many, so they are not kept.
+  until the next call. Events can be many, so they are not kept. For R each text
+  is marked as UTF-8 (`mkCharCE` with `CE_UTF8`), and what comes from R goes
+  through `enc2utf8` first: its own encoding can be another.
 - **Errors** are in the handles, and no function that makes one gives null. A
   pipeline that is none can be given to `lasr_run_start`: that run has ended,
   refused, with the same error. So has a run whose options are wrong. A caller
@@ -112,6 +114,18 @@ void lasr_run_free(lasr_run *run);
 - **Threads.** `lasr_run_next` and `lasr_run_free` are for one thread at a time.
   Everything else that takes a run may be called from any thread at any time
   before `lasr_run_free`. Nothing of the caller is called from another thread.
+  `lasr_run_wait` takes the events that are left, also from a thread that waits
+  in `lasr_run_next`: who wants them all calls `lasr_run_next` until
+  `LASR_ENDED`, and `lasr_run_wait` after that.
+- **Waiting.** `lasr_run_next`, `lasr_run_wait` and `lasr_run_free` wait, the
+  last until a run that goes on has stopped, also where a garbage collector
+  calls it as a finaliser: the program stands still meanwhile, so a front end
+  stops and frees its runs itself, and leaves to the finaliser what was
+  forgotten. A module of Python lets go of the interpreter lock around these
+  three (`ctypes.CDLL` does it, `ctypes.PyDLL` does not).
+- **Unloading.** The library stays loaded until the program ends: no `dlclose`,
+  and no `dyn.unload` in R. After a stop a thread that looks up a name or opens
+  a connection can be left for a while (BN-5), and its code must be there.
 - **Signals.** The library listens to none and changes no handler. The threads
   of a run block `SIGPIPE` and `SIGXFSZ`, and those alone, so that a pipe whose
   reader has gone and a file beyond `ulimit -f` are errors of the run, also in a

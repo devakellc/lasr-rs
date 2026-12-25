@@ -7538,13 +7538,18 @@ cheap. What lasR's own front ends need was read in its sources and tried
   (D432, EN-22). A process that was made by `fork` while no run went on has runs
   of its own. Every stage computes on the pool of its run, since the global one,
   once made, has no threads in such a process. After a `fork` while a run went
-  on, its budget counts in the child as given, for good. Relative names, of
-  sources, outputs and the files that the environment names, are those of the
-  current directory when the run starts, and the process may leave it then;
-  messages and results have them as they were given. The environment is read
-  then, once. On Windows, until P6a-4, a run that is stopped while a server
-  hangs ends at once, and can leave a thread and a connection behind for each
-  request in flight, 64 at most, for up to 30 s (5.2, D177).
+  on, its budget counts in the child as given, for good. Runs at once are to
+  write different files, in one program as in several: nothing looks for it. Of
+  two that write one file both complete, and the file is whole and that of the
+  run that gave it its name last (EN-37); of files for each chunk some can be of
+  one run and some of the other; and a log or a progress file that two write is
+  of no use. Relative names, of sources, outputs and the files that the
+  environment names, are those of the current directory when the run starts, and
+  the process may leave it then; messages and results have them as they were
+  given. The environment is read then, once. On Windows, until P6a-4, a run that
+  is stopped while a server hangs ends at once, and can leave a thread and a
+  connection behind for each request in flight, 64 at most, for up to 30 s (5.2,
+  D177).
 - **BN-6.** *Points of the caller.* The stages that run code of R or Python
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines

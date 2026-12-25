@@ -36,7 +36,11 @@ where a number is not finite. Some parsers take these words all the same, as
 Python's `json` does unless it is told otherwise, so to accept one from here is
 to accept a defect.
 
-The texts of errors and warnings are for people and can change.
+The texts of errors, warnings and events are for people and can change with any
+version, and so can the order of the warnings. So can the order of the keys in
+an object, which has no meaning in JSON; the order of a list has one where it is
+described here. All this holds for the plan, the events and [what a pipeline
+says](#what-a-pipeline-says-before-a-run) too.
 
 ## The result
 
