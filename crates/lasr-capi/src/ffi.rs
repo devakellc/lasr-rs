@@ -37,8 +37,11 @@ fn guard<T>(broken: impl FnOnce(&str) -> T, work: impl FnOnce() -> T) -> T {
         Ok(value) => value,
         Err(payload) => {
             let value = broken(&format!("a defect of lasr-rs: {}", message(&*payload)));
-            // To drop it could panic again.
-            mem::forget(payload);
+            // To drop it could panic again. What came of that is left where it is, since to
+            // drop it could panic too.
+            if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                mem::forget(second);
+            }
             value
         }
     }
@@ -494,6 +497,9 @@ pub unsafe extern "C" fn lasr_run_free(run: *mut RunHandle) {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::panic::panic_any;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use lasr_engine::api::Event;
@@ -705,6 +711,27 @@ mod tests {
         });
         // SAFETY: the threads are gone.
         unsafe { lasr_run_free(shared.0) }
+    }
+
+    /// Nor does one of what a panic carries, when that is dropped.
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "what the second panic carries is left behind, by design"
+    )]
+    fn a_panic_that_panics_again_is_an_error() {
+        struct Again(Arc<AtomicUsize>);
+        impl Drop for Again {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                panic_any(0);
+            }
+        }
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let again = Again(dropped.clone());
+        let said = guard(str::to_owned, || panic_any(again));
+        assert_eq!(said, "a defect of lasr-rs: a panic without a message");
+        assert_eq!(dropped.load(Ordering::Relaxed), 1);
     }
 
     /// No panic leaves a function, and what is never null is not.

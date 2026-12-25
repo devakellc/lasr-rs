@@ -289,8 +289,10 @@ impl RunHandle {
         Some(self.end.get_or_init(|| End::of(&outcome)))
     }
 
-    /// Its end as the library gives it for a handle of another process: nothing of it can
-    /// be waited for, and what it holds is left where it is.
+    /// Drops it, which stops a run that goes on and waits for its thread. In another process
+    /// than its own it is left where it is: `fork` copies no thread, so that the wait would
+    /// not end. The memory lost is that process's copy of the handles that were there at the
+    /// `fork`, no more with time, and goes with the process; the parent frees its own.
     pub(crate) fn free(self) {
         if !self.is_ours() {
             std::mem::forget(self);

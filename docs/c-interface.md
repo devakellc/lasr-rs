@@ -163,7 +163,8 @@ addresses, leaks and undefined behaviour.
 What needs no run is a unit test of the crate, which the nightly workflow runs
 under Miri too: null and wrong texts, the life of an event, threads that ask, stop
 and take events at once, and a panic within each sort of function. They go through
-every `unsafe` block. A run itself is not for Miri, which has no signal masks and
+every `unsafe` block, and leave no memory behind. One test is not for Miri, since it
+leaves some by design: what a panic carries panics itself when it is dropped. A run itself is not for Miri, which has no signal masks and
 few calls into the system: that a run is started, stopped and freed without a
 fault of memory is what the program shows under the sanitizers. They do not judge
 threads. That a stop, a question and the next event can come at once without a
