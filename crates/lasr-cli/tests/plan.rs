@@ -929,6 +929,76 @@ fn cells_without_points(side: u32, budget: &str, most: Option<u64>) {
     }
 }
 
+/// D438: a plan says why chunks whose cells take too much are not split.
+#[test]
+fn a_plan_says_why_large_cells_are_not_split() {
+    let scratch = Scratch::new();
+    let at = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let made = format!(
+        r#", {{"algoname": "rasterize", "res": 0.2, "method": ["max"], "output": "{}"}}"#,
+        at("r.tif")
+    );
+    let file = scratch.write("made.json", pipeline(WEST, &made));
+    let (status, _, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    let shown = |memory: &str, output: &str, change: &dyn Fn(&mut serde_json::Value)| {
+        let stages = format!(
+            r#", {{"algoname": "load_raster", "uid": "r", "file": "{}"}},
+            {{"algoname": "focal", "connect": "r", "size": 0.6, "output": "{}"}}"#,
+            at("r.tif"),
+            at(output)
+        );
+        let mut document = serde_json::from_str(&pipeline(WEST, &stages)).unwrap();
+        change(&mut document);
+        let file = scratch.write("p.json", document.to_string());
+        let (status, shown, error) = run(&["plan", &file, "--memory", memory, "--threads", "1"]);
+        assert_eq!(status, Some(0), "{error}");
+        shown
+    };
+    let as_it_is = |_: &mut serde_json::Value| ();
+    assert!(shown("8M", "a.tif", &as_it_is).contains("into squares of 10:"));
+    for (memory, output, change, why) in [
+        (
+            "8M",
+            "*_a.tif",
+            &as_it_is as &dyn Fn(&mut serde_json::Value),
+            "stage 4, 'focal': it writes a file for each chunk",
+        ),
+        (
+            "4M",
+            "a.tif",
+            &as_it_is,
+            "no size was found that is small enough",
+        ),
+        (
+            "8M",
+            "a.tif",
+            &|document| document["pipeline"][0]["chunk"] = 200.into(),
+            "`chunk` gives their size",
+        ),
+        (
+            "8M",
+            "a.tif",
+            &|document| document["pipeline"][0]["independent_files"] = true.into(),
+            "`independent_files` keeps each file to itself",
+        ),
+        (
+            "8M",
+            "a.tif",
+            &|document| {
+                for (key, value) in [("xmin", -1e6), ("ymin", -1e6), ("xmax", 1e7), ("ymax", 1e7)] {
+                    document["pipeline"][1][key] = serde_json::json!([value]);
+                }
+            },
+            "they are those of queries",
+        ),
+    ] {
+        let shown = shown(memory, output, change);
+        let whole = "the run does not split them, whatever their cells take: ";
+        assert!(shown.contains(&format!("{whole}{why}\n")), "{why}: {shown}");
+    }
+}
+
 /// D433: with the `chunk` that a plan names no chunk is too large, wherever the rasters lie,
 /// whatever chunks the run has and however many threads; and one thread is not told that
 /// fewer need less.

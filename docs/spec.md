@@ -4324,8 +4324,9 @@ Before reading any point the planner decides what to read and how.
   the same with any, since every filter has the cells that it takes (EN-15). The
   pieces are named and numbered as those of an octree. Nothing is split where a
   stage of the list above keeps the chunks whole, with queries, `chunk`,
-  `independent_files` or a matrix, where no number is small enough or where
-  there would be more than 1,000,000 pieces: EN-25 applies.
+  `independent_files` or a matrix, and where no number is small enough that gives
+  some 200,000 pieces at most: EN-25 applies to the whole chunks, and `lasr plan`
+  says which of these it was.
 
   An `info` does not prevent it: its text describes the source and needs no
   point, and is printed once for the pieces of a chunk (ST-2).
