@@ -70,6 +70,8 @@ pub(super) struct Beyond {
     /// How far from the edge of what a chunk read the points can be wrong, in the
     /// coordinates that were read (D344).
     judged: f64,
+    /// The largest step of the coordinates of the sources.
+    step: f64,
     buffer: f64,
     /// The bits of the widest buffer that such a place needs, 0 without one: those of
     /// numbers from 0 have the order of the numbers.
@@ -87,6 +89,10 @@ impl Beyond {
             all: is_open.then(|| plan.chunks().bounds()),
             moved: setup.moved(),
             judged: plan.judged(setup.index()),
+            step: (plan.catalog().sources().iter())
+                .filter_map(|source| source.scaling())
+                .flat_map(|[x, y, _]| [x.scale(), y.scale()])
+                .fold(0.0, f64::max),
             buffer: plan.chunks().buffer().width(),
             needed: AtomicU64::new(0),
         }
@@ -134,6 +140,7 @@ impl Beyond {
             all: self.all?,
             back,
             judged: self.judged,
+            step: self.step,
         })
     }
 
@@ -164,6 +171,8 @@ pub(super) struct Known {
     /// How wide the strip along the edge of the region is where earlier stages may have
     /// left or removed other points than in one chunk, in the coordinates of both.
     judged: f64,
+    /// By how much the coordinates that a matrix gave can be rounded.
+    step: f64,
 }
 
 impl Known {
@@ -185,7 +194,10 @@ impl Known {
 
     /// The buffer with which every point within `distance` of a place of the chunk is known.
     fn needs(&self, place: [f64; 3], distance: f64) -> f64 {
+        // A place that was moved can lie beyond the core by its rounding.
+        let distance = distance + self.back.map_or(0.0, |_| self.step);
         let distance = match &self.back {
+            // Of a run of one query, whose one chunk has an edge too.
             Some(back) if !back.keeps_distances() && distance.is_finite() => {
                 let [low, high] = [-distance, distance].map(|d| place.map(|v| v + d));
                 let ([low, high], at) = (back.bounds(low, high), back.point(place));
@@ -373,6 +385,7 @@ mod tests {
             all: bounds(0.0, 0.0, 100.0, 100.0),
             back,
             judged: 0.0,
+            step: 0.0,
         };
         // On the west there is nothing beyond the box of all points.
         let west = Region::Rectangle(bounds(-10.0, 20.0, 60.0, 70.0));
@@ -493,6 +506,7 @@ mod tests {
                 all: None,
                 moved: None,
                 judged: 0.0,
+                step: 0.0,
                 buffer: 0.0,
                 needed: AtomicU64::new(0),
             },

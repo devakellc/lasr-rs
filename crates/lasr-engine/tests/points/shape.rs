@@ -199,6 +199,59 @@ fn the_buffer_that_is_named_finds_them() {
     assert!(many.told[0].contains("; a chunk had fewer points than it looks for"));
 }
 
+/// Behind a matrix too, in the coordinates that were read. Behind a stage that judges
+/// points no size is named, as the neighbours of its points can be others then.
+#[test]
+fn the_buffer_that_is_named_behind_other_stages() {
+    let half = 0.5_f64.sqrt();
+    let turned = [half, -half, 0.0, 5.0, half, half, 0.0, 3.0];
+    let shifted = [1.0, 0.0, 0.0, 1.234, 0.0, 1.0, 0.0, 2.345];
+    // One that changes distances is for a run of one chunk, such as that of one query.
+    let smaller = [0.3, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0];
+    let query = json!({"algoname": "reader", "xcenter": [1100.0], "ycenter": [2050.0],
+        "radius": [20.0]});
+    let (mut named, mut of_queries) = (0, 0);
+    for (first, is_query) in [(turned, false), (shifted, false), (smaller, true)] {
+        let mut matrix = first.to_vec();
+        matrix.extend([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let load = json!({"algoname": "load_matrix", "uid": "m", "matrix": matrix,
+            "check": !is_query});
+        let move_all = json!({"algoname": "transform_with", "connect": "m"});
+        for k in [4, 12, 30] {
+            let of = |buffer: f64| {
+                let mut catalog = files(&TILES, 0.0);
+                catalog["buffer"] = json!(buffer);
+                let mut all = around(
+                    &catalog,
+                    &[load.clone(), move_all.clone(), svd(k, 0.0, "E")],
+                );
+                if is_query {
+                    all[1] = query.clone();
+                }
+                try_run(&all, 2, &|| {}, &|| None).unwrap()
+            };
+            let few = of(0.5);
+            let Some(told) = few.told.iter().find(|w| w.contains("may have nearer")) else {
+                continue;
+            };
+            let size = told.split("; a `buffer` of ").nth(1).unwrap();
+            let size = size.strip_suffix(" finds them").unwrap().parse().unwrap();
+            assert_eq!(open(&of(size)), [0; 0], "{first:?} {k}: {size}");
+            named += 1;
+            of_queries += u32::from(is_query);
+        }
+    }
+    assert!(named > 3 && of_queries > 0, "{named} {of_queries}");
+
+    let sampled = json!({"algoname": "sampling_pixel", "res": 9, "method": "max"});
+    let judged = run(&files(&TILES, 0.0), &[sampled, svd(9, 0.0, "E")], 2);
+    let told = judged.told.iter().find(|w| w.contains("may have nearer"));
+    assert!(
+        told.unwrap().ends_with("; a larger `buffer` can find them"),
+        "{told:?}"
+    );
+}
+
 /// One point is told of too.
 #[test]
 fn one_point_near_an_edge_is_told() {
