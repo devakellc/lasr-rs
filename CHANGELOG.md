@@ -21,7 +21,9 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   virtual point clouds (`.vpc`), on this machine, over HTTP and HTTPS, and on
   S3. Of a remote source only what is needed is fetched, many requests at once;
   what fails for a moment is tried again.
-- Chunks by file, by squares, or by discs and rectangles, with a buffer.
+- Chunks by file, by squares, or by discs and rectangles, with a buffer. A file
+  that is marked `noprocess` gives its points to the buffers of the others and to
+  the surfaces that later stages take, and has no output of its own.
 - Filters with lasR's conditions and with a subset of the flags of LAStools, and
   `-depth` for COPC and EPT.
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
