@@ -91,6 +91,29 @@ const AT_THE_EDGE: (i64, usize) = (7, 150);
 /// of the points and to which lasR gives a value (V341): it leaves 393 more empty.
 const ON_THE_OUTLINE: usize = 8;
 
+/// The bands of a filter of a loaded raster, laid on the grid of lasR: that of the whole
+/// loaded file, without data beyond the region of the points, where ours ends (V482).
+fn on_the_grid_of_lasr(
+    tiff: &Tiff,
+    header: &Value,
+    bands: &[Vec<f32>],
+) -> (usize, usize, Vec<Vec<f32>>) {
+    let of = |key: &str| header[key].as_u64().unwrap() as usize;
+    let [ncols, nrows] = [of("width"), of("height")];
+    let [west, north] = [0, 1].map(|axis| header["origin"][axis].as_f64().unwrap());
+    let [x, y, res] = tiff.origin();
+    let [row, col] = [(north - y) / res, (x - west) / res].map(|by| by as usize);
+    assert!(row + tiff.nrows <= nrows && col + tiff.ncols <= ncols);
+    let laid = bands.iter().map(|band| {
+        let mut laid = vec![-9999.0; ncols * nrows];
+        for (i, line) in band.chunks(tiff.ncols).enumerate() {
+            laid[(row + i) * ncols + col..][..tiff.ncols].copy_from_slice(line);
+        }
+        laid
+    });
+    (ncols, nrows, laid.collect())
+}
+
 /// Compares the cells of a file with those of lasR, but for those that a deviation
 /// names: the tests of `lasr-engine` say what these are.
 fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<u8>>) {
@@ -120,8 +143,11 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
         let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
         let tiff = Tiff::open(bytes.len() as u64, &read);
         let bands = 0..tiff.nbands;
-        let bands = bands.map(|band| tiff.band(band)).collect();
-        (tiff.ncols, tiff.nrows, bands)
+        let bands: Vec<_> = bands.map(|band| tiff.band(band)).collect();
+        match id.starts_with("focal_load_raster") {
+            true => on_the_grid_of_lasr(&tiff, &header, &bands),
+            false => (tiff.ncols, tiff.nrows, bands),
+        }
     };
     let of = |key: &str| header[key].as_u64().unwrap() as usize;
     assert_eq!([ncols, nrows], [of("width"), of("height")], "{id}");
@@ -143,7 +169,11 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
         .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         .collect();
     for (band, golden) in cells.chunks(ncols * nrows).enumerate() {
-        let of = header["bands"][band]["name"].as_str().unwrap();
+        // lasR gives the band of a filter of a loaded raster no name.
+        let of = match header["bands"][band]["name"].as_str().unwrap() {
+            "" => "mean",
+            of => of,
+        };
         let field = format!("{name}#band:{of}");
         let skipped = named.iter().filter_map(|d| d["cells"][&field].as_array());
         let skipped: Vec<_> = skipped.flatten().collect();

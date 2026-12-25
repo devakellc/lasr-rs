@@ -1156,11 +1156,16 @@ fn a_small_budget_has_few_arenas() {
             .env_remove("GLIBC_TUNABLES")
             .envs(set);
         let mut child = command.spawn().unwrap();
-        let status = format!("/proc/{}/status", child.id());
+        let [status, exe] = ["status", "exe"].map(|of| format!("/proc/{}/{of}", child.id()));
         let mut most = 0;
         let ended = loop {
-            // Of a process that has ended it has no such line.
-            let text = fs::read_to_string(&status).unwrap_or_default();
+            // For a moment after its start the process has the memory of this one still,
+            // with an arena for each test. Of one that has ended there is no such line.
+            let is_started = fs::read_link(&exe).is_ok_and(|exe| exe.ends_with("lasr"));
+            let text = match is_started {
+                true => fs::read_to_string(&status).unwrap_or_default(),
+                false => String::new(),
+            };
             let line = text.lines().find_map(|line| line.strip_prefix("VmPeak:"));
             if let Some(line) = line {
                 let number = line.trim().strip_suffix(" kB").unwrap();
