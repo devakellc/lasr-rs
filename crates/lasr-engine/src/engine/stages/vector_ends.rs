@@ -3,6 +3,7 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
 use lasr_core::vector::{Feature, Geometry, GeometryType, Layer, Position};
@@ -21,7 +22,7 @@ const FEATURES: usize = 1_000;
 /// In the middle of the end, which asks for each feature at least.
 const QUESTION: u64 = 500;
 
-/// Gives each chunk its features, and ends its file with a signal at a question.
+/// Gives the first chunk its features, and ends its file with a signal at a question.
 struct Ends(VectorOutput);
 
 impl Execute for Ends {
@@ -55,6 +56,13 @@ impl Execute for Ends {
         chunk: &StageChunk<'_>,
         mut state: ChunkVectors,
     ) -> Result<VectorsOfChunk, Error> {
+        // The other chunk ends no file, whenever it comes here.
+        let since = Instant::now();
+        while chunk.plan().place() > 0 {
+            chunk.runner().check()?;
+            assert!(since.elapsed() < Duration::from_secs(60), "no signal came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let feature = |i| Feature {
             id: None,
             geometry: Geometry::Point(Position::new(i as f64, 0.0)),
@@ -108,8 +116,7 @@ fn a_signal_stops_the_end_of_the_file_of_a_chunk() {
             // The reader has none.
             Some(Own::new(Ends(output.unwrap()?)))
         });
-        // One thread, and so one chunk at once: no other has its file by then.
-        let pool = Pool::separate(NonZeroUsize::MIN).unwrap();
+        let pool = Pool::separate(NonZeroUsize::new(2).unwrap()).unwrap();
         let files = OutputFiles::new(false, None).unwrap();
         let ended = engine.unwrap().run(Settings::new(&pool, 1 << 30, &files));
         let error = ended.error.unwrap().error;
