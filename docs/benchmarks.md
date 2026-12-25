@@ -5029,10 +5029,10 @@ runs, and of seven as built.
 
 ## The night of the measurements (P2a-4h, P2b-4 and P3-2)
 
-What is still to be measured on a quiet machine, now that the stages of phases 3
-and 4 are there, so that lasR runs once for all. **Nothing here is measured yet**: the
-scripts ran on tiles cut to a million points each, on a machine that others
-used, and with a remote query of 2 MB.
+What is still to be measured on a quiet machine, now that the stages of phases
+3 and 4 are there, so that lasR runs once for all. **Nothing here is measured
+yet**: the scripts ran on tiles cut to a million points each, on a machine that
+others used, and with a remote query of 2 MB.
 
 ```sh
 sg docker -c 'tools/bench/lasr-ept/build.sh'       # once, some minutes, before
@@ -5108,8 +5108,8 @@ tiles gave on the busy one. They may be off by a quarter.
   tables and the last lines say.
 - **In no piece**, and still owed: the time of COPC files beside lasR that D370
   asks for, a benchmark tile as it is, shuffled and sorted by GPS time with about
-  600 MB. No script makes it; the one run so far is in "P5a-1: where the time of a
-  COPC file goes". Nor is there one for the line of the exit of phase 4 that
+  600 MB. No script makes it; the one run so far is in "P5a-1: where the time of
+  a COPC file goes". Nor is there one for the line of the exit of phase 4 that
   records requests, bytes, memory and time from the remote benchmark to tree tops.
 - **What hangs**: a process that takes 55 minutes is ended and its part given
   up, which the tables say; the next part begins. When docker starts no
@@ -5183,8 +5183,8 @@ tiles gave on the busy one. They may be off by a quarter.
 
 ### The terrain stages beside lasR
 
-`tools/bench/terrain_time.py` runs the same JSON with both programs, but for the last
-two cases over one file in one chunk, on 1 and 8 threads, lasR with
+`tools/bench/terrain_time.py` runs the same JSON with both programs, but for the
+last two cases over one file in one chunk, on 1 and 8 threads, lasR with
 `concurrent_points(n)`.
 
 | Case | File | Ends in |
