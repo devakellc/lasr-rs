@@ -995,7 +995,10 @@ ymax' = round((ymax − r/2) / r) × r + r
   The test is made for each cell: for a circle against the disc grown by the
   buffer, and for chunks that read their file alone against the boxes of the
   others. With `independent_files` all are complete, since a file has no
-  neighbour there (ST-11, D442). In a file written per chunk, only the cells of
+  neighbour there (ST-11, D442), but in the pieces of a file that was split
+  (EN-12): they have no buffer, so what looks around a cell differs along the
+  cuts from that of the whole file, and the cells that may lack points of
+  another piece are not complete. In a file written per chunk, only the cells of
   the aligned core region are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
@@ -5974,11 +5977,12 @@ needs are in their own requirements, and where the table names another.
   (DM-32). A value that is not sure they keep to themselves, since the chunk
   that writes the cell can be sure that it has none; the count stays that of the
   chunk that writes it, and so can be too high, never too low (D427). With
-  `independent_files` each file is sure of all its cells, and the cell has the
-  value of the first that has one. Behind a matrix that keeps distances a chunk,
-  the only one then (D251), writes the cells that its core region touches once
-  they are taken back, not all of the box around it. In files written per chunk
-  every chunk writes and counts all of its own. A cell of a merged raster that
+  `independent_files` each file that was not split is sure of all its cells
+  (DM-30), and the cell has the value of the first that has one. Behind a matrix
+  that keeps distances a chunk, the only one then (D251), writes the cells that
+  its core region touches once they are taken back, not all of the box around
+  it. In files written per chunk every chunk writes and counts all of its own. A
+  cell of a merged raster that
   lies in the region of no chunk, as in a gap between the files of a run by
   file, is no data, as in lasR, and is not counted: no buffer would change it
   (D354). A run in one chunk can fill such a gap, with the triangles that span
@@ -6474,8 +6478,9 @@ vectors (DM-34, IO-61).
     in the cells of each it has the number of the feature there. In a cell that
     several files write into a raster of the run, the first number holds: one of
     a later file wins over no crown in an earlier one, as in DM-32. Trees and
-    crowns are those of the raster of the file alone (DM-30, D442), so they do not
-    go by the files beside it, and lie in no cell beyond its own.
+    crowns are those of the raster of the file alone (DM-30, D442), so they do
+    not go by the files beside it, and lie in no cell beyond its own. The pieces
+    of a file that was split (EN-12) share its trees, and no other file does.
   - Of chunks that see the same trees, those of queries too, the one whose value
     counts by DM-32 decides that a cell has no crown. One without a height there
     says nothing: it writes no data, and the crown of a later query holds.
@@ -10344,7 +10349,8 @@ Files that are run alone (2026-12-25):
 - DM-30 says on which grid later stages take the raster of a file with
   `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
   edge of a file on a line of cells gave other filters, tops and crowns when
-  another file reached beyond it. All cells of such a file are complete, so no
+  another file reached beyond it. All cells of such a file are complete but when
+  it was split, whose pieces have no buffer; so no
   warning calls the value of a point not sure for the files beside it, and none
   advises a larger `buffer`, which `independent_files` excludes.
 - New: D442, the case `independent_files_filters`.

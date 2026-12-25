@@ -358,7 +358,7 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
 }
 
 /// A run with rasters whose chunks are split into pieces of few points, or not.
-fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
+pub fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
     let input = Input::of(text.as_bytes());
     let mut settings = ReadSettings::default();
     if let Some(target) = target {
@@ -376,16 +376,7 @@ fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, 
     );
     let plan = plan.unwrap();
     let pieces = plan.chunks().iter().filter(|c| c.piece().is_some()).count();
-    let (pool, files) = (pool(way.threads), OutputFiles::new(false, None).unwrap());
-    let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
-        settings.budget = way.budget;
-        settings.keep_going = way.keep_going;
-    });
-    let made = Made {
-        ended,
-        warnings: Vec::new(),
-        files: files_of(dir),
-    };
+    let made = ran(Engine::new(&plan).unwrap(), dir, way, &|| false);
     (made.well(), pieces)
 }
 

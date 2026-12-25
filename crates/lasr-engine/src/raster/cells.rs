@@ -580,7 +580,8 @@ impl MergedCells {
     /// The cells of the [window](Self::around) of a chunk that have every point which
     /// they would have in a run of one chunk. The outermost ones may lack some, and where
     /// files are read alone without a buffer those where other files are. With
-    /// `independent_files` a file has no neighbour, and none lacks any.
+    /// `independent_files` a file has no neighbour, and none lacks any but where the file
+    /// was cut into pieces, which have no buffer.
     ///
     /// `reach` is how far around a cell the points lie that its value goes by, beside
     /// those that count in it: 0 for `rasterize`.
@@ -591,7 +592,8 @@ impl MergedCells {
     pub fn complete(&self, chunks: &Chunks, chunk: &Chunk, reach: f64) -> Result<Complete, Error> {
         let window = self.around(chunk)?;
         let (all, grid) = (window.hull, window.grid);
-        let Some(core) = chunk.core().bounds().filter(|_| !self.independent) else {
+        let is_whole = self.independent && chunk.piece().is_none();
+        let Some(core) = chunk.core().bounds().filter(|_| !is_whole) else {
             return Ok(Complete::from(&all));
         };
         // Not further out than its points are kept (DM-23), which is a little more than
@@ -603,7 +605,10 @@ impl MergedCells {
             false => self.catalog,
         };
         let around = self.half + reach;
-        let unread = chunks.unread(chunk, around + 2.0 * grid.resolution());
+        let unread = match self.independent {
+            true => Vec::new(),
+            false => chunks.unread(chunk, around + 2.0 * grid.resolution()),
+        };
         let known = [
             [core.xmin() - width, core.ymin() - width],
             [core.xmax() + width, core.ymax() + width],

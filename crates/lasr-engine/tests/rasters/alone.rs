@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 
 use super::corpus::Image;
 use super::gaps::{run, tile, written};
-use super::made::Dir;
+use super::made::{Dir, text};
 use super::random::Rng;
-use super::runs::Made;
+use super::runs::{Made, WAYS, split_or_not};
 use super::woods::features;
 
 /// The place of a tree, by its bits.
@@ -326,5 +326,124 @@ fn a_file_alone_is_sure_of_its_nearest_cells() {
                 assert_eq!(warning.ends_with(helps), is_alone, "{warning}");
             }
         }
+    }
+}
+
+/// COPC files of these points, which a loaded run can cut into pieces.
+fn copc(dir: &Dir, points: &[Vec<[i32; 3]>]) -> Vec<String> {
+    let of = |(at, file): (usize, String)| {
+        let made = run(
+            &[file],
+            &json!({}),
+            &|dir| json!([{"algoname": "write_las", "output": dir.text("a.copc.laz")}]),
+            1,
+        );
+        let name = dir.text(&format!("cut_{at}.copc.laz"));
+        std::fs::write(&name, &made.files["a.copc.laz"]).unwrap();
+        name
+    };
+    written(dir, points)
+        .into_iter()
+        .enumerate()
+        .map(of)
+        .collect()
+}
+
+/// A run of files alone, those of more points than `target` cut, and how many pieces it has.
+fn cut(files: &[String], stages: &dyn Fn(&Dir) -> Value, target: Option<u64>) -> (Made, usize) {
+    let dir = Dir::new();
+    let catalog = json!({"independent_files": true});
+    let text = String::from_utf8(text(files, &catalog, &stages(&dir))).unwrap();
+    split_or_not(&text, &dir, WAYS[2], target)
+}
+
+/// The pieces of a file see trees of each other, and none of another file has their number,
+/// though trees there have the same row and column: in a run over cut files each has the
+/// crowns that it has in a run of its own that cuts it. That holds too for a crown whose
+/// tree is no feature, since the piece that would own it does not find it.
+#[test]
+fn the_crowns_of_cut_files_have_no_tree_of_another() {
+    crowns_of_cut_files(40.0, 0..2);
+}
+
+/// The same where the files overlap, and cells between them have trees of both.
+#[test]
+fn the_crowns_of_cut_files_that_overlap_have_no_tree_of_another() {
+    crowns_of_cut_files(5.0, 0..2);
+}
+
+/// Two files, the second so far to the east of the first.
+fn crowns_of_cut_files(by: f64, seeds: std::ops::Range<u64>) {
+    let stages = |dir: &Dir| {
+        json!([
+            {"algoname": "rasterize", "uid": "r", "res": 1, "method": "max"},
+            {"algoname": "local_maximum", "uid": "t", "ws": 3, "min_height": 1, "connect": "r",
+                "output": dir.text("t.geojson")},
+            {"algoname": "region_growing", "connect1": "r", "connect2": "t", "th_tree": 1,
+                "max_cr": 6, "output": dir.text("c.tif")},
+        ])
+    };
+    // A crown without a feature has no place, and is like any other such.
+    let of = |files: &[String]| -> (Image, Vec<Option<Option<Place>>>, usize) {
+        let (made, pieces) = cut(files, &stages, Some(100));
+        assert!(pieces > 3 * files.len(), "{pieces}");
+        let places: BTreeMap<_, _> = features(&made.files["t.geojson"]).into_iter().collect();
+        let image = made.image("c.tif");
+        let cells = image.bands[0].1.iter();
+        let tree = |v: &f32| (*v != NODATA).then(|| places.get(&(*v as usize)).copied());
+        let cells: Vec<_> = cells.map(tree).collect();
+        let without = cells.iter().filter(|cell| **cell == Some(None)).count();
+        (image, cells, without)
+    };
+    let mut without = 0;
+    for seed in seeds {
+        let mut r = Rng(seed);
+        let dir = Dir::new();
+        let points = [0.0, by].map(|x| tile(&mut r, [x, 0.0, x + 20.0, 20.0], 600));
+        let files = copc(&dir, &points);
+        let (image, cells, _) = of(&files);
+        let alone = files.iter().map(|file| {
+            let (image, cells, count) = of(std::slice::from_ref(file));
+            without += count;
+            (image, cells)
+        });
+        let alone: Vec<_> = alone.collect();
+        is_first_of((&image, &cells), &alone, 1.0, &format!("seed {seed}, {by}"));
+    }
+    assert!(without > 0);
+}
+
+/// The pieces of a file that was cut have no buffer, so a value can go by points or cells
+/// of another piece, and is said not to be sure. Of the file as a whole each is, and a
+/// file beside it changes nothing.
+#[test]
+fn a_cut_file_is_not_sure_of_its_values() {
+    let dir = Dir::new();
+    let mut r = Rng(1);
+    let points = [0.3, 20.2].map(|x| tile(&mut r, [x, 0.3, x + 19.7, 20.0], 900));
+    let files = copc(&dir, &points);
+    let unsure = |files: &[String], mid: &Value, target| -> (usize, usize) {
+        let stages = |dir: &Dir| {
+            let mut all = mid.as_array().unwrap().clone();
+            all.push(json!({"algoname": "transform_with", "connect": "g"}));
+            all.push(json!({"algoname": "write_las", "output": dir.text("o.las")}));
+            Value::Array(all)
+        };
+        let (made, pieces) = cut(files, &stages, target);
+        let told = made.warnings.iter().filter(|w| w.contains("not sure"));
+        let count = told.map(|w| {
+            let count = w.split("the value of ").nth(1).unwrap();
+            count.split(' ').next().unwrap().parse::<usize>().unwrap()
+        });
+        (count.sum(), pieces)
+    };
+    let mean = json!([{"algoname": "rasterize", "uid": "g", "res": 1, "method": "mean"}]);
+    let focal = json!([{"algoname": "rasterize", "uid": "a", "res": 1, "method": "max"},
+        {"algoname": "focal", "uid": "g", "connect": "a", "size": 5, "fun": "mean"}]);
+    for mid in [mean, focal] {
+        assert_eq!(unsure(&files, &mid, None), (0, 0));
+        let [a, b] = [0, 1].map(|at| unsure(&files[at..=at], &mid, Some(250)));
+        assert!(a.0 > 50 && b.0 > 50 && a.1 > 3 && b.1 > 3, "{a:?} {b:?}");
+        assert_eq!(unsure(&files, &mid, Some(250)), (a.0 + b.0, a.1 + b.1));
     }
 }

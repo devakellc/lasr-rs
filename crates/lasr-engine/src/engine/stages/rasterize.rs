@@ -425,8 +425,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
         };
         // One chunk has each cell, by the regions. Behind a matrix there is one alone.
-        // With `independent_files` each cell is sure, with a value or without, and the
-        // others may have one where this has none: the ranks decide (DM-32).
+        // With `independent_files` each cell of a file that was not split is sure, with a
+        // value or without, and the others may have one where this has none: the ranks
+        // decide (DM-32).
         let shares = match &makes {
             Makes::Triangles(_) => true,
             Makes::Filtered(filtered) => filtered.is_of_triangles(),
