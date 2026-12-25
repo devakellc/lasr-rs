@@ -234,6 +234,48 @@ fn check(seed: u64) {
     }
 }
 
+/// The cell of the file of a chunk for a point on its south or east line that `at`, beyond
+/// it, does not write (D430): the last row or column, unless the file of another chunk that
+/// reads the point has a cell of those that the lines leave to it.
+fn onto_the_file(
+    chunks: &Chunks,
+    chunk: &Chunk,
+    written: &Lines,
+    [x, y]: [f64; 2],
+    at: (i64, i64),
+) -> Option<(i64, i64)> {
+    let res = written.res;
+    let is_on = |line: f64, v: f64| (line - v).abs() < 1e-6 * res;
+    let south = written.north - written.nrows as f64 * res;
+    let east = written.west + written.ncols as f64 * res;
+    let (mut row, mut col) = at;
+    if row == written.nrows && is_on(south, y) {
+        row -= 1;
+    }
+    if col == written.ncols && is_on(east, x) {
+        col -= 1;
+    }
+    if !written.holds((row, col)) {
+        return None;
+    }
+    let others = chunks.iter().filter(|other| other.place() != chunk.place());
+    for core in others.filter_map(|other| other.core().bounds()) {
+        let core = edges(&core);
+        let by = chunks.buffer().width();
+        let reads =
+            core[0] - by <= x && x <= core[2] + by && core[1] - by <= y && y <= core[3] + by;
+        let file = Lines::around(core, res);
+        let down = ((file.north - written.north) / res).round() as i64;
+        let right = ((written.west - file.west) / res).round() as i64;
+        let has = |cell: (i64, i64)| file.holds((cell.0 + down, cell.1 + right));
+        let left = [at, (at.0, col), (row, at.1)];
+        if reads && left.iter().any(|&cell| cell != (row, col) && has(cell)) {
+            return None;
+        }
+    }
+    Some((row, col))
+}
+
 /// The file of a chunk (DM-33): its points on its window with the cells of the
 /// buffer, which are not written.
 fn file(
@@ -272,14 +314,18 @@ fn file(
                 };
                 for (row, col) in of_point {
                     let at = (row - margin as i64, col - margin as i64);
-                    if written.holds(at) {
+                    let at = match written.holds(at) || half > 0.0 {
+                        true => Some(at).filter(|&at| written.holds(at)),
+                        false => onto_the_file(chunks, chunk, &written, [x, y], at),
+                    };
+                    if let Some(at) = at {
                         cells.entry(at).or_default().push(points.values["Z"][i]);
                     }
                 }
             }
         }
     }
-    let found = of_file(chunk, chunks.buffer(), sources, raster).unwrap();
+    let found = of_file(chunk, chunks, sources, raster).unwrap();
     compare(&found, &written, &cells, what);
 }
 
