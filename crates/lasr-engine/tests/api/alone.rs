@@ -497,6 +497,35 @@ fn a_program_may_leave_its_directory() {
         // Windows joins the names that a directory or a VPC lists in its own way.
         let info = outcome.info().unwrap().to_string().replace('\\', "/");
         assert!(info.starts_with("in/tiles/"), "{info}");
+        // An index inside a file replaces the file, unless another lies beside it, and two
+        // files have none in common.
+        let laz = ["out/west.laz", "out/east.laz"];
+        let inside = r#"{"algoname": "write_lax", "embedded": true, "overwrite": true}"#;
+        let ends_with = |sources: &[&str], stage: &str| {
+            let index = text(sources, 0.0, stage);
+            let job = || Run::start(Pipeline::from_text(&index).unwrap(), options("{}"));
+            let (outcome, said) = start(&job);
+            (outcome.kind(), format!("{:?} {said:?}", outcome.error()))
+        };
+        let before = std::fs::metadata(out.join("west.laz")).unwrap().len();
+        let (kind, said) = ends_with(&laz, inside);
+        assert_eq!(kind, Kind::Completed, "{said}");
+        assert!(std::fs::metadata(out.join("west.laz")).unwrap().len() > before);
+        std::fs::write(out.join("east.lax"), "of another").unwrap();
+        let (_, said) = ends_with(&laz, inside);
+        assert!(said.contains("lies beside out/east.laz"), "{said}");
+        std::fs::remove_file(out.join("east.lax")).unwrap();
+        std::fs::copy(home.join("in/tiles/east.las"), out.join("east.las")).unwrap();
+        // By a link, which nobody follows from the directory where the program is now.
+        let link = home.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&out, &link).unwrap();
+        let other = if link.exists() { "link" } else { "out" };
+        let both = [&format!("{other}/east.las"), "out/east.laz"];
+        let (_, said) = ends_with(&both, r#"{"algoname": "write_lax"}"#);
+        assert!(said.contains("would be the index of "), "{said}");
+        assert_eq!(names(&elsewhere), [""; 0]);
+        let _ = std::fs::remove_file(link);
         std::fs::remove_dir_all(&out).unwrap();
     }
     // A name in a message is the one that was given.
