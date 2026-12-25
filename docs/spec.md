@@ -6258,13 +6258,16 @@ needs are in their own requirements, and where the table names another.
   the moved one, and beside a query that was turned the raster goes on as far as
   the buffer (D355). Between files that do not touch, a run by file has no data,
   where a run of one chunk has what triangles span (D357). The buffer need is 20
-  m, not lasR's 2 (D307). Both lengths are in metres (D253). Every chunk is
-  triangulated in the scale and offset of the first source of the catalog that
-  the run reads, since the order of points at one height goes by the stored
-  numbers (D308): X and Y of another source are rounded once, from its own, Z
-  where the chunk has another scale than its source twice. A coordinate that
-  does not fit is an error. The band has no name, as in lasR. For later stages
-  (DM-30) a cell is complete where the points within 20 m of it are read.
+  m, not lasR's 2 (D307). These 20 m, and the 2 m by which the box of the
+  queries grows, are metres that the CRS converts (D253); `freeze_distance` and
+  `height_buffer` are bare numbers, as `res` is, the first in the units of the
+  coordinates and the second in those of Z. Every chunk is triangulated in the
+  scale and offset of the first source of the catalog that the run reads, since
+  the order of points at one height goes by the stored numbers (D308): X and Y
+  of another source are rounded once, from its own, Z where the chunk has
+  another scale than its source twice. A coordinate that does not fit is an
+  error. The band has no name, as in lasR. For later stages (DM-30) a cell is
+  complete where the points within 20 m of it are read.
 - **ST-17.** `classify_with_sor`, `_ipf` and `_ivf`. The neighbours are the points
   that pass the filter, and only these get the class (EN-29, V301). The mean and
   the deviation of `sor` are those of a chunk with its buffer, as in lasR
