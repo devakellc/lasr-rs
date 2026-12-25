@@ -26,28 +26,29 @@ pub(crate) struct Owners<'c> {
     without: Vec<u32>,
 }
 
-/// Whether two queries whose boxes touch have places in common, their edges among them.
-fn share_places(a: &Query, b: &Query) -> bool {
+/// Whether a query has places no farther than this from another one, whose box grown by as
+/// much touches its own; rather one too many.
+fn are_near(a: &Query, b: &Query, by: f64) -> bool {
     let near = |[ax, ay]: [f64; 2], [bx, by]: [f64; 2], reach: f64| {
-        // As wide as rounding: rather one too many.
         (ax - bx).hypot(ay - by) <= reach * (1.0 + 1e-9)
     };
     match (a, b) {
         (Query::Rectangle(_), Query::Rectangle(_)) => true,
         (&Query::Circle { x, y, radius }, Query::Rectangle(rectangle))
         | (Query::Rectangle(rectangle), &Query::Circle { x, y, radius }) => {
-            let [west, south, east, north] = edges(rectangle);
+            // A chunk keeps the points of the box around its rectangle.
+            let [west, south, east, north] = grown(edges(rectangle), by);
             let nearest = [x.max(west).min(east), y.max(south).min(north)];
             near([x, y], nearest, radius)
         }
-        (a, b) => {
-            let disc = |query: &Query| match *query {
-                Query::Circle { x, y, radius } => ([x, y], radius),
-                Query::Rectangle(b) => ([b.xmin(), b.ymin()], 0.0),
-            };
-            let ((a, reach_a), (b, reach_b)) = (disc(a), disc(b));
-            near(a, b, reach_a + reach_b)
-        }
+        (
+            &Query::Circle { x, y, radius },
+            &Query::Circle {
+                x: u,
+                y: v,
+                radius: other,
+            },
+        ) => near([x, y], [u, v], radius + other + by),
     }
 }
 
@@ -79,11 +80,8 @@ impl<'c> Owners<'c> {
         if let Cut::Query { queries, boxes } = &chunks.cut {
             let around = chunk::reach_of(&queries[of.index()], chunks.buffer.reach());
             let _ = boxes_of(queries, boxes).each(around, |query| {
-                // A run with a `stop_if` splits no chunk: a query has one place, or none.
-                let entries = &chunks.entries;
-                let place = entries.partition_point(|entry| entry.index < query);
-                let is_there = entries.get(place).is_some_and(|e| e.index == query);
-                if is_there && query != index && !counts(place) {
+                let place = chunks.place_of(query);
+                if query != index && place.is_some_and(|place| !counts(place)) {
                     without.push(query);
                 }
                 ControlFlow::Continue(())
@@ -169,14 +167,22 @@ impl<'c> Owners<'c> {
         }
     }
 
-    /// Whether another query of the run has places of that of this chunk.
-    pub(crate) fn is_shared(chunks: &Chunks, chunk: &Chunk) -> bool {
+    /// Whether a query that `counts`, by the place of its chunk, can read points of that of
+    /// this chunk, for its buffer too. A triangle of two queries has a corner in each, so
+    /// that only then can they share one.
+    pub(crate) fn is_read_by(
+        chunks: &Chunks,
+        chunk: &Chunk,
+        counts: impl Fn(usize) -> bool,
+    ) -> bool {
         let Cut::Query { queries, boxes } = &chunks.cut else {
             return false;
         };
-        let query = &queries[chunk.index()];
-        boxes_of(queries, boxes).any(chunk::reach_of(query, 0.0), |other| {
-            other as usize != chunk.index() && share_places(query, &queries[other as usize])
+        let (query, by) = (&queries[chunk.index()], chunks.buffer.reach());
+        boxes_of(queries, boxes).any(chunk::reach_of(query, by), |other| {
+            other as usize != chunk.index()
+                && chunks.place_of(other).is_some_and(&counts)
+                && are_near(query, &queries[other as usize], by)
         })
     }
 
