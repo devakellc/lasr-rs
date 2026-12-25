@@ -84,6 +84,42 @@ pub(super) fn too_large(large: &[(usize, u64)], memory: u64) -> Option<Warning> 
     })
 }
 
+/// What makes smaller chunks of a run, as the advice after a warning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SmallerChunks {
+    /// No option.
+    #[default]
+    None,
+    /// The option `chunk`.
+    ByChunk,
+    /// The same, which files that are run alone exclude (`independent_files`).
+    ByChunkNotAlone,
+}
+
+impl SmallerChunks {
+    /// That of a run of files alone or not, and of queries, whose chunks are as they were
+    /// asked for.
+    pub fn of(independent_files: bool, has_queries: bool) -> Self {
+        match (has_queries, independent_files) {
+            (true, _) => Self::None,
+            (false, true) => Self::ByChunkNotAlone,
+            (false, false) => Self::ByChunk,
+        }
+    }
+}
+
+impl fmt::Display for SmallerChunks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::None => "",
+            Self::ByChunk => "; the `chunk` option makes smaller chunks",
+            Self::ByChunkNotAlone => {
+                "; without `independent_files`, the `chunk` option makes smaller chunks"
+            }
+        })
+    }
+}
+
 /// What the user is told of how a run is set up and goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -115,8 +151,8 @@ pub enum Warning {
         estimate: u64,
         /// The memory for chunks.
         memory: u64,
-        /// Whether the option `chunk` makes smaller ones.
-        cut: bool,
+        /// What makes smaller ones.
+        smaller: SmallerChunks,
     },
     /// Several chunks were (EN-25), told at the end of the run.
     ChunksTooLarge {
@@ -157,7 +193,7 @@ impl fmt::Display for Warning {
                 chunk,
                 estimate,
                 memory,
-                cut,
+                smaller,
             } => {
                 write!(
                     f,
@@ -166,10 +202,7 @@ impl fmt::Display for Warning {
                     Bytes(*estimate),
                     Bytes(*memory)
                 )?;
-                if *cut {
-                    f.write_str("; the `chunk` option makes smaller chunks")?;
-                }
-                Ok(())
+                smaller.fmt(f)
             }
             Self::ChunksTooLarge {
                 count,
@@ -304,17 +337,27 @@ mod tests {
     fn chunks_above_the_budget_are_told_once() {
         assert_eq!(too_large(&[], 0), None);
         assert_eq!(too_large(&[(1, 11)], 10), None);
-        let one = |cut| Warning::ChunkTooLarge {
+        let one = |smaller| Warning::ChunkTooLarge {
             chunk: 1,
             estimate: 11 << 20,
             memory: 10 << 20,
-            cut,
+            smaller,
         };
         let text = "chunk 1 needs 11.0 MiB of memory, and there are 10.0 MiB for chunks: it runs \
                     alone and may exceed the budget";
-        assert_eq!(one(false).to_string(), text);
-        let advice = "; the `chunk` option makes smaller chunks";
-        assert_eq!(one(true).to_string(), format!("{text}{advice}"));
+        for (smaller, advice) in [
+            (SmallerChunks::None, ""),
+            (
+                SmallerChunks::ByChunk,
+                "; the `chunk` option makes smaller chunks",
+            ),
+            (
+                SmallerChunks::ByChunkNotAlone,
+                "; without `independent_files`, the `chunk` option makes smaller chunks",
+            ),
+        ] {
+            assert_eq!(one(smaller).to_string(), format!("{text}{advice}"));
+        }
         assert_eq!(
             too_large(&[(1, 11), (2, 3 << 30)], 10).unwrap().to_string(),
             "2 chunks, the first of them chunk 1, needed up to 3.0 GiB of memory, and there were \

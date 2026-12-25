@@ -153,6 +153,9 @@ pub struct RunReport {
     pub is_streaming: bool,
     /// The buffer of the run (EN-15).
     pub buffer: f64,
+    /// That of the pieces of files that are run alone, of points of their own file;
+    /// `None` where no such file was split (D452).
+    pub buffer_of_pieces: Option<f64>,
     /// What the plan expected.
     pub estimated: Volume,
     /// The side of the squares that chunks were split into for what their cells take
@@ -367,6 +370,7 @@ impl RunReport {
                 "chunks": self.chunks,
                 "streaming": self.is_streaming,
                 "buffer": self.buffer,
+                "buffer_of_pieces": self.buffer_of_pieces,
                 "estimated": volume(&self.estimated),
                 "squares": self.squares,
                 "measured": volume(&self.measured),

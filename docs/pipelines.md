@@ -2230,13 +2230,13 @@ The value of an option follows it, or is joined to it: `--threads=4`.
 
 **Memory.** As many chunks run at once as the budget has room for, by their
 estimates. One that is larger than the budget runs alone, with a warning; a
-smaller `chunk` helps then. A pipeline that takes rasters from files and reads no
-point is cut into small enough squares without being asked, unless it has
-queries, `chunk`, `independent_files`, a `stop_if` or a file for each chunk; the
-files that it writes are the same. `lasr plan` and the report give the side of
-these squares, under `squares` in their JSON. A pipeline whose stages all work
-batch by batch needs little memory whatever the size of the chunks: `lasr plan`
-calls its mode `streaming`.
+smaller `chunk` helps then, which `independent_files` excludes. A pipeline that
+takes rasters from files and reads no point is cut into small enough squares
+without being asked, unless it has queries, `chunk`, `independent_files`, a
+`stop_if` or a file for each chunk; the files that it writes are the same.
+`lasr plan` and the report give the side of these squares, under `squares` in
+their JSON. A pipeline whose stages all work batch by batch needs little memory
+whatever the size of the chunks: `lasr plan` calls its mode `streaming`.
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:

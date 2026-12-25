@@ -146,6 +146,25 @@ fn a_file_has_a_line_for_each_tenth() {
     assert!(!hidden.message("x"));
 }
 
+/// D452: beside the buffer of a run, that of the pieces of files that are run alone.
+#[test]
+fn the_log_has_the_buffer_of_pieces() {
+    let dir = Dir::new();
+    let run = Processing {
+        reads_points: true,
+        is_streaming: false,
+        buffer: 0.0,
+        buffer_of_pieces: Some(11.25),
+        asked: 0.0,
+        threads: NonZeroUsize::MIN,
+        memory: 1 << 30,
+        chunks: 4,
+    };
+    LogFile::create(&text(&dir, "log.txt"), &run).unwrap();
+    let said = "\n  Buffer: 0.0, and 11.25 for the pieces of a file, from that file\n";
+    assert!(dir.read("log.txt").contains(said));
+}
+
 #[test]
 fn the_log_has_the_options_and_a_line_for_each_chunk() {
     let dir = Dir::new();
@@ -153,6 +172,7 @@ fn the_log_has_the_options_and_a_line_for_each_chunk() {
         reads_points: true,
         is_streaming: false,
         buffer: 10.0,
+        buffer_of_pieces: None,
         asked: 5.0,
         threads: NonZeroUsize::new(8).unwrap(),
         memory: 3 << 30,

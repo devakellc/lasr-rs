@@ -1286,6 +1286,75 @@ fn a_chunk_beyond_the_budget() {
     );
 }
 
+/// Files that are run alone exclude `chunk`, so that it is no advice for them as they are.
+#[test]
+fn a_file_run_alone_beyond_the_budget() {
+    let scratch = Scratch::new();
+    let text = pipeline(r#""lasr/ept-test-multi/ept.json""#, SUMMARISE)
+        .replace(r#""files""#, r#""independent_files": true, "files""#);
+    let file = scratch.write("p.json", text);
+    for command in [&["plan"][..], &["run", "--no-progress"]] {
+        let (status, _, error) = run(&[command, &[&file, "--memory", "1M"]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        let advice = "; without `independent_files`, the `chunk` option makes smaller chunks\n";
+        assert!(error.contains(advice), "{error}");
+    }
+}
+
+/// D452: beside the buffer of a run of files alone, which is 0, the plan says that of the
+/// pieces of one that is split, whose points the estimate counts for each piece.
+#[test]
+fn a_plan_says_the_buffer_of_pieces() {
+    let scratch = Scratch::new();
+    // Of a plan nothing but the headers and the counts of the tiles is read.
+    let folder = scratch.0.join("large");
+    copy_folder(&data().join("synthetic/pdrf6/ept"), &folder);
+    let counts = folder.join("ept-hierarchy/0-0-0-0.json");
+    let text = fs::read_to_string(&counts).unwrap();
+    let mut tiles: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut points = 0;
+    for (_, count) in tiles.as_object_mut().unwrap() {
+        // Not the one that stands for another page.
+        if let Some(of_tile) = count.as_u64() {
+            points += 100_000 * of_tile;
+            *count = (100_000 * of_tile).into();
+        }
+    }
+    fs::write(&counts, tiles.to_string()).unwrap();
+    let mut ept: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(folder.join("ept.json")).unwrap()).unwrap();
+    ept["points"] = points.into();
+    fs::write(folder.join("ept.json"), ept.to_string()).unwrap();
+    let source = format!("{:?}", folder.join("ept.json").to_str().unwrap());
+    let stages = r#", {"algoname": "classify_with_ipf", "radius": 0.5, "n": 1}"#;
+    let plan = |is_alone: bool| {
+        let mut text: serde_json::Value = serde_json::from_str(&pipeline(&source, stages)).unwrap();
+        text["pipeline"][0]["independent_files"] = is_alone.into();
+        let file = scratch.write("p.json", text.to_string());
+        let [text, plan] = [&[][..], &["--json"]].map(|options| {
+            let (status, out, error) =
+                run(&[&["plan", &file, "--memory", "64G"], options].concat());
+            assert_eq!(status, Some(0), "{error}");
+            out
+        });
+        let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+        (text, plan)
+    };
+    let [(text, plan), (plain_text, plain)] = [plan(true), plan(false)];
+    let width = plain["buffer"].as_f64().unwrap();
+    let pieces = plan["chunks"].as_array().unwrap().len();
+    assert!(width > 0.0 && pieces > 1, "{width} {pieces}");
+    assert_eq!(plan["buffer"], 0.0);
+    assert_eq!(plan["buffer_of_pieces"].as_f64(), Some(width));
+    assert_eq!(plain["buffer_of_pieces"], serde_json::Value::Null);
+    let line = format!("\nbuffer       0, and {width} for the pieces of a file, from that file\n");
+    assert!(text.contains(&line), "{text}");
+    assert!(plain_text.contains(&format!("\nbuffer       {width}\n")));
+    let of = |key: &str| plan["estimate"][key].as_f64().unwrap();
+    assert_eq!(plan["estimate"], plain["estimate"]);
+    assert!(of("points_kept") > points as f64);
+}
+
 /// EN-25: a plan and a run call the same chunks too large, also one that is so for its
 /// decoder alone.
 #[test]

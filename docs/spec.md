@@ -483,7 +483,7 @@ with evidence; the step is named.
 | D444 | A file named `.lax` that is no index, for `write_lax` without `overwrite` | It stays, whatever it is: another file, an empty one, a directory, or a link, also to nothing. The warning of IO-48 names it and `overwrite`, once, in `lasr plan` too; the file of points gets no index, and the run goes on and reads without one. With `embedded` the same holds for a LAZ file: what lies beside it would be read before an index inside, so that none is put there. Before, a file that does not begin as an index does was replaced without a word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
-| D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells, trees and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D452 | The pieces of a file that is run alone and was split (EN-12) | They have the buffer that a run over that file alone gives them, of points of that file and of no other, and share out cells and triangles as the pieces of such a run do. So D442 holds for a file that was split too: it gives what a plain run over it alone gives. Its trees are the same too, but their numbers may be others than in that run; the outputs of one run agree on them. A file that is not split has no buffer, as before. Before, pieces had none, and values along the cuts differed from those of the whole file. Not splitting was the other way: a file of 45 million points would then need the memory of all of it | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -4471,13 +4471,15 @@ Before reading any point the planner decides what to read and how.
   not run yet is a warning, where a run is refused. With `--json` it writes one
   JSON object, with a line for each chunk and each source:
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
-    and `memory`, in bytes, as the run has them (EN-23): the `budget`, what is
-    left of it for `chunks`, what `ending` the run takes at most, once the chunks
-    are gone, to write its rasters and its COPC files, and the most that their
-    `scratch` files take on the disk, 0 when there are none. For a COPC file the
-    latter is a record for every point of its sources, when more than the memory
-    holds; it leaves out the points of a `keep_buffer`, and the file of a source
-    that does not count its points (D95);
+    `buffer_of_pieces`, that of the pieces of files that are run alone (EN-15),
+    null when none was split, and `memory`, in bytes, as the run has them
+    (EN-23): the `budget`, what is left of it for `chunks`, what `ending` the
+    run takes at most, once the chunks are gone, to write its rasters and its
+    COPC files, and the most that their `scratch` files take on the disk, 0 when
+    there are none. For a COPC file the latter is a record for every point of
+    its sources, when more than the memory holds; it leaves out the points of a
+    `keep_buffer`, and the file of a source that does not count its points
+    (D95);
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
     sources whose headers were read, flags included; both empty when no point is
     read;
@@ -4500,7 +4502,8 @@ Before reading any point the planner decides what to read and how.
     than there is for chunks, of which it warns.
     `points_kept`, here and of a chunk, is an estimate by area (EN-13): too low
     where points are dense, and too high elsewhere, also more than the points
-    there are, since those of buffers count for each chunk. The memory of a chunk
+    there are, since those of buffers count for each chunk, those of pieces with
+    `independent_files` too: 51 million of 45, say. The memory of a chunk
     in loaded mode follows from it and errs with it;
   - `squares`: the side of the squares that chunks were cut into for what their
     cells take (EN-12), null when none was;
@@ -4656,12 +4659,13 @@ Before reading any point the planner decides what to read and how.
   chunks; the memory that it lists for each is without the decoder. The first of
   them is told before it starts, with its estimate and the memory that there is,
   since the system may end the run for it; the warning suggests the `chunk`
-  option when it applies, and where no stage needs points a value for it: the
-  largest of 1, 2 or 5 with zeros that is tried and with which a plan of the run
-  has no chunk that is too large (D433). Sizes that would give more than some
-  200,000 chunks, or are below a cell or a tenth of the buffer, are not tried,
-  and the warning says when no size was found. When there
-  were more, a second warning at the end of the run gives their number and the
+  option when it applies, for files that are run alone without
+  `independent_files`, which excludes it, and where no stage needs points a
+  value for it: the largest of 1, 2 or 5 with zeros that is tried and with which
+  a plan of the run has no chunk that is too large (D433). Sizes that would give
+  more than some 200,000 chunks, or are below a cell or a tenth of the buffer,
+  are not tried, and the warning says when no size was found. When there were
+  more, a second warning at the end of the run gives their number and the
   largest estimate. When the error of a chunk ended the run, the chunks after
   that one do not count; when a signal did, those count that the run had come
   to, which depends on time.
@@ -5174,8 +5178,9 @@ pub trait Execute: Sync {
   time and points in and out; the time that the engine waited for the disk to
   have the outputs, which is in that of no stage, that of chunks side by side
   added up; the I/O counters of IO-13; the peak memory; the plan estimates
-  beside the measured values, and the squares that chunks were cut into for
-  what their cells take (EN-12); skipped units (IO-17), failed chunks (EN-44),
+  beside the measured values, the buffer, that of the pieces of files that are
+  run alone (D452), and the squares that chunks were cut into for what their
+  cells take (EN-12); skipped units (IO-17), failed chunks (EN-44),
   points outside declared bounds (DM-24), the warnings, the partial outputs
   that were kept (EN-39) and the files that a run which failed or was
   interrupted had given their names: of the chunks that were done and of the
@@ -10722,12 +10727,15 @@ Files that are run alone (2026-12-25):
 - DM-30 says on which grid later stages take the raster of a file with
   `independent_files`, and ST-30 that its trees and crowns go by it. Before, an
   edge of a file on a line of cells gave other filters, tops and crowns when
-  another file reached beyond it. All cells of such a file are complete, so no
+  another file reached beyond it. All cells of such a file are complete but when
+  it was split, for which see EN-15; so no
   warning calls the value of a point not sure for the files beside it, and none
   advises a larger `buffer`, which `independent_files` excludes.
 - EN-15 gives the pieces of such a file a buffer from it, so that a file that was
   split gives what it gives whole; DM-30 says which of their cells are complete.
   A warning about them advises a larger `buffer` without `independent_files`.
+- EN-17 and EN-49 have `buffer_of_pieces`, and EN-25 what makes smaller chunks of
+  files that are run alone. The log of EN-48 says that buffer too.
 - New: D442, D452, the case `independent_files_filters`.
 
 D433 and D438, the memory of runs that read no point (2026-12-25):

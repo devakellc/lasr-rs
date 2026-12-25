@@ -16,12 +16,13 @@ use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
 use crate::engine::{Outlook, RunKind, outlook};
 use crate::pipeline::{Operation, Query};
-use crate::plan::{Chunk, Core, is_raised};
+use crate::plan::{Chunk, Core, is_raised, of_pieces};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
 use crate::reads::{ChunkEstimate, Mode, ReadError, Smaller, UnitId, Whole, WindowLimits};
 use crate::run::least_memory;
+use crate::runner::SmallerChunks;
 
 /// The most chunks that the text lists. The JSON has all.
 const MAX_SHOWN: usize = 20;
@@ -151,17 +152,17 @@ impl<'p, 'c> Listing<'p, 'c> {
             return None;
         }
         let pipeline = &self.planned.prepared.pipeline;
-        // Of queries, and of files that are to stay alone, it makes none.
-        let cut = !pipeline.catalog().independent_files && !self.has_queries();
+        let is_alone = pipeline.catalog().independent_files;
+        let smaller = SmallerChunks::of(is_alone, self.has_queries());
         let settings = &self.planned.prepared.settings;
         let (reads, threads) = (&self.planned.reads, settings.threads.get());
         let run = RunKind {
             budget: settings.memory,
             keep_going: settings.keep_going,
         };
-        let such = match cut {
-            true => outlook::smaller(reads, run, threads),
-            false => Smaller::Unknown,
+        let such = match smaller {
+            SmallerChunks::ByChunk => outlook::smaller(reads, run, threads),
+            _ => Smaller::Unknown,
         };
         // What the stages take at most goes by the threads, for some of them.
         let beside = self.outlook.beside.most();
@@ -177,10 +178,8 @@ impl<'p, 'c> Listing<'p, 'c> {
             size(largest),
             if is_for_threads {
                 "; fewer threads need less".to_owned()
-            } else if cut {
-                format!("; the `chunk` option makes smaller chunks{such}")
             } else {
-                String::new()
+                format!("{smaller}{such}")
             }
         ))
     }
@@ -251,6 +250,8 @@ impl<'p, 'c> Listing<'p, 'c> {
         let attributes = json!({ "decoded": decoded, "left_out": left_out });
         member(out, "attributes", &attributes)?;
         member(out, "buffer", &json!(reads.chunks().buffer().width()))?;
+        let of_pieces = reads.chunks().width_of_pieces();
+        member(out, "buffer_of_pieces", &json!(of_pieces))?;
         let chunks = reads.chunks().iter().map(|chunk| self.chunk(&chunk));
         list(out, "chunks", chunks)?;
         let totals = &self.totals;
@@ -355,13 +356,8 @@ impl<'p, 'c> Listing<'p, 'c> {
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
         let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),
-            false => match chunks.larger_buffer() {
-                // Of files that are run alone only the pieces have one (D452).
-                of if of.is_alone && of.than > 0.0 => {
-                    format!(", and {} for the pieces of a file, from that file", of.than)
-                }
-                _ => String::new(),
-            },
+            // Files that are run alone exclude a `buffer`.
+            false => of_pieces(chunks.width_of_pieces()),
         };
         writeln!(out, "buffer       {width}{raised}")?;
         writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;

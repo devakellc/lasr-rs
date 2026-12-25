@@ -155,6 +155,14 @@ impl Buffer {
     }
 }
 
+/// What a plan and a log say after the buffer of a run, of that of the pieces of files
+/// that are run alone ([`Chunks::width_of_pieces`](super::Chunks::width_of_pieces)).
+pub(crate) fn of_pieces(width: Option<f64>) -> String {
+    width.map_or(String::new(), |width| {
+        format!(", and {width} for the pieces of a file, from that file")
+    })
+}
+
 /// Whether a run has more buffer than the user asked for, 0 for none, by more than the
 /// rounding of a sum.
 pub(crate) fn is_raised(asked: f64, width: f64) -> bool {

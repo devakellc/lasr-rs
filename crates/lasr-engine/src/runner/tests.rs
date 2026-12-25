@@ -1606,7 +1606,7 @@ fn chunks_that_are_too_large_are_told() {
                     told.lock().unwrap().push(warning);
                 };
                 let runner = Runner {
-                    cut: true,
+                    smaller: SmallerChunks::ByChunk,
                     warn: &warn,
                     ..Runner::new(&pool, 10)
                 };
@@ -1614,7 +1614,7 @@ fn chunks_that_are_too_large_are_told() {
                     chunk: 1,
                     estimate: 11,
                     memory: 10,
-                    cut: true,
+                    smaller: SmallerChunks::ByChunk,
                 }];
                 let work = |chunk: &Chunk<'_>| {
                     let place = chunk.place();
@@ -2003,7 +2003,7 @@ fn an_estimate_is_revised_until_its_chunk_starts() {
             chunk: 1,
             estimate: 24,
             memory: 10,
-            cut: false,
+            smaller: SmallerChunks::None,
         };
         assert_eq!(largest.into_inner().unwrap(), [told]);
     });

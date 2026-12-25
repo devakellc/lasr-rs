@@ -40,8 +40,8 @@ use owner::Cell;
 use squares::{Lattice, Square};
 
 pub(crate) use buffer::LargerBuffer;
-pub(crate) use buffer::is_raised;
 pub use buffer::{Buffer, Need, add_up};
+pub(crate) use buffer::{is_raised, of_pieces};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
 pub use known::Known;
@@ -399,6 +399,13 @@ impl Chunks {
         whole.or(core).unwrap_or(self.catalog)
     }
 
+    /// How far around it a piece of a file that is run alone has the points of that file
+    /// (D452); `None` where no such file was split.
+    pub fn width_of_pieces(&self) -> Option<f64> {
+        let of_pieces = self.of_pieces.filter(|_| self.has_pieces());
+        of_pieces.map(|buffer| buffer.width())
+    }
+
     /// Whether a chunk was split.
     pub(crate) fn has_pieces(&self) -> bool {
         !self.pieces.is_empty()
@@ -406,9 +413,8 @@ impl Chunks {
 
     /// What helps where the buffer was too small.
     pub(crate) fn larger_buffer(&self) -> LargerBuffer {
-        let of_pieces = self.of_pieces.filter(|_| self.has_pieces());
         LargerBuffer {
-            than: of_pieces.unwrap_or(self.buffer).width(),
+            than: self.width_of_pieces().unwrap_or(self.buffer.width()),
             is_alone: self.of_pieces.is_some(),
         }
     }

@@ -307,7 +307,9 @@ A *list* is an object with `listed`, an array with the first 1,000 entries, and
 `others`, the number of those that are left out.
 
 `plan` holds the number of `chunks`; `streaming`, whether points went through
-batch by batch; the `buffer` around a chunk, in units of the CRS; `squares`, the
+batch by batch; the `buffer` around a chunk, in units of the CRS;
+`buffer_of_pieces`, that of the pieces of the files that `independent_files` runs
+alone, of points of their own file, `null` when none was split; `squares`, the
 side of the squares that a run which reads no points cut its chunks into, since
 their cells took too much memory, in units of the CRS, else `null`; and what was
 `estimated` before the run beside what was `measured`, each with
@@ -315,7 +317,7 @@ their cells took too much memory, in units of the CRS, else `null`; and what was
 | Key | Holds |
 |---|---|
 | `points_decoded` | The points that were read |
-| `points_kept` | Those of them in a chunk or its buffer |
+| `points_kept` | Those of them in a chunk or its buffer, those of buffers for each chunk again, so that they can be more than the sources have |
 | `bytes` | The bytes read |
 | `chunk_memory` | The memory of the largest chunk, in bytes |
 
@@ -356,6 +358,7 @@ the disk:
     "chunks": 2,
     "streaming": false,
     "buffer": 0.0,
+    "buffer_of_pieces": null,
     "squares": null,
     "estimated": {
       "points_decoded": 225, "points_kept": 225,
