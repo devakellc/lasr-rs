@@ -472,6 +472,7 @@ with evidence; the step is named.
 | D444 | A file named `.lax` that is no index, for `write_lax` without `overwrite` | It stays, whatever it is: another file, an empty one, a directory, or a link, also to nothing. The warning of IO-48 names it and `overwrite`, once, in `lasr plan` too; the file of points gets no index, and the run goes on and reads without one. With `embedded` the same holds for a LAZ file: what lies beside it would be read before an index inside, so that none is put there. Before, a file that does not begin as an index does was replaced without a word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
+| D459 | How a release is compiled | `codegen-units = 1` in `[profile.release]`. With the default of 16 a crate is cut into units by its size, and code that is added in one place decides whether a loop in another becomes vector code: `classify_with_csf` took a third longer in a build whose kernel had the same source. With one unit it is as fast as before, and no other stage is slower: 0.76 to 1.04 of the time over all stages, one pair of runs each (`docs/benchmarks.md`). Link-time optimisation (`thin`) does not cure it and is not set. A clean build of `lasr` took 450 s of processor time with one unit and 581 with 16, once each on a busy machine; on an idle one with many processors it can take longer by the clock, since a crate is then compiled on one of them, also for `cargo install` and the packages of a release. The dev and test profiles stay as they are; tests and examples with `--release` take it too | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -10503,6 +10504,10 @@ P5b-2, `write_lax` (2026-12-24):
 The name, and the relationship with lasR (2026-12-25, documents only):
 
 - New: D450 and D451, which answer OQ-1 and OQ-2.
+
+One codegen unit for releases (2026-12-25):
+
+- New: D459.
 
 P6c-1, lasR's own tests (2026-12-25):
 
