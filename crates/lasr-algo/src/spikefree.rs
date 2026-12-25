@@ -1146,23 +1146,31 @@ mod tests {
                 *p += if *p < side { 0 } else { 6 * side };
             }
             let made = surface(&points, parameters(0.5, 0.5));
-            let (end, cells) = (f64::from(8 * side) * CENTIMETRES, 80);
+            let end = f64::from(8 * side) * CENTIMETRES;
             let bbox = BoundingBox::new(0.0, 0.0, end, end).unwrap();
-            let grid = Grid::aligned(&bbox, end / f64::from(cells)).unwrap();
-            let mut heights = vec![0.0; (grid.nrows() * grid.ncols()) as usize];
-            let steps = pool.install(|| {
+            // From one large cell to the next is often farther than from a point of the
+            // index: always to go on from the last cell takes a fifth more steps.
+            for cells in [80, 8] {
+                let grid = Grid::aligned(&bbox, end / f64::from(cells)).unwrap();
+                let mut heights = vec![0.0; (grid.nrows() * grid.ncols()) as usize];
+                let steps = pool.install(|| {
+                    let before = STEPS.get();
+                    fill(&made, &grid, &mut heights);
+                    STEPS.get() - before
+                });
+                let round = |v: f64| (v / 0.0001).round() * 0.0001;
+                let alone =
+                    (0..grid.nrows()).flat_map(|row| (0..grid.ncols()).map(move |col| (row, col)));
                 let before = STEPS.get();
-                fill(&made, &grid, &mut heights);
-                STEPS.get() - before
-            });
-            let steps = steps as f64 / heights.len() as f64;
-            assert!(steps < 4.0, "{count}: {steps} steps for each cell");
-            let round = |v: f64| (v / 0.0001).round() * 0.0001;
-            let alone =
-                (0..grid.nrows()).flat_map(|row| (0..grid.ncols()).map(move |col| (row, col)));
-            for ((row, col), height) in alone.zip(heights) {
-                let [x, y] = grid.centre(Cell { row, col }).map(round);
-                assert_eq!(made.at(x, y).map_or(NODATA, |z| z as f32), height);
+                for ((row, col), &height) in alone.zip(&heights) {
+                    let [x, y] = grid.centre(Cell { row, col }).map(round);
+                    assert_eq!(made.at(x, y).map_or(NODATA, |z| z as f32), height);
+                }
+                let alone = STEPS.get() - before;
+                let [steps, alone] = [steps, alone].map(|s| s as f64 / heights.len() as f64);
+                let what = format!("{steps} steps for each of {cells}² cells, {alone} alone");
+                assert!(cells < 80 || steps < 4.0, "{count}: {what}");
+                assert!(steps < 0.3 * alone, "{count}: {what}");
             }
         }
     }
