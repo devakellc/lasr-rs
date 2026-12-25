@@ -1058,7 +1058,13 @@ fn open_in_place(path: &Path) -> io::Result<File> {
     }
     // On Windows it is never a file, and a pipe may refuse a client that asks
     // only to append.
-    OpenOptions::new().write(true).append(cfg!(unix)).open(path)
+    let file = OpenOptions::new()
+        .write(true)
+        .append(cfg!(unix))
+        .open(path)?;
+    #[cfg(target_os = "macos")]
+    crate::platform::no_pipe_signal(&file);
+    Ok(file)
 }
 
 /// Opens an output that is a pipe or a device ([`OutputPath::in_place`]), to be held

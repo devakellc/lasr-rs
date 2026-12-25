@@ -692,7 +692,11 @@ mod tests {
             }
         }
 
-        // A file that is larger than the process may write.
+        // A file that is larger than the process may write. The signal of macOS is one for
+        // the process, which nothing of a run keeps away.
+        if cfg!(target_os = "macos") {
+            return;
+        }
         let output = dir.join("all.las");
         let write = format!(r#"{{"algoname": "write_las", "output": {output:?}}}"#);
         let (outcome, said) = run("", &write, "{}");

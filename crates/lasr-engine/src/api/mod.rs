@@ -96,8 +96,11 @@
 //! is an error of that run; a hook notes its place, and then calls the one that was there.
 //! Its threads block `SIGPIPE` and `SIGXFSZ`, and nothing is written on the thread of the
 //! caller: a pipe that nobody reads any more, or a file beyond the limit of the process,
-//! is an error, also in a program that these signals would end. Memory that the system
-//! refuses, as with `ulimit -v`, aborts the program, as it does every one in Rust.
+//! is an error, also in a program that these signals would end. macOS sends them to the
+//! whole process: there a program that has runs ignores them, or has handlers for them,
+//! since a file beyond the limit would end it, and so would its own standard output, when a
+//! run writes to `/dev/stdout` and nobody reads that. Memory that the system refuses, as
+//! with `ulimit -v`, aborts the program, as it does every one in Rust.
 //!
 //! Its threads are gone when [`Run::wait`] or [`Run::outcome`] gives the outcome, or the
 //! [`Run`] is dropped. After a stop some can be left: one that looks up the name of a

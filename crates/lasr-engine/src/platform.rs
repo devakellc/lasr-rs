@@ -6,7 +6,7 @@
 //!   what the system reports and what the control groups leave;
 //! - [`process_memory`] is what the process holds now and held at most (EN-28);
 //! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
-//! - [`block_write_signals`] keeps a write that fails from ending the process (D441);
+//! - `block_write_signals` and `no_pipe_signal` keep a write that fails from ending the process (D441);
 //! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
 //!   what `File::sync_all` does not fall back to (EN-37).
 //!
@@ -322,9 +322,11 @@ pub fn raise_open_files() {
 
 /// Blocks the signals that a write can bring, for this thread and those that it starts:
 /// `SIGPIPE`, of a pipe that nobody reads any more, and `SIGXFSZ`, of a file beyond the
-/// limit of the process (D441). Both go to the thread that writes, and end the process
-/// unless something else is done with them. Where they are blocked the write fails with
-/// its error instead. What the process does with them is not touched. Windows has neither.
+/// limit of the process (D441). On Linux both go to the thread that writes, and end the
+/// process unless something else is done with them. Where they are blocked the write fails
+/// with its error instead. What the process does with them is not touched. macOS sends both
+/// to the process, and so to a thread that does not block them: `no_pipe_signal` keeps
+/// the first away there, and nothing the second. Windows has neither.
 ///
 /// It has no error to give: the system takes every mask, and without this one a run goes
 /// on as well.
@@ -336,6 +338,16 @@ pub(crate) fn block_write_signals() {
         // mask is not asked for.
         unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut()) };
     }
+}
+
+/// Has macOS send no `SIGPIPE` for this file, which a run has opened for writing (D441). It
+/// goes by the open file and not by the descriptor, and so is not for a copy of standard
+/// output, which is the program's. A file that takes no such flag is no pipe.
+#[cfg(target_os = "macos")]
+pub(crate) fn no_pipe_signal(file: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `file` keeps the descriptor open, and the call takes a number.
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
 }
 
 /// The handler of the signals of Unix.
