@@ -1571,7 +1571,11 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
   `transform_with`, `rasterize` with `max` at 1 m, `local_maximum` with `ws` 5.
   Its needs add up to about 24.5 m, within the 30 m by which the recording can
   be grown. With `region_growing`, 20 m more, or `pit_fill`, 23 cells, it is
-  not: those run from the network, or need a wider recording.
+  not: those run from the network, or need a wider recording. Recorded on
+  2026-12-25 on a busy machine: 1,602 requests, 390,949,569 bytes, a peak of
+  2,111 MiB of a budget of 8 GiB, 217 s ([benchmarks.md](benchmarks.md)). The
+  tests are in `lasr-cli/tests/tops_remote.rs`: a circle in a small COPC file
+  in every round, and the recording with `--ignored`.
 - That pipeline and `local_maximum` alone take no more wall time than lasR on a
   benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
