@@ -1719,8 +1719,9 @@ others work on what `lasr run` does around the engine, and start when no other
 package changes `lasr-cli/src/run.rs`. The questions are answered (D395 to
 D402), but for OQ-401, on the C interface, which changes QR-15 and is the
 owner's: P6b-1 waits for it, and P6c-2 for P6b-1. So is what a stop leaves
-behind on Windows (OQ-121), for P6a-4. The merge of phase 6 into `main` is the
-owner's to allow, too.
+behind on Windows (OQ-121), for P6a-4. Phase 6 may go into `main` as phases 1
+to 5 did (User, 2026-12-25): after an independent review, a full check, and
+continuous integration on the three systems. That does not answer OQ-401.
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
