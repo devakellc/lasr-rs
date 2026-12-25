@@ -22,7 +22,7 @@ use crate::made::{Made, TYPES, bits, coordinates, made};
 
 /// The file of a layer, whose features have the numbers from 0.
 fn write(made: &Made) -> Vec<u8> {
-    let location = Location::Local("a.geojson".into());
+    let location = Location::local("a.geojson");
     let plan = GeoJsonPlan::new(&location, made.layer.clone());
     let mut writer = GeoJsonWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     // In two pieces.

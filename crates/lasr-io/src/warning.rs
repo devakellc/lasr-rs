@@ -1029,10 +1029,15 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
+            WarningKind::IndexNotUsed { index, reason } if *index == self.location => write!(
+                f,
+                "the spatial index inside the file is not used: {reason}; without it a query \
+                 decodes the whole file; the stage `write_lax` with `overwrite` makes it anew"
+            ),
             WarningKind::IndexNotUsed { index, reason } => write!(
                 f,
                 "the spatial index {index} is not used: {reason}; without it a query decodes the \
-                 whole file"
+                 whole file; the stage `write_lax` with `overwrite` makes it anew"
             ),
             WarningKind::WktNotParsed { feature, length } => {
                 match feature {
@@ -1384,7 +1389,7 @@ mod tests {
                 length: 200,
             });
         }
-        let location = Location::Local("f.las".into());
+        let location = Location::local("f.las");
         let warnings = c.finish(&location);
         let kinds: Vec<&WarningKind> = warnings.iter().map(|w| &w.kind).collect();
         assert_eq!(kinds.len(), 4 + 1 + 4 + 2);

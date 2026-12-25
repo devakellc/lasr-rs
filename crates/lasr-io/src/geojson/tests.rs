@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 
 fn location() -> Location {
-    Location::Local("a.geojson".into())
+    Location::local("a.geojson")
 }
 
 fn plan(geometry: GeometryType, has_z: bool, fields: &[(&str, FieldType)]) -> GeoJsonPlan {
@@ -331,7 +331,7 @@ fn a_feature_that_gdal_does_not_read_is_told() {
 
 #[test]
 fn the_extension_says_the_format() {
-    let of = |name: &str| VectorFormat::of(&Location::Local(name.into()));
+    let of = |name: &str| VectorFormat::of(&Location::local(name));
     for name in ["a.geojson", "/b.c/a.x.GeoJSON", "*.geojson"] {
         assert_eq!(of(name).unwrap(), VectorFormat::GeoJson, "{name}");
     }

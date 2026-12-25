@@ -178,7 +178,7 @@ impl Scratch for InMemory {
 fn plan_of(made: &Made) -> CogPlan {
     let cells = &made.raster;
     let names = (0..cells.band_count()).map(|b| cells.band_name(b).to_owned());
-    let location = Location::Local("out/a.tif".into());
+    let location = Location::local("out/a.tif");
     CogPlan::new(
         &location,
         cells.grid(),
@@ -212,8 +212,8 @@ fn write_so(made: &Made, pool: &ThreadPool, working: Working) -> (Vec<u8>, u32) 
 #[test]
 #[ignore = "writes target/cog, for tools/reference/cog.py"]
 fn write_the_cog_files() {
+    // Beside those of runs, which a test of `lasr-engine` writes there.
     let dir = golden::path("target/cog");
-    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for made in made().into_iter().chain(made_large()) {
         let (bytes, _) = write_cog(&made, pool(), 4, u64::MAX);
@@ -226,7 +226,9 @@ fn write_the_cog_files() {
 fn assert_validated(all: &[Made], is_large: bool) {
     let known = golden::json(&golden::path("tests/golden/cog/gdal.json"));
     let files = known["files"].as_object().unwrap();
-    let is_of = |name: &&String| LARGE.iter().any(|n| name.starts_with(n)) == is_large;
+    let is_of = |name: &&String| {
+        LARGE.iter().any(|n| name.starts_with(n)) == is_large && !name.starts_with("run_")
+    };
     assert_eq!(files.keys().filter(is_of).count(), all.len());
     all.par_iter().for_each(|made| {
         let (name, found) = (&made.name, &files[&made.name]);
@@ -412,7 +414,7 @@ fn the_checker_finds_every_kind_of_damage() {
 fn a_cog_is_big_before_it_can_be_too_long() {
     let of = |side: u32| {
         let cells = side * TILE_SIZE;
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let grid = grid(0.0, 0.0, cells, cells, 1.0);
         CogPlan::new(&location, &grid, ["a"], None, Resampling::Nearest).unwrap()
     };
@@ -485,7 +487,7 @@ fn a_cog_of_other_cells_or_too_many_tiles_is_refused() {
     assert!(written.is_err());
     // The raster alone has fewer tiles than GDAL counts, with its overviews more.
     let side = 40_000 * TILE_SIZE;
-    let location = Location::Local("a.tif".into());
+    let location = Location::local("a.tif");
     let grid = grid(0.0, 0.0, side, side + 1000 * TILE_SIZE, 1.0);
     let names = ["a"];
     assert!(GeoTiffPlan::new(&location, &grid, names, None).is_ok());

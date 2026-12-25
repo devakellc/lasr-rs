@@ -74,7 +74,7 @@ pub fn made(n: usize, seed: u32, at: [f64; 2]) -> Vec<u8> {
         ..Header::default()
     };
     *cloud.header_mut() = header.clone();
-    let location = Location::Local("made.las".into());
+    let location = Location::local("made.las");
     let content = LasContent {
         location: &location,
         schema: cloud.schema(),
@@ -102,7 +102,7 @@ pub fn made(n: usize, seed: u32, at: [f64; 2]) -> Vec<u8> {
 }
 
 pub fn open(data: &[u8]) -> LasFile {
-    let location = Location::Local("made.las".into());
+    let location = Location::local("made.las");
     LasFile::open(Arc::new(MemorySource::new(location, data.to_vec()))).unwrap()
 }
 

@@ -401,7 +401,7 @@ fn only_copc_files_open_as_copc() {
     // Marked as not compressed, or with a header of another size, the bytes of
     // a COPC file are not one.
     let las = |data: Vec<u8>| {
-        let location = lasr_io::Location::Local("x".into());
+        let location = lasr_io::Location::local("x");
         LasFile::open(Arc::new(MemorySource::new(location, data)))
     };
     let mut data = bytes("tests/data/synthetic/pdrf6/dataset.las");
@@ -526,7 +526,7 @@ fn a_node_decodes_from_its_bytes_only() {
     assert_eq!(cloud, file.read(&nodes[3], &selected).unwrap());
     assert_eq!(cloud.schema().attributes().len(), 4);
     assert!(file.decode(&nodes[3], slice(4), &selected).is_err());
-    let other = MemorySource::new(lasr_io::Location::Local("x".into()), data.clone());
+    let other = MemorySource::new(lasr_io::Location::local("x"), data.clone());
     let other = LasFile::open(Arc::new(other)).unwrap();
     let foreign = other.select(&Selection::all());
     assert!(file.decode(&nodes[3], slice(3), &foreign).is_err());

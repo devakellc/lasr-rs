@@ -523,7 +523,7 @@ mod tests {
     }
 
     fn kinds(warnings: Collector) -> Vec<WarningKind> {
-        let location = crate::Location::Local("x".into());
+        let location = crate::Location::local("x");
         warnings
             .finish(&location)
             .into_iter()
@@ -853,7 +853,7 @@ mod tests {
         let mut warnings = Collector::default();
         let l = layout(&[&d], 20, 5_000, &|_| false, &mut warnings);
         assert_eq!(l.len(), 5_000);
-        let warnings = warnings.finish(&crate::Location::Local("x".into()));
+        let warnings = warnings.finish(&crate::Location::local("x"));
         assert_eq!(warnings.len(), 1);
         let text = warnings[0].to_string();
         assert!(text.len() < 1_200, "{}", text.len());

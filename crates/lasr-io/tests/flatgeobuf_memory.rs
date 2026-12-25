@@ -34,7 +34,7 @@ fn file(name: &str) -> File {
 fn a_writer_holds_what_it_is_allowed() {
     let fields = vec![Field::new("Intensity", FieldType::Integer)];
     let layer = Layer::new("layer", GeometryType::Point, true, fields, None).unwrap();
-    let plan = FlatGeobufPlan::new(&Location::Local("a.fgb".into()), layer).unwrap();
+    let plan = FlatGeobufPlan::new(&Location::local("a.fgb"), layer).unwrap();
     let [out, scratch] = ["out", "scratch"].map(|name| file(&format!("fgb_memory.{name}")));
     let mut writer = FlatGeobufWriter::create(&plan, out, scratch).unwrap();
     let mut start = None;

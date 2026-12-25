@@ -65,9 +65,8 @@ struct Tops {
     blocked: Option<usize>,
     /// How often each feature is given.
     times: usize,
-    /// Is told when the end of a file begins, by the place of its chunk, or `usize::MAX` for
-    /// that of the run, and what that gave.
-    ends: Option<&'static flatgeobuf::Ends>,
+    /// Is told when the end of the file of the run begins, and what that gave.
+    end: Option<&'static flatgeobuf::End>,
 }
 
 fn layer(has_z: bool) -> Layer {
@@ -90,7 +89,7 @@ impl Tops {
             spoils: false,
             blocked: None,
             times: 1,
-            ends: None,
+            end: None,
         }
     }
 }
@@ -182,7 +181,7 @@ impl Execute for Tops {
         if self.forgets {
             return Ok(VectorsOfChunk::default());
         }
-        flatgeobuf::told(self.ends, place, || self.vectors.end(chunk, state))
+        self.vectors.end(chunk, state)
     }
 
     fn commit(&self, _: &StageChunk<'_>, output: &mut VectorsOfChunk) -> Result<(), Error> {
@@ -200,7 +199,10 @@ impl Execute for Tops {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut VectorSum) -> Result<(), Error> {
-        flatgeobuf::told(self.ends, usize::MAX, || self.vectors.finish(run, sum))
+        match self.end {
+            Some(end) => end.watch(|| self.vectors.finish(run, sum)),
+            None => self.vectors.finish(run, sum),
+        }
     }
 
     fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {

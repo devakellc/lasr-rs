@@ -33,7 +33,7 @@ const ENCODED: Budget = Budget::new(3);
 pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
     let mut bytes = Bytes(data);
     let layer = bytes.layer()?;
-    let location = Location::Local("a.geojson".into());
+    let location = Location::local("a.geojson");
     let plan = GeoJsonPlan::new(&location, layer.clone());
     let mut writer = GeoJsonWriter::create(&plan, Cursor::new(Vec::new())).expect("an empty file");
     let mut expected: Vec<Feature> = Vec::new();

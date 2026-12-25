@@ -8,6 +8,8 @@
 mod test_server;
 
 mod running;
+#[path = "../../lasr-engine/tests/schema/mod.rs"]
+mod schema;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,6 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use running::{Running, heeding};
+use serde_json::{Value, json};
 use test_server::{Fault, TestServer};
 
 const LASR: &str = env!("CARGO_BIN_EXE_lasr");
@@ -49,11 +52,22 @@ impl Drop for Scratch {
 }
 
 /// The program, which `command` starts, over `a.laz` of the server.
-fn lasr(mut command: Command, server: &TestServer, scratch: &Scratch, options: &[&str]) -> Running {
+fn lasr(command: Command, server: &TestServer, scratch: &Scratch, options: &[&str]) -> Running {
+    let stage = r#"{"algoname": "summarise"}"#;
+    lasr_over(command, &[&server.url("/a.laz")], stage, scratch, options)
+}
+
+/// The program over these files, with this stage.
+fn lasr_over(
+    mut command: Command,
+    files: &[&str],
+    stage: &str,
+    scratch: &Scratch,
+    options: &[&str],
+) -> Running {
     let text = format!(
-        r#"{{"pipeline": [{{"algoname": "build_catalog", "files": ["{}"]}},
-        {{"algoname": "reader"}}, {{"algoname": "summarise"}}]}}"#,
-        server.url("/a.laz")
+        r#"{{"pipeline": [{{"algoname": "build_catalog", "files": {files:?}}},
+        {{"algoname": "reader"}}, {stage}]}}"#
     );
     let pipeline = scratch.0.join("p.json");
     std::fs::write(&pipeline, text).unwrap();
@@ -148,8 +162,48 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
         assert!(error.contains(&format!("error: the run {what}")), "{error}");
         assert_eq!(scratch.names(), ["p.json", "report.json"]);
         let report = std::fs::read_to_string(&report).unwrap();
-        assert!(report.contains(r#""outcome": "interrupted""#), "{report}");
+        let report = serde_json::from_str(&report).unwrap();
+        schema::assert_valid("report", &report);
+        assert_eq!(report["outcome"], "interrupted");
+        assert_eq!(report["signal"], format!("SIG{signal}"));
     }
+}
+
+/// The report of a run that a signal ended names the file of the chunk that was done
+/// before (D454).
+#[test]
+fn a_signal_after_a_chunk_was_written() {
+    let before = of_plan();
+    let Some(program) = heeding("TERM", LASR) else {
+        return;
+    };
+    let (server, scratch) = (TestServer::start(), Scratch::new());
+    for name in ["/a.laz", "/b.laz"] {
+        server.put(name, std::fs::read(Path::new(LAZ)).unwrap());
+    }
+    let mut faults = vec![Fault::Pass; before];
+    faults.push(Fault::Stall);
+    server.faults("/b.laz", faults);
+    let [output, report] = ["o_*.las", "report.json"].map(|name| scratch.0.join(name));
+    let stage = format!(r#"{{"algoname": "write_las", "output": {output:?}}}"#);
+    let files = ["/a.laz", "/b.laz"].map(|name| server.url(name));
+    let files = files.each_ref().map(String::as_str);
+    let options = ["--report", report.to_str().unwrap()];
+    let child = lasr_over(program, &files, &stage, &scratch, &options);
+    let (written, start) = (scratch.0.join("o_a.las"), Instant::now());
+    while !written.exists() {
+        assert!(start.elapsed() < Duration::from_secs(60), "not written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.kill("TERM");
+    let output = child.end();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(143), "{error}");
+    assert_eq!(scratch.names(), ["o_a.las", "p.json", "report.json"]);
+    let report: Value = serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    schema::assert_valid("report", &report);
+    assert_eq!(report["signal"], "SIGTERM");
+    assert_eq!(report["new_files"]["listed"], json!([written]));
 }
 
 /// A file that is gone once its header was read ends the run with 1.

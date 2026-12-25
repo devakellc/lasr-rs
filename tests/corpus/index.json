@@ -3,7 +3,8 @@
   "placeholders": {
     "@TESTDATA@": "tests/data of the repository",
     "@DATA@": "the data directory, LASR_RS_DATA",
-    "@OUT@": "the output directory of the case"
+    "@OUT@": "the output directory of the case",
+    "@COPY@": "copies of files of tests/data, made for the case"
   },
   "cases": [
     {
@@ -3250,6 +3251,62 @@
           ]
         }
       ]
+    },
+    {
+      "id": "lax_of_lasr",
+      "file": "tests/corpus/lax_of_lasr.json",
+      "handwritten": false,
+      "description": "The rectangles of write_lax through the .lax files that lasR wrote.",
+      "covers": "an index of lasR (IO-48)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "lax_of_lasr_embedded",
+      "file": "tests/corpus/lax_of_lasr_embedded.json",
+      "handwritten": false,
+      "description": "The rectangles of write_lax through the index that lasR put into the LAZ file.",
+      "covers": "an index of lasR inside a LAZ file (IO-48, IO-71)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "lax_of_lasr_rs",
+      "file": "tests/corpus/lax_of_lasr_rs.json",
+      "handwritten": false,
+      "description": "The rectangles of write_lax through the .lax files that lasr-rs wrote: the golden files are what lasR reads with them.",
+      "covers": "an index of lasr-rs, read by lasR (IO-71)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "lax_of_lasr_rs_embedded",
+      "file": "tests/corpus/lax_of_lasr_rs_embedded.json",
+      "handwritten": false,
+      "description": "The rectangles of write_lax through the index that lasr-rs put into the LAZ file: the golden files are what lasR reads with it.",
+      "covers": "an index of lasr-rs inside a LAZ file, read by lasR (IO-71)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "load_matrix_check",
@@ -8333,6 +8390,140 @@
             "example_14_6.las#records",
             "example_14_6.las#header:number_of_vlrs",
             "example_14_6.las#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "write_lax",
+      "file": "tests/corpus/write_lax.json",
+      "handwritten": false,
+      "description": "write_lax beside copies of a LAZ and a LAS file without an index, which the same run then reads by it. Four rectangles: in one cell of the index, over two, over two others, and over the edge between the two files.",
+      "covers": "write_lax (ST-37), an index made (IO-71) and read (IO-48)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "write_lax_embedded",
+      "file": "tests/corpus/write_lax_embedded.json",
+      "handwritten": false,
+      "description": "As write_lax, with the index inside the LAZ file; that of the LAS file lies beside it all the same.",
+      "covers": "write_lax with embedded (ST-37, IO-71)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "write_lax_kept",
+      "file": "tests/corpus/write_lax_kept.json",
+      "handwritten": false,
+      "description": "write_lax on files that have the .lax of lasR beside them, which stays.",
+      "covers": "write_lax without overwrite (ST-37)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "write_lax_kept_embedded",
+      "file": "tests/corpus/write_lax_kept_embedded.json",
+      "handwritten": false,
+      "description": "write_lax on a LAZ file with the index of lasR inside, which stays.",
+      "covers": "write_lax with embedded and without overwrite (ST-37)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "write_lax_overwrite",
+      "file": "tests/corpus/write_lax_overwrite.json",
+      "handwritten": false,
+      "description": "write_lax anew over indexes that are not those of their files: with those lasR loses points (write_lax_wrong).",
+      "covers": "write_lax with overwrite (ST-37)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "write_lax_overwrite_embedded",
+      "file": "tests/corpus/write_lax_overwrite_embedded.json",
+      "handwritten": false,
+      "description": "As write_lax_overwrite, with the wrong index inside the LAZ file.",
+      "covers": "write_lax with embedded and overwrite (ST-37, IO-71)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "write_lax_wrong",
+      "file": "tests/corpus/write_lax_wrong.json",
+      "handwritten": false,
+      "description": "write_lax without overwrite where the index beside each file is wrong.",
+      "covers": "write_lax without overwrite over an index that is not used (ST-37, IO-48)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V86"
+          ],
+          "touches": "a wrong index is used and points are lost",
+          "fields": [
+            "/0/summary",
+            "points.las"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "write_lax_wrong_embedded",
+      "file": "tests/corpus/write_lax_wrong_embedded.json",
+      "handwritten": false,
+      "description": "As write_lax_wrong, with the wrong index inside the LAZ file.",
+      "covers": "write_lax without overwrite, a wrong index inside (ST-37, IO-71)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V86"
+          ],
+          "touches": "a wrong index is used and points are lost",
+          "fields": [
+            "/0/summary",
+            "points.las"
           ]
         }
       ]

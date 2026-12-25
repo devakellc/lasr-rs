@@ -2,6 +2,7 @@
 //! other orders, other memory and other threads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use lasr_core::attribute::Scaling;
@@ -110,6 +111,9 @@ struct Memory {
     held: AtomicU64,
     most: AtomicU64,
     takes: AtomicU64,
+    /// The bytes that were put since it settled, and the most of them.
+    unsettled: AtomicU64,
+    most_unsettled: AtomicU64,
 }
 
 /// So much for what is sampled, whatever the passes take.
@@ -122,14 +126,14 @@ fn sampling(memory: u64) -> Sampling {
 
 /// The input of `records` with this memory, and what it kept at most.
 fn finish<N: Nodes<String>>(
-    mut input: Input<&Memory>,
+    input: Input<&Memory>,
     records: &[[u8; LEN]],
     tree: &Tree,
     memory: u64,
-    nodes: &mut N,
+    nodes: &N,
 ) -> Result<(), String> {
     for some in records.chunks(1_000) {
-        input.add(some.as_flattened()).unwrap();
+        input.add(&mut some.as_flattened().to_vec()).unwrap();
     }
     let memory = sampling(memory);
     input.finish(tree, memory, None, nodes, &|| Ok(()))?;
@@ -148,11 +152,18 @@ impl Store for &Memory {
         let n = records.len() as u64;
         self.most
             .fetch_max(self.held.fetch_add(n, Relaxed) + n, Relaxed);
+        let unsettled = self.unsettled.fetch_add(n, Relaxed) + n;
+        self.most_unsettled.fetch_max(unsettled, Relaxed);
         Ok(())
     }
 
     fn append(&self, list: &mut Vec<u8>, more: Vec<u8>) -> Result<(), String> {
         list.extend(more);
+        Ok(())
+    }
+
+    fn settle(&self) -> Result<(), String> {
+        self.unsettled.store(0, Relaxed);
         Ok(())
     }
 
@@ -171,7 +182,7 @@ impl Store for &Memory {
 
 /// The nodes in the order in which they are written.
 #[derive(Default)]
-struct File(Vec<(Key, Vec<u8>)>);
+struct File(Mutex<Vec<(Key, Vec<u8>)>>);
 
 impl Nodes<String> for File {
     type Open = (Key, Vec<u8>);
@@ -190,8 +201,12 @@ impl Nodes<String> for File {
         Ok(node)
     }
 
-    fn write(&mut self, node: Self::Ready) -> Result<(), String> {
-        self.0.push(node);
+    fn held(&self, node: &Self::Ready) -> u64 {
+        node.1.len() as u64
+    }
+
+    fn write(&self, node: Self::Ready) -> Result<(), String> {
+        self.0.lock().unwrap().push(node);
         Ok(())
     }
 }
@@ -208,12 +223,12 @@ fn guessed(
 ) -> Vec<(Key, Vec<u8>)> {
     let store = Memory::default();
     let input = Input::new(&store, LEN, memory, guess.cloned());
-    let mut file = File::default();
-    finish(input, records, tree, memory, &mut file).unwrap();
+    let file = File::default();
+    finish(input, records, tree, memory, &file).unwrap();
     assert_eq!(store.held.into_inner(), 0);
     let most = store.most.into_inner() as usize;
     assert!(most <= records.len() * LEN, "each point is kept once");
-    file.0
+    file.0.into_inner().unwrap()
 }
 
 /// The rule, point after point: each cell keeps the largest hash, small octants go
@@ -482,11 +497,74 @@ fn a_guess_changes_nothing() {
             assert!(nodes == expected, "{guess:?} in {memory} bytes");
         }
     }
-    // It was begun with, so that the points were not kept first.
+    // It was begun with, so that only the points that came before wait.
     let store = Memory::default();
-    let mut input = Input::new(&store, LEN, 0, Some(right));
-    input.add(records.as_flattened()).unwrap();
+    let input = Input::new(&store, LEN, 0, Some(right));
+    let (first, rest) = records.split_at(10);
+    input.add(&mut first.as_flattened().to_vec()).unwrap();
+    assert_eq!(store.held.load(Relaxed), 10 * LEN as u64);
+    input.add(&mut rest.as_flattened().to_vec()).unwrap();
     assert!(store.held.load(Relaxed) < (records.len() * LEN) as u64);
+}
+
+/// Several threads give points at once, before the pass begins and in it.
+#[test]
+fn threads_give_points_at_once() {
+    let records = scan(6_000, 11);
+    let tree = tree(&records, &small());
+    let expected = written(&tree, &records, u64::MAX);
+    for (most, guess) in [(0, Some(&tree)), (40_000, Some(&tree)), (u64::MAX, None)] {
+        let store = Memory::default();
+        let input = Input::new(&store, LEN, most, guess.cloned());
+        std::thread::scope(|scope| {
+            for part in records.chunks(records.len() / 4) {
+                let input = &input;
+                scope.spawn(move || {
+                    for some in part.chunks(37) {
+                        input.add(&mut some.as_flattened().to_vec()).unwrap();
+                    }
+                });
+            }
+        });
+        let file = File::default();
+        let end = input.finish(&tree, sampling(50_000), None, &file, &|| Ok(()));
+        end.unwrap();
+        assert!(file.0.into_inner().unwrap() == expected, "{most} bytes");
+        assert_eq!(store.held.into_inner(), 0);
+    }
+}
+
+/// The numbers that sort records first are in the order of the records.
+#[test]
+fn the_keys_have_the_order_of_the_records() {
+    let mut random = Random(12);
+    let times = [
+        f64::NEG_INFINITY,
+        -2.5,
+        -0.0,
+        0.0,
+        1e-310,
+        2.5,
+        f64::INFINITY,
+        f64::NAN,
+        -f64::NAN,
+    ];
+    let places = [i32::MIN, -65, -64, -1, 0, 1, 63, 64, i32::MAX];
+    let mut one = || {
+        let xyz = std::array::from_fn(|_| places[random.below(9) as usize]);
+        let (number, channel) = (random.below(16) as u8, random.below(4) as u8);
+        let time = times[random.below(9) as usize];
+        // Half of them differ in little.
+        match random.below(2) {
+            0 => record(xyz, number, channel, time, 0),
+            _ => record(xyz, 1, 0, 2.5, 0),
+        }
+    };
+    for _ in 0..20_000 {
+        let (a, b) = (one(), one());
+        let keys = order_key(&a).cmp(&order_key(&b));
+        assert!(keys.is_eq() || keys == order(&a, &b), "{a:?} {b:?}");
+    }
 }
 
 #[test]
@@ -551,14 +629,14 @@ fn a_stop_ends_it() {
         while !ended {
             let calls = AtomicU64::new(0);
             let store = Memory::default();
-            let mut input = Input::new(&store, LEN, 0, guess.cloned());
-            input.add(records.as_flattened()).unwrap();
+            let input = Input::new(&store, LEN, 0, guess.cloned());
+            input.add(&mut records.as_flattened().to_vec()).unwrap();
             let check = || match calls.fetch_add(1, Relaxed) {
                 n if n == after => Err("stop".into()),
                 _ => Ok(()),
             };
             let before = store.takes.load(Relaxed);
-            let end = input.finish(tree, sampling(memory), None, &mut File::default(), &check);
+            let end = input.finish(tree, sampling(memory), None, &File::default(), &check);
             let calls = calls.into_inner();
             ended = calls <= after;
             assert_eq!(end.is_ok(), ended, "{after}");
@@ -599,31 +677,97 @@ fn a_large_node_asks_while_it_is_encoded() {
     let mut tree = tree(&records, &small());
     tree.deepest = 0;
     let store = Memory::default();
-    let mut input = Input::new(&store, LEN, u64::MAX, None);
-    input.add(records.as_flattened()).unwrap();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    input.add(&mut records.as_flattened().to_vec()).unwrap();
     let calls = AtomicU64::new(0);
     let check = || {
         calls.fetch_add(1, Relaxed);
         Ok(())
     };
-    let mut file = File::default();
+    let file = File::default();
     input
-        .finish(&tree, sampling(u64::MAX), None, &mut file, &check)
+        .finish(&tree, sampling(u64::MAX), None, &file, &check)
         .unwrap();
-    assert_eq!(file.0.len(), 1);
+    assert_eq!(file.0.lock().unwrap().len(), 1);
     let n = records.len();
     let steps = [
-        // Each block, and the end of the list.
-        n.div_ceil(BLOCK / LEN) + 1,
-        // The hashes; the node; its pieces sorted, merged and gathered; and encoded.
+        // Each block.
+        n.div_ceil(BLOCK / LEN),
+        // The hashes; the node; its pieces sorted and merged; and encoded.
         n.div_ceil(ASK),
         1,
         n.div_ceil(PIECE),
         n.div_ceil(ASK),
-        n.div_ceil(ASK),
         (n * LEN).div_ceil(super::write::OUT),
     ];
     assert_eq!(calls.into_inner(), steps.iter().sum::<usize>() as u64);
+}
+
+/// A node of more points than one is to have counts in full, in memory and in parts.
+#[test]
+fn a_large_node_is_counted() {
+    let records = scan(3_000, 14);
+    let bytes = (records.len() * LEN) as u64;
+    let mut tree = tree(&records, &small());
+    tree.deepest = 0;
+    let over = |memory| {
+        let store = Memory::default();
+        let input = Input::new(&store, LEN, u64::MAX, None);
+        input.add(&mut records.as_flattened().to_vec()).unwrap();
+        let end = input.finish(&tree, sampling(memory), None, &File::default(), &|| Ok(()));
+        end.unwrap()
+    };
+    let sampled = bytes + Tree::sampling_memory(records.len() as u64);
+    let beyond = bytes - (tree.most * LEN) as u64;
+    assert_eq!(over(sampled + beyond), 0);
+    // Then in parts, whose encoded node alone is larger than that.
+    assert_eq!(over(bytes / 2), bytes - bytes / 2);
+    assert_eq!(over(bytes), 0);
+}
+
+/// So it does when it is sampled in memory, where no part of it is sorted alone.
+#[test]
+fn a_large_node_in_memory_is_counted() {
+    let records = scan(3_000, 14);
+    let bytes = (records.len() * LEN) as u64;
+    let mut tree = tree(&records, &small());
+    tree.deepest = 0;
+    let store = Memory::default();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    input.add(&mut records.as_flattened().to_vec()).unwrap();
+    // Enough for the points and their sampling, and no pass however much more it takes.
+    let memory = Sampling {
+        all: bytes + Tree::sampling_memory(records.len() as u64),
+        least: u64::MAX,
+    };
+    let over = input.finish(&tree, memory, None, &File::default(), &|| Ok(()));
+    assert_eq!(over, Ok(bytes - (tree.most * LEN) as u64));
+}
+
+/// The points of a pass go back to the store some at a time, which has the time to write
+/// them between.
+#[test]
+fn a_pass_lets_the_store_settle() {
+    let records = scan(20_000, 15);
+    let tree = tree(&records, &small());
+    let store = Memory::default();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    input.add(&mut records.as_flattened().to_vec()).unwrap();
+    (&store).settle().unwrap();
+    store.most_unsettled.store(0, Relaxed);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build();
+    let pool = pool.unwrap();
+    let end = input.finish(
+        &tree,
+        sampling(0),
+        Some(&pool),
+        &File::default(),
+        &|| Ok(()),
+    );
+    end.unwrap();
+    let window = (write::WINDOW * 2 * BLOCK) as u64;
+    let most = store.most_unsettled.into_inner();
+    assert!(most > 0 && most <= window, "{most} of {window}");
 }
 
 /// What a pass is counted for is what it holds, for a flat cloud and a high one.
@@ -638,9 +782,11 @@ fn a_pass_holds_what_it_says() {
             })
             .collect();
         let tree = tree(&records, &small());
-        let mut pass = Pass::new(&tree, Key::ROOT, 3);
-        pass.add(records.as_flattened(), |_, _, _| Ok::<(), ()>(()))
-            .unwrap();
+        let pass = Pass::new(&tree, Key::ROOT, 3);
+        pass.add(&mut records.as_flattened().to_vec(), |_, _, _| {
+            Ok::<(), ()>(())
+        })
+        .unwrap();
         let octants = pass.end().len() as u64;
         let each = u64::from(tree.grid * tree.grid) * (LEN as u64 + 12);
         let said = Pass::memory(&tree, 3, bounds(&records));
@@ -669,7 +815,10 @@ fn an_error_ends_it() {
         fn end(&self, key: Key) -> Result<Key, String> {
             Ok(key)
         }
-        fn write(&mut self, _: Key) -> Result<(), String> {
+        fn held(&self, _: &Key) -> u64 {
+            0
+        }
+        fn write(&self, _: Key) -> Result<(), String> {
             if self.0.fetch_add(1, Relaxed) == 3 {
                 return Err("full".into());
             }
@@ -679,11 +828,60 @@ fn an_error_ends_it() {
     let records = scan(5_000, 7);
     let tree = tree(&records, &small());
     for memory in [u64::MAX, 0] {
-        let mut file = Full(AtomicU64::new(0));
+        let file = Full(AtomicU64::new(0));
         let store = Memory::default();
         let input = Input::new(&store, LEN, memory, None);
-        let end = finish(input, &records, &tree, memory, &mut file);
+        let end = finish(input, &records, &tree, memory, &file);
         assert_eq!(end, Err("full".into()));
         assert_eq!(file.0.into_inner(), 4);
     }
+}
+
+/// After an error no node is encoded that was only given to the pool. On one thread, which
+/// is that of the caller, the nodes that were given are all made before the first is
+/// written, and one more is given for each that was.
+#[test]
+fn nothing_is_encoded_after_an_error() {
+    struct Full {
+        opened: AtomicU64,
+        written: AtomicU64,
+    }
+    impl Nodes<String> for Full {
+        type Open = ();
+        type Ready = ();
+        fn open(&self, _: Key) -> Result<(), String> {
+            self.opened.fetch_add(1, Relaxed);
+            Ok(())
+        }
+        fn add(&self, _: &mut (), _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn end(&self, _: ()) -> Result<(), String> {
+            Ok(())
+        }
+        fn held(&self, _: &()) -> u64 {
+            0
+        }
+        fn write(&self, _: ()) -> Result<(), String> {
+            match self.written.fetch_add(1, Relaxed) {
+                0 => Ok(()),
+                _ => Err("full".into()),
+            }
+        }
+    }
+    let records = scan(5_000, 7);
+    let tree = tree(&records, &small());
+    let file = Full {
+        opened: AtomicU64::new(0),
+        written: AtomicU64::new(0),
+    };
+    let store = Memory::default();
+    let input = Input::new(&store, LEN, u64::MAX, None);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+    let end = pool
+        .unwrap()
+        .install(|| finish(input, &records, &tree, u64::MAX, &file));
+    assert_eq!(end, Err("full".into()));
+    assert_eq!(file.written.into_inner(), 2);
+    assert_eq!(file.opened.into_inner(), write::WINDOW as u64);
 }

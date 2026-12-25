@@ -628,7 +628,7 @@ mod tests {
         ] {
             let grid = Grid::aligned(&bbox(rows, cols), 1.0).unwrap();
             let names = (0..bands).map(|b| b.to_string());
-            let location = Location::Local("a.tif".into());
+            let location = Location::local("a.tif");
             let plan = CogPlan::new(&location, &grid, names, None, Resampling::Cubic).unwrap();
             for at_once in [1, 2, 3, 5, 9, 17, 33] {
                 for strip in [1, 2, 4, 8] {
@@ -693,7 +693,7 @@ mod tests {
     fn the_work_fits_the_room() {
         let bbox = lasr_core::BoundingBox::new(0.5, 0.5, 20479.5, 20479.5).unwrap();
         let grid = Grid::aligned(&bbox, 1.0).unwrap();
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let plan = CogPlan::new(&location, &grid, ["a"], None, Resampling::Cubic).unwrap();
         let most = plan.within(32, u64::MAX);
         assert_eq!(

@@ -172,6 +172,8 @@ tools/reference/run.sh heights           # tests/data/heights from Topography.la
 tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh terrain           # tests/data/terrain from Topography.las
 tools/reference/run.sh terrain --check   # fail if it would change
+tools/reference/run.sh indexes           # tests/data/indexes, lasR's indexes
+tools/reference/run.sh indexes --check   # fail if they would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh cog               # GDAL's validation of our COGs
@@ -213,7 +215,8 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/cog` for `cog`, `tests/golden/geotiff` for `geotiff`,
 `tests/golden/geotiff_read` for `geotiff_read`, `tests/golden/geojson` for
 `geojson`, `tests/golden/flatgeobuf` for `flatgeobuf`,
-`tests/golden/outline` for `outline`, `tests/data` for `fixtures`),
+`tests/golden/outline` for `outline`, `tests/data` for `fixtures`,
+`heights`, `terrain` and `indexes`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -378,7 +381,9 @@ codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
 
 `cog` needs files that are not kept: `cargo test -p lasr-io --test geotiff --
---ignored write_the_cog_files` writes them into `target/cog`. It runs the script
+--ignored write_the_cog_files` writes them into `target/cog`, and `cargo test -p
+lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs` those that
+the stage `write_cog` writes in runs. It needs both. It runs the script
 of GDAL that validates Cloud Optimized GeoTIFF files on each, has the COG driver
 of GDAL make one of the same raster with the options of lasR and the same
 resampling method, and counts the cells of the overviews that differ, bit for
@@ -438,7 +443,9 @@ lasR writes `.lax` files beside its inputs when a buffer or several queries
 need an index that is missing (spec V4). So that it never writes into
 `tests/data` or the data directory, each case reads its inputs through a tree
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
-the manifest as `written_beside_inputs`.
+the manifest as `written_beside_inputs`. A case of `write_lax`, which with
+`embedded` writes through such a link, gets copies in `<id>/copy/` (`@COPY@`),
+and `changed_copies` lists those that lasR changed or added.
 
 A run fails when a case does not give the outcome its header expects: ten
 cases document an error of lasR, two a crash.

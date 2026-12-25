@@ -104,7 +104,7 @@ fn measure_headers() {
     let dir = Scratch(scratch::fresh_dir(std::env::temp_dir(), "header"));
     let path = dir.0.join("a.las");
     std::fs::write(&path, &file).unwrap();
-    let one = [Location::Local(path)];
+    let one = [Location::local(path)];
     // 11 or 12 MB are measured, and 16 or 17 with a copy of the records.
     check(&one, HttpSettings::default(), 14);
     drop(dir);

@@ -5,7 +5,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::io::BufWriter;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use lasr_algo::spikefree::{Parameters, Surface};
@@ -62,6 +62,8 @@ pub(super) struct Rasterize<'p, 'c> {
     /// What a filter of cells or the crowns of trees need for a chunk beside what goes by
     /// its area.
     working: u64,
+    /// What each thread of the run needs for a filter of cells.
+    of_thread: u64,
     /// The raster of the run, when it has a file or a `write_cog` takes it.
     merged: Option<Box<Merged>>,
     /// Of the values of a triangulation, which chunk writes which cell of it.
@@ -144,7 +146,7 @@ enum To {
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
         largest: Option<Box<GeoTiffPlan>>,
-        vrt: Option<Mosaic>,
+        vrt: Option<Box<Mosaic>>,
     },
 }
 
@@ -325,10 +327,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
             _ => None,
         };
-        let working = match &makes {
+        let [working, of_thread] = match &makes {
             Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
-            Makes::Crowns(crowns) => crowns.memory(chunks, &of_run()?)?,
-            _ => 0,
+            Makes::Crowns(crowns) => [crowns.memory(chunks, &of_run()?)?, 0],
+            _ => [0; 2],
         };
         let own = plan.outputs().of_run(index);
         // Without a file of its own it spills beside that of whoever takes it.
@@ -403,7 +405,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let vrt = vrt.map(|path| -> Result<_, Refusal> {
                 let vrt = Mosaic::new(path)?;
                 if listed.is_empty() {
-                    return Ok(vrt);
+                    return Ok(Box::new(vrt));
                 }
                 let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &makes, crs.as_ref())?;
                 // GDAL would read the VRT itself so as well.
@@ -412,7 +414,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     shown.check_name(&vrt.name_of(file)?)?;
                 }
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
-                Ok(vrt)
+                Ok(Box::new(vrt))
             });
             To::Chunks {
                 cells: Box::new(cells),
@@ -474,6 +476,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             windows,
             regions,
             working,
+            of_thread,
             neighbours,
             merged,
             to,
@@ -968,7 +971,7 @@ fn file_of(
     makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<GeoTiffPlan, lasr_io::Error> {
-    let location = Location::Local(PathBuf::from(path.name()));
+    let location = Location::local(path.name());
     GeoTiffPlan::new(&location, grid, makes.names().iter().cloned(), crs)
 }
 
@@ -978,7 +981,7 @@ fn vrt_of<'a>(
     makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<VrtPlan, lasr_io::Error> {
-    let location = Location::Local(PathBuf::from(path.name()));
+    let location = Location::local(path.name());
     VrtPlan::new(&location, grids, makes.names().iter().cloned(), crs)
 }
 
@@ -986,7 +989,7 @@ impl Mosaic {
     /// Its files are beside the name that the user gave. GDAL looks for them from where
     /// that name leads when it is a link, and any program does from the VRT itself.
     fn new(path: &OutputPath) -> Result<Self, Refusal> {
-        let given = Path::new(path.name());
+        let given = path.place();
         let dir = if given.is_symlink() {
             let of_files = match given.parent() {
                 Some(dir) if dir != Path::new("") => dir,
@@ -1172,6 +1175,7 @@ impl Execute for Rasterize<'_, '_> {
         Needs {
             // One after the other.
             chunk: needs.chunk.max(self.working),
+            run: needs.run + self.of_thread.saturating_mul(threads as u64),
             ..needs
         }
     }
@@ -1559,6 +1563,7 @@ impl Execute for Rasterize<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use lasr_core::BoundingBox;
@@ -1579,7 +1584,7 @@ pub(super) mod tests {
             0 | 1 => Ok(()),
             _ => Err(Error::Interrupted(Signal::Interrupt)),
         };
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let plan = GeoTiffPlan::new(&location, &grid, ["max".to_owned()], None).unwrap();
         assert!(grid.tile_cols() > 3);
         let written = while_running(&store, &check, |cells| {
@@ -1627,7 +1632,7 @@ pub(super) mod tests {
     }
 
     /// An empty directory, removed with its value.
-    pub struct Directory(pub PathBuf);
+    pub struct Directory(pub std::path::PathBuf);
 
     impl Directory {
         pub fn new(name: &str) -> Self {
@@ -1953,6 +1958,64 @@ pub(super) mod tests {
                 let ended = engine.unwrap().run(settings);
                 assert_eq!(ended.message, None);
                 assert_eq!(gathered.into_inner(), gathers, "{method}, {keep_going}");
+            });
+        }
+    }
+
+    /// EN-23: the end of a run works in the memory that the chunks leave. Without any it
+    /// holds one tile at a time, and each is in the file before the next is read; a run is
+    /// asked whether it goes on before each. The questions and the writes are counted, and no
+    /// length of a file is looked at: a system may tell it late, and scratch files have names
+    /// on Windows, beside the raster.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_raster_is_written_in_the_memory_that_is_left() {
+        use serde_json::json;
+
+        use crate::engine::{Engine, Settings};
+        use crate::output::WRITES;
+
+        // Of 3 by 2 tiles, fewer than four threads take at once, all with values.
+        const TILES: usize = 6;
+        for (budget, is_cog) in [(1, false), (1, true), (1 << 32, false), (1 << 32, true)] {
+            let directory = Directory::new("memory-left");
+            let output = directory.0.join("a.tif");
+            let raster = |output: &Path| {
+                json!({"algoname": "rasterize", "res": 0.15, "window": 2, "method": "max",
+                    "uid": "r", "output": output})
+            };
+            let stages = match is_cog {
+                true => json!([raster(Path::new("")),
+                    {"algoname": "write_cog", "connect": "r", "output": output}]),
+                false => json!([raster(&output)]),
+            };
+            planned(&stages, |plan| {
+                let grid = *raster_of_run(&Setup::of(plan, 1)).unwrap().unwrap().grid();
+                assert_eq!([grid.tile_cols(), grid.tile_rows()], [3, 2]);
+                let pool = Pool::separate(std::num::NonZeroUsize::new(4).unwrap()).unwrap();
+                let files = OutputFiles::new(false, None).unwrap();
+                // The writes before each question, once the file has its beginning. This
+                // thread ends the run, and asks and writes by itself then.
+                let (thread, before) = (std::thread::current().id(), WRITES.get());
+                let questions = Mutex::new(Vec::new());
+                let look = || {
+                    if std::thread::current().id() == thread && WRITES.get() > before {
+                        questions.lock().unwrap().push(WRITES.get());
+                    }
+                    None
+                };
+                let mut settings = Settings::new(&pool, budget, &files);
+                settings.interrupted = &look;
+                let ended = Engine::new(plan).unwrap().run(settings);
+                assert_eq!(ended.message, None);
+                let questions = questions.into_inner().unwrap();
+                let of_tiles = &questions[..TILES];
+                let has_one_at_once = of_tiles.windows(2).all(|pair| pair[0] < pair[1]);
+                assert_eq!(has_one_at_once, budget == 1, "cog {is_cog}: {questions:?}");
+                // The last one is in the file before the run is asked again.
+                if budget == 1 {
+                    assert!(of_tiles[TILES - 1] < questions[TILES], "{questions:?}");
+                }
             });
         }
     }

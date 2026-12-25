@@ -25,7 +25,8 @@ mod texts;
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lasr_algo::shape::{Features, Near};
 use lasr_algo::{Operand, csf, focal, octree, pit_fill, ptd};
@@ -533,6 +534,13 @@ pub enum Operation {
         /// Whether they are put in that order.
         spatial: bool,
     },
+    /// `write_lax` (ST-37): the spatial indexes of the files of the run.
+    WriteLax {
+        /// Whether that of a LAZ file goes into the file.
+        embedded: bool,
+        /// Whether an index that is there is made anew.
+        overwrite: bool,
+    },
     /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
     /// simulation finds.
     ClassifyWithCsf {
@@ -706,6 +714,7 @@ impl Operation {
             Self::FilterGrid { .. } => "filter_grid",
             Self::ClassifyWithIvf { .. } => "classify_with_ivf",
             Self::Sort { .. } => "sort",
+            Self::WriteLax { .. } => "write_lax",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
@@ -735,6 +744,7 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::WriteLax { .. }
             | Self::Focal { .. }
             | Self::PitFill { .. }
             | Self::LoadRaster { .. }
@@ -1156,6 +1166,8 @@ pub struct Pipeline {
     makers: Vec<usize>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
+    /// Where the relative names of a run start, `None` for the current directory.
+    directory: Option<Arc<Path>>,
 }
 
 impl PartialEq for Pipeline {
@@ -1169,12 +1181,21 @@ impl PartialEq for Pipeline {
             connections: _,
             makers: _,
             first: _,
+            // Of a run, and not of the pipeline.
+            directory: _,
         } = self;
         *catalog == other.catalog && *options == other.options && *stages == other.stages
     }
 }
 
 impl Pipeline {
+    /// The same with this value of the option `chunk`.
+    pub(crate) fn with_chunk(&self, chunk: f64) -> Self {
+        let mut pipeline = self.clone();
+        pipeline.catalog.chunk = chunk;
+        pipeline
+    }
+
     /// Puts a pipeline together. A stage without identifier gets
     /// `stage-<n>`, `n` its place (EN-2), so that the same stages always have
     /// the same identifiers.
@@ -1245,6 +1266,7 @@ impl Pipeline {
             makers,
             stages,
             first,
+            directory: None,
         };
         for (index, stage) in pipeline.stages.iter().enumerate() {
             let bands = pipeline.band_count(index);
@@ -1389,6 +1411,24 @@ impl Pipeline {
     /// The files and how they are cut into chunks.
     pub fn catalog(&self) -> &CatalogOptions {
         &self.catalog
+    }
+
+    /// Binds every relative name in it, of a source and of an output, to this directory:
+    /// that in which a run is started, which the program may leave meanwhile (BN-5).
+    pub(crate) fn start_in(&mut self, directory: &Arc<Path>) {
+        let bind = |file: &mut Location| *file = file.clone().starting_in(directory);
+        self.catalog.files.iter_mut().for_each(bind);
+        for stage in &mut self.stages {
+            if let Operation::LoadRaster { file, .. } = &mut stage.operation {
+                bind(file);
+            }
+        }
+        self.directory = Some(Arc::clone(directory));
+    }
+
+    /// Where the relative names of a run start, once that is known.
+    pub(crate) fn directory(&self) -> Option<&Arc<Path>> {
+        self.directory.as_ref()
     }
 
     /// The options of the run.

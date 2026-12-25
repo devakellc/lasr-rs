@@ -103,7 +103,7 @@ fn bytes(relative: &str) -> Vec<u8> {
 /// A file made of `bytes`, opened from memory under the name `name`.
 fn open_bytes(name: &str, bytes: Vec<u8>) -> Result<LasFile, Error> {
     let source: Arc<dyn ByteSource> = Arc::new(MemorySource::new(
-        Location::Local(std::path::PathBuf::from(name)),
+        Location::local(std::path::PathBuf::from(name)),
         bytes,
     ));
     LasFile::open(source)
@@ -131,7 +131,7 @@ impl ByteSource for Unsized {
 
 /// A file made of `bytes`, opened from a source whose length is not known.
 fn open_unsized(name: &str, bytes: Vec<u8>) -> Result<LasFile, Error> {
-    let memory = MemorySource::new(Location::Local(std::path::PathBuf::from(name)), bytes);
+    let memory = MemorySource::new(Location::local(std::path::PathBuf::from(name)), bytes);
     LasFile::open(Arc::new(Unsized(memory)))
 }
 

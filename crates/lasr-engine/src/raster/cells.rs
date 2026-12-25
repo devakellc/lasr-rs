@@ -365,12 +365,16 @@ impl MergedCells {
         Ok(block_of(&self.grid, &aligned).around(&self.closed(core)))
     }
 
-    /// The cells that each chunk writes of a raster without a window: those of its aligned
-    /// region, and with [`Beyond::Points`] those that DM-29 gives to its box, which a
-    /// corner of the block around both can be beside.
-    pub(super) fn written(&self, chunks: &Chunks, beyond: Beyond) -> Result<Vec<Block>, Error> {
+    /// The cells of a raster without a window that lie in no gap between files: those of the
+    /// aligned region of each chunk and of each `noprocess` source, which gives its points
+    /// to the others (D440), and with [`Beyond::Points`] those that DM-29 gives to its box,
+    /// which a corner of the block around both can be beside.
+    pub(super) fn covered(&self, chunks: &Chunks, beyond: Beyond) -> Result<Vec<Block>, Error> {
         let mut all = Vec::new();
-        for core in self.cores(chunks) {
+        let not_asked = chunks
+            .not_asked()
+            .map(|b| moved_by(self.moved.as_ref(), &b));
+        for core in self.cores(chunks).chain(not_asked) {
             let core = core?;
             let aligned = Grid::aligned(&core, self.grid.resolution())?;
             all.push(block_of(&self.grid, &aligned));

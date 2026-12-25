@@ -12,7 +12,7 @@ use super::*;
 use crate::golden::sha256;
 
 fn source(bytes: Vec<u8>) -> Arc<dyn ByteSource> {
-    Arc::new(MemorySource::new(Location::Local("a.tif".into()), bytes))
+    Arc::new(MemorySource::new(Location::local("a.tif"), bytes))
 }
 
 pub(super) fn open(bytes: Vec<u8>) -> Result<GeoTiff, Error> {
@@ -744,7 +744,7 @@ fn a_window_is_read_by_blocks() {
     for v in raster.bands_mut()[0].cells_mut() {
         *v = random.below(1 << 30) as f32;
     }
-    let memory = MemorySource::new(Location::Local("a.tif".into()), write(&raster, None));
+    let memory = MemorySource::new(Location::local("a.tif"), write(&raster, None));
     let source = Arc::new(Watched(memory, Mutex::new(Vec::new())));
     let tiff = GeoTiff::open(source.clone()).unwrap();
     let (rows, cols) = (100..690, 500..1090);
@@ -789,7 +789,7 @@ fn a_window_is_read_by_blocks() {
 #[test]
 fn only_what_a_window_needs_is_read() {
     let watch = |bytes: Vec<u8>| {
-        let memory = MemorySource::new(Location::Local("a.tif".into()), bytes);
+        let memory = MemorySource::new(Location::local("a.tif"), bytes);
         let source = Arc::new(Watched(memory, Mutex::new(Vec::new())));
         (GeoTiff::open(source.clone()).unwrap(), source)
     };

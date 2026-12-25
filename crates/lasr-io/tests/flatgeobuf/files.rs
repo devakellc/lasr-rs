@@ -119,7 +119,7 @@ fn all() -> Vec<Made> {
 
 /// The file of a layer, whose features have the numbers from 0.
 fn write(made: &Made) -> Vec<u8> {
-    let location = Location::Local("a.fgb".into());
+    let location = Location::local("a.fgb");
     let plan = FlatGeobufPlan::new(&location, made.layer.clone()).unwrap();
     let plan = plan.with_numbers();
     let [out, scratch] = [(); 2].map(|()| Cursor::new(Vec::new()));

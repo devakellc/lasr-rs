@@ -21,7 +21,8 @@ pub struct Running {
     out: Text,
     error: Text,
     readers: Vec<JoinHandle<()>>,
-    end: Instant,
+    begun: Instant,
+    limit: Duration,
 }
 
 /// Collects what comes out of a pipe, when there is one.
@@ -48,8 +49,15 @@ impl Running {
             error: collect(child.stderr.take(), &mut readers),
             child,
             readers,
-            end: Instant::now() + LIMIT,
+            begun: Instant::now(),
+            limit: LIMIT,
         }
+    }
+
+    /// The same with another limit, for one that takes minutes.
+    pub fn within(mut self, limit: Duration) -> Self {
+        self.limit = limit;
+        self
     }
 
     pub fn id(&self) -> u32 {
@@ -72,6 +80,11 @@ impl Running {
     /// Whether it runs.
     pub fn runs(&mut self) -> bool {
         self.child.try_wait().unwrap().is_none()
+    }
+
+    /// Whether its time is over.
+    pub fn is_late(&self) -> bool {
+        self.begun.elapsed() > self.limit
     }
 
     /// Waits until its standard error holds a text.
@@ -108,10 +121,11 @@ impl Running {
     /// A step of a loop that waits for something, which ends the test when its time is
     /// over.
     pub fn wait_a_little(&mut self, what: &str) {
-        if Instant::now() > self.end {
+        if self.is_late() {
             let _ = self.child.kill();
             panic!(
-                "{what} within {LIMIT:?}; its standard error: {}",
+                "{what} within {:?}; its standard error: {}",
+                self.limit,
                 self.error()
             );
         }

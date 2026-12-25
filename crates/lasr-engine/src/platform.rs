@@ -6,6 +6,7 @@
 //!   what the system reports and what the control groups leave;
 //! - [`process_memory`] is what the process holds now and held at most (EN-28);
 //! - [`Interrupt`] says that a signal asked the program to stop (EN-45);
+//! - `block_write_signals` and `no_pipe_signal` keep a write that fails from ending the process (D441);
 //! - [`file_id`] is what a disk calls a file (EN-35), and `fsync`, on macOS,
 //!   what `File::sync_all` does not fall back to (EN-37);
 //! - [`raise_open_files`] and [`outlive_file_size_limit`] are for a program that
@@ -96,6 +97,16 @@ impl Signal {
             Self::Terminate => 143,
             Self::HangUp => 129,
             Self::ProcessorTime => 152,
+        }
+    }
+
+    /// Its name, the same on every system: Ctrl-C on Windows is `SIGINT` too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Interrupt => "SIGINT",
+            Self::Terminate => "SIGTERM",
+            Self::HangUp => "SIGHUP",
+            Self::ProcessorTime => "SIGXCPU",
         }
     }
 
@@ -222,12 +233,19 @@ pub struct FileId {
 /// when its disk gives none, as some shares do.
 #[cfg(unix)]
 pub fn file_id(path: &Path) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
-    let found = std::fs::metadata(path).ok()?;
-    (found.ino() != 0).then(|| FileId {
-        disk: found.dev(),
-        file: found.ino().into(),
-    })
+    FileId::of(&std::fs::metadata(path).ok()?)
+}
+
+#[cfg(unix)]
+impl FileId {
+    /// As [`file_id`], of what the system said of a file.
+    pub(crate) fn of(found: &std::fs::Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        (found.ino() != 0).then(|| Self {
+            disk: found.dev(),
+            file: found.ino().into(),
+        })
+    }
 }
 
 /// The identity of what is there, links followed. `None` when nothing is, or
@@ -335,6 +353,36 @@ pub fn raise_open_files() {
     }
 }
 
+/// Blocks the signals that a write can bring, for this thread and those that it starts:
+/// `SIGPIPE`, of a pipe that nobody reads any more, and `SIGXFSZ`, of a file beyond the
+/// limit of the process (D441). On Linux both go to the thread that writes, and end the
+/// process unless something else is done with them. Where they are blocked the write fails
+/// with its error instead. What the process does with them is not touched. macOS sends both
+/// to the process, and so to a thread that does not block them: `no_pipe_signal` keeps
+/// the first away there, and nothing the second. Windows has neither.
+///
+/// It has no error to give: the system takes every mask, and without this one a run goes
+/// on as well.
+pub(crate) fn block_write_signals() {
+    #[cfg(unix)]
+    {
+        let set = signal::of_writes();
+        // SAFETY: the pointer is valid for the set, which the call reads, and the old
+        // mask is not asked for.
+        unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut()) };
+    }
+}
+
+/// Has macOS send no `SIGPIPE` for this file, which a run has opened for writing (D441). It
+/// goes by the open file and not by the descriptor, and so is not for a copy of standard
+/// output, which is the program's. A file that takes no such flag is no pipe.
+#[cfg(target_os = "macos")]
+pub(crate) fn no_pipe_signal(file: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `file` keeps the descriptor open, and the call takes a number.
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
+}
+
 /// Has a write that would make a file larger than the process may (`ulimit -f`, which
 /// batch systems set) fail with an error, as on a full disk (D434). Without this the
 /// system sends `SIGXFSZ`, which ends the program at once and leaves its temporary
@@ -352,7 +400,7 @@ pub fn outlive_file_size_limit() {
 
 /// The handler of the signals of Unix.
 #[cfg(unix)]
-mod signal {
+pub(crate) mod signal {
     use std::io;
     use std::mem::MaybeUninit;
     use std::ptr;
@@ -407,6 +455,43 @@ mod signal {
         // SAFETY: the call wrote it; zero bytes are a value too.
         let now = unsafe { now.assume_init() };
         Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
+    pub(super) fn of_writes() -> libc::sigset_t {
+        let mut set = MaybeUninit::<libc::sigset_t>::zeroed();
+        // SAFETY: the first call writes the whole set, to memory of its size and
+        // alignment. The others change it, and take numbers of signals that there are.
+        unsafe {
+            libc::sigemptyset(set.as_mut_ptr());
+            libc::sigaddset(set.as_mut_ptr(), libc::SIGPIPE);
+            libc::sigaddset(set.as_mut_ptr(), libc::SIGXFSZ);
+            set.assume_init()
+        }
+    }
+
+    /// Has these signals end the process, as in a program that is not written in Rust.
+    #[cfg(test)]
+    pub(crate) fn writes_end_the_process() {
+        for number in [libc::SIGPIPE, libc::SIGXFSZ] {
+            // SAFETY: the action is that of the system, and no memory is passed.
+            let previous = unsafe { libc::signal(number, libc::SIG_DFL) };
+            assert_ne!(previous, libc::SIG_ERR);
+        }
+    }
+
+    /// Whether this thread blocks each of them.
+    #[cfg(test)]
+    pub(crate) fn writes_are_blocked() -> [bool; 2] {
+        let mut mask = MaybeUninit::<libc::sigset_t>::zeroed();
+        // SAFETY: without a new mask the call writes the one that there is, to memory of
+        // its size and alignment, which the others read.
+        unsafe {
+            let none = ptr::null();
+            let status = libc::pthread_sigmask(libc::SIG_BLOCK, none, mask.as_mut_ptr());
+            assert_eq!(status, 0);
+            [libc::SIGPIPE, libc::SIGXFSZ]
+                .map(|number| libc::sigismember(mask.as_ptr(), number) == 1)
+        }
     }
 
     /// Has the first signal come at another time than it did.

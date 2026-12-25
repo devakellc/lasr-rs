@@ -2,7 +2,6 @@
 
 use std::error::Error as StdError;
 use std::io;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use lasr_core::{Cell, Crs, PointCloud, RasterView, ReadTiles};
@@ -69,7 +68,7 @@ impl<'p, 'c> WriteCog<'p, 'c> {
                 (cells, maker.crs()?)
             }
         };
-        let location = Location::Local(PathBuf::from(path.name()));
+        let location = Location::local(path.name());
         let grid = *cells.grid();
         let file = CogPlan::new(
             &location,
@@ -334,7 +333,7 @@ mod tests {
             let cells = raster_of_run(&Setup::of(plan, 1)).unwrap().unwrap();
             let layout = Layout::new(*cells.grid(), [("max", Merge::Max)]).unwrap();
             let store = Store::in_memory(layout);
-            let location = Location::Local(PathBuf::from(&path));
+            let location = Location::local(&path);
             let names = ["max".to_owned()];
             let file = lasr_io::geotiff::GeoTiffPlan::new(&location, cells.grid(), names, None);
             let out = std::fs::File::create(&path).unwrap();
@@ -432,5 +431,29 @@ mod tests {
                 assert!(tight.warnings[0].contains("may exceed the budget"));
             });
         }
+    }
+
+    /// EN-23: the scratch files of all stages count, for the store of the raster and for the
+    /// overviews of each COG.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn the_scratch_files_of_all_stages_are_told() {
+        let of = |cogs: usize| {
+            let names = ["c.tif", "d.tif"];
+            let mut stages = vec![raster("r", "a.tif")];
+            stages.extend(names[..cogs].iter().map(|name| cog("r", name)));
+            let mut scratch = 0;
+            planned(&json!(stages), |plan| {
+                let run = RunKind {
+                    budget: 16 * MIB,
+                    keep_going: false,
+                };
+                scratch = Outlook::new(plan, run, 16).unwrap().ending.scratch;
+            });
+            scratch
+        };
+        let [store, one, two] = [0, 1, 2].map(of);
+        assert!(store > 0 && one > store, "{store} {one}");
+        assert_eq!(two - one, one - store);
     }
 }

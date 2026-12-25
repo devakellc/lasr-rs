@@ -364,6 +364,9 @@ pub struct Memory {
     /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
     /// cells in.
     pub per_area: f64,
+    /// For each unit of area, what it works in and leaves before the next stage begins: of
+    /// all stages the most counts.
+    pub working_per_area: f64,
     /// For each unit of area of the raster that it takes from an earlier stage, which has
     /// the cells of the buffer too.
     pub taken_per_area: f64,
@@ -505,6 +508,9 @@ pub fn describe_with(
             {
                 let bands = pipeline.band_count(index);
                 of_cells(&mut description, res, around, bands);
+                if matches!(stage.operation(), Operation::PitFill { .. }) {
+                    description.memory.working_per_area = PIT_FILL_CELL as f64 / (res * res);
+                }
                 let maker = &pipeline.stages()[pipeline.maker(index)];
                 let is_of_triangles =
                     matches!(maker.operation(), Operation::RasterizeTriangulation { .. });
@@ -645,14 +651,12 @@ fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
         cell: res,
         ..BufferNeed::of(f64::from(around) * res)
     });
-    // The results, the patch of the chunk, and the raster that has a file; and what the
-    // filter works in, for a band after the other.
+    // The results, the patch of the chunk, and the raster that has a file.
     let copies = match d.product {
         Product::Raster(Files::PerChunk) => 3.0,
         _ => 2.0,
     };
-    let per_cell = copies * CELL * bands as f64 + PIT_FILL_CELL as f64;
-    d.memory.per_area = per_cell / (res * res);
+    d.memory.per_area = copies * CELL * bands as f64 / (res * res);
 }
 
 /// The size of the cells of the raster that a stage makes, the longer side: how far beyond
@@ -714,6 +718,7 @@ fn sides(
         | Operation::FilterGrid { .. }
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
+        | Operation::WriteLax { .. }
         | Operation::ClassifyWithCsf { .. }
         | Operation::Hulls
         | Operation::LocalMaximum { .. }
@@ -906,7 +911,7 @@ impl Description {
                 let kept = names.iter().map(String::as_str).chain(coordinates);
                 d.attributes.removes = Names::AllBut(set(kept));
             }
-            Operation::SetCrs { .. } => {}
+            Operation::SetCrs { .. } | Operation::WriteLax { .. } => {}
             Operation::StopIf(_) => d.keeps_chunks = Some(KeepsChunks::StopIf),
             Operation::Nothing { stream, r#loop, .. } => {
                 if !stream || *r#loop {
@@ -1197,6 +1202,8 @@ impl Description {
                 let attributes = metrics.set().attributes();
                 let names = attributes.iter().map(String::as_str);
                 d.attributes.reads = filtered(&XYZ.into_iter().chain(names).collect::<Vec<_>>());
+                let files = Files::of(stage.output(), false);
+                d.product = Product::Vectors(files);
                 d.result_key = (files != Files::None).then_some("neighborhood_metrics");
                 d.loads = Some(Loads::Neighbours);
                 d.buffer = Some(of_neighbours(*r));

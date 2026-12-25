@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use lasr_io::copc::MissingPages;
@@ -17,11 +16,23 @@ use serde_json::{Value, json};
 
 use crate::VERSION;
 use crate::pipeline::StageName;
+use crate::platform::Signal;
 use crate::printable::printable_json;
 
 /// The most entries of each list of a report; of units left out, the most pages
 /// and the most tiles (D147, D160).
 pub const MAX_LISTED: usize = 1000;
+
+/// The number of the form of the report (BN-8). It goes up when a key is taken away or
+/// changes its type or its meaning, not with a new one: see `docs/results.md`.
+pub const FORMAT: u32 = 1;
+
+/// Says how many of the `told` things of a kind, such as `warnings`, were not printed,
+/// when there are more than [`MAX_LISTED`].
+pub fn not_printed(told: u64, what: &str) -> Option<String> {
+    let others = told.saturating_sub(MAX_LISTED as u64);
+    (others > 0).then(|| format!("{others} more {what} are not printed"))
+}
 
 /// How a run ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,8 +43,8 @@ pub enum Outcome {
     Completed,
     /// An error ended it, with this message.
     Failed(String),
-    /// The user interrupted it (EN-45).
-    Interrupted,
+    /// It was interrupted (EN-45): by this signal, or by the program that has the run.
+    Interrupted(Option<Signal>),
 }
 
 /// What a stage did.
@@ -144,6 +155,9 @@ pub struct RunReport {
     pub buffer: f64,
     /// What the plan expected.
     pub estimated: Volume,
+    /// The side of the squares that chunks were split into for what their cells take
+    /// (EN-12).
+    pub squares: Option<f64>,
     /// What was measured.
     pub measured: Volume,
     /// The time that the engine waited for the disk to have what the stages wrote, which
@@ -273,10 +287,16 @@ impl RunReport {
         self.kept.push(number, file.to_string_lossy().into_owned());
     }
 
-    /// Adds an output of a run that failed when it had given this one its name.
+    /// Adds an output that has its name, and is whole, of a run that failed or was
+    /// interrupted: those of chunks first, in the order of these.
     pub fn new_file(&mut self, name: &str) {
         let number = self.new.named.len() as u64 + self.new.others;
         self.new.push(number, name.to_owned());
+    }
+
+    /// Counts more outputs of that kind, which are not named.
+    pub fn other_new_files(&mut self, count: usize) {
+        self.new.others += count as u64;
     }
 
     /// The report as JSON, with a line end at its end. A number that is not
@@ -286,7 +306,11 @@ impl RunReport {
             Outcome::Completed if self.failed_chunks() > 0 => ("incomplete", None),
             Outcome::Completed => ("completed", None),
             Outcome::Failed(error) => ("failed", Some(without_secrets(error))),
-            Outcome::Interrupted => ("interrupted", None),
+            Outcome::Interrupted(_) => ("interrupted", None),
+        };
+        let signal = match &self.outcome {
+            Outcome::Interrupted(signal) => signal.map(Signal::name),
+            _ => None,
         };
         let stage = |stage: &StageReport| {
             json!({
@@ -330,9 +354,11 @@ impl RunReport {
             .map(|(name, host)| (name.clone(), counts(host)))
             .collect();
         let report = json!({
+            "format": FORMAT,
             "lasr_rs": VERSION,
             "outcome": outcome,
             "error": error,
+            "signal": signal,
             "seconds": self.time.as_secs_f64(),
             "seconds_syncing": self.syncing.as_secs_f64(),
             "threads": self.threads,
@@ -342,6 +368,7 @@ impl RunReport {
                 "streaming": self.is_streaming,
                 "buffer": self.buffer,
                 "estimated": volume(&self.estimated),
+                "squares": self.squares,
                 "measured": volume(&self.measured),
             },
             "stages": self.stages.iter().map(stage).collect::<Vec<_>>(),
@@ -405,7 +432,7 @@ fn line_without_secrets(line: &str) -> String {
         Some(line) => (line, "\n"),
         None => (line, ""),
     };
-    let redacted = |text: &str| Location::Local(PathBuf::from(text)).shown_if_absent();
+    let redacted = |text: &str| Location::local(text).shown_if_absent();
     let cut = |mut shown: String, more: &str| {
         shown += more;
         if !shown.ends_with("...") {

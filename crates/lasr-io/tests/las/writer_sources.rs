@@ -60,7 +60,7 @@ impl Source<'_> {
             let plan = LasPlan::new(
                 &options,
                 &LasContent {
-                    location: &Location::Local("out.las".into()),
+                    location: &Location::local("out.las"),
                     schema: self.schema,
                     crs: self.crs.as_ref(),
                     header: &self.header,
@@ -154,7 +154,7 @@ fn a_copc_file(name: &str, change: impl Fn(&mut Vec<u8>)) {
     bytes[4..6].copy_from_slice(&77u16.to_le_bytes());
     bytes[6] |= 0b1000;
     bytes[8..24].copy_from_slice(&[0xAB; 16]);
-    let location = Location::Local("made.copc.laz".into());
+    let location = Location::local("made.copc.laz");
     let copc = CopcFile::open(Arc::new(MemorySource::new(location, bytes))).unwrap();
     let file = copc.las();
     let selected = file.select(&Selection::all());
@@ -199,7 +199,7 @@ fn copc_files_written_and_read_again() {
     // somebody else.
     a_copc_file(dataset, |bytes| {
         a_foreign_record(bytes, b"LASF_Projection\0");
-        let source = MemorySource::new(Location::Local("a.laz".into()), bytes.clone());
+        let source = MemorySource::new(Location::local("a.laz"), bytes.clone());
         let file = LasFile::open(Arc::new(source)).unwrap();
         assert_eq!(passed_through(&all_records(&file), false).len(), 1);
     });
@@ -208,7 +208,7 @@ fn copc_files_written_and_read_again() {
 /// An EPT dataset, of which `passed` records of the probe tile are passed on.
 fn an_ept_dataset(name: &str, directory: &Path, passed: usize) {
     let sources = ByteSources::new(HttpSettings::default(), Environment::default());
-    let location = Location::Local(directory.join("ept.json"));
+    let location = Location::local(directory.join("ept.json"));
     let ept = EptDataset::open(&sources, &location, MissingUnits::Fail).unwrap();
     let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
     let mut tiles: Vec<_> = ept
