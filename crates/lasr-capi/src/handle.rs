@@ -107,7 +107,7 @@ impl PipelineHandle {
     }
 }
 
-/// How a run ended, in the texts of [`Text`].
+/// How a run ended, in the texts of [`Asked`].
 struct End {
     kind: i32,
     texts: [Option<CString>; 7],
@@ -115,7 +115,7 @@ struct End {
 
 /// The texts of a run that has ended.
 #[derive(Clone, Copy)]
-pub(crate) enum Text {
+pub(crate) enum Asked {
     Error,
     Result,
     Report,
@@ -138,7 +138,7 @@ impl End {
         let (plan, info) = (outcome.plan(), outcome.info());
         Self {
             kind,
-            // In the order of `Text`.
+            // In the order of `Asked`.
             texts: [
                 outcome.error().map(c_text),
                 outcome.result().map(c_text),
@@ -153,7 +153,7 @@ impl End {
 
     fn without_a_run(kind: i32, error: &str) -> Self {
         let mut texts = [const { None }; 7];
-        texts[Text::Error as usize] = Some(c_text(error));
+        texts[Asked::Error as usize] = Some(c_text(error));
         Self { kind, texts }
     }
 }
@@ -264,11 +264,11 @@ impl RunHandle {
     }
 
     /// A text of a run that has ended.
-    pub(crate) fn text(&self, text: Text) -> Option<&CStr> {
+    pub(crate) fn text(&self, text: Asked) -> Option<&CStr> {
         if !self.is_ours() {
             const FORKED: &CStr =
                 c"the run is of the process that made this one by fork: it has no threads here";
-            return matches!(text, Text::Error).then_some(FORKED);
+            return matches!(text, Asked::Error).then_some(FORKED);
         }
         self.end()?.texts[text as usize].as_deref()
     }

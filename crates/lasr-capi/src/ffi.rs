@@ -17,11 +17,11 @@ use std::time::Duration;
 
 use lasr_engine::api::{LASR_VERSION, Location, Options, Pipeline, REMOTE, Run, VERSION};
 
+use crate::handle::{Asked, Refusal, c_text};
 pub use crate::handle::{
     LASR_COMPLETED, LASR_ENDED, LASR_EVENT, LASR_FAILED, LASR_INCOMPLETE, LASR_QUIET, LASR_REFUSED,
     LASR_RUNNING, LASR_STOPPED, PipelineHandle, RunHandle,
 };
-use crate::handle::{Refusal, Text, c_text};
 
 /// Does `work`. No panic leaves it, which would end the program: `broken` has the message
 /// of one, and gives the value in its place.
@@ -383,9 +383,9 @@ pub unsafe extern "C" fn lasr_run_kind(run: *const RunHandle) -> i32 {
 /// # Safety
 ///
 /// As for [`lasr_run_stop`].
-unsafe fn of_run(run: *const RunHandle, which: Text) -> *const c_char {
+unsafe fn of_run(run: *const RunHandle, which: Asked) -> *const c_char {
     let error = |text: &'static CStr| match which {
-        Text::Error => text.as_ptr(),
+        Asked::Error => text.as_ptr(),
         _ => ptr::null(),
     };
     // SAFETY: by the contract of this function.
@@ -406,7 +406,7 @@ unsafe fn of_run(run: *const RunHandle, which: Text) -> *const c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_error(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::Error) }
+    unsafe { of_run(run, Asked::Error) }
 }
 
 /// The result as JSON, or null.
@@ -417,7 +417,7 @@ pub unsafe extern "C" fn lasr_run_error(run: *const RunHandle) -> *const c_char 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_result(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::Result) }
+    unsafe { of_run(run, Asked::Result) }
 }
 
 /// The report as JSON, or null.
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn lasr_run_result(run: *const RunHandle) -> *const c_char
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_report(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::Report) }
+    unsafe { of_run(run, Asked::Report) }
 }
 
 /// The plan as JSON, or null.
@@ -439,7 +439,7 @@ pub unsafe extern "C" fn lasr_run_report(run: *const RunHandle) -> *const c_char
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_plan_json(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::PlanJson) }
+    unsafe { of_run(run, Asked::PlanJson) }
 }
 
 /// The plan for a person, or null.
@@ -450,7 +450,7 @@ pub unsafe extern "C" fn lasr_run_plan_json(run: *const RunHandle) -> *const c_c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_plan_text(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::PlanText) }
+    unsafe { of_run(run, Asked::PlanText) }
 }
 
 /// The headers as JSON, or null.
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn lasr_run_plan_text(run: *const RunHandle) -> *const c_c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_info_json(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::InfoJson) }
+    unsafe { of_run(run, Asked::InfoJson) }
 }
 
 /// The headers for a person, or null.
@@ -472,7 +472,7 @@ pub unsafe extern "C" fn lasr_run_info_json(run: *const RunHandle) -> *const c_c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lasr_run_info_text(run: *const RunHandle) -> *const c_char {
     // SAFETY: the contract is the same.
-    unsafe { of_run(run, Text::InfoText) }
+    unsafe { of_run(run, Asked::InfoText) }
 }
 
 /// Stops it when it goes on, waits for its end, and frees it.
