@@ -2512,6 +2512,33 @@ The unit tests of the signer and of the hierarchy walk:
 cargo test --manifest-path spikes/Cargo.toml --release
 ```
 
+### What stands behind the defaults of the scheduler
+
+Gone through on 2026-12-24 for OQ-6; nothing was measured for it. "Real" is a
+public server, one host and one dataset (P0-6); "local" the test server;
+"simulated" the model of P1-5c.
+
+| Setting | Default | Behind it | What would settle it |
+|---|---|---|---|
+| `ceiling` | 64 | Real: 1.69 times the rate of 32, no refusal; nothing above 64 | `whole.py --connections 8 16 32 64`, both datasets |
+| `initial_limit` | 8 | Arithmetic only: how long the limit takes to rise | `headers` of `hosts.py`, the default beside a fixed 32 and 64 |
+| `growth_percent`, `interval`, `rate_margin_percent` | 150, 1 s, 200 | Simulated and local, as one rule with others (D81, P1-9) | `headers`, `slow` and `stops` |
+| `failure_percent` | 5 | Simulated and local (D80); no real server has refused | `whole.py --connections`, if one refuses; else it stays open |
+| `hold_after_halving` | 5 s | Simulated, never varied alone | `long`, if the limit falls |
+| `retries`, `backoff`, `max_backoff` | 5, 0.2 s, 20 s | None: no real request was ever retried | Nothing planned; only a server that refuses |
+| `merge_gap` | 64 KiB | Arithmetic: a request costs 0.28 s, the gap far less | Nothing planned: a remote COPC file, by the gap |
+| `merge_max` | 8 MiB | None: the largest answer had 0.71 MB | The same |
+| `max_held_bytes` | 512 MiB | Real: 6 MB waited at most. Local: the bound holds (IO-14) | Only a link faster than the decoder |
+| `max_metadata_bytes` | 256 MiB | None for the number; a bound chosen by the owner (D135) | A dataset with a large hierarchy |
+| `max_shared_bytes` | 256 MiB | Real tiles, replayed: none fetched twice in up to 64 chunks, 16.1 % more bytes with 16 MiB and one chunk at a time. A wider query: a model, 85.5 MB | A query two to three times as wide |
+
+So the ceiling, the bytes that are held and the bytes that are shared rest on
+real data, from one host. The piece `hosts` and the runs at a fixed number of
+connections, which no piece of the night calls, give the first four rows their
+second host. The retries, the merging and the metadata have no measurement
+planned; no reader was seen to suffer from them, and they can change without
+changing a result.
+
 ## P1-5c: rules for the limit of requests in flight
 
 For OQ-38 of the specification: rule E, which the scheduler had, falls to one
@@ -3152,6 +3179,31 @@ exit
 ```
 
 Then delete the access key in the console of IAM.
+
+With single sign-on or a role, and without a key made for the test, there is
+another way. It is read in the documentation of the AWS command line, version 2,
+and nobody has run it with that program. On a computer that has it and is signed
+in, this takes the place of `env -i ... bash` and of the two questions; `NAME`
+is the profile:
+
+```sh
+(
+  eval "$(aws configure export-credentials --profile NAME --format env)"
+  for name in ${!AWS_@}; do
+    case $name in
+      AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY | AWS_SESSION_TOKEN) ;;
+      *) unset "$name" ;;
+    esac
+  done
+  HOME="$(mktemp -d)" exec bash --noprofile --norc
+)
+```
+
+In the shell that this opens, `unset HISTFILE` comes first, and before read 4
+`unset AWS_SESSION_TOKEN` too. These keys reach whatever the profile does, not
+one file, and cannot be deleted: they end by themselves, after some hours at
+most. What is said above of an agent's terminal and of other programs holds for
+them all the more.
 
 Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
 location, the number of bytes, their SHA-256, the region that the bucket
@@ -4467,6 +4519,58 @@ the code of 39e136c5. One run each, at a load of 230 to 480:
   with one arena of the allocator (`MALLOC_ARENA_MAX=1`): about half of that peak
   was memory that threads had given back and the process kept.
 
+Once beside lasR, on 2026-12-24: the tile 503379 as it is (44,847,974 points),
+in one chunk, one run each, lasR first and `lasr run` right after it. lasR is
+its experimental COPC writer at `4c33c16a`, built in the reference container,
+with `ncores` 1 and `density` 128; its time is that of the call that runs the
+pipeline. Ours is the release build of `d549c768` with
+`--memory=600M --threads 1`; its time is that of the whole process.
+
+| | Time | CPU time (user and system) | Peak memory | File | Load of the machine |
+|---|---|---|---|---|---|
+| lasR | 172.1 s | not recorded | 536 MiB | 274,301,069 bytes | 79 to 134 |
+| `lasr run` | 125.5 s | 95.2 s | 336 MiB | 274,358,608 bytes | 135 to 178 |
+
+Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
+each, and builds and test programs of other work ran beside both on the 36
+processors, more of them beside ours. More threads and the tiles with their
+points in another order were not compared with lasR; the series that D370 asks
+for is still to be run.
+
+## P5a-1c: the input of the octree
+
+2026-12-24, the machine of 36 processors, while much other work ran on it: the
+load was 87 to 330. The same third of the tile 503379 as above, 14,953,607 points,
+as one COPC file and as one LAZ file, by 34045ddf ("before") and by da2b0d38
+("after"), one run after the other. 3 rounds with 1 and 4 threads, 8 with 8 and
+16, of which 5 were added because 3 did not settle it; every run is in the table.
+Seconds of wall time, median (least to most). "Faster" counts the rounds in which
+"after" took less time than "before".
+
+| `--memory` | Threads | Before | After | Faster | LAZ | After, times LAZ |
+|---|---|---|---|---|---|---|
+| 600M | 1 | 43.3 (34.4 to 61.9) | 44.5 (35.8 to 60.6) | 1 of 3 | 24.5 (21.5 to 32.7) | 1.93 |
+| 600M | 4 | 21.6 (16.8 to 37.1) | 15.8 (14.3 to 29.5) | 3 of 3 | 11.0 (7.3 to 20.3) | 1.51 |
+| 600M | 8 | 14.2 (10.7 to 23.6) | 11.1 (6.8 to 18.9) | 7 of 8 | 5.9 (4.4 to 13.5) | 1.92 |
+| 600M | 16 | 22.5 (19.9 to 35.7) | 10.7 (6.8 to 17.5) | 8 of 8 | 3.9 (2.6 to 8.2) | 2.73 |
+| 4G | 1 | 41.9 (38.0 to 94.2) | 40.0 (35.6 to 126.0) | 1 of 3 | 24.5 (23.1 to 48.9) | 1.71 |
+| 4G | 4 | 17.0 (14.9 to 34.3) | 13.9 (13.4 to 31.2) | 3 of 3 | 10.2 (8.1 to 17.9) | 1.66 |
+| 4G | 8 | 11.9 (7.9 to 24.2) | 8.9 (6.3 to 17.0) | 7 of 8 | 5.9 (4.0 to 12.6) | 1.56 |
+| 4G | 16 | 9.8 (5.7 to 16.5) | 7.3 (4.3 to 15.1) | 7 of 8 | 4.2 (2.0 to 7.3) | 2.03 |
+
+- All 88 COPC files have the same bytes.
+- "Times LAZ" is the median over the rounds of a run beside the LAZ run of the
+  same round. LAZ is the median of both programs.
+- The CPU time has not changed: 33 to 34 s before and after, and 20 to 21 s for
+  LAZ, about 1.6 times. What was gained is that threads no longer wait for one
+  another. On one thread nothing was gained.
+- The aim of the package, 1.3 times the time of LAZ, is not reached, and is
+  out of reach while the CPU time stays: compressing alone takes 11 s of it, and
+  beside that the points are read, packed, sampled and sorted.
+- With 16 threads and 600 MiB "before" was slower than with 8. The plan had set
+  aside memory for compressors while points still came, which left nothing for the
+  chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
+
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
 `lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
@@ -4860,3 +4964,47 @@ The sides of an outline are up to 0.97 a point, most where `max_edge` is just
 above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
 characters. A chunk that was planned at 304 MB so took 686 MB at its peak.
+
+## P5b-1: FlatGeobuf
+
+2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
+the times are provisional, and a second run at a lower priority took ten times as
+long. The memory is not. `spikes/flatgeobuf/run.sh` writes points with one
+attribute to a file, with the writer of `lasr-io` and with the `flatgeobuf` crate
+7.2.0, both with the index, each in a process of its own.
+
+```sh
+spikes/flatgeobuf/run.sh DIRECTORY             # 10 million points
+spikes/flatgeobuf/run.sh DIRECTORY 1000000
+```
+
+| Points | Writer | Seconds | Peak, MiB | File |
+|---|---|---|---|---|
+| 1 million | `lasr-io` | 2.6 | 61 | 162.7 MB |
+| 1 million | the crate | 9.5 | 65 | 146.7 MB |
+| 10 million | `lasr-io` | 69 | 62 | 1,626.7 MB |
+| 10 million | the crate | 69 | 636 | 1,466.7 MB |
+
+- The peak of `lasr-io` does not grow with the features: it sorts within 64 MiB,
+  and within 8 MiB for the file of a chunk (IO-70). That of the crate does, since
+  it keeps the box of each.
+- The file of `lasr-io` is larger by the 16 bytes that align each of these
+  features (IO-70). Its scratch file had 2,040 MB before the end.
+- A signal stopped the end of the file of 10 million points after 0.01 s. The
+  longest time between two questions whether to go on was 0.8 s in that run.
+
+## P5b-2: `write_lax`
+
+- *The indexes in lasR and LASlib* (2026-12-24, reference image). `write_lax`
+  made the indexes of seven files, four LAS and three LAZ, beside them and, for
+  the LAZ files, inside too. For each file one rectangle around all points and 24
+  rectangles and circles at random were asked of lasR with and without the index,
+  and of LASlib's reader with it: 175 regions, and no difference between lasR with
+  either index and without one. LASlib finds as many points as lasR, or as a count
+  over all points of a LAS file gives. The two are not one in
+  `header_bounds_stale.las`, whose header has a wrong box: 77 points lie in the
+  first region and LASlib finds them, and lasR finds 64, with an index or not.
+- *Memory.* A LAZ file of 59,552,763 points, 322 MB, on 4 threads (release
+  build): 27 MiB resident at the peak with the index beside it, and 35 MiB with
+  the index inside a new copy. The index has 198 KB. Times were not taken: the
+  machine was under load.

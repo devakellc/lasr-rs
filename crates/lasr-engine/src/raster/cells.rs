@@ -394,6 +394,7 @@ impl MergedCells {
         };
         Ok(ChunkCells {
             place: chunk.place(),
+            yields: self.has_several && (self.independent || self.by_query),
             query_index: if self.tells_queries() {
                 chunk.index()
             } else {
@@ -487,6 +488,7 @@ impl MergedCells {
         };
         let mut cells = ChunkCells {
             place: chunk.place(),
+            yields: false,
             query_index: 0,
             taken: Taken::All,
             grid,
@@ -785,6 +787,7 @@ impl FileCells {
         let query = chunk.query().filter(|_| self.moved.is_none());
         Ok(Some(ChunkCells {
             place: chunk.place(),
+            yields: false,
             query_index: 0,
             taken: Taken::All,
             grid,
@@ -852,6 +855,9 @@ enum Taken {
 #[derive(Clone, Debug)]
 pub struct ChunkCells {
     place: usize,
+    /// Whether another chunk can have a value where this one has a default (D428): not where
+    /// chunks agree on the points of a cell.
+    yields: bool,
     /// The query whose value a cell of a metric that streams takes, or 0 when the values of
     /// all chunks are put together.
     query_index: usize,
@@ -948,6 +954,13 @@ impl ChunkCells {
             Taken::Core(_) | Taken::All => true,
         };
         (is_written && !self.is_blank(cell)).then_some(self.query_index)
+    }
+
+    /// Whether its defaults have to be marked, as those that give way to the value of
+    /// another chunk (D428): with `independent_files` or several queries, whose chunks do
+    /// not read the same points of a cell. The store takes more memory with them.
+    pub(super) fn yields(&self) -> bool {
+        self.yields
     }
 
     /// Whether a metric that streams takes the points of the buffer.

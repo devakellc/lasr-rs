@@ -11,6 +11,7 @@ mod chunk;
 mod contract;
 mod dynamic;
 mod ended;
+mod indexing;
 mod join;
 mod outlook;
 mod stages;
@@ -207,7 +208,9 @@ impl<'p, 'c> Engine<'p, 'c> {
         let of_run = |error| Failure { chunk: None, error };
         // Before anything is read (EN-10).
         let mut dirs = HashSet::new();
-        for output in plan.outputs().iter() {
+        let indexes = plan.outputs().indexes();
+        let of_indexes = (indexes.iter()).flat_map(|all| all.files.iter().map(|file| &file.output));
+        for output in plan.outputs().iter().chain(of_indexes) {
             if dirs.insert(output.target().parent())
                 && let Err(error) = settings.files.probe(output)
             {
@@ -249,6 +252,13 @@ impl<'p, 'c> Engine<'p, 'c> {
         let (_, warnings) = outlook::ending(plan, &self.stages, threads, for_chunks);
         warnings.into_iter().for_each(|text| telling.of_run(text));
         let waiting = join::memory(settings.budget);
+        // Whatever is read is read with them.
+        if let Some(indexes) = indexes
+            && let Err(error) = indexing::make(plan, indexes, settings, for_chunks)
+        {
+            let error = chunk::named(error, || contract::name(plan.pipeline(), indexes.stage));
+            return Some(of_run(error));
+        }
         let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;

@@ -184,6 +184,18 @@ with the credentials, the region and the endpoint that the usual `AWS_…`
 variables and files give. Of COPC and EPT, and of LAZ files where that is worth
 it, only the parts that a chunk needs are fetched.
 
+Profiles that take a role or use single sign-on, and web identity tokens, are
+not supported. The AWS command line gives keys for a profile that it can use
+itself, which `lasr` then reads from the environment until they expire:
+
+```sh
+eval "$(aws configure export-credentials --profile NAME --format env)"
+```
+
+An output is a file of this machine: to have it on S3, copy it there after the
+run. A proxy must allow a tunnel (`CONNECT`) also for `http://…`, to port 80;
+where it does not, use the `https://…` form of the URL.
+
 A source that is missing or damaged ends the run before it starts. The CRS of
 the run is that of the first source; a warning names one that differs, and
 nothing is reprojected.
@@ -1123,6 +1135,14 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
 
+Where files are read alone with `independent_files`, or queries overlap, a cell
+of a raster in one file takes the value of any chunk that has one before the
+`default_value` of another. This does not hold for two other outputs. In a `.vrt`
+the default in the file of one chunk can hide the value in that of another. And
+`focal` and `pit_fill` take a default as a value in each chunk, so that their
+raster can keep what an earlier chunk made of a default where the raster before
+them has a value.
+
 Where queries meet, a point counts once, for the first query that has it. When the
 chunk of that one fails under `--keep-going`, or its reader leaves the point out
 with `head`, no other query counts it. Without a buffer `max`, `min` and `count`
@@ -1896,8 +1916,8 @@ Writes the points to LAS, LAZ or COPC files, by the extension of the name.
 | `gps_time_type` | what the headers say | `week` or `adjusted`: the encoding of the GPS times, for sources whose headers give a wrong one. It changes no time |
 | `density` | 128 | COPC: how fine the levels are above the deepest: 64, 128, 256 or 512. A node has a grid of twice as many cells along each side, at most the square root of `max_points_per_chunk`, with one point in a cell |
 | `max_depth` | chosen from the points | COPC: the deepest level of the octree, 0 to 16 |
-| `max_extra_depth` | 1 | COPC: how many levels deeper than `max_depth`, or than was chosen, a part with many points may go, 0 to 16; -1 for as many as it takes |
-| `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100 |
+| `max_extra_depth` | 1 | COPC: how many levels deeper than was chosen a part with many points may go, 0 to 16; -1 for as many as it takes. With `max_depth` it has no effect |
+| `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100. Nodes of the deepest level may have more |
 | `bbox` | that of the points | COPC: the box of the octree, xmin, ymin, zmin, xmax, ymax and zmax. It must hold every point |
 
 It needs a reader before it.
@@ -1961,8 +1981,15 @@ size of the points without compression, 30 bytes for each and more with colours
 or extra attributes: some 1.4 GB for 45 million points, five times the COPC
 file. It is gone at the end of the run, whatever that is. Writing COPC wants a
 `--memory` of about 1 GiB for 8 threads and 2 GiB for 32; with less it can take
-more than it was given, and a warning says so. The same points give
-the same file, in whatever order they come:
+more than it was given, and a warning says so.
+
+A warning also names a file with nodes of more points than
+`max_points_per_chunk`, which only the deepest level can have. The file is valid,
+but a viewer loads such a node whole: with a few points too many there is nothing
+to do, and with many times as many a larger `max_depth` divides the node, unless
+its points lie in one place.
+
+The same points give the same file, in whatever order they come:
 
 ```json
 {
@@ -2035,6 +2062,55 @@ Unlike lasR: the other stage may be without a file, and not a `region_growing`;
 the tiles are compressed with Deflate, not with Zstandard; each band has tiles
 of its own; a cell that holds NaN does not spread through the overviews; and an
 old `.ovr` beside the file is removed.
+
+### `write_lax`
+
+Makes the spatial index (LAX) of every LAS and LAZ file of `build_catalog`, with
+which a query or a buffer reads only the parts of a file that it needs. lasR and
+LAStools read the same indexes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `embedded` | `false` | `true` puts the index into each LAZ file; an uncompressed file gets it beside, all the same |
+| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over |
+
+It takes neither `filter` nor `output`, and may stand before the reader, which
+every pipeline has. Wherever it stands, the indexes are made first, of all files,
+before any point is read for the other stages: these already use them. During that
+time the progress stays at 0.
+
+Without `embedded` the index of `a.laz` is `a.lax` in the same directory, and
+the file itself is not touched. **With `embedded` your LAZ files are replaced**,
+each by a copy with the index at its end, once that copy is complete; its points
+and its header stay as they are. There must be room on the disk for the copies
+of the files in work, up to two for each thread. A copy has the mode of the old
+file, but not its owner nor its hard links. A run that fails or is stopped
+leaves every file whole, with an index or without. **No other program may write
+these files during the run**: one that changed is found and left as it is, and
+the run ends, but not when the change comes in the very moment in which the copy
+takes the name of the file.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "write_lax"}
+  ]
+}
+```
+
+These are refused before anything is written: files on a server; COPC files and
+EPT datasets, which have an index of their own; `a.las` beside `a.laz`, also
+with `embedded`, since `a.lax` would be read for both; and `embedded` with
+`overwrite` for a file that has a `.lax` beside it, which every program would
+read first: delete it before.
+
+When a run ends with the error that an index is not that of its file, or warns
+that one is not used, `"overwrite": true` puts it right.
+
+Unlike lasR: COPC files are refused and not passed over, and a LAZ file is never
+changed in its place.
 
 ## From points to a terrain model
 
@@ -2160,9 +2236,18 @@ Progress, warnings, errors and the text of `info` go to standard error.
 | 1 | the run failed, or a chunk of it with `--keep-going`, or the result could not be written |
 | 2 | the command line, the pipeline or a source was refused, and nothing was read |
 | 130, 143, 129 | Ctrl-C, `SIGTERM` or `SIGHUP` stopped it |
+| 152 | it reached the soft limit of the system on its processor time (`ulimit -S -t`) |
 
 Ctrl-C ends a run and leaves no incomplete file, unless `--keep-partial` asks
-for them; a second one, half a second later or more, ends the program at once.
+for them; a second one, half a second later or more, ends the program at once. A
+file that grows beyond a limit of the system (`ulimit -f`, which batch systems
+set) is an error like a full disk: status 1, and no incomplete file.
+
+A limit on processor time ends a run as cleanly, with status 152, when the soft
+limit is lower than the hard one: `ulimit -S -t 3600` sets the soft one alone,
+in seconds, and so may a batch system. A plain `ulimit -t` sets both alike, and
+Linux then kills the program: there is no message, and incomplete files whose
+names end in `.part` stay behind.
 
 ## Stages of lasR that are not here
 
@@ -2172,7 +2257,6 @@ a later version.
 
 | Stages | State |
 |---|---|
-| `write_lax` | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 
@@ -2190,7 +2274,8 @@ What a user can notice, beside the "Unlike lasR" of the stages:
   `--allow-missing` is given. lasR goes on with a hole.
 - The files of a directory are read in the order of their names on every
   machine.
-- No `.lax` file is written beside the sources. One that is there is used.
+- No `.lax` file is written beside the sources, unless the pipeline has a
+  `write_lax`. One that is there is used.
 - LAS 1.5 is refused.
 - A file that is given twice is refused, not read twice.
 - `skew`, `kurt` and `mode` can differ from lasR's in cases where lasR's depend

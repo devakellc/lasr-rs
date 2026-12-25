@@ -4,6 +4,13 @@
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
 
+#[path = "../../../../fuzz/src/budget.rs"]
+#[allow(dead_code)]
+mod budget;
+mod flatgeobuf;
+#[path = "../../../../fuzz/src/flatgeobuf.rs"]
+#[allow(dead_code)]
+mod fuzz_flatgeobuf;
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
 mod hulls;
@@ -13,6 +20,9 @@ mod made;
 #[allow(dead_code)]
 #[path = "../../src/plan/random.rs"]
 mod random;
+#[path = "../../../../fuzz/src/vectors.rs"]
+#[allow(dead_code)]
+mod vectors;
 
 use std::sync::Arc;
 
@@ -27,6 +37,7 @@ use lasr_engine::engine::{
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
+use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::{Error, Ordered, WAITING_MEMORY};
 use lasr_engine::trees::TreeKey;
@@ -52,6 +63,10 @@ struct Tops {
     spoils: bool,
     /// The chunk in the place of whose file a directory comes.
     blocked: Option<usize>,
+    /// How often each feature is given.
+    times: usize,
+    /// Is told when the end of the file of the run begins, and what that gave.
+    end: Option<&'static flatgeobuf::End>,
 }
 
 fn layer(has_z: bool) -> Layer {
@@ -73,6 +88,8 @@ impl Tops {
             forgets: false,
             spoils: false,
             blocked: None,
+            times: 1,
+            end: None,
         }
     }
 }
@@ -128,7 +145,8 @@ impl Execute for Tops {
         // A "tree" for each place.
         let mut seen = std::collections::HashSet::new();
         let all = (0..points.len()).filter(core).map(feature);
-        Ok(all.filter(|(key, _)| seen.insert(*key)).collect())
+        let all = all.filter(|(key, _)| seen.insert(*key));
+        Ok(all.flat_map(|tree| vec![tree; self.times]).collect())
     }
 
     fn take(
@@ -181,7 +199,10 @@ impl Execute for Tops {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut VectorSum) -> Result<(), Error> {
-        self.vectors.finish(run, sum)
+        match self.end {
+            Some(end) => end.watch(|| self.vectors.finish(run, sum)),
+            None => self.vectors.finish(run, sum),
+        }
     }
 
     fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {
@@ -217,6 +238,21 @@ fn write_input(
     keep_going: bool,
     change: impl Fn(usize, &mut Tops),
 ) -> Ended {
+    write_until(input, stages, threads, numbers, keep_going, change, &|| {
+        None
+    })
+}
+
+/// The same, which a signal can stop.
+fn write_until(
+    input: &Input,
+    stages: &Value,
+    threads: usize,
+    numbers: Numbers,
+    keep_going: bool,
+    change: impl Fn(usize, &mut Tops),
+    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
+) -> Ended {
     let plan = input.plan();
     let first = plan.pipeline().stages().len() - stages.as_array().unwrap().len();
     let engine = Engine::with(&plan, |setup| {
@@ -232,7 +268,10 @@ fn write_input(
         engine.unwrap(),
         &pool(threads),
         &files,
-        |settings: &mut Settings<'_>| settings.keep_going = keep_going,
+        |settings: &mut Settings<'_>| {
+            settings.keep_going = keep_going;
+            settings.interrupted = interrupted;
+        },
     )
 }
 
@@ -409,28 +448,30 @@ fn a_run_that_keeps_going_writes_the_other_chunks() {
     }
 }
 
-/// D408: a tree that several queries own has one number, that of its first feature, and is
-/// once in the file of the run. When the first chunk fails, it is a tree of the next.
-#[test]
-fn a_tree_of_several_queries_is_there_once() {
+/// Runs a stage of the tests over three queries that overlap.
+fn write_queries(dir: &Dir, output: &str, threads: usize, fails: Fails) -> Ended {
     let queries = [
         [1050.0, 2050.0, 30.0],
         [1060.0, 2050.0, 30.0],
         [1055.0, 2070.0, 25.0],
     ];
     let of = |at: usize| queries.map(|circle: [f64; 3]| circle[at]);
-    let write = |dir: &Dir, output: &str, threads: usize, fails: Fails| {
-        let stages = writer(dir, output);
-        let files = [data("synthetic/edges/tiles")];
-        let mut document: Value =
-            serde_json::from_slice(&made::text(&files, &json!({}), &stages)).unwrap();
-        document["pipeline"][1] = json!({"algoname": "reader", "xcenter": of(0),
-            "ycenter": of(1), "radius": of(2)});
-        let input = Input::of(document.to_string().as_bytes());
-        assert_eq!(input.plan().chunks().len(), 3);
-        let change = |_: usize, stage: &mut Tops| stage.fails = fails;
-        write_input(&input, &stages, threads, Numbers::OfRun, true, change)
-    };
+    let stages = writer(dir, output);
+    let files = [data("synthetic/edges/tiles")];
+    let mut document: Value =
+        serde_json::from_slice(&made::text(&files, &json!({}), &stages)).unwrap();
+    document["pipeline"][1] = json!({"algoname": "reader", "xcenter": of(0),
+        "ycenter": of(1), "radius": of(2)});
+    let input = Input::of(document.to_string().as_bytes());
+    assert_eq!(input.plan().chunks().len(), 3);
+    let change = |_: usize, stage: &mut Tops| stage.fails = fails;
+    write_input(&input, &stages, threads, Numbers::OfRun, true, change)
+}
+
+/// D408: a tree that several queries own has one number, that of its first feature, and is
+/// once in the file of the run. When the first chunk fails, it is a tree of the next.
+#[test]
+fn a_tree_of_several_queries_is_there_once() {
     let fine: Fails = |_| Ok(());
     let first: Fails = |place| match place {
         0 => Err(Error::Stage("a stage failed".into())),
@@ -445,7 +486,7 @@ fn a_tree_of_several_queries_is_there_once() {
     for (fails, failed) in [(fine, 0), (first, 1), (second, 1)] {
         for threads in [1, 4] {
             let dir = Dir::new();
-            let ended = write(&dir, "*_t.geojson", threads, fails);
+            let ended = write_queries(&dir, "*_t.geojson", threads, fails);
             assert!(ended.error.is_none(), "{:?}", ended.message);
             assert_eq!(ended.failed.len(), failed);
             let read = |file: &String| features(&std::fs::read_to_string(file).unwrap());
@@ -463,7 +504,7 @@ fn a_tree_of_several_queries_is_there_once() {
             assert!(once.len() > 10 && once.len() < each.len());
 
             let dir = Dir::new();
-            let ended = write(&dir, "all.geojson", threads, fails);
+            let ended = write_queries(&dir, "all.geojson", threads, fails);
             assert!(ended.error.is_none(), "{:?}", ended.message);
             assert_eq!(features(&dir.read("all.geojson")), once);
         }
@@ -656,6 +697,14 @@ fn a_stage_says_what_writing_takes() {
     }
     let of_chunks = needs("*_t.geojson", Numbers::None);
     assert!(of_chunks.run == 0 && of_chunks.chunk >= 1 << 20);
+    // What the end of a FlatGeobuf file takes: that of the run once nothing waits any more.
+    let more = |name: &str, numbers| {
+        let [text, binary] = ["geojson", "fgb"].map(|end| needs(&format!("{name}.{end}"), numbers));
+        [binary.run - text.run, binary.chunk - text.chunk]
+    };
+    assert_eq!(more("all", Numbers::OfRun), [0, 0]);
+    assert_eq!(more("*_t", Numbers::OfRun), [8 << 20, 0]);
+    assert_eq!(more("*_t", Numbers::None), [0, 8 << 20]);
 }
 
 /// The plan of a run refuses it too, before any stage is set up.
@@ -670,11 +719,7 @@ fn a_run_with_another_format_has_no_plan() {
 
 #[test]
 fn another_format_is_refused_with_the_list() {
-    for (name, says) in [
-        ("a.gpkg", ".gpkg is no format"),
-        ("a.fgb", "not built yet"),
-        ("a", "no extension"),
-    ] {
+    for (name, says) in [("a.gpkg", ".gpkg is no format"), ("a", "no extension")] {
         let dir = Dir::new();
         let stages = writer(&dir, name);
         let input = Input::new(&[data("synthetic/edges/tiles")], &json!({}), &stages);
@@ -683,6 +728,9 @@ fn another_format_is_refused_with_the_list() {
         let made = VectorOutput::new(&plan, stage, layer(false), Numbers::None);
         let error = made.err().unwrap().to_string();
         assert!(error.contains(says), "{error}");
-        assert!(error.contains("write .geojson (GeoJSON)"), "{error}");
+        assert!(
+            error.contains("write .geojson (GeoJSON) or .fgb (FlatGeobuf)"),
+            "{error}"
+        );
     }
 }

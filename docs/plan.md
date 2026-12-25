@@ -1579,16 +1579,26 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
 
 **Goal.** Write the cloud-optimised formats.
 
-**First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf)
-and OQ-10 (writing to S3); OQ-3, the EPSG table, was answered by D19 and is
-built in P1-1. The list of structural assertions of IO-65 is in section 10a.
+**First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf); OQ-10
+(writing to S3) was answered by D417; OQ-3, the EPSG table, was answered by D19
+and is built in P1-1. The list of structural assertions of IO-65 is in section
+10a.
 
 Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
 IO-69) and `write_cog` (IO-60; P5a-2, built).
 
-Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
-and the EPT forms of OQ-14.
+Part 5b needed the vector model of phase 4 for FlatGeobuf (P5b-1, built: IO-70),
+and nothing for `write_lax` (P5b-2, built: ST-37). The EPT forms of OQ-14 wait
+for a dataset that needs them (D416).
+
+What D414, D415 and D417 ask for:
+
+| ID | Work package | Requirements | Done when |
+|---|---|---|---|
+| P5c-0, before 0.1.0, built | The words that OQ-11 and OQ-31 lacked | IO-16, IO-20 | The refusal of a role, of single sign-on and of a web identity token names `aws configure export-credentials`; the refusal of a tunnel for an `http` URL names the port, the `https` URL and `NO_PROXY`. Each text has a test, and none shows a value of a variable or a file |
+| P5c-1, after version 1 | Outputs on S3 (OQ-10), first those of one file for each chunk, then merged ones | EN-34 to EN-37, EN-39, IO-19 to IO-21 | A file is made in the directory for scratch files, uploaded and removed. The parts of all files of a chunk, or of the run, are there before the first upload is completed. Against the S3 server of the tests: every output is the same bytes as on the disk; a run that fails or is cancelled at any request leaves no upload open and no object that is not whole; a killed one leaves what the documents say. Begins after a read of S3 itself with real credentials (D189) |
+| P5c-2, not started | `credential_process` (OQ-11 (b)), only after the owner's answer, since it changes D51 for a profile that also holds keys; web identity tokens (OQ-11 (c)), when a deployment asks | IO-19, IO-20 | Against a program and an STS server of the tests: keys are taken and renewed before they end; a program that fails, hangs or prints something else ends in a message without its output |
 
 Left for later, when it is asked for:
 
@@ -1620,21 +1630,28 @@ nodes and the stage.
 | File (P5a-1b, `lasr-io`) | Header, records, info record, one chunk per node, chunk table, hierarchy pages, 32-bit limits (IO-65, IO-69) | The assertions below, on files of its own and of the stage; PDAL, `copc-reader` and our reader give back every point |
 | Stage (`write_las` to `.copc.laz`) | The keys of IO-64 and their checks with the pipeline, names, one file for the run or one for each chunk, memory in the needs of the stage (EN-22), warnings, `lasr plan`, the documents | Runs of pipelines: merged and per chunk, empty, changed points, `bbox`, a stop and an error at each step; the same bytes for 1 and more threads |
 
-**P5a-1c, the input of the octree on more than one thread**, follows as a
-package of its own once these are merged. One thread takes all points of a file
-through the first pass and into the scratch file. With 8 threads that was 24 to
-45 % of the wall time, while sampling and encoding use every thread
-(`docs/benchmarks.md`, "P5a-1: where the time of a COPC file goes", at a busy
-machine). With the scratch file in memory the wait for the disk went away and
-the input still took 24 and 30 %, so that a thread for writing is one half of
-the package and the first pass, shared by octants, the other.
+**P5a-1c, the input of the octree on more than one thread** (done 2026-12-24). One
+thread took all points of a file through the first pass and into the scratch
+file: with 8 threads 24 to 45 % of the wall time (`docs/benchmarks.md`, "P5a-1:
+where the time of a COPC file goes"). Now:
 
-- It touches errors and stops, which have to reach the thread that takes the
-  points; the count of the memory (IO-66), for blocks that wait to be written; and
-  the order in which octants get their points, which must not show (D370, D373).
-- It ends when, on a quiet machine with 8 threads, the time that one thread takes
-  for the input is at most a quarter of the wall time, and the file is the same
-  for every number of threads.
+- The jobs that encode the records of a chunk take them through the first pass,
+  with a lock for each octant, held only while the points of one job meet those
+  that the octant keeps. A point stays by its hash, so their order does not show
+  (D370, D373). With `--keep-going` the points of a chunk wait apart, and go
+  through the pass when the chunk has ended well (EN-44).
+- A thread writes the scratch file beside. No thread of the pool waits for the
+  disk (EN-18). An error comes out where the chunk hands over its next points, or
+  where the block is read.
+- The pass of a file of the run begins once 16 MiB of points wait, since only then
+  do the threads share the work. Nodes are encoded in one stream, without a pause
+  between groups of them.
+- The plan no longer counts compressors for the time in which points come, nor
+  room in the ordered output. With 16 threads and 600 MiB that had left nothing
+  for the chunks, whose batches became so small that 16 threads were slower than
+  8.
+
+What it reached is in `docs/benchmarks.md`, "P5a-1c: the input of the octree".
 
 The structural assertions of IO-65, which the checker of P5a-1b makes of any
 file, from its bytes and not through our reader:
@@ -1747,7 +1764,8 @@ exits.
 | IO-55, IO-56, IO-58 | P2b-2 |
 | IO-57 | P2b-1a, P2b-1b |
 | IO-59 | P3a-3 |
-| IO-61, IO-62 | P4a-1; in the engine P4b-2; `.fgb`: phase 5a |
+| IO-61, IO-62 | P4a-1; in the engine P4b-2; `.fgb`: P5b-1 |
+| IO-70 | P5b-1 |
 | EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, P3a-2 |
 | EN-10 to EN-16 | P2a-3 |
 | EN-17 | P2a-8 |
@@ -1814,7 +1832,7 @@ exits.
 | A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
 | A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
 | Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
-| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; OQ-11 for the rest |
+| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; keys that the AWS command line gives (D415) for the rest |
 | The triangulation is hard to get right | The triangles of P3b-1 depend on the order of the points, or those of P3b-2 differ from them | P3-0 chose the port after comparing it with `spade` on whole sets (OQ-8). It made no prototype of PTD, and the loop of QR-13 was not found again (V303): P3b-1 shows that the triangulation ends, and P3b-2 is tested against P3b-1 |
 | Little review capacity | Pull requests wait | Small work packages with tests as the acceptance; part 5a beside phase 3 only when a second reviewer exists |
 

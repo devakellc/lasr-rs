@@ -12,7 +12,8 @@ use super::corpus::Image;
 use super::filtered::focal_of;
 use super::made::{Dir, Input, text};
 use super::random::Rng;
-use super::runs::{Made, Way, made};
+use super::runs::{FAR, Made, Way, made};
+use super::woods::found;
 
 /// A LAS file, version 1.2, of the points that are stored so in this scale.
 pub fn las(points: &[[i32; 3]], scale: f64) -> Vec<u8> {
@@ -356,35 +357,41 @@ fn check(seeds: std::ops::Range<u64>) {
     assert!(with_gap > 0 && values > 0, "{with_gap} {values}");
 }
 
+/// Tiles, and a chain of filters behind a raster whose stages are named by their numbers.
+fn tiles_and_chain(r: &mut Rng) -> (Vec<Vec<[i32; 3]>>, Vec<Value>, f64) {
+    let res = r.pick(&[0.1, 0.2, 0.5, 0.7, 1.0, 2.0]);
+    let (mut tiles, mut at) = (Vec::new(), [50.0, 80.0]);
+    for _ in 0..2 + r.below(3) {
+        let side = [0, 1].map(|_| r.pick(&[4.0, 6.0, 9.3, 14.0]));
+        let count = 5 + r.below(120) as usize;
+        let ends = [at[0], at[1], at[0] + side[0], at[1] + side[1]];
+        tiles.push(tile(r, ends, count));
+        let axis = r.below(2) as usize;
+        at[axis] += side[axis] + r.pick(&[0.0, 0.01, 0.6, 3.0, 6.0, 20.0]);
+    }
+    let mut chain = vec![json!({"algoname": "rasterize", "uid": "0", "res": res,
+        "window": res * r.pick(&[1.0, 2.0, 3.0, 3.3, 5.0]),
+        "method": r.pick(&["max", "z_mean", "count"])})];
+    for number in 1..2 + r.below(3) {
+        let mut stage = match r.below(2) {
+            0 => json!({"algoname": "focal", "size": res * r.pick(&[1.5, 3.0, 5.0, 7.0]),
+                "fun": r.pick(&["max", "mean", "median", "sum"])}),
+            _ => json!({"algoname": "pit_fill", "lap_size": r.pick(&[3, 4, 5]),
+                "thr_lap": 0.1, "thr_spk": -0.1, "med_size": r.pick(&[2, 3, 5]),
+                "dil_radius": r.below(2)}),
+        };
+        stage["uid"] = number.to_string().into();
+        stage["connect"] = (number - 1).to_string().into();
+        chain.push(stage);
+    }
+    (tiles, chain, res)
+}
+
 fn check_these(seeds: std::ops::Range<u64>) -> (usize, usize) {
     let (mut with_gap, mut values) = (0, 0);
     for seed in seeds {
         let mut r = Rng(seed);
-        let res = r.pick(&[0.1, 0.2, 0.5, 0.7, 1.0, 2.0]);
-        let (mut tiles, mut at) = (Vec::new(), [50.0, 80.0]);
-        for _ in 0..2 + r.below(3) {
-            let side = [0, 1].map(|_| r.pick(&[4.0, 6.0, 9.3, 14.0]));
-            let count = 5 + r.below(120) as usize;
-            let ends = [at[0], at[1], at[0] + side[0], at[1] + side[1]];
-            tiles.push(tile(&mut r, ends, count));
-            let axis = r.below(2) as usize;
-            at[axis] += side[axis] + r.pick(&[0.0, 0.01, 0.6, 3.0, 6.0, 20.0]);
-        }
-        let mut chain = vec![json!({"algoname": "rasterize", "uid": "0", "res": res,
-            "window": res * r.pick(&[1.0, 2.0, 3.0, 3.3, 5.0]),
-            "method": r.pick(&["max", "z_mean", "count"])})];
-        for number in 1..2 + r.below(3) {
-            let mut stage = match r.below(2) {
-                0 => json!({"algoname": "focal", "size": res * r.pick(&[1.5, 3.0, 5.0, 7.0]),
-                    "fun": r.pick(&["max", "mean", "median", "sum"])}),
-                _ => json!({"algoname": "pit_fill", "lap_size": r.pick(&[3, 4, 5]),
-                    "thr_lap": 0.1, "thr_spk": -0.1, "med_size": r.pick(&[2, 3, 5]),
-                    "dil_radius": r.below(2)}),
-            };
-            stage["uid"] = number.to_string().into();
-            stage["connect"] = (number - 1).to_string().into();
-            chain.push(stage);
-        }
+        let (tiles, chain, res) = tiles_and_chain(&mut r);
         let stages = |dir: &Dir| {
             let with = chain.iter().enumerate().map(|(at, stage)| {
                 let mut stage = stage.clone();
@@ -415,6 +422,43 @@ fn check_these(seeds: std::ops::Range<u64>) -> (usize, usize) {
 #[test]
 fn a_corner_beside_the_cells_of_a_region_is_written() {
     check_these(137..138);
+}
+
+/// Crowns on that raster are those of a run in one chunk too, with a file of the filter and
+/// without one: the raster that they grow on has the corner.
+#[test]
+fn crowns_have_a_corner_beside_the_cells_of_a_region() {
+    let (tiles, mut chain, res) = tiles_and_chain(&mut Rng(137));
+    // The first filter is the one without a cell beyond the regions.
+    chain.truncate(2);
+    let dir = Dir::new();
+    let files = written(&dir, &tiles);
+    for with_file in [false, true] {
+        let stages = |dir: &Dir| {
+            let mut all = chain.clone();
+            let last = all.last_mut().unwrap();
+            if with_file {
+                last["output"] = dir.text("filtered.tif").into();
+            }
+            let last = last["uid"].clone();
+            all.push(
+                json!({"algoname": "local_maximum", "uid": "t", "connect": last,
+                "ws": res, "min_height": 0, "output": dir.text("tops.geojson")}),
+            );
+            all.push(
+                json!({"algoname": "region_growing", "connect1": last, "connect2": "t",
+                "th_tree": 0, "th_seed": 0.1, "th_cr": 0.1, "max_cr": 10.0 * res,
+                "output": dir.text("crowns.tif")}),
+            );
+            Value::Array(all)
+        };
+        let one = found(&files, &json!({"chunk": 1e6}), &stages, &FAR[..1]);
+        // Each cell with a value is a tree, that of the corner too.
+        let crowns = one.crowns.iter().flat_map(|(_, cells)| cells);
+        assert_eq!(crowns.flatten().count(), one.tops.len());
+        let by_file = found(&files, &json!({}), &stages, &FAR);
+        assert!(one == by_file, "{with_file}");
+    }
 }
 
 /// The raster of a file has values where no chunk is: a filter of it gives those of the

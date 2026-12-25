@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
 use lasr_fuzz::{
-    copc, crs, ept, filter, geojson, geotiff, las, lax, laz, meter, pipeline, s3, vpc,
+    copc, crs, ept, filter, flatgeobuf, geojson, geotiff, las, lax, laz, meter, pipeline, s3, vpc,
 };
 
 /// The meter counts what every thread allocates: one test at a time.
@@ -128,6 +128,7 @@ fn the_seeds_stay_within_the_budgets() {
         }
         if any {
             geojson::write(&data, meter::peak);
+            flatgeobuf::write(&data, meter::peak);
         }
         if any || has(&["lax"]) {
             assert!(lax::index(&data, meter::peak) || any);
@@ -244,11 +245,15 @@ fn the_vectors_stay_within_what_they_become() {
     let _alone = alone();
     let seeds = files("tests/golden/geojson");
     assert!(seeds.len() > 10);
-    // Any bytes make a layer: a golden file, and rasters, whose bytes are any.
-    for path in seeds.into_iter().chain(files("tests/golden/geotiff")) {
+    let binary = files("tests/golden/flatgeobuf");
+    assert!(binary.len() > 10);
+    // Any bytes make a layer: golden files, and rasters, whose bytes are any.
+    let any = files("tests/golden/geotiff");
+    for path in seeds.into_iter().chain(binary).chain(any) {
         let _shown = Shown(&path);
         let data = std::fs::read(&path).expect("a file");
         geojson::write(&data, meter::peak);
+        flatgeobuf::write(&data, meter::peak);
     }
 }
 

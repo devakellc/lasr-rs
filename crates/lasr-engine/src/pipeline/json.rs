@@ -660,6 +660,10 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 class: class(object, 18)?,
             }
         }
+        "write_lax" => Operation::WriteLax {
+            embedded: object.boolean("embedded")?.unwrap_or(false),
+            overwrite: object.boolean("overwrite")?.unwrap_or(false),
+        },
         "sort" => Operation::Sort {
             spatial: object.boolean("spatial")?.unwrap_or(true),
         },

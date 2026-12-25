@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-pub(super) const OF_LATER: [&str; 24] = [
+pub(super) const OF_LATER: [&str; 25] = [
     "write_cog",
     "hulls",
     "local_maximum",
@@ -57,6 +57,7 @@ pub(super) const OF_LATER: [&str; 24] = [
     "sort",
     "rasterize",
     "neighborhood_metrics",
+    "write_lax",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -201,21 +202,14 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 43,
-        "of phase 2, eighteen of phase 3, five of phase 4 and two of phase 5"
+        supported, 44,
+        "of phase 2, eighteen of phase 3, five of phase 4 and three of phase 5"
     );
-    assert_eq!(refused.len(), 6, "{refused:?}");
+    assert_eq!(refused.len(), 5, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
-    for name in [
-        "write_vpc",
-        "write_pcd",
-        "write_lax",
-        "aggregate",
-        "callback",
-        "xptr",
-    ] {
+    for name in ["write_vpc", "write_pcd", "aggregate", "callback", "xptr"] {
         assert!(refused.iter().any(|r| r == name), "{name}");
     }
 }
@@ -223,10 +217,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 #[test]
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
-    assert_eq!(
-        refused(json!({"algoname": "write_lax"})),
-        "stage 2, 'write_lax' is not supported: it is optional in phase 5 of lasr-rs"
-    );
     for (key, value) in [
         ("window", json!(2)),
         ("method", json!(["max"])),
@@ -261,7 +251,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "write_lax"}]))).contains("phase 5"));
+    assert!(refusal(&document(json!([{"algoname": "write_vpc"}]))).contains("later version"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are
