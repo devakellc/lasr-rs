@@ -606,6 +606,42 @@ fn an_interrupted_run_leaves_whole_files_alone() {
     assert!(interrupted_with_files > 0);
 }
 
+/// D454: a file that is written in the turn of its chunk, which here waits for the one
+/// before, is named like the others, and all of them in the order of the chunks.
+#[test]
+fn files_written_in_turn_are_told() {
+    let stages = json!([
+        {"algoname": "write_las", "output": "@/*.las"},
+        {"algoname": "local_maximum", "ws": 15, "output": "@/*.geojson"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"}
+    ]);
+    let dir = Dir::new();
+    let taken = dir.0.join("b.tif").join("in");
+    let east_is_written = AtomicU64::new(0);
+    let disk = move |path: &std::path::Path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.contains(".las") && name.contains("east") {
+            east_is_written.store(1, Ordering::Relaxed);
+        } else if name.contains(".las") {
+            // The first chunk ends after the second. Whichever does, the report is the same.
+            let start = std::time::Instant::now();
+            while east_is_written.load(Ordering::Relaxed) == 0 && start.elapsed().as_secs() < 5 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::fs::create_dir_all(&taken)
+    };
+    let (ended, _, report) = on_a_disk((&json!({}), &stages), &dir, false, disk);
+    let message = ended.message.unwrap();
+    assert!(message.contains("cannot give its name to"), "{message}");
+    let names = ["west.las", "west.geojson", "east.las", "east.geojson"];
+    let listed = report["new_files"]["listed"].as_array().unwrap();
+    let listed = listed.iter().map(|name| name.as_str().unwrap());
+    let listed = listed.map(|name| name.rsplit(['/', '\\']).next().unwrap());
+    assert!(listed.eq(names), "{report}");
+}
+
 /// D454: of a run that failed the report names the files of the chunks that were done,
 /// 1,000 at most, those of the first chunks whatever thread was the first to end one,
 /// and counts the others.
