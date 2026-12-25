@@ -211,6 +211,8 @@ impl Grid {
                 turn = 1 - turn;
             }
             self.starts[cell] = walks[turn];
+            // Between the cells and not within a walk, which is mostly short beside so many
+            // steps.
             if asks - left >= AT_ONCE {
                 asks = left;
                 if stop() {

@@ -135,6 +135,19 @@ pub enum Whole {
     Fits,
 }
 
+/// Why the engine does not split chunks by their cells (D438).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NoSquares {
+    /// The result of a stage would show it.
+    Stage(StageName, KeepsChunks),
+    Queries,
+    IndependentFiles,
+    /// The user gave the size.
+    Given,
+    /// With no size that is tried are all chunks small enough.
+    NoneFits,
+}
+
 /// What a chunk is estimated to take (EN-13, EN-24).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ChunkEstimate {
@@ -1124,6 +1137,25 @@ impl<'c> ReadPlan<'c> {
         self.cells_decide() && !keeps && self.pipeline.catalog().chunk == 0.0
     }
 
+    /// Why the chunks of a run that reads no point are whole though their cells take too
+    /// much (D438).
+    pub(crate) fn why_no_squares(&self) -> NoSquares {
+        let mut all = self.descriptions.iter().enumerate();
+        let keeps = all.find_map(|(index, d)| Some((index, d.keeps_chunks?)));
+        let catalog = self.pipeline.catalog();
+        if let Some((stage, why)) = keeps {
+            NoSquares::Stage(checks::name(self.pipeline, stage), why)
+        } else if !queries(self.pipeline).is_empty() {
+            NoSquares::Queries
+        } else if catalog.independent_files {
+            NoSquares::IndependentFiles
+        } else if catalog.chunk != 0.0 {
+            NoSquares::Given
+        } else {
+            NoSquares::NoneFits
+        }
+    }
+
     /// Whether the chunks take what their cells do, and an option `chunk` would change it.
     fn cells_decide(&self) -> bool {
         let is_moved = self
@@ -1799,16 +1831,33 @@ impl<'c> ReadPlan<'c> {
         let memory = &self.descriptions[stage].memory;
         let of_window = memory.product_per_area + memory.taken_per_area;
         let mut cells = self.of_area(stage, chunk, memory.per_area);
+        if memory.working_per_area == 0.0 {
+            cells += self.beyond_cells(stage, chunk);
+        }
         if of_window > 0.0 {
             cells += of_window * self.product_area(stage, chunk);
         }
         cells
     }
 
-    /// The most that one of the stages before `stopped` works in for a chunk.
+    /// What the tiles of the raster of a stage take beyond its cells, where a chunk has a
+    /// file of its own.
+    fn beyond_cells(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let tiles = self.descriptions[stage].memory.in_tiles;
+        let of = tiles.zip(self.box_at(stage, chunk, 0.0));
+        of.map_or(0.0, |(tiles, core)| {
+            tiles.beyond_cells(&core, self.area_at(stage, chunk))
+        })
+    }
+
+    /// The most that one of the stages before `stopped` works in for a chunk, with the
+    /// tiles of a raster that it writes and lets go.
     fn working(&self, chunk: &Chunk, stopped: usize) -> f64 {
         let stages = self.descriptions.iter().enumerate().take(stopped);
-        let each = stages.map(|(at, d)| self.of_area(at, chunk, d.memory.working_per_area));
+        let works = stages.filter(|(_, d)| d.memory.working_per_area > 0.0);
+        let each = works.map(|(at, d)| {
+            self.of_area(at, chunk, d.memory.working_per_area) + self.beyond_cells(at, chunk)
+        });
         each.fold(0.0, f64::max)
     }
 

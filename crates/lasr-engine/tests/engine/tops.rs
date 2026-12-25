@@ -271,6 +271,43 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
     }
 }
 
+/// On each side of the lines between chunks a tree stands beside one, and a higher one in the
+/// next chunk just within its window: only a chunk that sees as far as the window reaches
+/// knows that the first is no top.
+#[test]
+fn a_higher_tree_just_within_the_window_is_seen_across_the_line() {
+    // Half the window is 14.5: the two are 14 apart, the lines at 50 and 100.
+    let pairs = [
+        ([49, 20], [63, 20]),
+        ([100, 20], [86, 20]),
+        ([20, 49], [20, 63]),
+        ([20, 100], [20, 86]),
+    ];
+    let height = |cell| {
+        let of = |(low, high): &([i32; 2], [i32; 2])| {
+            let of_high = (*high == cell).then_some(1200);
+            of_high.or((*low == cell).then_some(1000))
+        };
+        pairs.iter().find_map(of).unwrap_or(100)
+    };
+    let cells = (0..150 * 150).map(|i| [i % 150, i / 150]);
+    let points = cells.map(|[x, y]| [100 * x + 50, 100 * y + 50, height([x, y])]);
+    let (_dir, files) = file(&las(&points.collect::<Vec<_>>()));
+    let mut expected = pairs.map(|(_, [x, y])| [f64::from(x) + 0.5, f64::from(y) + 0.5, 12.0]);
+    expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    for more in [json!({"connect": "r"}), json!({})] {
+        let stage = with(tops(&more), &json!({"ws": 29, "min_height": 2}));
+        let stages = [raster(&json!({})), stage];
+        for (chunk, count) in [(0, 1), (50, 9)] {
+            let all = trees(&files, &json!({"chunk": chunk}), &stages, 2);
+            assert_eq!(all.len(), count);
+            let mut found: Vec<_> = owned(&all).iter().map(|tree| tree.place).collect();
+            found.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            assert_eq!(found, expected, "{chunk} {more}");
+        }
+    }
+}
+
 /// The cells of a file, and those of a triangulation.
 #[test]
 fn tops_of_other_rasters_are_those_of_one_chunk() {

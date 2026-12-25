@@ -898,7 +898,7 @@ fn the_index_beside_a_file() {
         assert!(index.is_none());
         let warning = warning.unwrap();
         assert_eq!(warning.location, *file.location());
-        let WarningKind::IndexNotUsed { index, reason } = &warning.kind else {
+        let WarningKind::IndexNotUsed { index, reason, .. } = &warning.kind else {
             panic!("{warning}")
         };
         assert_eq!(*index, Location::local(lax.clone()));
@@ -950,6 +950,7 @@ fn the_index_beside_a_file() {
         let answer = receive.recv_timeout(std::time::Duration::from_secs(60));
         let warning = answer.expect("the index beside the file hangs").unwrap();
         assert!(warning.contains("it is not a regular file"), "{warning}");
+        assert!(warning.contains("in the way") && !warning.contains("`overwrite`"));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3,8 +3,9 @@
 //!
 //! - AR-1: a workspace crate depends only on the workspace crates AR-1 allows,
 //!   in every dependency table (normal, dev, build, per target);
-//! - D406: `lasr-cli` uses `lasr-engine` by its library interface, as any program does;
-//! - QR-15: the keyword `unsafe` appears only in the two allowed module files.
+//! - D406: `lasr-cli` uses `lasr-engine` by its library interface, as any program does,
+//!   and so does `lasr-capi` (BN-7);
+//! - QR-15: the keyword `unsafe` appears only in the three allowed module files.
 //!
 //! The compiler already rejects `unsafe` code outside the modules marked
 //! `#[allow(unsafe_code)]`; the second check also catches a new module marked
@@ -22,12 +23,14 @@ const ALLOWED_DEPENDENCIES: &[(&str, &[&str])] = &[
     ("lasr-io", &["lasr-core"]),
     ("lasr-algo", &["lasr-core"]),
     ("lasr-engine", &["lasr-core", "lasr-io", "lasr-algo"]),
+    ("lasr-capi", &["lasr-engine"]),
     ("lasr-cli", &["lasr-engine"]),
 ];
 
 /// The only files allowed to contain the keyword `unsafe` (QR-15), relative
 /// to the workspace root.
 const UNSAFE_ALLOWED: &[&str] = &[
+    "crates/lasr-capi/src/ffi.rs",
     "crates/lasr-core/src/cast.rs",
     "crates/lasr-engine/src/platform.rs",
 ];
@@ -108,13 +111,17 @@ fn unsafe_appears_only_in_the_allowed_modules() {
     assert!(violations.is_empty(), "\n{}\n", violations.join("\n"));
 }
 
-/// The modules of `lasr-engine` that the command line may name (BN-3, D406).
-const OF_THE_ENGINE: [&str; 2] = ["api", "process"];
-
+/// The modules of `lasr-engine` that the command line may name (BN-3, D406), and the C
+/// interface, which is no program (BN-7).
 #[test]
-fn the_command_line_uses_the_library_interface_alone() {
+fn what_is_above_the_engine_uses_the_library_interface_alone() {
+    uses_alone("crates/lasr-cli/src", &["api", "process"]);
+    uses_alone("crates/lasr-capi/src", &["api"]);
+}
+
+fn uses_alone(directory: &str, of_the_engine: &[&str]) {
     let sources = files(
-        &workspace_root().join("crates/lasr-cli/src"),
+        &workspace_root().join(directory),
         |name| name.ends_with(".rs"),
         &[],
     );
@@ -124,12 +131,12 @@ fn the_command_line_uses_the_library_interface_alone() {
         let text = read(&source);
         for (number, name) in engine_names(&text) {
             found += 1;
-            if !OF_THE_ENGINE.contains(&name.as_str()) {
+            if !of_the_engine.contains(&name.as_str()) {
                 violations.push(format!("{}:{number}: `{name}`", source.display()));
             }
         }
     }
-    assert!(found > 0, "the crate names nothing of lasr-engine");
+    assert!(found > 0, "{directory} names nothing of lasr-engine");
     assert!(violations.is_empty(), "\n{}\n", violations.join("\n"));
 }
 

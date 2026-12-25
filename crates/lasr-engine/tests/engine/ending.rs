@@ -177,8 +177,8 @@ struct Case {
     wrong: Option<(&'static str, usize, Wrong)>,
     files: Vec<String>,
     catalog: Value,
-    /// After how many calls of the stage the run is interrupted.
-    interrupt: u64,
+    /// The call of the stage with which the signal comes, and which one of its name.
+    interrupt: Option<(&'static str, u64)>,
     last: Last,
 }
 
@@ -192,7 +192,7 @@ impl Default for Case {
             wrong: None,
             files: tiles(),
             catalog: json!({}),
-            interrupt: u64::MAX,
+            interrupt: None,
             last: Last::Committed,
         }
     }
@@ -231,7 +231,9 @@ impl Case {
         let plan = input.plan();
         let calls = AtomicU64::new(0);
         let told = |call: &str| {
-            calls.fetch_add(1, Ordering::Relaxed);
+            if self.interrupt.is_some_and(|(of, _)| of == call) {
+                calls.fetch_add(1, Ordering::SeqCst);
+            }
             told(call);
         };
         let of = |setup: &lasr_engine::engine::Setup<'_, '_>| {
@@ -268,8 +270,10 @@ impl Case {
             };
             messages.lock().unwrap()[list].push(text.to_owned());
         };
-        let interrupted =
-            || (calls.load(Ordering::Relaxed) >= self.interrupt).then_some(Signal::Interrupt);
+        let interrupted = || {
+            let (_, at) = self.interrupt?;
+            (calls.load(Ordering::SeqCst) >= at).then_some(Signal::Interrupt)
+        };
         let (pool, files) = (pool(self.threads), OutputFiles::new(false, None).unwrap());
         before();
         let ended = run(engine, &pool, &files, |settings: &mut Settings<'_>| {
@@ -566,41 +570,49 @@ fn files_of_failed(call: Call<'_>, failed: &[&str], whole: &[&str]) {
     }
 }
 
-/// EN-45, at every call in turn.
+/// EN-45, at every call in turn, the first and the second of its name. However late the run
+/// looks for a signal, it does so once more before it calls `result`, and from then on it
+/// is whole.
 #[test]
 fn an_interrupted_run_leaves_whole_files_alone() {
     let mut interrupted_with_files = 0;
     for merged in [false, true] {
-        for after in 1..14 {
-            let dir = Dir::new();
-            let case = Case {
-                merged,
-                interrupt: after,
-                ..Case::default()
-            };
-            let (ended, _) = case.run(&dir);
-            let left = outputs(&dir);
-            if let Some(error) = ended.error {
-                assert!(
-                    matches!(error.error, Error::Interrupted(_)),
-                    "{after}: {error:?}"
-                );
+        for call in OF_CHUNK.into_iter().chain(OF_RUN) {
+            let is_once = ["prepare", "finish", "result"].contains(&call);
+            for at in 1..=if is_once { 1 } else { 2 } {
+                let dir = Dir::new();
+                let case = Case {
+                    merged,
+                    interrupt: Some((call, at)),
+                    ..Case::default()
+                };
+                let (ended, _) = case.run(&dir);
+                let left = outputs(&dir);
+                let what = format!("{call} {at}, merged {merged}: {left:?}");
+                assert!(!left.iter().any(|name| name.ends_with(".part")), "{what}");
+                if call == "result" {
+                    assert!(ended.error.is_none(), "{what}: {:?}", ended.message);
+                    // That of the stage, so that it was called, and that of `summarise`.
+                    assert_eq!(ended.results.len(), 2, "{what}");
+                    assert_eq!(left.len(), if merged { 1 } else { 3 }, "{what}");
+                    continue;
+                }
+                // Without the call there is no signal, and no error.
+                let error = ended.error.expect(&what).error;
+                assert!(matches!(error, Error::Interrupted(_)), "{what}: {error:?}");
                 let report = report(&dir);
-                assert_eq!(report["outcome"], "interrupted", "{after}");
+                assert_eq!(report["outcome"], "interrupted", "{what}");
                 // D454: what is there, and nothing else.
                 let there = left.iter().filter(|name| name.ends_with(".las"));
                 let mut there: Vec<String> = there.map(|name| dir.text(name)).collect();
                 // Those of `west` come first.
                 there.reverse();
                 let new = json!({"listed": there, "others": 0});
-                assert_eq!(report["new_files"], new, "{after}");
+                assert_eq!(report["new_files"], new, "{what}");
                 interrupted_with_files += usize::from(!there.is_empty());
-                assert_ne!(dir.read("progress"), "100", "{after}");
-                assert!(!merged || left.is_empty(), "{after}: {left:?}");
-            } else {
-                assert!(!left.is_empty(), "{after}");
+                assert_ne!(dir.read("progress"), "100", "{what}");
+                assert!(!merged || left.is_empty(), "{what}");
             }
-            assert!(!left.iter().any(|name| name.ends_with(".part")), "{left:?}");
         }
     }
     assert!(interrupted_with_files > 0);
@@ -661,24 +673,25 @@ fn the_other_files_of_a_chunk_that_fails_in_its_turn_are_told() {
             let what = format!("{blocked} {keep_going}: {:?}", ended.message);
             assert!(ended.error.is_some(), "{what}");
             std::fs::remove_dir_all(&taken).unwrap();
-            let there: Vec<String> = dir.names().iter().map(|name| dir.text(name)).collect();
-            let texts =
-                |files: &Value| -> Vec<String> { serde_json::from_value(files.clone()).unwrap() };
+            // Names within the directory: the report writes `/` on Windows too.
+            let place = dir.text("").replace('\\', "/");
+            let texts = |files: &Value| -> Vec<String> {
+                let files = files.as_array().unwrap().iter();
+                let files = files.map(|file| file.as_str().unwrap().replace('\\', "/"));
+                files
+                    .map(|file| file.strip_prefix(&place).unwrap().to_owned())
+                    .collect()
+            };
             let mut told = texts(&report["new_files"]["listed"]);
             assert!(!told.iter().any(|name| name.contains(blocked)), "{what}");
             let chunks = report["failed_chunks"]["listed"].as_array().unwrap();
             assert_eq!(chunks.len(), 1, "{what}");
             assert_eq!(chunks[0]["name"], blocked, "{what}");
             let of_failed = texts(&chunks[0]["files"]);
-            assert_eq!(
-                of_failed,
-                [".tif", ".las"].map(|e| dir.text(&format!("{blocked}{e}")))
-            );
+            assert_eq!(of_failed, [".tif", ".las"].map(|e| format!("{blocked}{e}")));
             told.extend(of_failed);
             told.sort();
-            let mut there = there;
-            there.sort();
-            assert_eq!(told, there, "{what}");
+            assert_eq!(told, dir.names(), "{what}");
         }
     }
 }

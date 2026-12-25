@@ -468,7 +468,7 @@ fn every_option_is_taken_and_nothing_is_written() {
     // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
     // I/O layer, which local files do not use (EN-23). The rest is for what waits at
     // the file.
-    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"scratch":0}"#;
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"run":3300000,"scratch":0}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
@@ -904,10 +904,25 @@ fn cells_without_points(side: u32, budget: &str, is_measured: bool) {
         )
     };
     let budget = ["--memory", budget, "--threads", "1"];
-    for (stages, small, output) in [
+    // What each of them works in is gone before the next one begins.
+    let chain = |name: &str| {
+        let pit_fill = |connect: &str, uid: &str, output: &str| {
+            format!(
+                r#", {{"algoname": "pit_fill", "connect": "{connect}", "uid": "{uid}",
+                    "output": "{output}"}}"#
+            )
+        };
+        let last = pit_fill("b", "c", &at("chain.tif"));
+        load(name) + &pit_fill("r", "a", "") + &pit_fill("a", "b", "") + &last
+    };
+    let mut all = vec![
         (focal("made.tif", res), focal("small.tif", 5.0), "focal.tif"),
         (cog("made.tif"), cog("small.tif"), "cog.tif"),
-    ] {
+    ];
+    if is_measured {
+        all.push((chain("made.tif"), chain("small.tif"), "chain.tif"));
+    }
+    for (stages, small, output) in all {
         let with = |stages: &str, chunk: Option<f64>| {
             let mut document = json(&pipeline(WEST, stages));
             if let Some(chunk) = chunk {
@@ -937,9 +952,9 @@ fn cells_without_points(side: u32, budget: &str, is_measured: bool) {
         assert_eq!(plan["chunks"][0]["estimate"]["memory"], largest);
         assert_eq!(plan["chunks"][0]["estimate"]["points_decoded"], 0);
         assert_eq!(report["plan"]["estimated"]["chunk_memory"], largest);
-        // The window of the file and as many cells again for a COG, and at most what
-        // `pit_fill` works in for a filter.
-        assert!((2 * window..8 * window).contains(&largest), "{largest}");
+        // The window of the file and as many cells again for a COG, and at most what a
+        // chain of `pit_fill` takes.
+        assert!((2 * window..12 * window).contains(&largest), "{largest}");
         // What is written for people says it too.
         let file = at("p.json");
         let (status, shown, _) = run(&[&["plan", &file], &budget[..]].concat());
@@ -997,6 +1012,76 @@ fn cells_without_points(side: u32, budget: &str, is_measured: bool) {
         assert_eq!(status, Some(0));
         assert_eq!(plan["squares"], serde_json::Value::Null);
         assert_eq!(plan["chunks"].as_array().unwrap().len(), 1);
+    }
+}
+
+/// D438: a plan says why chunks whose cells take too much are not split.
+#[test]
+fn a_plan_says_why_large_cells_are_not_split() {
+    let scratch = Scratch::new();
+    let at = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let made = format!(
+        r#", {{"algoname": "rasterize", "res": 0.2, "method": ["max"], "output": "{}"}}"#,
+        at("r.tif")
+    );
+    let file = scratch.write("made.json", pipeline(WEST, &made));
+    let (status, _, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    let shown = |memory: &str, output: &str, change: &dyn Fn(&mut serde_json::Value)| {
+        let stages = format!(
+            r#", {{"algoname": "load_raster", "uid": "r", "file": "{}"}},
+            {{"algoname": "focal", "connect": "r", "size": 0.6, "output": "{}"}}"#,
+            at("r.tif"),
+            at(output)
+        );
+        let mut document = serde_json::from_str(&pipeline(WEST, &stages)).unwrap();
+        change(&mut document);
+        let file = scratch.write("p.json", document.to_string());
+        let (status, shown, error) = run(&["plan", &file, "--memory", memory, "--threads", "1"]);
+        assert_eq!(status, Some(0), "{error}");
+        shown
+    };
+    let as_it_is = |_: &mut serde_json::Value| ();
+    assert!(shown("8M", "a.tif", &as_it_is).contains("into squares of 10:"));
+    for (memory, output, change, why) in [
+        (
+            "8M",
+            "*_a.tif",
+            &as_it_is as &dyn Fn(&mut serde_json::Value),
+            "stage 4, 'focal': it writes a file for each chunk",
+        ),
+        (
+            "4M",
+            "a.tif",
+            &as_it_is,
+            "no size was found that is small enough",
+        ),
+        (
+            "8M",
+            "a.tif",
+            &|document| document["pipeline"][0]["chunk"] = 200.into(),
+            "`chunk` gives their size",
+        ),
+        (
+            "8M",
+            "a.tif",
+            &|document| document["pipeline"][0]["independent_files"] = true.into(),
+            "`independent_files` keeps each file to itself",
+        ),
+        (
+            "8M",
+            "a.tif",
+            &|document| {
+                for (key, value) in [("xmin", -1e6), ("ymin", -1e6), ("xmax", 1e7), ("ymax", 1e7)] {
+                    document["pipeline"][1][key] = serde_json::json!([value]);
+                }
+            },
+            "they are those of queries",
+        ),
+    ] {
+        let shown = shown(memory, output, change);
+        let whole = "the run does not split them, whatever their cells take: ";
+        assert!(shown.contains(&format!("{whole}{why}\n")), "{why}: {shown}");
     }
 }
 

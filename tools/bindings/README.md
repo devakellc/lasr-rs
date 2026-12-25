@@ -2,14 +2,18 @@
 
 lasR's R package and its Python module write a pipeline as JSON, hand it to
 lasR's engine, and shape what comes back. Here their own tests run with `lasr
-run` in the place of that engine (P6c-1 of [the plan](../../docs/plan.md)): the
-front ends and the tests are lasR's, unchanged, at the reference commit.
+run` in the place of that engine (P6c-1 of [the plan](../../docs/plan.md)), or
+with the [C interface](../../docs/c-interface.md) of lasr-rs, called by R and
+Python themselves (P6c-2). The front ends and the tests are lasR's, unchanged, at
+the reference commit.
 
 ```sh
 tools/reference/build.sh          # once
 tools/bindings/run.sh build       # adds testthat, terra, sf, httpuv and pytest
 cargo build --release -p lasr-cli
 tools/bindings/run.sh check target/release/lasr   # against known.tsv
+cargo build --release -p lasr-capi
+tools/bindings/run.sh check target/release/liblasr_capi.so   # the same list
 tools/bindings/run.sh update target/release/lasr  # and makes a new known.tsv
 tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
 ```
@@ -19,7 +23,9 @@ tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
 | [Dockerfile](Dockerfile) | The image, on top of the reference image, which stays as it is (D401) |
 | [run.sh](run.sh), [inside.sh](inside.sh) | The steps above; what runs in the image, without a network |
 | [tests.R](tests.R), [ours.py](ours.py) | Run lasR's tests, with the one call to its engine replaced |
-| [call.py](call.py) | Runs `lasr run`, and gives the result to R in the shape lasR gives it |
+| [shim.R](shim.R), [shim.c](shim.c), [shim.py](shim.py) | Run a pipeline through the C interface: what a package of R and a module of Python would have |
+| [stop.py](stop.py) | Ctrl-C in the middle of a run of R and of Python, and in Python while one starts, also with the binding that the documents show: the run ends and leaves no file, and the process goes on; and an error of the function that shows the events |
+| [call.py](call.py) | Runs lasr-rs, and gives the result to R in the shape lasR gives it |
 | [known.py](known.py), [known.tsv](known.tsv), [test_known.py](test_known.py) | The list of all tests and of what each gives, the check, and its own test |
 
 Beside the class and the reason of a test the list has what the test gives: the
@@ -43,6 +49,9 @@ Two things are done so that a test shows all it can:
 - Where a test wants an error and it comes in other words, the words are noted
   and the test goes on. It has the class `text` when nothing else is wrong, and
   `differs` when an error that it wants does not come.
+
+Through the C interface each test gives what it gives through the program, since
+the list is one: the library's events are written as the program prints them.
 
 **When a stage is added**, or anything else that is meant changes what a test
 gives:

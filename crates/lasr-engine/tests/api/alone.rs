@@ -490,6 +490,23 @@ fn a_program_may_leave_its_directory() {
         for tile in ["west", "east"] {
             std::fs::remove_file(home.join(format!("in/tiles/{tile}.lax"))).unwrap();
         }
+        // A damaged index is no obstacle, wherever the program is.
+        let lax = home.join("in/tiles/west.lax");
+        std::fs::write(&lax, "LASX, cut short").unwrap();
+        for stage in [
+            r#"{"algoname": "write_lax"}"#,
+            r#"{"algoname": "summarise"}"#,
+        ] {
+            let one = text(sources, 0.0, stage);
+            let job = || Run::start(Pipeline::from_text(&one).unwrap(), options("{}"));
+            let (outcome, said) = start(&job);
+            assert_eq!(outcome.kind(), Kind::Completed, "{said:?}");
+            let of: Vec<_> = said.iter().filter(|s| s.contains("is not used")).collect();
+            assert_eq!(of.len(), 1, "{said:?}");
+            assert!(of[0].contains("`overwrite` makes it anew"), "{of:?}");
+        }
+        std::fs::remove_file(lax).unwrap();
+        let _ = std::fs::remove_file(home.join("in/tiles/east.lax"));
         let locations: Vec<_> = sources
             .iter()
             .map(|s| Location::parse(s).unwrap())

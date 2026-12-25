@@ -20,7 +20,9 @@ use crate::plan::{Chunk, Core, is_raised, of_pieces};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
-use crate::reads::{ChunkEstimate, Mode, ReadError, Smaller, UnitId, Whole, WindowLimits};
+use crate::reads::{
+    ChunkEstimate, Mode, NoSquares, ReadError, Smaller, UnitId, Whole, WindowLimits,
+};
 use crate::run::least_memory;
 use crate::runner::SmallerChunks;
 
@@ -269,6 +271,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let memory = json!({
             "budget": settings.memory,
             "chunks": self.outlook.chunk_memory,
+            "run": self.outlook.run_memory,
             "ending": ending.memory,
             "scratch": ending.scratch,
         });
@@ -338,6 +341,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        if self.outlook.run_memory > 0 {
+            let run = size(self.outlook.run_memory);
+            writeln!(
+                out,
+                "             {run} for what the stages keep for the run"
+            )?;
+        }
         let ending = self.outlook.ending;
         if ending.memory > 0 {
             let most = size(ending.memory);
@@ -380,11 +390,13 @@ impl<'p, 'c> Listing<'p, 'c> {
             )?;
         }
         let kept_by = self.kept_by();
+        let no_squares = format!(
+            "the run does not split them, whatever their cells take: {}",
+            why_no_squares(&reads.why_no_squares())
+        );
         for (why, count) in &whole {
             let why = kept_by.as_deref().unwrap_or(match reads.mode() {
-                Mode::NoPoints if self.totals.too_large.0 > 0 => {
-                    "the run does not split them, whatever their cells take"
-                }
+                Mode::NoPoints if self.totals.too_large.0 > 0 => &no_squares,
                 Mode::NoPoints if reads.has_cells() => "their cells fit the memory for chunks",
                 Mode::Streaming if reads.has_cells() => {
                     "chunks that stream are not split, whatever their cells take"
@@ -595,6 +607,17 @@ fn why_whole(whole: &Whole) -> (&'static str, &'static str) {
         Whole::Sources => ("sources", "they own points of several sources"),
         Whole::NoOctree => ("no_octree", "their source has no octree"),
         Whole::Fits => ("fits", "they are small enough"),
+    }
+}
+
+/// Why chunks whose cells take too much are not split.
+fn why_no_squares(why: &NoSquares) -> String {
+    match why {
+        NoSquares::Stage(stage, why) => format!("{stage}: {}", why_kept(*why)),
+        NoSquares::Queries => "they are those of queries".into(),
+        NoSquares::IndependentFiles => "`independent_files` keeps each file to itself".into(),
+        NoSquares::Given => "`chunk` gives their size".into(),
+        NoSquares::NoneFits => "no size was found that is small enough".into(),
     }
 }
 

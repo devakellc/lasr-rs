@@ -1,12 +1,13 @@
 [workspace]
 resolver = "3"
-# The five crates of AR-1. Which may depend on which is checked by
+# The six crates of AR-1. Which may depend on which is checked by
 # crates/lasr-cli/tests/workspace_rules.rs.
 members = [
     "crates/lasr-core",
     "crates/lasr-io",
     "crates/lasr-algo",
     "crates/lasr-engine",
+    "crates/lasr-capi",
     "crates/lasr-cli",
 ]
 # Throwaway measurement programs of phase 0 (docs/benchmarks.md), and the
@@ -27,7 +28,7 @@ publish = false
 # code are at "deny" and fail any build.
 [workspace.lints.rust]
 missing_docs = "warn"
-# lasr-core and lasr-engine allow `unsafe` in one module each; the other
+# lasr-core, lasr-engine and lasr-capi allow `unsafe` in one module each; the other
 # crates forbid it at their root (QR-15).
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
@@ -37,6 +38,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(lasr_all_docs)"] }
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
+
+# One unit for each crate: with 16 the speed of a loop hangs on where the crate is cut,
+# and it moves when code is added elsewhere (D459).
+[profile.release]
+codegen-units = 1
 
 # The LAZ codec decodes some hundred times slower unoptimised, and the tests
 # of lasr-io decode many thousands of chunks. Optimised, it keeps the checks

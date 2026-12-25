@@ -240,6 +240,38 @@ fn each_assertion_is_made() {
     assert_eq!(check(&longer).broken(), BTreeSet::from([Rule::Layout]));
 }
 
+/// The entry of a node moved into the page above, while that of its parent stays below:
+/// the parent is there, but whoever reads the page of the node does not know it.
+#[test]
+fn a_parent_is_not_in_a_page_below() {
+    let mut data = bytes(&made("pages"));
+    let number =
+        |data: &[u8], at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap()) as usize;
+    assert_eq!(check(&data).broken(), BTreeSet::from([Rule::Entries]));
+    let (root, size) = (number(&data, 429 + 40), number(&data, 429 + 48));
+    let length = |data: &[u8], at: usize| {
+        u32::from_le_bytes(data[at + 24..at + 28].try_into().unwrap()) as usize
+    };
+    // The page that ends where that of the root begins, by the pointer to it.
+    let mut entries = (root..root + size).step_by(32);
+    let pointer = entries.find(|&at| {
+        data[at + 28..at + 32] == [0xFF; 4] && number(&data, at + 16) + length(&data, at) == root
+    });
+    let pointer = pointer.unwrap();
+    let mut entries = (number(&data, pointer + 16)..root).step_by(32);
+    // A node right below that of the page.
+    let node = entries.find(|&at| data[at] == data[pointer] + 1).unwrap();
+    // It becomes the last there, and then the first of the page of the root.
+    let shorter = (length(&data, pointer) - 32) as u32;
+    data[pointer + 24..pointer + 28].copy_from_slice(&shorter.to_le_bytes());
+    data[node..root].rotate_left(32);
+    data[429 + 40..429 + 48].copy_from_slice(&(root as u64 - 32).to_le_bytes());
+    data[429 + 48..429 + 56].copy_from_slice(&(size as u64 + 32).to_le_bytes());
+    let report = check(&data);
+    let broken = BTreeSet::from([Rule::Keys, Rule::Entries]);
+    assert_eq!(report.broken(), broken, "{report:?}");
+}
+
 /// Every byte of a file but those of its points, changed in two ways, and the
 /// file cut at every length: a fault, not a panic, but for the bytes that
 /// nothing in the file contradicts.
