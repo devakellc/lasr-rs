@@ -5557,7 +5557,7 @@ stages are in 8.6.
   direction of λ1, λ2 or λ3 for *c* 0, 1 or 2; `always_up` does not change it.
   - The sign of a direction has no meaning: here its component of the largest
     amount is positive, and with `always_up` the Z of the normal is not
-    negative. lasR leaves the sign to Eigen.
+    negative. lasR leaves the sign to Eigen (V473).
   - With fewer than three neighbours, or all of them at one place, the
     eigenvalues, their sum and omnivariance are 0, and all else is not a number
     (D368, D384, V396, V445).
@@ -7437,6 +7437,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V470 | `spikefree` takes the middle of the box of the points, rounded to a whole number, off every coordinate in double precision (`Spikefree.cpp`; read). The coordinates are rounded before that, at Y 4,379,000 to 2⁻³⁰, some 10⁻⁹. Its tests are exact, but on these numbers: a point that the file has on a side comes to lie beside it, in one triangle or the other, and four points on one circle no longer do. The noise of V296 has no part in it, and the same file gives the same raster. On a strip of a benchmark tile, 425,858 points, lasR's code changes 37 of 33,000 cells of 0.5 m when it gets the stored whole numbers instead. Of the 185 cells there that are more than 1 mm from those of lasr-rs, 18 go by this alone. Exact numbers in the test of the circle alone change 2 cells: nearly all of it is points on a side (lasR's code compiled alone, whose raster is that of the reference image in every cell) | Every test is on the whole numbers that are stored (AL-1, AL-6): a point on a side is on it, and one rule says which triangle is asked (AL-7) | EN-40; `docs/benchmarks.md`, P3b-3b |
 | V471 | `write_cog` takes the crowns of `region_growing`, and its default, `bilinear`, makes overviews whose cells hold means of the numbers of trees (`writecog.cpp`, read; the pair runs in the reference image) | An error at plan time (IO-60, D435); `region_growing` writes the crowns as a GeoTIFF | A mean of two numbers is the number of another tree |
 | V472 | A `stop_if` between two stages that write triangles runs, and queries that overlap write the triangles that they share once each: `MixedConifer.las`, two rectangles, `triangulate` with an `output` before and after a `stop_if` that stops the first; the first file has 58,030 triangles, of which 45,233 differ, the second the 32,354 of the second query (run in the reference image) | An error at plan time (ST-33, D437): the `stop_if` stands before the first of them, or there are two runs | A file of the run has each triangle once (D420), and a point keeps one owner for all stages |
+| V473 | The sign of the directions of `svd`, in `coeff00` to `coeff22` and in the normal, is the one that the solver of Eigen happens to give, so that means of them, as in lasR's own tests, stand for nothing: `Example.las`, `k` 8, 30 points: the mean of `coeff02` is −0.048 in lasR and 0.437 here. The amounts of all 23 attributes are the same for each point, but for `lambda3`, by at most 5 × 10⁻¹⁰ (`svd.cpp`; run in the reference image) | The component of the largest amount is positive, and with `always_up` the Z of the normal is not negative (FX-35) | One rule for every point, thread and version of the solver |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -10507,3 +10508,8 @@ P6-0, the plan of phase 6 (2026-12-24):
   decides it as lasR has it; its row, and D403, by which a point counts once
   where queries overlap, come with the branch `query-rim`. The figures are in
   `docs/benchmarks.md`, P6-0.
+
+P6c-1, lasR's own tests (2026-12-25):
+
+- New: V473, the signs of the directions of `svd`, which the tests of
+  `geometry_features` found.
