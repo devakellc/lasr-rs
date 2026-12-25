@@ -1,28 +1,35 @@
 # Pipelines
 
-The reference of the JSON file that `lasr run` and `lasr plan` read, for
-somebody who writes it by hand. It is the format that lasR writes, so a pipeline
-that was [saved from R or Python](#from-r-or-python) runs as it is, as far as its
-stages are built.
+A pipeline is a JSON file that says which files of points to read and what to do
+with them, stage after stage: find the ground, make a terrain model, find trees,
+write a part. `lasr run` runs it. This is how to write one by hand, and the
+reference of all that can stand in it.
 
-Each example runs as it stands on two small tiles in `tiles/`, `west.las` and
-`east.las`, or on `forest.copc.laz`. The tiles have few points, far apart, so
-lengths such as a `res` of 10 are for them and no advice for your data.
+You know lasR and have a pipeline of R or Python? Start at
+[From R or Python](#from-r-or-python): it runs as it is, as far as its stages are
+built, and [Differences from lasR](#differences-from-lasr) says what is not the
+same.
 
 - [A first pipeline](#a-first-pipeline)
-- [From R or Python](#from-r-or-python)
+- [What do you want?](#what-do-you-want): from a wish to the stages
 - [The file](#the-file)
 - [The sources](#the-sources): `build_catalog`
 - [Chunks and the buffer](#chunks-and-the-buffer)
 - [Processing](#processing): threads, progress and logs
 - [Filters](#filters)
 - [Metrics](#metrics)
-- [The stages](#the-stages)
+- [The stages](#the-stages), by the alphabet
 - [From points to a terrain model](#from-points-to-a-terrain-model)
 - [Running a pipeline](#running-a-pipeline): options, memory, result, report,
   exit status
+- [From R or Python](#from-r-or-python): the functions of lasR and what they are
+  here
 - [Stages of lasR that are not here](#stages-of-lasr-that-are-not-here)
 - [Differences from lasR](#differences-from-lasr)
+
+Each example runs as it stands on two small tiles in `tiles/`, `west.las` and
+`east.las`, or on `forest.copc.laz`. The tiles have few points, far apart, so
+lengths such as a `res` of 10 are for them and no advice for your data.
 
 <!-- For who adds a stage: it gets a section of its own under "The stages", at
 its place in the alphabet behind the reader, with a heading that is the
@@ -38,90 +45,90 @@ defaults of its table are not those of the code. -->
 
 ## A first pipeline
 
+You have a directory with tiles, LAS or LAZ files, here `tiles/`. First see what
+is in them:
+
+```sh
+lasr info tiles/
+```
+
+It prints the extent, the number of points and the CRS of each file, from the
+headers alone. The unit of the CRS is that of nearly every length in a pipeline:
+metres, or feet where the data are in feet.
+
+Then write this as `pipeline.json`:
+
 ```json
 {
   "processing": {"ncores": 4},
   "pipeline": [
     {"algoname": "build_catalog", "files": ["tiles/"]},
     {"algoname": "reader", "filter": "Classification != 7"},
-    {"algoname": "summarise"}
+    {"algoname": "summarise"},
+    {"algoname": "rasterize", "res": 10, "method": "max", "output": "top.tif"}
   ]
 }
 ```
 
-Saved as `pipeline.json`, `lasr plan pipeline.json` says what would be read, and
-`lasr run pipeline.json` runs it: every LAS and LAZ file of the directory
-`tiles` is read on 4 threads, points of class 7 (noise) are left out, and the
-counts of the others go to standard output as JSON.
+- `build_catalog` names the files: every LAS and LAZ file of the directory.
+- `reader` reads them and leaves out the points of class 7, which is noise.
+- `summarise` counts the points, by class and by return.
+- `rasterize` writes the highest point of each cell of 10 by 10 to a GeoTIFF,
+  which QGIS and R open.
 
-## From R or Python
+`ncores` is the number of threads. See what a run would do, and run it:
 
-lasR writes this JSON for each run. In R its own function for that, which is not
-part of its documented interface, writes it without a run:
-
-```text
-pipeline <- reader() + classify_with_sor() + delete_noise() + dtm(1, ofile = "dtm.tif")
-json <- lasR:::.APIOPERATIONS$generate_json(pipeline, "tiles/",
-                                            list(ncores = 4, chunk = 500))
-file.copy(json, "pipeline.json", overwrite = TRUE)
+```sh
+lasr plan pipeline.json
+lasr run pipeline.json --result result.json
 ```
 
-In Python, `pipeline.set_files(["tiles/"])` and
-`pipeline.write_json("pipeline.json")` do the same.
+`lasr plan` reads no point. It finds the mistakes in a pipeline and prints what
+the run will read and how much memory it needs, beginning with:
 
-- Name every file that you want. The functions of lasR put a file without a name
-  into the temporary directory of R, and that path is then in the JSON.
-- The result is JSON with the names of the files, where `exec()` gives R objects.
-- A default in this reference is that of a key that the JSON does not have. The
-  functions of lasR write nearly every key, some with another value:
+```text
+mode         streaming, in batches of points
+threads      4
+memory       35.7 GiB, of which 33.4 GiB for chunks
+buffer       0
+sources      2
+chunks       2
+```
 
-| Function | Writes | Default here |
-|---|---|---|
-| `classify_with_sor()` | `k` 8, `m` 6 | 10, 3 |
-| `classify_with_ptd()` in R | `res` 10, `distance` 2, `filter` `Classification %out% 7 18` | 50, 1, none |
-| `classify_with_ptd()` in Python | `res` 10, `distance` 3, `angle` 20 | 50, 1, 30 |
-| `filter_with_grid()` | `operator` `min` | `max` |
-| `sampling_poisson()` in R | `shuffle_size` 0, the order of the files | 10000, a random order |
-| `spikefree()` | `res` 0.5, `freeze_distance` 1 | 1, 0.5 |
+A chunk is a part of the area that is worked on at once, here one file. Of a
+chunk that is larger than the memory, or of data in one large file, read
+[Chunks and the buffer](#chunks-and-the-buffer).
 
-`classify_with_csf()` does not write its `rigidness`, so that lasR always takes
-1: add the key by hand for another.
+`lasr run` shows its progress and writes `top.tif`. The counts, and the names of
+the files that were written, are the result, here in `result.json`; without
+`--result` they go to standard output. Lines that start with `warning:` name
+something to look at, and the run goes on; one that starts with `error:` says why
+it ended.
 
-The R package has 94 functions. These 34 give the stage of their name, which is
-described below or listed as [not here](#stages-of-lasr-that-are-not-here):
-`add_rgb`, `callback`, `classify_with_csf`, `classify_with_ipf`,
-`classify_with_ivf`, `classify_with_ptd`, `classify_with_sor`, `edit_attribute`,
-`focal`, `hulls`, `info`, `load_matrix`, `load_raster`, `local_maximum`,
-`pit_fill`, `rasterize`, `reader`, `region_growing`, `remove_attribute`,
-`remove_attributes`, `remove_rgb`, `sampling_pixel`, `sampling_poisson`,
-`sampling_voxel`, `set_crs`, `spikefree`, `summarise`, `transform_with`,
-`triangulate`, `write_cog`, `write_las`, `write_lax`, `write_pcd` and
-`write_vpc`.
+## What do you want?
 
-The other 60:
-
-| In lasR | Here |
+| Wish | Stages |
 |---|---|
-| `exec`, `set_exec_options`, `unset_exec_option` | [`build_catalog`](#the-sources) and [`processing`](#processing) |
-| `sequential`, `concurrent_points`, `concurrent_files`, `nested`, `ncores`, `half_cores`, `set_parallel_strategy`, `unset_parallel_strategy`, `get_parallel_strategy`, `has_omp_support` | `ncores` and `strategy` of [`processing`](#processing) |
-| `reader_las`, `reader_coverage`, `reader_circles`, `reader_rectangles`, `reader_las_coverage`, `reader_las_circles`, `reader_las_rectangles` | [`reader`](#reader); `depth = 3` is `"-depth 3"` in its `filter` |
-| `keep_first`, `keep_class`, `keep_ground`, `keep_ground_and_water`, `keep_noise`, `keep_z_above`, `keep_z_below`, `keep_z_between`, `drop_first`, `drop_class`, `drop_ground`, `drop_noise`, `drop_z_above`, `drop_z_below`, `drop_z_between` | [Conditions](#filters), such as `ReturnNumber == 1` and `Classification %out% 7 18` |
-| `drop_duplicates` | Refused |
-| `delete_points`, `delete_noise`, `delete_ground` | [`filter`](#filter) |
-| `filter_with_grid` | [`filter_grid`](#filter_grid) |
-| `add_extrabytes` | [`add_attribute`](#add_attribute) |
-| `keep_attributes` | [`keep_attributes`](#keep_attributes), which lasR writes as `remove_attributes` with `keep` |
-| `sort_points` | [`sort`](#sort) |
-| `stop_if_outside` | [`stop_if`](#stop_if) |
-| `dtm` | [`triangulate`](#triangulate) and [`rasterize`](#rasterize) with `connect` |
-| `dsm`, `chm` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm`, of the first returns |
-| `normalize` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
-| `hag` | [`triangulate`](#triangulate), [`add_attribute`](#add_attribute) and [`transform_with`](#transform_with) |
-| `write_copc` | [`write_las`](#write_las) to a `.copc.laz` file |
-| `local_maximum_raster` | [`local_maximum`](#local_maximum) with `connect` |
-| `geometry_features` | [`svd`](#svd) |
-| `temptif`, `templas`, `templaz`, `temppcd`, `tempgpkg`, `tempshp` | None: name the file |
-| `read_cloud`, `install_cmd_tools` | None: they serve R alone |
+| Know what is in the files | `lasr info`, [`summarise`](#summarise) |
+| Find noise, and leave it out | [`classify_with_sor`](#classify_with_sor), [`classify_with_ivf`](#classify_with_ivf) or [`classify_with_ipf`](#classify_with_ipf), then [`filter`](#filter) |
+| Find the ground | [`classify_with_csf`](#classify_with_csf) or [`classify_with_ptd`](#classify_with_ptd). Most delivered tiles have it classified already: look at the classes in `summarise` |
+| A terrain, a surface or a canopy height model | [From points to a terrain model](#from-points-to-a-terrain-model) |
+| Heights above the ground in place of altitudes | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
+| A canopy model without pits | [`spikefree`](#spikefree), or [`rasterize`](#rasterize) and [`pit_fill`](#pit_fill) |
+| Density, intensity or any other metric as a raster | [`rasterize`](#rasterize) with a [metric](#metrics) |
+| Trees and their crowns | [`local_maximum`](#local_maximum) and [`region_growing`](#region_growing) |
+| What the points around each tree are like | [`neighborhood_metrics`](#neighborhood_metrics) |
+| Cut out plots | The discs or rectangles of the [`reader`](#reader), and [`write_las`](#write_las) |
+| Other tiles, one file from many, another format | `chunk` of [`build_catalog`](#the-sources), and [`write_las`](#write_las) |
+| COPC for a viewer or the web | [`write_las`](#write_las) to a `.copc.laz` file |
+| Fewer points | [`sampling_voxel`](#sampling_voxel), [`sampling_pixel`](#sampling_pixel), [`sampling_poisson`](#sampling_poisson) or [`filter_grid`](#filter_grid) |
+| Lines, planes and other shapes | [`svd`](#svd) |
+| Change a class or another attribute | [`edit_attribute`](#edit_attribute), [`add_attribute`](#add_attribute), [`keep_attributes`](#keep_attributes) |
+| Move or turn the points | [`load_matrix`](#load_matrix) and [`transform_with`](#transform_with) |
+| Smooth a raster | [`focal`](#focal) |
+| A raster for a web map | [`write_cog`](#write_cog) |
+| The outline of the data | [`hulls`](#hulls) |
+| Quicker queries of LAS and LAZ files | [`write_lax`](#write_lax) |
 
 ## The file
 
@@ -2294,6 +2301,76 @@ names end in `.part` stay behind.
 On Windows the scratch files are to be seen too while a run goes on, under names
 that end in `.part`; the system removes them when the program ends, also when it
 is killed.
+
+## From R or Python
+
+The JSON of this reference is the format that lasR writes, for each run. In R its
+own function for that, which is not
+part of its documented interface, writes it without a run:
+
+```text
+pipeline <- reader() + classify_with_sor() + delete_noise() + dtm(1, ofile = "dtm.tif")
+json <- lasR:::.APIOPERATIONS$generate_json(pipeline, "tiles/",
+                                            list(ncores = 4, chunk = 500))
+file.copy(json, "pipeline.json", overwrite = TRUE)
+```
+
+In Python, `pipeline.set_files(["tiles/"])` and
+`pipeline.write_json("pipeline.json")` do the same.
+
+- Name every file that you want. The functions of lasR put a file without a name
+  into the temporary directory of R, and that path is then in the JSON.
+- The result is JSON with the names of the files, where `exec()` gives R objects.
+- A default in this reference is that of a key that the JSON does not have. The
+  functions of lasR write nearly every key, some with another value:
+
+| Function | Writes | Default here |
+|---|---|---|
+| `classify_with_sor()` | `k` 8, `m` 6 | 10, 3 |
+| `classify_with_ptd()` in R | `res` 10, `distance` 2, `filter` `Classification %out% 7 18` | 50, 1, none |
+| `classify_with_ptd()` in Python | `res` 10, `distance` 3, `angle` 20 | 50, 1, 30 |
+| `filter_with_grid()` | `operator` `min` | `max` |
+| `sampling_poisson()` in R | `shuffle_size` 0, the order of the files | 10000, a random order |
+| `spikefree()` | `res` 0.5, `freeze_distance` 1 | 1, 0.5 |
+
+`classify_with_csf()` does not write its `rigidness`, so that lasR always takes
+1: add the key by hand for another.
+
+The R package has 94 functions. These 34 give the stage of their name, which is
+described below or listed as [not here](#stages-of-lasr-that-are-not-here):
+`add_rgb`, `callback`, `classify_with_csf`, `classify_with_ipf`,
+`classify_with_ivf`, `classify_with_ptd`, `classify_with_sor`, `edit_attribute`,
+`focal`, `hulls`, `info`, `load_matrix`, `load_raster`, `local_maximum`,
+`pit_fill`, `rasterize`, `reader`, `region_growing`, `remove_attribute`,
+`remove_attributes`, `remove_rgb`, `sampling_pixel`, `sampling_poisson`,
+`sampling_voxel`, `set_crs`, `spikefree`, `summarise`, `transform_with`,
+`triangulate`, `write_cog`, `write_las`, `write_lax`, `write_pcd` and
+`write_vpc`.
+
+The other 60:
+
+| In lasR | Here |
+|---|---|
+| `exec`, `set_exec_options`, `unset_exec_option` | [`build_catalog`](#the-sources) and [`processing`](#processing) |
+| `sequential`, `concurrent_points`, `concurrent_files`, `nested`, `ncores`, `half_cores`, `set_parallel_strategy`, `unset_parallel_strategy`, `get_parallel_strategy`, `has_omp_support` | `ncores` and `strategy` of [`processing`](#processing) |
+| `reader_las`, `reader_coverage`, `reader_circles`, `reader_rectangles`, `reader_las_coverage`, `reader_las_circles`, `reader_las_rectangles` | [`reader`](#reader); `depth = 3` is `"-depth 3"` in its `filter` |
+| `keep_first`, `keep_class`, `keep_ground`, `keep_ground_and_water`, `keep_noise`, `keep_z_above`, `keep_z_below`, `keep_z_between`, `drop_first`, `drop_class`, `drop_ground`, `drop_noise`, `drop_z_above`, `drop_z_below`, `drop_z_between` | [Conditions](#filters), such as `ReturnNumber == 1` and `Classification %out% 7 18` |
+| `drop_duplicates` | Refused |
+| `delete_points`, `delete_noise`, `delete_ground` | [`filter`](#filter) |
+| `filter_with_grid` | [`filter_grid`](#filter_grid) |
+| `add_extrabytes` | [`add_attribute`](#add_attribute) |
+| `keep_attributes` | [`keep_attributes`](#keep_attributes), which lasR writes as `remove_attributes` with `keep` |
+| `sort_points` | [`sort`](#sort) |
+| `stop_if_outside` | [`stop_if`](#stop_if) |
+| `dtm` | [`triangulate`](#triangulate) and [`rasterize`](#rasterize) with `connect` |
+| `dsm`, `chm` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm`, of the first returns |
+| `normalize` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
+| `hag` | [`triangulate`](#triangulate), [`add_attribute`](#add_attribute) and [`transform_with`](#transform_with) |
+| `write_copc` | [`write_las`](#write_las) to a `.copc.laz` file |
+| `local_maximum_raster` | [`local_maximum`](#local_maximum) with `connect` |
+| `geometry_features` | [`svd`](#svd) |
+| `temptif`, `templas`, `templaz`, `temppcd`, `tempgpkg`, `tempshp` | None: name the file |
+| `read_cloud`, `install_cmd_tools` | None: they serve R alone |
 
 ## Stages of lasR that are not here
 
