@@ -329,17 +329,19 @@ fn the_features_are_the_trees_of_the_chunks() {
             for (number, (of, tree)) in written.iter().zip(&owned).enumerate() {
                 assert_eq!(of["id"], number);
                 let [x, y, mut z] = tree.place;
-                let mut properties = json!({});
+                // The number is an attribute too (D456).
+                let mut properties = json!({"id": number});
                 if is_of_cells {
                     // The digits of the `f32`.
                     z = (z as f32).to_string().parse().unwrap();
                 } else {
-                    let number = of["properties"]["gpstime"].as_f64().unwrap() as usize;
-                    let point = &points[227 + 28 * number..][..28];
+                    let place = of["properties"]["gpstime"].as_f64().unwrap() as usize;
+                    let point = &points[227 + 28 * place..][..28];
                     let intensity = u16::from_le_bytes([point[12], point[13]]);
                     assert_eq!(tree.height, f64::from(intensity));
-                    properties = json!({"Intensity": intensity, "gpstime": number as f64,
-                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0});
+                    properties = json!({"Intensity": intensity, "gpstime": place as f64,
+                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0,
+                        "id": number});
                 }
                 let place = of["geometry"]["coordinates"].as_array().unwrap().iter();
                 let place: Vec<f64> = place.map(|v| v.as_f64().unwrap()).collect();
@@ -1121,7 +1123,12 @@ fn large_fixtures_tops_of_chunks_are_those_of_one() {
                 };
                 let ids = features.iter().map(|feature| feature["id"].as_u64());
                 assert!(ids.eq((0..features.len() as u64).map(Some)));
-                let of = |f: &Value| format!("{} {}", f["geometry"], f["properties"]);
+                let of = |f: &Value| {
+                    let mut properties = f["properties"].clone();
+                    let number = properties.as_object_mut().unwrap().remove("id");
+                    assert_eq!(number.as_ref(), f.get("id"));
+                    format!("{} {properties}", f["geometry"])
+                };
                 let mut all: Vec<String> = features.iter().map(of).collect();
                 all.sort_unstable();
                 all

@@ -222,7 +222,15 @@ pub fn found(
     let around = files.get("around.geojson").map(|bytes| {
         let layer: Value = serde_json::from_slice(bytes).unwrap();
         let said = layer["features"].as_array().unwrap().iter();
-        let said = said.map(|feature| feature["properties"].to_string());
+        let said = said.map(|feature| {
+            let mut said = feature["properties"].clone();
+            // The same tree has another number in other chunks.
+            assert_eq!(
+                said.as_object_mut().unwrap().remove("id"),
+                Some(feature["id"].clone())
+            );
+            said.to_string()
+        });
         let mut around: Vec<_> = (features(bytes).into_iter().zip(said))
             .map(|((number, place), said)| {
                 assert_eq!(place, places[number], "the number of another tree");

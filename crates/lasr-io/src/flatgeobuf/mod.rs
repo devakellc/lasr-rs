@@ -209,18 +209,10 @@ impl FlatGeobufPlan {
     /// 10 MiB that readers allow.
     pub fn new(location: &Location, layer: Layer) -> Result<Self, Error> {
         let (crs, lost) = crs::held(layer.crs());
-        let taken = |name: &str| {
-            let mut fields = layer.fields().iter();
-            fields.any(|field| field.name.to_lowercase() == name)
-        };
-        let number = std::iter::once("id".to_owned())
-            .chain((2..).map(|i| format!("id_{i}")))
-            .find(|name| !taken(name))
-            .expect("fewer attributes than names");
         let plan = Plan {
             location: location.clone(),
             crs,
-            number,
+            number: layer.number_name(),
             numbered: false,
             warnings: lost
                 .map(|reason| Warning {

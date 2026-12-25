@@ -154,7 +154,14 @@ fn compare(file: &[u8], layer: &Layer, features: &[Feature]) {
         assert_eq!(found["type"], "Feature");
         assert_eq!(found.get("id").map(|id| id.as_u64()), feature.id.map(Some));
         let values = found["properties"].as_object().expect("attributes");
-        assert_eq!(values.len(), layer.fields().len());
+        assert_eq!(
+            values.len(),
+            layer.fields().len() + usize::from(feature.id.is_some())
+        );
+        if feature.id.is_some() {
+            let number = values.get(&layer.number_name());
+            assert_eq!(number.map(|id| id.as_u64()), Some(feature.id));
+        }
         for (field, value) in layer.fields().iter().zip(&feature.values) {
             let found = &values[&field.name];
             match value {

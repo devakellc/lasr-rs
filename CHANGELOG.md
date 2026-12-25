@@ -86,4 +86,6 @@ notices first:
   warning.
 - `edit_attribute` keeps the fraction of a value; removing one flag leaves the
   others; `add_rgb` keeps the colours that are set after it.
+- The trees in a GeoJSON file of `local_maximum` or `neighborhood_metrics` have
+  their number as the attribute `id` too, which GIS programs show as a column.
 - LAS 1.5 is refused.
