@@ -336,6 +336,26 @@ fn neither_order_nor_origin_nor_threads_change_the_result() {
     }
 }
 
+/// The sides that a point sees are found beside its direction, however large the cloud:
+/// a walk from an unrelated point goes over a part of the hull, which grows with it.
+#[test]
+fn a_point_takes_no_more_steps_along_the_hull_in_a_larger_cloud() {
+    let mut r = Random(31);
+    for n in [10_000, 100_000] {
+        let side = 20 * (n as f64).sqrt() as i32;
+        let mut sites = r.sites(n, side, side);
+        sites.sort_unstable();
+        sites.dedup();
+        let d = of(&sites).unwrap();
+        let centre = Extent::of(sites.iter().copied()).centre().unwrap();
+        let swept = sweep::swept(&d.plane, &d.sites, centre, &|| false);
+        let sweep = swept.unwrap().unwrap();
+        let [steps, looks] = [sweep.steps, sweep.looks].map(|all| all as f64 / n as f64);
+        println!("{n} points: {steps:.2} steps, {looks:.2} buckets");
+        assert!(steps < 1.2 && looks < 12.0, "{n}: {steps} {looks}");
+    }
+}
+
 #[test]
 fn points_on_one_circle_are_cut_into_a_fan() {
     let cut = |sites: &[Site]| {

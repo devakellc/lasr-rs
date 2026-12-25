@@ -3830,6 +3830,22 @@ compared. The memory is what the resident set grew by, without the input.
   are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
   that jumps from one line to the other. A tree over the triangles in place of the
   grid took more there, 1.6 ms, and 1.7 times as long for usual points.
+- Since 2026-12-25 the hash of the hull is searched as far as the hull is long,
+  not for 8 buckets alone. Without a point in those 8 the walk to the side that
+  a new point sees began anywhere on the hull, and grew with it: 2.4, 5.5 and 14.2
+  steps a point among 0.14, 0.57 and 2.5 million ground points of a benchmark
+  tile, 4.6, 11.4 and 27.5 among 0.49, 2.0 and 8.1 million of all its points, up
+  to 451 for one. Now it is 1.0 at each size, and 4 at most. The triangles are
+  the same bytes, for the clouds of the next table and for each kind of the
+  example (300,000 or 1,000,000 points). Processor seconds of the example without
+  its search of places, on one thread, before and now in turn, three times, at a
+  load of 130 to 150:
+
+| Points | Before | Now |
+|---|---|---|
+| 2,025,911, every fourth of the tile | 2.5 to 2.6 | 2.1 to 2.2 |
+| 2,520,783, its ground | 3.2 to 3.4 | 2.6 to 2.9 |
+| 8,103,641, all | 13.5 to 14.2 | 10.1 to 10.7 |
 
 ```sh
 cargo build --release -p lasr-algo --example delaunay

@@ -1606,6 +1606,8 @@ Left for later, when it is asked for:
 |---|---|---|
 | `write_cog` of the crowns of `region_growing` (D435): the final numbers of the trees in the raster that it takes when the run ends, and overviews by `nearest` or `mode` alone | P4c-2, P5a-2 | IO-60, ST-32 |
 | A `stop_if` that stops a query between two stages that write triangles, where another query reads points of it (D437): an owner of each point for each such stage | P4a-1 | ST-33, V472 |
+| `pit_fill` in the cells far from any data: for each the search goes over up to 20 cells in four directions. With windows of 21 cells of 0.25 m, 1,000,000 points on a strip of 10 km by 1 m took 16 s, on a square 3 s. It grows with the cells, not faster | P3b-6 | ST-22 |
+| Rasters by the points and not by the box around them: two spots of 500,000 points each, 7 km apart in x and in y, cost all 50,000,000 cells of 1 m of their box, and runs of the raster of a `triangulate`, of `spikefree` and of `classify_with_csf` (its cloth) were ended after some 230 s of processor time each | P3b-4, P3b-3b, P3c-3a | DM-30 |
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled

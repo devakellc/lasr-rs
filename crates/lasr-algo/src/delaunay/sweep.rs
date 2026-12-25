@@ -26,7 +26,10 @@
 use super::{Error, NONE, Triangle, next, previous};
 use crate::plane::{Plane, Site, orient};
 
-/// The buckets of the hash that are looked at for a point of the hull.
+/// The buckets of the hash that are looked at for a point of the hull, or as many as the
+/// hull has points if that is more, which is what a walk over all of it takes. Most
+/// buckets are empty in a large cloud, and without a point near the direction sought the
+/// walk begins anywhere on the hull.
 const PROBES: usize = 8;
 
 /// The triangles, and the points of the hull.
@@ -36,7 +39,7 @@ type Made = (Vec<Triangle>, Vec<u32>);
 /// ten milliseconds.
 const STEPS: u64 = 1 << 14;
 
-struct Sweep<'a> {
+pub(super) struct Sweep<'a> {
     plane: &'a Plane,
     /// In the order of the sweep.
     sites: &'a [Site],
@@ -56,6 +59,10 @@ struct Sweep<'a> {
     /// How many sides were turned, against the limit that `plane` proves: a
     /// test that would go on without end fails there.
     turns: u64,
+    /// How many steps along the hull the sides took that the points see first, and how
+    /// many buckets were looked at.
+    pub(super) steps: u64,
+    pub(super) looks: u64,
 }
 
 /// The triangles of `sites`, which are all different and ordered by their
@@ -68,6 +75,25 @@ pub(super) fn triangles(
     centre: Site,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<Made>, Error> {
+    let Some(sweep) = swept(plane, sites, centre, stop)? else {
+        return Ok(None);
+    };
+    let last = sites.len() as u32 - 1;
+    let first = sweep
+        .around(last)
+        .min_by_key(|&p| sites[p as usize])
+        .unwrap_or(last);
+    let hull = sweep.around(first).collect();
+    Ok(Some((sweep.triangles, hull)))
+}
+
+/// The sweep when it has gone over all `sites`.
+pub(super) fn swept<'a>(
+    plane: &'a Plane,
+    sites: &'a [Site],
+    centre: Site,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<Sweep<'a>>, Error> {
     let &[a, b, ref others @ ..] = sites else {
         return Ok(None);
     };
@@ -87,6 +113,8 @@ pub(super) fn triangles(
         hash: vec![NONE; buckets(n)],
         hull: 0,
         turns: 0,
+        steps: 0,
+        looks: 0,
     };
     sweep.start(line as u32);
     let mut ask = 0;
@@ -100,13 +128,7 @@ pub(super) fn triangles(
         }
         sweep.insert(point);
     }
-    let last = n as u32 - 1;
-    let first = sweep
-        .around(last)
-        .min_by_key(|&p| sites[p as usize])
-        .unwrap_or(last);
-    let hull = sweep.around(first).collect();
-    Ok(Some((sweep.triangles, hull)))
+    Ok(Some(sweep))
 }
 
 /// The buckets of the hash at the start: about as many as the hull of evenly
@@ -214,16 +236,21 @@ impl Sweep<'_> {
     }
 
     /// A point of the hull whose side `site` sees.
-    fn seen_from(&self, site: Site, point: u32) -> u32 {
+    fn seen_from(&mut self, site: Site, point: u32) -> u32 {
         let size = self.hash.len();
         let key = self.key(site);
-        let start = (0..PROBES.min(size))
-            .map(|k| self.hash[(key + k) % size])
+        let most = self.hull.max(PROBES).min(size);
+        let (before, behind) = self.hash.split_at(key);
+        let buckets = behind.iter().chain(before).take(most);
+        let start = buckets
+            .inspect(|_| self.looks += 1)
+            .copied()
             .find(|&p| p != NONE && self.after[p as usize] != p)
             // The point before this one is on the hull.
             .unwrap_or(point - 1);
         let (mut on, mut back) = (start, self.before[start as usize]);
         for _ in 0..self.hull {
+            self.steps += 1;
             if self.sees(site, on) {
                 return on;
             }
