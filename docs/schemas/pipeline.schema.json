@@ -10,15 +10,15 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["number", "name", "uid", "makes", "output", "result_key"],
+        "required": ["number", "stage", "uid", "makes", "output", "result_key"],
         "properties": {
           "number": {
             "description": "Its place in the text, from 1 and with build_catalog, as messages and the report have it.",
             "type": "integer",
             "minimum": 1
           },
-          "name": {
-            "description": "That of `algoname`.",
+          "stage": {
+            "description": "Its name, that of `algoname`, as in the report.",
             "type": "string"
           },
           "uid": {
@@ -27,7 +27,7 @@
           },
           "makes": {
             "description": "What it makes.",
-            "enum": ["nothing", "text", "summary", "matrix", "triangulation", "trees", "outlines", "raster", "points"]
+            "enum": ["nothing", "text", "summary", "matrix", "triangulation", "trees", "features", "raster", "points"]
           },
           "output": {
             "description": "Whether it writes that to files.",

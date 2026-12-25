@@ -364,7 +364,7 @@ fn stages_needs_and_a_plan_without_a_run() {
     assert_eq!(
         json["stages"][5],
         serde_json::json!({
-            "number": 7, "name": "write_las", "uid": all[5].uid, "makes": "points",
+            "number": 7, "stage": "write_las", "uid": all[5].uid, "makes": "points",
             "output": true, "result_key": all[5].result_key,
         })
     );
@@ -409,13 +409,16 @@ fn every_pipeline_of_the_corpus_as_json() {
         let json: Value = serde_json::from_str(&pipeline.to_json()).unwrap();
         schema::assert_valid("pipeline", &json);
         for stage in json["stages"].as_array().unwrap() {
+            // What is in files is in the result.
+            let is_listed = !stage["result_key"].is_null() && stage["makes"] != "summary";
+            assert_eq!(stage["output"], is_listed, "{}: {stage}", file.display());
             made.insert(stage["makes"].as_str().unwrap().to_owned());
         }
     }
     let every = [
+        "features",
         "matrix",
         "nothing",
-        "outlines",
         "points",
         "raster",
         "summary",

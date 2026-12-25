@@ -174,7 +174,7 @@ impl Pipeline {
         let stages = self.stages().into_iter().map(|stage| {
             json!({
                 "number": stage.number,
-                "name": stage.name,
+                "stage": stage.name,
                 "uid": stage.uid,
                 "makes": stage.makes.word(),
                 "output": stage.output,
@@ -237,8 +237,8 @@ pub enum Makes {
     Triangulation,
     /// The tops of trees, for later stages and for its files.
     Trees,
-    /// The outlines of triangles or of regions.
-    Outlines,
+    /// Features that no later stage takes, such as outlines, or trees with metrics.
+    Features,
     /// A raster.
     Raster,
     /// Files of points.
@@ -255,7 +255,7 @@ impl Makes {
             Self::Matrix => "matrix",
             Self::Triangulation => "triangulation",
             Self::Trees => "trees",
-            Self::Outlines => "outlines",
+            Self::Features => "features",
             Self::Raster => "raster",
             Self::Points => "points",
         }
@@ -270,7 +270,7 @@ impl Makes {
             Product::Matrix => (Self::Matrix, false),
             Product::Triangulation => (Self::Triangulation, description.triangles != Files::None),
             Product::Trees => (Self::Trees, description.result_key.is_some()),
-            Product::Vectors(files) => (Self::Outlines, files != Files::None),
+            Product::Vectors(files) => (Self::Features, files != Files::None),
             Product::Raster(files) => (Self::Raster, files != Files::None),
             Product::Points(files) => (Self::Points, files != Files::None),
         }

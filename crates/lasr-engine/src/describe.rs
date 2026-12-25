@@ -1197,6 +1197,8 @@ impl Description {
                 let attributes = metrics.set().attributes();
                 let names = attributes.iter().map(String::as_str);
                 d.attributes.reads = filtered(&XYZ.into_iter().chain(names).collect::<Vec<_>>());
+                let files = Files::of(stage.output(), false);
+                d.product = Product::Vectors(files);
                 d.result_key = (files != Files::None).then_some("neighborhood_metrics");
                 d.loads = Some(Loads::Neighbours);
                 d.buffer = Some(of_neighbours(*r));

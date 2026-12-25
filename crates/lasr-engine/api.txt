@@ -62,7 +62,7 @@ pipeline.rs
   pub enum Makes: Matrix
   pub enum Makes: Triangulation
   pub enum Makes: Trees
-  pub enum Makes: Outlines
+  pub enum Makes: Features
   pub enum Makes: Raster
   pub enum Makes: Points
   #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct Needs

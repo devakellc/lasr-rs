@@ -64,6 +64,28 @@ impl Files {
         Self(dir)
     }
 
+    /// With tiles that have a CRS, for a file of vectors, which has a warning without one.
+    fn with_crs() -> Self {
+        let files = Self::new();
+        let tiles = ["west.las", "east.las"];
+        for tile in tiles {
+            fs::rename(files.0.join("tiles").join(tile), files.0.join(tile)).unwrap();
+        }
+        let pipeline = r#"{"pipeline": [
+            {"algoname": "build_catalog", "files": ["west.las", "east.las"]},
+            {"algoname": "reader"},
+            {"algoname": "set_crs", "epsg": 32632},
+            {"algoname": "write_las", "output": "tiles/*.las"}
+        ]}"#;
+        fs::write(files.0.join("p.json"), pipeline).unwrap();
+        let (status, _, error) = files.lasr(&["run", "p.json", "--no-progress"]);
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        for tile in tiles {
+            fs::remove_file(files.0.join(tile)).unwrap();
+        }
+        files
+    }
+
     /// The status, standard output and standard error of `lasr` in the directory.
     fn lasr(&self, arguments: &[&str]) -> (Option<i32>, String, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
@@ -252,7 +274,11 @@ fn every_example_runs() {
                 );
             } else {
                 assert!(value["pipeline"].is_array(), "{name}: no pipeline: {block}");
-                before = Some(files.run(block));
+                let vectors = [".geojson", ".fgb"].iter().any(|of| block.contains(of));
+                before = Some(match vectors {
+                    true => Files::with_crs().run(block),
+                    false => files.run(block),
+                });
                 count += 1;
             }
         }

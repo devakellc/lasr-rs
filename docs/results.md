@@ -389,15 +389,17 @@ one JSON object, by [pipeline.schema.json](schemas/pipeline.schema.json):
 
 | Key | Type | Holds |
 |---|---|---|
-| `stages` | array | Of each stage, but for `build_catalog`: `number`, its place as in the report; `name`; `uid`, that of the text or one that was made; `makes`, below; `output`, whether it writes that to files; and `result_key`, the key of its element in the result, `null` when it has none and for a matrix |
+| `stages` | array | Of each stage, but for `build_catalog`: `number`, its place, and `stage`, its name, both as in the report; `uid`, that of the text or one that was made; `makes`, below; `output`, whether it writes that to files; and `result_key`, the key of its element in the result, `null` when it has none and for a matrix |
 | `needs` | object | `reads_points`, whether a run reads points and not headers alone; `streams`, whether it takes them batch by batch; and `buffer`, around each chunk, in units of the coordinates |
 | `warnings` | array | What was passed over in the text, such as keys that no stage has |
 | `progress` | boolean | Whether the pipeline asks for progress to be shown |
 
 `makes` is `nothing`, `text`, `summary`, `matrix`, `triangulation`, `trees`,
-`outlines`, `raster` or `points`. The `buffer` is an estimate where the files
-have a say, since a length in metres is taken as if the coordinates were metres;
-that of the plan is the true one.
+`features`, `raster` or `points`; `features` are those that no later stage
+takes, such as outlines, or trees with metrics. The `buffer` is an estimate
+where the files have a say: a length in metres is taken as if the coordinates
+were metres, and the cells of a raster that is loaded, whose size only its file
+has, count as nothing. That of the plan is the true one.
 
 The rule of [what stays the same](#what-stays-the-same) holds here too. **Every
 object in it may get more keys, and `makes` more words**, as stages come that
