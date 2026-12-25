@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::work::{self, Job};
 use super::{Info, Location, Options, Pipeline};
-use crate::platform::{Interrupt, Signal};
+use crate::platform::{Interrupt, Signal, block_write_signals};
 use crate::prepare::Prepared;
 use crate::printable;
 use crate::runner::{Error, caught, note_places};
@@ -437,6 +437,9 @@ impl Run {
         let of_thread = Arc::clone(&shared);
         let work = move || {
             let shared = &*of_thread;
+            // For all threads of the run, which are started from this one. On the thread
+            // of the caller nothing is written.
+            block_write_signals();
             let worked = {
                 let _places = note_places();
                 caught(|| work(shared))
@@ -597,5 +600,113 @@ mod tests {
             let outcome = Run::start(pipeline, Options::default()).wait();
             assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
         }
+    }
+
+    /// A write that fails ends its run and not the program that has it, where `SIGPIPE`
+    /// and `SIGXFSZ` end a program (D441). In a process of its own, since they do so to
+    /// all of its threads.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_that_fails_does_not_end_the_process() {
+        use std::io::Read;
+        use std::process::Command;
+
+        use crate::platform::signal::{writes_are_blocked, writes_end_the_process};
+
+        const DIR: &str = "LASR_RS_TEST_WRITES";
+        let Some(dir) = std::env::var_os(DIR) else {
+            let dir = std::env::temp_dir().join(format!("lasr-writes-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            // Of 512 or 1,024 bytes, by the shell: less than the file of points.
+            let output = Command::new("sh")
+                .args(["-c", r#"ulimit -f 4; exec "$0" "$@""#])
+                .arg(std::env::current_exe().unwrap())
+                .arg("a_write_that_fails_does_not_end_the_process")
+                .arg("--nocapture")
+                .env(DIR, &dir)
+                .output()
+                .unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            let and = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{}: {said}{and}", output.status);
+            assert!(said.contains("1 passed"), "{said}");
+            return;
+        };
+        writes_end_the_process();
+        let before = writes_are_blocked();
+        assert_eq!(before, [false; 2]);
+        let dir = std::path::PathBuf::from(dir);
+        let las = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/pdrf6/dataset.las"
+        );
+        let run = |processing: &str, stages: &str, options: &str| {
+            let text = format!(
+                r#"{{"processing": {{{processing}}}, "pipeline": [
+                    {{"algoname": "build_catalog", "chunk": 1.5, "files": [{las:?}]}},
+                    {{"algoname": "reader"}}, {stages}]}}"#
+            );
+            let pipeline = Pipeline::from_text(&text).unwrap();
+            let mut said = Vec::new();
+            let options = Options::from_json(options).unwrap();
+            let outcome = Run::start(pipeline, options).wait_with(|event| {
+                if !matches!(event, Event::Progress(_)) {
+                    said.push(event.to_string());
+                }
+            });
+            assert_eq!(writes_are_blocked(), before);
+            (outcome, said)
+        };
+
+        // A pipe whose reader goes after the first bytes.
+        let summary = r#"{"algoname": "summarise"}"#;
+        let pipe = dir.join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for (processing, options) in [
+            (r#""log_file": PIPE"#, "{}"),
+            (r#""profile_file": PIPE"#, "{}"),
+            ("", r#"{"report": PIPE}"#),
+            ("", r#"{"result": PIPE}"#),
+        ] {
+            let name = format!("{pipe:?}");
+            let from = pipe.clone();
+            let reader = thread::spawn(move || {
+                let mut start = [0];
+                std::fs::File::open(from).unwrap().read_exact(&mut start)
+            });
+            let named = |text: &str| text.replace("PIPE", &name);
+            let (outcome, said) = run(&named(processing), summary, &named(options));
+            reader.join().unwrap().unwrap();
+            // A short text has gone into the pipe before the reader went.
+            let kinds = [Kind::Completed, Kind::Incomplete];
+            assert!(
+                kinds.contains(&outcome.kind()),
+                "{processing}{options}: {said:?}"
+            );
+            if processing.contains("log_file") {
+                assert!(
+                    said.iter().any(|text| text.contains("Broken pipe")),
+                    "{said:?}"
+                );
+            }
+        }
+
+        // A file that is larger than the process may write.
+        let output = dir.join("all.las");
+        let write = format!(r#"{{"algoname": "write_las", "output": {output:?}}}"#);
+        let (outcome, said) = run("", &write, "{}");
+        assert_eq!(outcome.kind(), Kind::Failed, "{said:?}");
+        assert!(
+            outcome.error().unwrap().contains("File too large"),
+            "{said:?}"
+        );
+        assert!(!output.exists());
     }
 }

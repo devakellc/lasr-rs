@@ -427,6 +427,7 @@ with evidence; the step is named.
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D432 | The default budget of a second run in one program | A run with the default gets 60 % of what no other run of the process was given, so 60 %, 24 %, 10 %, and never more than 100 % together; an explicit `memory` is taken as it is and counts as given (EN-22). Replaces the arithmetic of D405, by which the second had nothing | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D441 | The signals that a write can bring to a program that has a run | The threads that the library starts for a run block `SIGPIPE` and `SIGXFSZ`. Both go to the thread that writes, so that the write fails with `EPIPE` or `EFBIG`, and the handlers and the threads of the program stay untouched (BN-5). Nothing is written on the thread of the caller | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -7069,23 +7070,27 @@ cheap. What lasR's own front ends need was read in its sources and tried
     number of the stage. To drop a run stops it and waits for its end.
 - **BN-5.** *What belongs to the process stays as it is.* A run inside another
   program listens to no signal, raises no limit of open files, prints nothing,
-  and never ends the process. It has a pool of threads of its own, which ends
-  with it (D397), as do all of its other threads: whoever has the outcome has a
-  process without them, but for those that a stop does not reach at once, which
-  look up a name or open a connection, for which the end waits a second. The
-  global pool is made once for a process, so that a second run with another
-  `ncores` would keep the first number, and a process made by `fork` would have
-  a pool without threads. A panic is an error of the run (EN-20); its place is
-  noted by a hook that calls the one that was there. Several runs can go on at
-  once, each with its budget; by default a run is given 60 % of what those under
-  way were not (D432, EN-22). A process that was made by `fork` while no run
-  went on has runs of its own. Relative names, of sources, outputs and the files
-  that the environment names, are those of the current directory when the run
-  starts, and the process may leave it then; messages and results have them as
-  they were given. The environment is read then, once. On Windows, until P6a-4,
-  a run that is stopped while a server hangs ends at once, and can leave a
-  thread and a connection behind for each request in flight, 64 at most, for up
-  to 30 s (5.2, D177).
+  and never ends the process. All of its writing is done by its own threads, and
+  these block `SIGPIPE` and `SIGXFSZ` (D441), which the system sends to the
+  thread that writes, to a pipe that nobody reads any more or beyond the limit
+  of `ulimit -f`: so the write fails with its error, whatever the program does
+  with these signals, and nothing of the program is changed. It has a pool of
+  threads of its own, which ends with it (D397), as do all of its other threads:
+  whoever has the outcome has a process without them, but for those that a stop
+  does not reach at once, which look up a name or open a connection, for which
+  the end waits a second. The global pool is made once for a process, so that a
+  second run with another `ncores` would keep the first number, and a process
+  made by `fork` would have a pool without threads. A panic is an error of the
+  run (EN-20); its place is noted by a hook that calls the one that was there.
+  Several runs can go on at once, each with its budget; by default a run is
+  given 60 % of what those under way were not (D432, EN-22). A process that was
+  made by `fork` while no run went on has runs of its own. Relative names, of
+  sources, outputs and the files that the environment names, are those of the
+  current directory when the run starts, and the process may leave it then;
+  messages and results have them as they were given. The environment is read
+  then, once. On Windows, until P6a-4, a run that is stopped while a server
+  hangs ends at once, and can leave a thread and a connection behind for each
+  request in flight, 64 at most, for up to 30 s (5.2, D177).
 - **BN-6.** *Points of the caller.* The stages that run code of R or Python
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines
@@ -9821,6 +9826,8 @@ P6-0, the plan of phase 6 (2026-12-24):
   owner.
 - D432 replaces the arithmetic of D405. BN-7 has a header on paper, and says how
   long the text of an event lives and what a handle does after a `fork`.
+- D441, found by the review with a program in C: BN-5 says which signals the
+  threads of a run block.
 - D395 to D400 answer OQ-400 and OQ-402 to OQ-406, D401 and D402 OQ-407 and
   OQ-408. OQ-401, which changes QR-15, and OQ-409 are the owner's.
 - Found by the trial: the metrics of a raster that stream take the core points

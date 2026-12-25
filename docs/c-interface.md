@@ -113,6 +113,14 @@ void lasr_run_free(lasr_run *run);
 - **Threads.** `lasr_run_next` and `lasr_run_free` are for one thread at a time.
   Everything else that takes a run may be called from any thread at any time
   before `lasr_run_free`. Nothing of the caller is called from another thread.
+- **Signals.** The library listens to none and changes no handler. The threads of
+  a run block `SIGPIPE` and `SIGXFSZ`, and those alone, so that a pipe whose
+  reader has gone and a file beyond `ulimit -f` are errors of the run, also in a
+  program that has not said what these signals do. The threads of the program
+  keep their masks. A thread hands its mask on to the threads and the programs
+  that it starts. The library starts no program, and calls nothing of the caller
+  on a thread of a run, so nothing of the caller gets this mask; code that would
+  run there one day, and start a program, would have to take it off first.
 - **Panics** stay inside: they are the end of the run, `LASR_FAILED`.
 - **`fork`.** A child process may start runs of its own, when no run went on in
   the parent at the moment of the `fork`. The runs of the parent have no threads
@@ -166,6 +174,7 @@ would go on.
 | Stopped from another thread, twenty times, while one thread takes events; then two threads wait | `LASR_STOPPED` for both |
 | Freed while it goes on, twenty times | No file of the run is left, and no more files are open than before |
 | A handler of `SIGINT` and the limit of open files that the program has set | They are as they were |
+| `SIGPIPE` and `SIGXFSZ` as a program has them that never heard of them: a log to a pipe whose reader goes, an output larger than `ulimit -f` | The run ends, with a warning or an error; the program lives, and the mask of its thread is what it was |
 | `fork` after a run | The child completes a run of its own |
 | `fork` while a run goes on | In the child the handle says so and is freed at once; in the parent the run goes on, is stopped and freed |
 | A panic within a function | `LASR_FAILED`; a build for tests has a function that panics. *Not in the trial* |
