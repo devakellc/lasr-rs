@@ -2253,6 +2253,14 @@ in seconds, and so may a batch system. A plain `ulimit -t` sets both alike, and
 Linux then kills the program: there is no message, and incomplete files whose
 names end in `.part` stay behind.
 
+**Named pipes on macOS.** Now and then the reader of a pipe made with `mkfifo`,
+such as that of a `progress_file`, is not told its end: the run has closed the
+pipe, the reader has every byte, and still it waits. It is more likely with many
+runs at once. This comes from the system, and happens without lasr-rs too.
+`: > PIPE` in a shell, once the run has closed the pipe, opens and closes it
+again, which woke the reader each time that it was tried. A file in the place of
+the pipe does not have this.
+
 ## Stages of lasR that are not here
 
 A pipeline with one of these is refused before anything is read, with a message
