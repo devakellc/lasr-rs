@@ -8,7 +8,8 @@ went. This page describes both. Their JSON Schemas are
 program writes against them. A program that has lasr-rs inside gives its options
 as JSON and can take the events of a run so:
 [options.schema.json](schemas/options.schema.json) and
-[event.schema.json](schemas/event.schema.json).
+[event.schema.json](schemas/event.schema.json), and asks of a pipeline what it
+makes [before a run](#what-a-pipeline-says-before-a-run).
 
 How to run a pipeline is in [pipelines.md](pipelines.md#running-a-pipeline).
 
@@ -154,3 +155,26 @@ object for `metadata`, such as headers and pages, and one for `points`:
 | `seconds_waiting` | The time that requests waited before they were sent, that of all requests added |
 
 A report holds no user name, password or signature of a URL.
+
+## What a pipeline says before a run
+
+A program that has lasr-rs inside can ask it of a pipeline without a run, and
+without a look at a file that the pipeline names (`Pipeline::to_json`). It is
+one JSON object, by [pipeline.schema.json](schemas/pipeline.schema.json):
+
+| Key | Type | Holds |
+|---|---|---|
+| `stages` | array | Of each stage, but for `build_catalog`: `number`, its place as in the report; `name`; `uid`, that of the text or one that was made; `makes`, below; `output`, whether it writes that to files; and `result_key`, the key of its element in the result, `null` when it has none and for a matrix |
+| `needs` | object | `reads_points`, whether a run reads points and not headers alone; `streams`, whether it takes them batch by batch; and `buffer`, around each chunk, in units of the coordinates |
+| `warnings` | array | What was passed over in the text, such as keys that no stage has |
+| `progress` | boolean | Whether the pipeline asks for progress to be shown |
+
+`makes` is `nothing`, `text`, `summary`, `matrix`, `triangulation`, `raster` or
+`points`. The `buffer` is an estimate where the files have a say, since a length
+in metres is taken as if the coordinates were metres; that of the plan is the
+true one.
+
+The rule of [what stays the same](#what-stays-the-same) holds here too. **Every
+object in it may get more keys, and `makes` more words**, as stages come that
+make trees or outlines: a program passes over a key that it does not know, and
+takes a word that it does not know as something that it has no use for.

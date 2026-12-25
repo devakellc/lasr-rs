@@ -463,6 +463,12 @@ impl Run {
         }
     }
 
+    /// Whether the outcome is there, so that [`outcome`](Self::outcome) does not wait for
+    /// the run. Events may be left. It does not wait itself.
+    pub fn has_ended(&self) -> bool {
+        self.shared.lock().phase == Phase::Ended
+    }
+
     pub(crate) fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.shared)
     }

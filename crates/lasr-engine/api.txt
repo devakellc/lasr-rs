@@ -47,6 +47,7 @@ pipeline.rs
   impl Pipeline: pub fn asks_for_progress(&self) -> bool
   impl Pipeline: pub fn stages(&self) -> Vec<Stage>
   impl Pipeline: pub fn needs(&self) -> Needs
+  impl Pipeline: pub fn to_json(&self) -> String
   #[derive(Clone, Debug, PartialEq, Eq)] #[non_exhaustive] pub struct Stage
   pub struct Stage: pub number: usize
   pub struct Stage: pub name: &'static str
@@ -107,6 +108,7 @@ run.rs
   impl Run: pub fn start(pipeline: Pipeline, options: Options) -> Self
   impl Run: pub fn plan(pipeline: Pipeline, options: Options) -> Self
   impl Run: pub fn info(sources: &[Location]) -> Self
+  impl Run: pub fn has_ended(&self) -> bool
   impl Run: pub fn next(&self, wait: Duration) -> Next
   impl Run: pub fn stop(&self)
   impl Run: pub fn wait_with(self, each: impl FnMut(Event)) -> Outcome

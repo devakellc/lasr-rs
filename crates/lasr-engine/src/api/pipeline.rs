@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lasr_io::Location;
+use serde_json::json;
 use serde_json::value::RawValue;
 
 use crate::describe::{Description, Files, Product, describe_with};
@@ -167,6 +168,33 @@ impl Pipeline {
         }
     }
 
+    /// The stages, what a run needs, the warnings and whether progress is asked for, as one
+    /// JSON object: `docs/schemas/pipeline.schema.json`. A later version can have more keys.
+    pub fn to_json(&self) -> String {
+        let stages = self.stages().into_iter().map(|stage| {
+            json!({
+                "number": stage.number,
+                "name": stage.name,
+                "uid": stage.uid,
+                "makes": stage.makes.word(),
+                "output": stage.output,
+                "result_key": stage.result_key,
+            })
+        });
+        let needs = self.needs();
+        json!({
+            "stages": stages.collect::<Vec<_>>(),
+            "needs": {
+                "reads_points": needs.reads_points,
+                "streams": needs.streams,
+                "buffer": needs.buffer,
+            },
+            "warnings": self.warnings().collect::<Vec<_>>(),
+            "progress": self.asks_for_progress(),
+        })
+        .to_string()
+    }
+
     fn descriptions(&self) -> Vec<Description> {
         // Only the file of a `load_raster` says how large its cells are.
         describe_with(&self.document.pipeline, |_| Some([0.0; 2]))
@@ -214,6 +242,19 @@ pub enum Makes {
 }
 
 impl Makes {
+    /// It in the JSON of a pipeline.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Text => "text",
+            Self::Summary => "summary",
+            Self::Matrix => "matrix",
+            Self::Triangulation => "triangulation",
+            Self::Raster => "raster",
+            Self::Points => "points",
+        }
+    }
+
     /// Also whether it is in files. What later stages make, such as trees, comes here.
     fn of(product: Product) -> (Self, bool) {
         match product {

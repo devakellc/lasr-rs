@@ -193,6 +193,7 @@ fn a_run_that_is_dropped_ends_and_removes_its_files() {
     );
     // Longer than the whole run takes, which stands still at the thousandth text.
     thread::sleep(Duration::from_secs(4));
+    assert!(!run.has_ended());
     drop(run);
     assert_eq!(scratch.files(), [""; 0]);
 }
@@ -205,7 +206,8 @@ fn wait_alone_goes_on() {
         Pipeline::from_text(&flood(&scratch)).unwrap(),
         options("{}"),
     );
-    assert_eq!(run.wait().kind(), Kind::Completed);
+    assert_eq!(run.outcome().kind(), Kind::Completed);
+    assert!(run.has_ended());
 }
 
 #[cfg(feature = "remote")]
@@ -350,6 +352,21 @@ fn stages_needs_and_a_plan_without_a_run() {
         "{needs:?}"
     );
 
+    // The same as JSON.
+    let json: Value = serde_json::from_str(&pipeline.to_json()).unwrap();
+    schema::assert_valid("pipeline", &json);
+    assert_eq!(json["stages"].as_array().unwrap().len(), all.len());
+    assert_eq!(
+        json["stages"][5],
+        serde_json::json!({
+            "number": 7, "name": "write_las", "uid": all[5].uid, "makes": "points",
+            "output": true, "result_key": all[5].result_key,
+        })
+    );
+    assert_eq!(json["needs"]["buffer"], needs.buffer);
+    assert_eq!(json["progress"], pipeline.asks_for_progress());
+    assert_eq!(json["warnings"], serde_json::json!([]));
+
     let outcome = Run::plan(pipeline, options("{}")).wait();
     assert_eq!((outcome.kind(), outcome.error()), (Kind::Completed, None));
     assert!(outcome.result().is_none() && outcome.report().is_none());
@@ -369,6 +386,44 @@ fn stages_needs_and_a_plan_without_a_run() {
     assert!(summary.streams && summary.buffer == 0.0, "{summary:?}");
     let nothing = Pipeline::from_text(&text(&["a.las"], 0.0, r#"{"algoname": "nothing"}"#));
     assert!(!nothing.unwrap().needs().buffer.is_nan());
+}
+
+/// Of every stage that there is a pipeline of, the JSON is by its schema.
+#[test]
+fn every_pipeline_of_the_corpus_as_json() {
+    let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus");
+    let mut made = std::collections::BTreeSet::new();
+    for file in std::fs::read_dir(corpus).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Ok(pipeline) = Pipeline::from_file(&file) else {
+            continue;
+        };
+        let json: Value = serde_json::from_str(&pipeline.to_json()).unwrap();
+        schema::assert_valid("pipeline", &json);
+        for stage in json["stages"].as_array().unwrap() {
+            made.insert(stage["makes"].as_str().unwrap().to_owned());
+        }
+    }
+    let every = [
+        "matrix",
+        "nothing",
+        "points",
+        "raster",
+        "summary",
+        "text",
+        "triangulation",
+    ];
+    assert!(made.iter().eq(every), "{made:?}");
+
+    let odd = text(&["a.las"], 0.0, r#"{"algoname": "summarise", "colour": 1}"#);
+    let odd = Pipeline::from_text(&odd).unwrap();
+    let json: Value = serde_json::from_str(&odd.to_json()).unwrap();
+    schema::assert_valid("pipeline", &json);
+    let warnings: Vec<_> = odd.warnings().collect();
+    assert_eq!((&json["warnings"], warnings.len()), (&warnings.into(), 1));
 }
 
 /// A raster file whose cells nobody has looked at: neither a panic nor a buffer that is

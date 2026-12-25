@@ -173,7 +173,8 @@ would go on.
 | The functions that read no file, under Miri | No finding. *Not in the trial* |
 | Windows and macOS | The same, without `fork` on Windows. *Not in the trial* |
 
-## What the library has to get for it
+## What the library has for it
 
-- `Pipeline::to_json`: the stages, the needs and the warnings, with a schema.
-- `Run::has_ended`, which does not wait.
+- `lasr_pipeline_describe` gives `Pipeline::to_json`, whose schema is
+  [pipeline.schema.json](schemas/pipeline.schema.json).
+- `lasr_run_kind` asks `Run::has_ended`, which does not wait.
