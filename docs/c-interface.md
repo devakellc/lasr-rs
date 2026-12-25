@@ -202,11 +202,14 @@ python3 binding.py target/release/liblasr_capi.so pipeline.json
 cannot call the library without a small file in C:
 [shim.c](../tools/bindings/shim.c) is one, under seventy lines, with
 [shim.R](../tools/bindings/shim.R) to call it. The two show what is different
-there: R asks for an interrupt by `R_CheckUserInterrupt`, which leaves a function
-by a jump, so that the run would go on; `R_ToplevelExec` around it catches that.
-R reads a number as a double, so that an integer beyond 2^53 is rounded; in a
-result only the `bin` of a histogram with absurdly narrow bins gets there. lasR's
-own tests of R and Python run through both (P6c-2).
+there: R asks for an interrupt by `R_CheckUserInterrupt`, which leaves a
+function by a jump, so that the run would go on; `R_ToplevelExec` around it
+catches that. When Ctrl-C or an error of the function that shows the events
+comes as the run has just ended, `shim.R` gives the result with a warning,
+while Python raises it and the result is lost; the output files are complete in
+both. R reads a number as a double, so that an integer beyond 2^53 is rounded;
+in a result only the `bin` of a histogram with absurdly narrow bins gets there.
+lasR's own tests of R and Python run through both (P6c-2).
 
 ## The tests
 

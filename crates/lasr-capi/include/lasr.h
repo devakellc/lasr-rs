@@ -1,7 +1,8 @@
 /* The C interface of lasr-rs. docs/c-interface.md has its rules at length.
 
-   Texts are UTF-8 and end with a zero byte. What the caller gives is copied. What the
-   library gives belongs to its handle, and is there until that is freed.
+   Texts are UTF-8 and end with a zero byte: of a path that has one within it, only what
+   is before the first is seen. What the caller gives is copied. What the library gives
+   belongs to its handle, and is there until that is freed.
 
    A handle that is null is an error and no crash. One that was freed is not to be used.
    lasr_run_next and lasr_run_free are for one thread at a time; whatever else takes a
