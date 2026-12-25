@@ -312,7 +312,7 @@ with evidence; the step is named.
 | D263 | Cells that lie exactly on the circle of `focal` | As lasR's rounding to `f32` puts them, so that its rasters are met bit for bit. Answers OQ-266 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D264 | Even sizes of the windows of `pit_fill` | They are accepted, and 0 is refused. Answers OQ-267 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D265 | Infinities in a raster that is filtered | `focal` keeps them, `pit_fill` takes them for no data. Answers OQ-268 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D266 | The cells of a raster that is written one file for each chunk | Those of the chunk's own window, as lasR's files, which it equals cell by cell. A mosaic of them can differ from the merged raster along the edges of chunks, which the documentation says. Answers OQ-22 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D266 | The cells of a raster that is written one file for each chunk | Those of the chunk's own window, as lasR's files, which it equals cell by cell but for V435 (D430). A mosaic of them can differ from the merged raster along the edges of chunks, which the documentation says. Answers OQ-22 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D267 | The memory of the store of a merged raster | 256 MiB at most for each raster, a quarter of the budget for all of a run, and at least 2 MiB each. What does not fit goes to the scratch file. Answers OQ-239 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D268 | A point on the outer edge of a raster that rounding leaves outside | It is in the last row or column, on each of the four sides, when it lies less than 1e-6 of a cell beyond the edge. No point is lost by where the origin lies. Answers OQ-240 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D269 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster | With `--keep-going` the patches of a streaming chunk are gathered and merged once, when nothing of it can fail any more, and their memory counts in its estimate (EN-13), so that a failed chunk leaves nothing. Without it a failure ends the run, and batches are merged as they come, so that a streaming chunk holds no window (EN-27). Answers OQ-241 with neither option alone: (a) with `--keep-going`, (b) without | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -449,6 +449,7 @@ with evidence; the step is named.
 | D426 | The order of the entries in a page of a COPC hierarchy, and the spacing | By depth, X, Y and Z in each page, and `spacing` is the side of the cube over `density`, both asserted of our files and asked of no file that is read: the same points give the same bytes (IO-67). Answers OQ-399 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D427 | A cell of the merged raster of a triangulation where queries overlap, and the chunk that writes it has no value | It takes the value of another chunk only if that chunk is sure of it; otherwise it is no data, and is counted in the warning if the chunk that writes it is not sure either. The count is that of the chunk that writes the cell, which does not know what the others gave: it may count a cell that another filled with a sure value, so too many, never too few. A value that is not sure could be wrong without a word, since the first can be sure that there is none (ST-12). Answers OQ-340 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D429 | The exit line of normalised heights and a point at the hull | The 0.1 m stay for every point. One beyond them counts as explained only if the script shows its cause by exact arithmetic: in lasr-rs it lies outside the hull of the ground points, by no more than what lasR takes for inside (V329, 0.14 mm), and its value is that of the nearest ground point (D250). Any other point beyond 0.1 m fails the line, and so do more than 10 explained ones in 1,000,000. lasR is not followed: beside several triangles its value is that of the one that comes last. Answers OQ-341 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D430 | A point on the south or east edge of a file for each chunk, when the chunk has a buffer | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell; lasR loses it (V435). A point must not vanish because a later stage asks for a buffer. An exception to D266 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D431 | A filter over a `load_raster` in a run by file whose files do not touch | It writes the cells of the regions of the files alone (DM-30) and leaves the gap between them without data: a run answers for the regions of its chunks and reads no more than they need. One `chunk`, or a query over the whole area, gives the gap too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share points | Refused with the plan, with a message that names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -965,7 +966,11 @@ ymax' = round((ymax − r/2) / r) × r + r
   (V160). For a file written per chunk they are the edges of that file's window
   (DM-30), as in lasR: a point on the south or east edge of the window falls in
   its last row or column (`rasterize_tags`, `rasterize_per_chunk`; proposed,
-  OQ-22).
+  OQ-22). Where the window has cells for the buffer, a point on an edge of the
+  file, one of the query with queries, is in the last row or column of the file
+  too, unless the file of another chunk that reads the point has the cell beyond
+  (D430, V435). With `independent_files` no chunk reads the points of another, and
+  with queries only the pieces of one do.
 - **DM-30.** The raster window of a chunk is the aligned core region grown by
   `ceil(buffer / r)` cells on each side. It is what later stages that connect to
   the raster see (EN-32), with the points of the buffer in its cells also where
@@ -1112,12 +1117,15 @@ ymax' = round((ymax − r/2) / r) × r + r
   overlap, V13). The mosaic of the files then differs from the merged raster
   on the rows and columns of chunk edges (proposed, OQ-22).
 
-  Two more things are as in lasR. With a buffer, a point on a south edge that
-  lies on a cell line, or at negative coordinates on such an east edge, falls in
-  a cell of the buffer, which is not written, and can be in no file: the first
-  cell of the last row of `nw.las` of the L-shape counts 5 points with a `count`
-  alone, whose buffer is 0, and 4 when `z_mean` is asked for beside it (run in
-  the reference image). And with a window, the cells that two files share can
+  With a buffer, a point on a south edge that lies on a cell line, or at negative
+  coordinates on such an east edge, falls in a cell of the buffer, which is not
+  written. In lasR it can be in no file: the first cell of the last row of
+  `nw.las` of the L-shape counts 5 points with a `count` alone, whose buffer is
+  0, and 4 when `z_mean` is asked for beside it (run in the reference image). In
+  lasr-rs it is in the last row or column where no other file has it (DM-29,
+  V435), so that a later stage that needs a buffer takes no point out of a file.
+
+  One more thing is as in lasR: with a window, the cells that two files share can
   differ at resolutions that are not exact in `f64`, such as 0.1 to 0.3: each
   file has its own origin, FX-15 has no `snap`, and a side of a window on a cell
   line is computed to lie on one side of it in one file and on the other in the
@@ -6368,6 +6376,13 @@ vectors (DM-34, IO-61).
     chunk that `stop_if` stops before the tops are looked for has none, and its
     cells go to the others that write them (D424). Of a `focal` or a `pit_fill`
     the cells between files count too (D356), also when no file has them.
+    A point on the south or the east edge of a query can lie in a cell beyond
+    the aligned region of the query (DM-29). A top there is the query's when such
+    a point lies in the cell, and gives it its value where the metric streams.
+    Else the tree is one from beyond the edge: it has no feature by this query,
+    though the raster of the run has its value, from the points of the buffer
+    (D394), and `region_growing` its crown. So another query, which makes the
+    raster larger, neither brings a query a tree nor takes one from it.
   - `region_growing` has two connections. The need of a stage is added to the
     larger of the needs of the stages that it takes from (EN-15): with `ws` 5
     and `max_cr` 20 on a raster of 1 m, 20 + 2.5 + 1 and the need of the raster.
@@ -6434,10 +6449,9 @@ vectors (DM-34, IO-61).
     the points around a query in its cells too, and a query writes the crowns of
     every cell that DM-30 gives it for a metric that does not stream. In a cell
     on its edge, or in the row south of its south edge when that lies on a cell
-    line, the only points can be those of others: a tree has a crown there, and
-    the file of a `rasterize` whose metric streams has no data. Whether it is a
-    tree of the query, with a feature, ST-30 says; one that is not has a number
-    after those of all features.
+    line, the only points can be those of others: a tree has a crown there.
+    Whether it is a tree of the query, with a feature, ST-30 says; one that is
+    not has a number after those of all features.
   - `transform_with` with `=` can take the raster, to give each point the number
     of its tree, in a run of one chunk (D387); `bilinear` is then an error,
     since a mean of numbers is the number of another tree. With several chunks
@@ -7083,7 +7097,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run when the first chunk of a pipeline copy is stopped (`stop_if_streaming`); when it is not, the run completes and the later stopped chunks read nothing (`stop_if_streaming_first_kept`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
 | V19 | Files of a directory in the order of the operating system | In byte order of their names (IO-43) | Reproducible chunk indexes |
 | V20 | LAS 1.5 is accepted by LASlib, without a warning: the LAS and LAZ files of LAStools give their 3002 points (`summarise_las15`) | Refused (IO-22) | A decision on the scope of version 1 (D14) |
-| V21 | In a merged raster, a point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells); when the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells). For files written per chunk the specification follows lasR (DM-29) | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
+| V21 | In a merged raster, a point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells); when the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells). For files written per chunk see V435 | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
 | V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` by the rows of DM-36 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
 | V23 | `info` prints to standard output | Standard error (CL-2) | Standard output carries the result |
 | V24 | Output files are created when the pipeline is parsed and partial files stay after a failure | Temporary names and commit (6.7) | No half-written outputs |
@@ -7325,6 +7339,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
 | V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
+| V435 | In a raster written per chunk, a point on the south edge of the core region that lies on a cell line, or at negative coordinates on such an east edge, is in no file when the chunk has a buffer and no neighbour has the cell: 4 points and not 5 in a cell of `nw.las` of the L-shape (DM-33, run in the reference image) | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell (DM-29) | Defect: a point is lost, and by a stage that comes later |
 | V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
 | V441 | `region_growing` takes infinite heights for heights. A cell of −∞ under a seed makes a crown of all that is above `th_tree`, and a seed of ∞ lets no cell join whose height is not above a share of the mean alone; a seed that is not a number has its one cell (lasR's code run in the reference image) | An infinite height is no data, as in `pit_fill`, and a seed whose height is not finite has no crown (FX-33) | No height of a tree; arithmetic with it says nothing |
 | V442 | `region_growing` compares the squares of two distances as `f64`, from centres that it rounds to 1/10,000 of the unit of the CRS. Whether a cell at half of `max_cr` belongs to a crown then depends on the last bits of its centre, and in degrees the centres lie up to 5 m away. On the two fixtures and 600 made rasters, with seeds in steps of 0.01 of a cell, 2 of 612,041 cells of crowns are at the limit and inside by 10⁻⁹, both in made rasters (318 and 574 of `crown_cases.py --made 600`), none on the fixtures (lasR's code run in the reference image) | The centres as they are, and the squares compared as `f32`, that of the limit less a millionth of itself, since one between two `f32` would leave the cell to the origin of the raster: a cell at the limit is outside (FX-33) | The chunks of a run agree on a cell; no other of these cells differs, and none of 8,000,000 more that were made |
@@ -10150,6 +10165,11 @@ P4c-1, the stage `local_maximum` (2026-12-24):
   over `ws`. Appendix B has the shapes of the four keys that it lacked.
 - ST-30: of a raster too, a query and a file that is run alone have all of their
   trees, where the first of several alone had them.
+- ST-30: a query has a tree in the row or the column beyond its region (DM-30)
+  only where a point on its edge lies there, and gives the cell its value where
+  the metric streams.
+- DM-29, DM-33: a point on the edge of a file that no other file has is in its
+  last row or column also with a buffer (V435), where lasR loses it.
 
 P4c-2, the stage `region_growing` (2026-12-24):
 
