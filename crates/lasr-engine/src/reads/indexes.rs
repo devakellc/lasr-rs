@@ -61,6 +61,13 @@ pub(super) fn is_of_index(warning: &ReadWarning) -> bool {
     )
 }
 
+/// The warnings of the sources that the plan has not given: `write_lax` warns of an
+/// index that stays before the file is read.
+pub(super) fn not_told(late: Vec<(usize, ReadWarning)>, told: &[ReadWarning]) -> Vec<ReadWarning> {
+    let late = late.into_iter().map(|(_, warning)| warning);
+    late.filter(|warning| !told.contains(warning)).collect()
+}
+
 /// The indexes to make, each file claimed. Warns of those that stay and cannot be used.
 pub(super) fn planned(
     plan: &ReadPlan<'_>,
@@ -167,4 +174,28 @@ pub(crate) fn pieces_of(
     file: &lasr_io::las::LasFile,
 ) -> Result<std::sync::Arc<[FilePiece]>, lasr_io::Error> {
     pieces::pieces(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One that the plan gave hides neither that of another file nor another of the same.
+    #[test]
+    fn a_warning_hides_itself_alone() {
+        let of = |file: &str, reason: &str| {
+            ReadWarning::Source(Warning {
+                location: Location::parse(file).unwrap(),
+                kind: WarningKind::IndexNotUsed {
+                    index: Location::parse("a.lax").unwrap(),
+                    reason: reason.into(),
+                },
+            })
+        };
+        let (told, file, reason) = (of("a.las", "old"), of("b.las", "old"), of("a.las", "cut"));
+        let another = ReadWarning::HierarchyNotUsed("a.las".into());
+        let late = [&told, &file, &reason, &another].map(|warning| (0, warning.clone()));
+        let left = not_told(late.to_vec(), std::slice::from_ref(&told));
+        assert_eq!(left, [file, reason, another]);
+    }
 }

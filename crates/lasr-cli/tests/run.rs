@@ -734,6 +734,46 @@ fn every_warning_is_told_once() {
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
 }
 
+/// So is one of an index that `write_lax` leaves, which the plan finds and the read of
+/// the file again: for each of two files, beside another warning of the file, and also
+/// without the stage, when only the read finds it (ST-37, IO-48).
+#[test]
+fn a_warning_of_an_index_is_told_once() {
+    let scratch = Scratch::new();
+    let files = ["a", "b"].map(|folder| {
+        let dir = scratch.0.join(folder);
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("t.las");
+        let source = data("synthetic/defects/count_smaller_than_file.las");
+        fs::write(&file, fs::read(source).unwrap()).unwrap();
+        fs::write(dir.join("t.lax"), "LASX, cut short").unwrap();
+        file
+    });
+    for stages in [
+        SUMMARISE.to_owned(),
+        format!(r#"{SUMMARISE}, {{"algoname": "write_lax"}}"#),
+    ] {
+        let pipeline = scratch.pipeline(&[&files[0], &files[1]], &stages);
+        let report = scratch.at("report.json");
+        let (status, _, error) = run(&["run", &pipeline, "--no-progress", "--report", &report]);
+        assert_eq!(status, Some(0), "{error}");
+        let report = json(Path::new(&report));
+        let listed = report["warnings"]["listed"].as_array().unwrap();
+        let listed: Vec<&str> = listed.iter().map(|w| w.as_str().unwrap()).collect();
+        let lines: Vec<&str> = error.lines().collect();
+        for file in &files {
+            for text in ["is not used", "its header counts 60"] {
+                let of = |all: &[&str]| {
+                    let all = all.iter().filter(|w| w.contains(text));
+                    all.filter(|w| w.contains(file.to_str().unwrap())).count()
+                };
+                assert_eq!((of(&lines), of(&listed)), (1, 1), "{text}: {error}{report}");
+            }
+        }
+        assert_eq!((lines.len(), listed.len()), (4, 4), "{error}{report}");
+    }
+}
+
 /// `plan` names the buffer of the stages that find noise and `run` gives the points their
 /// class; both warn of a radius that lasR takes for a square, once (ST-17, D288).
 #[test]
