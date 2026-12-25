@@ -5026,9 +5026,13 @@ points in four squares, 2.7 of their sides apart:
 - Not remedied: when nearly all points lie on the borders of gaps, as on two
   slanted lines far apart, 179 triangles for each cell among 100,000 points, 263
   before.
+- `transform_with` over a triangulation, on 2026-12-25: 1,000,000 points in no
+  order all over a square of 3.2 km, whose ground, 1,000,000 points more, lies in
+  its four corners. The run took 6.2 and 6.3 s of CPU, and 20.5 and 20.7 before.
 - 210 clouds at random, most with gaps, points on sides of triangles, a
-  `max_edge` or chunks, and the corpus cases with these stages: every raster had
-  the same bytes before and after.
+  `max_edge` or chunks, for each of the two pipelines and for `transform_with`,
+  and the corpus cases with these stages: every file had the same bytes before
+  and after.
 
 ```sh
 cargo build --release -p lasr-algo --example delaunay
