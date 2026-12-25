@@ -316,6 +316,39 @@ fn every_stage_has_its_place() {
     assert!(count > 30, "{count} stages");
 }
 
+/// The words of the table of warnings are those of the program, since a user searches for
+/// them: they stand in a text of the sources, whose lines may be broken with a `\`.
+#[test]
+fn every_warning_of_the_guide_is_one_of_the_program() {
+    fn sources(dir: &Path, all: &mut String) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, all);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = fs::read_to_string(path).unwrap();
+                for (i, part) in text.replace("\r\n", "\n").split("\\\n").enumerate() {
+                    all.push_str(if i > 0 { part.trim_start() } else { part });
+                }
+            }
+        }
+    }
+    let mut all = String::new();
+    for entry in fs::read_dir(repository().join("crates")).unwrap() {
+        sources(&entry.unwrap().path().join("src"), &mut all);
+    }
+    let text = document("docs/pipelines.md");
+    let table = section(&text, "## What the warnings mean");
+    let rows = table.lines().filter(|line| line.starts_with("| `"));
+    let mut count = 0;
+    for row in rows {
+        let words = ticks(row)[0];
+        assert!(all.contains(words), "no text of the program has `{words}`");
+        count += 1;
+    }
+    assert!(count > 10, "{count} warnings");
+}
+
 /// The texts in backticks.
 fn ticks(text: &str) -> Vec<&str> {
     text.split('`').skip(1).step_by(2).collect()

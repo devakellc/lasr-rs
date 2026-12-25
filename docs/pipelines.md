@@ -6,9 +6,9 @@ write a part. `lasr run` runs it. This is how to write one by hand, and the
 reference of all that can stand in it.
 
 You know lasR and have a pipeline of R or Python? Start at
-[From R or Python](#from-r-or-python): it runs as it is, as far as its stages are
-built, and [Differences from lasR](#differences-from-lasr) says what is not the
-same.
+[From R or Python](#from-r-or-python): it runs as it is, as far as its stages
+are built, and [Differences from lasR](#differences-from-lasr) says what is not
+the same.
 
 - [A first pipeline](#a-first-pipeline)
 - [What do you want?](#what-do-you-want): from a wish to the stages
@@ -23,6 +23,7 @@ same.
 - [The stages](#the-stages), by the alphabet
 - [Running a pipeline](#running-a-pipeline): options, memory, result, report,
   exit status
+- [What the warnings mean](#what-the-warnings-mean), and whether to worry
 - [From R or Python](#from-r-or-python): the functions of lasR and what they are
   here
 - [Stages of lasR that are not here](#stages-of-lasr-that-are-not-here)
@@ -102,8 +103,8 @@ the files are large, read [Chunks and the buffer](#chunks-and-the-buffer) next.
 `lasr run` shows its progress and writes `top.tif`. The counts, and the names of
 the files that were written, are the result, here in `result.json`; without
 `--result` they go to standard output. Lines that start with `warning:` name
-something to look at, and the run goes on; one that starts with `error:` says why
-it ended.
+something to look at, and the run goes on; one that starts with `error:` says
+why it ended.
 
 ## What do you want?
 
@@ -166,13 +167,13 @@ heights above the terrain.
   and [`filter`](#filter) deletes them, before the ground is looked for: a point
   far below it would hold the cloth up.
 - [`classify_with_csf`](#classify_with_csf) finds the ground;
-  [`classify_with_ptd`](#classify_with_ptd) is another way. Leave it out where the
-  files have their ground classified already, which most deliveries do.
+  [`classify_with_ptd`](#classify_with_ptd) is another way. Leave it out where
+  the files have their ground classified already, which most deliveries do.
 - [`triangulate`](#triangulate) takes the ground, class 2, and the water, class
   9, and `rasterize` with [`connect`](#rasterize) reads the heights between
   those points, so that the terrain model has no holes under trees.
-- The second `rasterize` sees every point that is left. Points of high noise that
-  the file already had, class 7, would be in it: a `filter` of
+- The second `rasterize` sees every point that is left. Points of high noise
+  that the file already had, class 7, would be in it: a `filter` of
   `"Classification != 7"` on the reader leaves them out from the start.
 - [`transform_with`](#transform_with) takes the terrain model from the height of
   every point, for all stages after it, so that the last `rasterize` gives
@@ -181,14 +182,14 @@ heights above the terrain.
   from the triangles and not from a raster of them, as the `normalize()` of lasR
   does, name the `triangulate` in the `connect` of `transform_with`: the values
   differ a little, most where the ground bends sharply.
-- The `chunk` of 1000 puts both small tiles into one chunk. For tiles as they are
-  delivered leave it out: each file is then a chunk, and the buffer is read by
-  itself. A run by files often warns of cells that have no value or points that
-  are not sure.
+- The `chunk` of 1000 puts both small tiles into one chunk. For tiles as they
+  are delivered leave it out: each file is then a chunk, and the buffer is read
+  by itself. A run by files often warns of cells that have no value or points
+  that are not sure: see [what the warnings mean](#what-the-warnings-mean).
 
 A surface model has pits where the first return came from below the top of a
-crown. [`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them, and
-[`spikefree`](#spikefree) makes one without them.
+crown. [`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them,
+and [`spikefree`](#spikefree) makes one without them.
 
 ### Trees, their crowns, and points that know their tree
 
@@ -238,8 +239,9 @@ tree has in `trees.geojson`, in a new attribute:
   `connect` to the `region_growing` itself.
 - `ws` and `max_cr` are the size of the crowns that you expect.
 - The numbers start at 0, which is a tree like the others.
-- The filter of the second reader leaves out the ground and the low plants, which
-  would get the number of the nearest tree. They are not in `labelled.laz`.
+- The filter of the second reader leaves out the ground and the low plants,
+  which would get the number of the nearest tree. They are not in
+  `labelled.laz`.
 
 ### Cut out plots
 
@@ -356,9 +358,9 @@ a first look:
 }
 ```
 
-Here it lies on this machine. On a server only the address is another, as in this
-one, which needs a bucket of yours to run. It reads one square of a large COPC
-file and fetches only the parts that hold it:
+Here it lies on this machine. On a server only the address is another, as in
+this one, which needs a bucket of yours to run. It reads one square of a large
+COPC file and fetches only the parts that hold it:
 
 ```json
 {
@@ -491,15 +493,15 @@ which then count in each of them.
 
 **The buffer** is what a stage sees beyond the edge of its chunk. Its points are
 read for the stages that look at neighbours, and are never counted or written
-unless asked for. A stage that needs more buffer than `buffer` gets it by itself;
-`lasr plan` and the `log_file` say how much is read. So `buffer` is for
+unless asked for. A stage that needs more buffer than `buffer` gets it by
+itself; `lasr plan` and the `log_file` say how much is read. So `buffer` is for
 `write_las` with `keep_buffer`, and for when a warning asks for a larger one.
 
 With it most stages give the same whatever the chunks are. These do not:
 
 | Stage | What differs | What helps |
 |---|---|---|
-| `classify_with_csf` | Each chunk has a cloth of its own. The classes can differ much: on 120 m of a hilly tile, with a `cloth_resolution` of 1, squares of 40 m gave 94,930 points of ground in place of 182,118 | No `chunk`, so that each file is a chunk |
+| `classify_with_csf` | Each chunk has a cloth of its own. The classes can differ much: on 120 m of a hilly tile, with a `cloth_resolution` of 1, squares of 40 m gave 94,930 points of ground in place of 182,118 | No `chunk`, so that each file is a chunk, but for [very large ones](#very-large-copc-files-and-ept-datasets) |
 | `classify_with_ptd`, `classify_with_sor` | A few classes, since each chunk is judged by itself | The same |
 | `triangulate`, and what is made of it: rasters, heights, outlines | Triangles in gaps that are wider than the buffer. A warning counts the cells or points | A larger `buffer`, or a `max_edge` below it |
 | `transform_with` a raster | Points far from a cell with data. A warning counts them | A larger `buffer` |
@@ -508,11 +510,13 @@ With it most stages give the same whatever the chunks are. These do not:
 | `sampling_poisson` | A few points near the edges, many with a `shuffle_size` of 0 | A random order |
 | Rasters with [a file for each chunk](#rasterize) | Points on an edge can count in two files, or in none | One file |
 
-**Very large COPC files and EPT datasets** are cut further, along the levels of
-their octree, when `chunk` is 0 and no stage gives something for each chunk. The
-result is the same, but for the first three stages of the table and `spikefree`,
-which a warning then names: give a `chunk`, and nothing is cut.
-`sampling_poisson` can keep a few other points at the new edges.
+### Very large COPC files and EPT datasets
+
+They are cut further, along the octree in which they hold their points, when
+`chunk` is 0 and no stage gives something for each chunk. The result is the
+same, but for the three stages that classify in the table and `spikefree`, which
+a warning then names: give a `chunk`, and nothing is cut. `sampling_poisson` can
+keep a few other points at the new edges.
 
 ### Each file by itself
 
@@ -528,24 +532,21 @@ plots. A file that has neighbours is better run with them. Then:
   `focal`, `pit_fill` and `region_growing` make takes it in the last row or
   column of the file.
 - A raster from `load_raster` goes on beside a file. A crown at its edge whose
-  top lies in the next file then has a number that no tree has, and in one raster
-  for the run such a tree has two numbers.
+  top lies in the next file then has a number that no tree has, and in one
+  raster for the run such a tree has two numbers.
 
 ### Units
 
 A length, such as `res`, `radius`, `chunk` or `buffer`, is in the units of the
 coordinates: metres, or feet where the CRS is in feet. A height is in the units
-of `Z`. These are in metres whatever the CRS, and are converted:
+of `Z`. A default is a number like any other: a `res` of 5 is 5 feet there. Only
+the lengths that this reference gives in metres are converted: the buffers that
+stages read by themselves, the default of the `buffer_size` of
+[`classify_with_ptd`](#classify_with_ptd), and the squares of [`sort`](#sort).
 
-- `freeze_distance` and `height_buffer` of [`spikefree`](#spikefree);
-- the buffers that stages read by themselves, where this reference gives them in
-  metres, and the default of the `buffer_size` of
-  [`classify_with_ptd`](#classify_with_ptd);
-- the squares of [`sort`](#sort).
-
-Points in degrees, longitude and latitude, are refused by `classify_with_csf` and
-`classify_with_ptd`, and make no sense for most other stages: project them first,
-with another program.
+Points in degrees, longitude and latitude, are refused by `classify_with_csf`
+and `classify_with_ptd`, and make no sense for most other stages: project them
+first, with another program.
 
 ### Chunks, threads and memory
 
@@ -1035,8 +1036,9 @@ It fills cells that have no data when there is one with data near.
 It takes the raster of a `rasterize`, a `spikefree`, a `load_raster`, a
 `pit_fill` or another `focal`, with all its bands, and needs no buffer to be
 asked for. A cell without data does not count, nor does what lies beyond the
-raster. Of a file that a `load_raster` reads, the cells must be square and lie on
-multiples of their size, and the new raster has the cells where the sources are.
+raster. Of a file that a `load_raster` reads, the cells must be square and lie
+on multiples of their size, and the new raster has the cells where the sources
+are.
 
 ```json
 {
@@ -1050,10 +1052,10 @@ multiples of their size, and the new raster has the cells where the sources are.
 }
 ```
 
-After a [`transform_with`](#transform_with) has moved the points by a matrix, the
-raster covers the whole box around each chunk that was moved: beside a query that
-was turned it goes on as far as the buffer. The same holds for `spikefree` and
-`pit_fill`.
+After a [`transform_with`](#transform_with) has moved the points by a matrix,
+the raster covers the whole box around each chunk that was moved: beside a query
+that was turned it goes on as far as the buffer. The same holds for `spikefree`
+and `pit_fill`.
 
 Unlike lasR: near the edge the cells beyond the raster of the run are never
 used, and a small `size` is a circle too, where lasR gives the raster back
@@ -1089,8 +1091,8 @@ convex hull of the points.
 The outline takes some 120 to 150 bytes of memory for each of its sides, beside
 what `lasr plan` names for a chunk: how many sides there are goes by the points
 on it, and is not known before the run. With a `max_edge` that is just above the
-distance between the points there is almost one side for each point. The run says
-so when that takes a chunk beyond the memory that it was given.
+distance between the points there is almost one side for each point. The run
+says so when that takes a chunk beyond the memory that it was given.
 
 GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
 bytes for each point on it. Of a run in several chunks it is in pieces, one
@@ -1108,7 +1110,8 @@ than the buffer: a larger `buffer` makes both fewer. Behind a matrix `hulls`
 needs a `connect`.
 
 Unlike lasR: the polygons are valid, with a hole in the part that has it, and
-leave out the triangles of the buffer; a chunk without a triangle has no polygon.
+leave out the triangles of the buffer; a chunk without a triangle has no
+polygon.
 
 ### `info`
 
@@ -1139,8 +1142,8 @@ written `remove_attributes` by lasR, with the same key.
 |---|---|---|
 | `keep` | required | An array of full names. A short one, such as `i`, keeps nothing |
 
-It needs a reader before it. A name that no source has nor a stage before it adds
-is told in a warning.
+It needs a reader before it. A name that no source has nor a stage before it
+adds is told in a warning.
 
 ```json
 {
@@ -1217,8 +1220,8 @@ compressed nothing tells damaged cells.
 
 A compressed file is unpacked in strips or tiles, and those that later chunks
 need again are kept, in an eighth of the memory at most. When they do not fit, a
-warning names the `--memory` that is enough. A file in tiles needs the least, and
-so do chunks that follow the rows of a file in strips.
+warning names the `--memory` that is enough. A file in tiles needs the least,
+and so do chunks that follow the rows of a file in strips.
 
 The first of these pipelines makes a raster, and the second loads it:
 
@@ -1339,10 +1342,10 @@ and writes them as points with an attribute for each metric.
 | `filter` | none | The points that count |
 | `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` one for each chunk. Without it the stage does nothing |
 
-It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
-nearest `k` of those within `r`. The distance is that in space from the place of
-the tree, the top itself. The `id` of a feature is the number of its tree, the
-`id` that it has in the file of the tops.
+It needs a stage that finds trees before it, and `k`, `r` or both: with both,
+the nearest `k` of those within `r`. The distance is that in space from the
+place of the tree, the top itself. The `id` of a feature is the number of its
+tree, the `id` that it has in the file of the tops.
 
 A tree without a point near it has a `count` of 0 and no value for the other
 metrics. So has a metric that its points do not define, such as the deviation of
@@ -1393,9 +1396,9 @@ With any of them it needs a reader before it; with none, no point is read.
 
 ### `pit_fill`
 
-Fills the pits of a raster of the canopy and takes off its spikes: cells that lie
-far below or above those around them get a height made of the nearest sound ones
-in the four directions.
+Fills the pits of a raster of the canopy and takes off its spikes: cells that
+lie far below or above those around them get a height made of the nearest sound
+ones in the four directions.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1412,8 +1415,8 @@ is as for [`focal`](#focal), a `focal` or another `pit_fill`. It needs no buffer
 to be asked for: it reads that of 20 cells and the windows by itself.
 
 The cells along the edge of the data, and around each larger gap in it, count as
-pits or spikes and lose their value. With a `dil_radius` more of them do: with 2,
-a small raster can lose more than half of its cells.
+pits or spikes and lose their value. With a `dil_radius` more of them do: with
+2, a small raster can lose more than half of its cells.
 
 ```json
 {
@@ -1453,30 +1456,32 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 
 Where files are read alone with `independent_files`, or queries overlap, a cell
 of a raster in one file takes the value of any chunk that has one before the
-`default_value` of another. This does not hold for two other outputs. In a `.vrt`
-the default in the file of one chunk can hide the value in that of another. And
-`focal` and `pit_fill` take a default as a value in each chunk, so that their
-raster can keep what an earlier chunk made of a default where the raster before
-them has a value.
+`default_value` of another. This does not hold for two other outputs. In a
+`.vrt` the default in the file of one chunk can hide the value in that of
+another. And `focal` and `pit_fill` take a default as a value in each chunk, so
+that their raster can keep what an earlier chunk made of a default where the
+raster before them has a value.
 
-Where queries meet, a point counts once, for the first query that has it. When the
-chunk of that one fails under `--keep-going`, or its reader leaves the point out
-with `head`, no other query counts it. Without a buffer `max`, `min` and `count`
-are put together over the queries, and the counts add up. With a buffer the cells
-at the rim of a query take the points of the buffer too, for every metric, and a
-cell that several queries reach has the value of the earliest that has one. A
-metric such as `z_mean`, or a larger `window`, brings a buffer of its own: the
-`count` of the cells at a rim can be higher with one beside it than alone. Behind
-a `transform_with` a matrix, `max`, `min` and `count` leave the buffer out.
+Where queries meet, a point counts once, for the first query that has it. When
+the chunk of that one fails under `--keep-going`, or its reader leaves the point
+out with `head`, no other query counts it. Without a buffer `max`, `min` and
+`count` are put together over the queries, and the counts add up. With a buffer
+the cells at the rim of a query take the points of the buffer too, for every
+metric, and a cell that several queries reach has the value of the earliest that
+has one. A metric such as `z_mean`, or a larger `window`, brings a buffer of its
+own: the `count` of the cells at a rim can be higher with one beside it than
+alone. Behind a `transform_with` a matrix, `max`, `min` and `count` leave the
+buffer out.
 
 With `connect` the value of a cell is that of the triangle at its centre, in one
 band, and a cell whose centre is in no triangle is no-data. The points are those
 of the triangulation: `method`, `window`, `default_value` and `filter` are
 errors beside `connect`. One warning for the run counts the cells that points
 beyond the buffer of their chunk could change: first those with a value, then
-those without, which are most where points are far apart. A larger `buffer` makes
-them fewer. When `focal` or `pit_fill` take the raster, the warning is for what
-they write, and names the stage; for each of them when several take one raster.
+those without, which are most where points are far apart. A larger `buffer`
+makes them fewer. When `focal` or `pit_fill` take the raster, the warning is for
+what they write, and names the stage; for each of them when several take one
+raster.
 
 The name of `output` says how many files there are:
 
@@ -1488,12 +1493,12 @@ The name of `output` says how many files there are:
   that is killed at that moment can leave new files and no `.vrt`.
 
 A file for each chunk has cells of its own, as in lasR: a point on the edge of a
-chunk counts by the edges of that file. So along the edges of chunks a `.vrt` can
-differ from the same raster in one file, in which a point on a line between two
-cells is always in the one to the south or to the east. With chunks of a size and
-no buffer a point on an edge that two chunks share counts in the files of both;
-with a buffer one on a south or an east edge can be in no file. Where each point
-has to count once, write one file.
+chunk counts by the edges of that file. So along the edges of chunks a `.vrt`
+can differ from the same raster in one file, in which a point on a line between
+two cells is always in the one to the south or to the east. With chunks of a
+size and no buffer a point on an edge that two chunks share counts in the files
+of both; with a buffer one on a south or an east edge can be in no file. Where
+each point has to count once, write one file.
 
 The files are read by GDAL and QGIS, and have the CRS of the points as far as a
 GeoTIFF can say it, else a warning.
@@ -1516,8 +1521,8 @@ name alone:
 [{"rasterize": ["top.tif"]}]
 ```
 
-A virtual raster of the mean height, smoothed over 30 units, with a file for each
-square of 50:
+A virtual raster of the mean height, smoothed over 30 units, with a file for
+each square of 50:
 
 ```json
 {
@@ -1550,17 +1555,18 @@ tiles are far apart, so that one chunk takes them all, and no warning comes:
 }
 ```
 
-Unlike lasR: one raster for the run does not depend on how it is cut into chunks,
-where lasR loses or changes cells along the edges; with `connect` that holds for
-all cells but those of the warning, and those in a gap between files (see
-[`triangulate`](#triangulate)). Other formats of GDAL are not written.
+Unlike lasR: one raster for the run does not depend on how it is cut into
+chunks, where lasR loses or changes cells along the edges; with `connect` that
+holds for all cells but those of the warning, and those in a gap between files
+(see [`triangulate`](#triangulate)). Other formats of GDAL are not written.
 
 ### `region_growing`
 
 Finds the crowns of trees in a raster of heights. From the top of each tree, one
 of an earlier `local_maximum`, a crown takes in one cell after the other. It
-writes a raster whose cells hold the number of their tree, the `id` that the tree
-has among the features of `local_maximum`. Cells without a crown are no-data.
+writes a raster whose cells hold the number of their tree, the `id` that the
+tree has among the features of `local_maximum`. Cells without a crown are
+no-data.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1572,16 +1578,18 @@ has among the features of `local_maximum`. Cells without a crown are no-data.
 | `output` | none | The file, `.tif`, `.tiff` or `.vrt`, as for [`rasterize`](#rasterize) |
 
 It needs a reader before it, and reads by itself a buffer of `max_cr`. A crown
-hangs on those beside it, so that a chunk can differ in a few cells from a run in
-one: with a smaller `max_cr` than the crowns have more do. `max_cr` also bounds
-the work: a crown of twice the cells takes more than twice the time, which is
-felt from some hundred thousand cells in one crown on. All files, also those of
-each chunk, get their names when the run ends, for the numbers are known then.
+hangs on those beside it, so that a chunk can differ in a few cells from a run
+in one: with a smaller `max_cr` than the crowns have more do. `max_cr` also
+bounds the work: a crown of twice the cells takes more than twice the time,
+which is felt from some hundred thousand cells in one crown on. All files, also
+those of each chunk, get their names when the run ends, for the numbers are
+known then.
 
-The trees should come from the same raster: a warning says when they are those of
-points or of another one. Of two trees in one cell the higher has the crown, and
-one in a cell without data has none. A warning counts the trees without a crown.
-There can be 16,777,216 trees in a run, the most whose numbers a raster can hold.
+The trees should come from the same raster: a warning says when they are those
+of points or of another one. Of two trees in one cell the higher has the crown,
+and one in a cell without data has none. A warning counts the trees without a
+crown. There can be 16,777,216 trees in a run, the most whose numbers a raster
+can hold.
 
 With queries and a file for each chunk, a tree in the row of cells just south of
 a query can be in its file of tops and in none of its rasters, which end at the
@@ -1605,22 +1613,22 @@ To label points with the number of their tree, connect `transform_with` to this
 stage, with `"operator": "="` and the name of an attribute in
 `store_in_attribute`:
 
-- `bilinear` must be `false` then, which is not its default in lasR's R function:
-  a mean of two numbers is that of a third tree.
+- `bilinear` must be `false` then, which is not its default in lasR's R
+  function: a mean of two numbers is that of a third tree.
 - A point in a cell without a crown gets the number of the nearest tree, as in
-  lasR. Who wants only the points under a crown removes the low ones before, with
-  [`filter`](#filter).
-- The run must have one chunk. With several, write the crowns in one run and take
-  them in a second with [`load_raster`](#load_raster).
+  lasR. Who wants only the points under a crown removes the low ones before,
+  with [`filter`](#filter).
+- The run must have one chunk. With several, write the crowns in one run and
+  take them in a second with [`load_raster`](#load_raster).
 
 No other operator and no other stage takes these crowns, `write_cog` neither:
 write them with `output`.
 
 Unlike lasR: the numbers are those of the features in a run of several chunks
 too, where lasR's have gaps and doubles; a tree whose cell has no data has no
-crown, where lasR gives it one of all that is above `th_tree`; and a cell at half
-of `max_cr` is always outside. As in lasR, and not as its manual says, the lower
-of the two heights of `th_seed` and `th_cr` counts.
+crown, where lasR gives it one of all that is above `th_tree`; and a cell at
+half of `max_cr` is always outside. As in lasR, and not as its manual says, the
+lower of the two heights of `th_seed` and `th_cr` counts.
 
 ### `remove_attribute`
 
@@ -1683,8 +1691,8 @@ It needs a reader before it. The cells lie on whole multiples of `res`. Of
 several points with the same value the first stays, in the order of the files.
 It reads a buffer of `res` by itself, a little more for the queries of a reader.
 
-The random order is made from the points themselves, so that the same points stay
-in every run and however the run is cut into chunks.
+The random order is made from the points themselves, so that the same points
+stay in every run and however the run is cut into chunks.
 
 ```json
 {
@@ -1748,8 +1756,8 @@ Thins the points to one for each voxel, a cube in space.
 It needs a reader before it. The voxels lie on whole multiples of `res`. It
 reads a buffer of `res` by itself, a little more for the queries of a reader.
 
-The random order is made from the points themselves, so that the same points stay
-in every run and however the run is cut into chunks.
+The random order is made from the points themselves, so that the same points
+stay in every run and however the run is cut into chunks.
 
 ```json
 {
@@ -1826,15 +1834,15 @@ lie well below them.
 | Key | Default | Meaning |
 |---|---|---|
 | `res` | 1 | The side of a cell, in the units of the coordinates |
-| `freeze_distance` | 0.5 | The longest side of a triangle that is frozen, in metres. About three times the distance between points is a good value; 0 takes it from the density around each place |
-| `height_buffer` | 0.5 | How far below a triangle the next point must lie before it is frozen, in metres |
+| `freeze_distance` | 0.5 | The longest side of a triangle that is frozen, in the units of the coordinates. About three times the distance between points is a good value; 0 takes it from the density around each place |
+| `height_buffer` | 0.5 | How far below a triangle the next point must lie before it is frozen, in the units of `Z` |
 | `output` | none | The file, named as that of [`rasterize`](#rasterize) |
 | `filter` | none | The points that count, such as `ReturnNumber == 1` |
 
-It needs a reader before it, and reads a buffer of 20 m by itself. Each chunk has
-its own triangulation: near its edges some cells can differ from those of the
-whole, fewer with a larger `buffer`. Between files that do not touch, a run by
-file has no data, where one chunk has what its triangles span.
+It needs a reader before it, and reads a buffer of 20 m by itself. Each chunk
+has its own triangulation: near its edges some cells can differ from those of
+the whole, fewer with a larger `buffer`. Between files that do not touch, a run
+by file has no data, where one chunk has what its triangles span.
 
 ```json
 {
@@ -1856,8 +1864,8 @@ file, so that a few cells differ from lasR's, and the buffer is not 2 m.
 
 Skips the stages after it for some chunks. A chunk that no stage before it needs
 is not even read when it stands before the reader. Where queries overlap, a
-raster after it takes the points that a stopped query shares with others from the
-first of these that is not stopped.
+raster after it takes the points that a stopped query shares with others from
+the first of these that is not stopped.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1891,11 +1899,11 @@ of 2:
 }
 ```
 
-A triangle at the edge of a stopped file or square belongs to one chunk, and when
-that is the stopped one no other writes it. So two runs, of which each stops
-the files that the other does not, have each triangle once together. To have the
-triangles along the edge in one run, leave the file out by `noprocess` instead:
-its neighbour writes them.
+A triangle at the edge of a stopped file or square belongs to one chunk, and
+when that is the stopped one no other writes it. So two runs, of which each
+stops the files that the other does not, have each triangle once together. To
+have the triangles along the edge in one run, leave the file out by `noprocess`
+instead: its neighbour writes them.
 
 Between two stages that write triangles, `triangulate` with an `output` or
 [`hulls`](#hulls) with `connect`, it cannot stop a query of which another one
@@ -2058,7 +2066,8 @@ points are an error: they lie where the points were.
 
 With triangles, a point takes the value between the corners of its triangle, and
 outside all of them that of the nearest corner. One point to triangulate is
-therefore enough for a chunk. In a hole that `max_edge` leaves there is no value.
+therefore enough for a chunk. In a hole that `max_edge` leaves there is no
+value.
 
 A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
@@ -2066,18 +2075,18 @@ what the chunk read, as can points that would change its triangles: a warning
 then counts the points whose value is not sure, and a larger `buffer` makes them
 fewer. A file that is run alone, with `independent_files`, is sure of all of
 them but where a raster from `load_raster` goes on beside it, and where a large
-COPC or EPT source is cut into pieces, which have no buffer then. When none of the
-cells that a chunk read has a value, its points get none, although a cell
+COPC or EPT source is cut into pieces, which have no buffer then. When none of
+the cells that a chunk read has a value, its points get none, although a cell
 farther away may have one: `-` and `+` delete them, and `=` leaves them as they
 are. With `-` and `+` a warning names the chunk and counts the points that are
 gone, and the one about values that are not sure counts them too where a larger
 `buffer` could have kept them.
 
-With a matrix, the new coordinates are rounded to the step of the file. After one
-that tilts, or that `check` of `load_matrix` let pass, no stage that looks at
-neighbours can follow, unless the run has one chunk. After any matrix, a stage
-that makes or reads a raster, such as `rasterize`, can follow only in a run of
-one chunk.
+With a matrix, the new coordinates are rounded to the step of the file. After
+one that tilts, or that `check` of `load_matrix` let pass, no stage that looks
+at neighbours can follow, unless the run has one chunk. After any matrix, a
+stage that makes or reads a raster, such as `rasterize`, can follow only in a
+run of one chunk.
 
 This gives the points their heights above the ground, by the triangles of the
 ground points. One chunk takes all points, as these tiles are far apart:
@@ -2177,9 +2186,9 @@ a larger `buffer`, or a `max_edge` that is less than the buffer.
 
 Behind [`classify_with_sor`](#classify_with_sor),
 [`classify_with_csf`](#classify_with_csf) or
-[`classify_with_ptd`](#classify_with_ptd), which decide for each chunk by itself,
-other cells can differ too from a run in one chunk, and are not counted. A
-warning names the stage.
+[`classify_with_ptd`](#classify_with_ptd), which decide for each chunk by
+itself, other cells can differ too from a run in one chunk, and are not counted.
+A warning names the stage.
 
 This makes a raster of the intensity, with holes where the points are more than
 30 units apart:
@@ -2201,24 +2210,24 @@ A gap between files that do not touch stays no-data when each file is a chunk,
 as in lasR. A run in one chunk, such as one with a large `chunk`, can fill it
 with triangles that span it.
 
-The triangles keep the values that the points have at this place of the pipeline.
-A terrain model can so be made of them after `transform_with` has taken the ground
-from the heights.
+The triangles keep the values that the points have at this place of the
+pipeline. A terrain model can so be made of them after `transform_with` has
+taken the ground from the heights.
 
 The `output` has the triangles as polygons with the heights of their corners,
 whatever `use_attribute` is, up to 50,000 in one feature, so that GDAL, and with
 it QGIS, R and Python, opens the file. Each is of the chunk that has its first
-corner from the west, as for [`hulls`](#hulls). A million points make two million
-triangles and a file of about 250 MB: filter the points first, to those of the
-ground for one, or write one file for each chunk.
+corner from the west, as for [`hulls`](#hulls). A million points make two
+million triangles and a file of about 250 MB: filter the points first, to those
+of the ground for one, or write one file for each chunk.
 
 Unlike lasR: values that points outside the buffer could change are counted in a
 warning, nothing is made when no later stage takes the triangles and there is no
 `output`, and later changes of the points do not change the values of the
-triangles. In lasR a terrain model that is made after the heights were normalised
-is 0 everywhere; a pipeline that for this reason makes it before gives the same
-here. A chunk without triangles writes none, where lasR ends with a crash, and a
-triangle at the edge of two chunks is written by one.
+triangles. In lasR a terrain model that is made after the heights were
+normalised is 0 everywhere; a pipeline that for this reason makes it before
+gives the same here. A chunk without triangles writes none, where lasR ends with
+a crash, and a triangle at the edge of two chunks is written by one.
 
 ### `write_las`
 
@@ -2241,11 +2250,11 @@ Writes the points to LAS, LAZ or COPC files, by the extension of the name.
 It needs a reader before it.
 
 - With a `*` in the name each chunk gets its own file, and the name of the chunk
-  replaces the `*`: that of its file, such as `west`, and for squares and queries
-  with the number of the chunk behind it, such as `west_3`. `{CHUNKNAME}` does the
-  same; `{XMIN}`, `{YMIN}`, `{XMAX}`,
-  `{YMAX}`, `{XCENTER}` and `{YCENTER}` stand for the coordinates of the chunk,
-  rounded. A chunk without points to write makes no file.
+  replaces the `*`: that of its file, such as `west`, and for squares and
+  queries with the number of the chunk behind it, such as `west_3`.
+  `{CHUNKNAME}` does the same; `{XMIN}`, `{YMIN}`, `{XMAX}`, `{YMAX}`,
+  `{XCENTER}` and `{YCENTER}` stand for the coordinates of the chunk, rounded. A
+  chunk without points to write makes no file.
 - Without any of these all chunks go to one file, in their order.
 - Directories that are not there are made. A file that is there is replaced once
   the new one is complete. An output that is also a source is an error.
@@ -2302,10 +2311,10 @@ file. It is gone at the end of the run, whatever that is. Writing COPC wants a
 more than it was given, and a warning says so.
 
 A warning also names a file with nodes of more points than
-`max_points_per_chunk`, which only the deepest level can have. The file is valid,
-but a viewer loads such a node whole: with a few points too many there is nothing
-to do, and with many times as many a larger `max_depth` divides the node, unless
-its points lie in one place.
+`max_points_per_chunk`, which only the deepest level can have. The file is
+valid, but a viewer loads such a node whole: with a few points too many there is
+nothing to do, and with many times as many a larger `max_depth` divides the
+node, unless its points lie in one place.
 
 The same points give the same file, in whatever order they come:
 
@@ -2325,15 +2334,15 @@ points makes no file, and points of the buffer are written only with
 
 ### `write_cog`
 
-Writes the raster of an earlier stage as one Cloud Optimized GeoTIFF, a file with
-smaller copies of the raster, its overviews, of which a viewer or a web map
+Writes the raster of an earlier stage as one Cloud Optimized GeoTIFF, a file
+with smaller copies of the raster, its overviews, of which a viewer or a web map
 fetches only the parts that it shows.
 
-Use it for rasters that are read over a network, from a web server or S3, and for
-large ones that a viewer is to show whole without a wait. For a raster that stays
-on the disk and is read by GDAL, QGIS or R, the file that `rasterize` writes is
-enough: it has the same cells in the same tiles, takes less room and is written
-sooner.
+Use it for rasters that are read over a network, from a web server or S3, and
+for large ones that a viewer is to show whole without a wait. For a raster that
+stays on the disk and is read by GDAL, QGIS or R, the file that `rasterize`
+writes is enough: it has the same cells in the same tiles, takes less room and
+is written sooner.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -2344,12 +2353,12 @@ sooner.
 It needs that stage before it, and neither points nor a buffer. The other stage
 need not write a file: one without `output` is enough. Where it writes one for
 each chunk, the COG shows the whole raster all the same. Of a `load_raster` it
-writes what lies in the area of the chunks, and the cells of the file must lie on
-multiples of their size, as those of `rasterize` do.
+writes what lies in the area of the chunks, and the cells of the file must lie
+on multiples of their size, as those of `rasterize` do.
 
 Each overview has half the columns and rows of the one before it, until neither
-side is over 512 cells; a raster that small has none. `average` suits heights and
-densities, and `mode` or `nearest` suit classes, which must not be mixed.
+side is over 512 cells; a raster that small has none. `average` suits heights
+and densities, and `mode` or `nearest` suit classes, which must not be mixed.
 
 The file gets its name when the run ends. A chunk that failed in a run with
 `--keep-going` leaves cells without data.
@@ -2393,9 +2402,9 @@ LAStools read the same indexes.
 | `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over, and so is one with something else of that name beside it, with a warning |
 
 It takes neither `filter` nor `output`, and may stand before the reader, which
-every pipeline has. Wherever it stands, the indexes are made first, of all files,
-before any point is read for the other stages: these already use them. During that
-time the progress stays at 0.
+every pipeline has. Wherever it stands, the indexes are made first, of all
+files, before any point is read for the other stages: these already use them.
+During that time the progress stays at 0.
 
 Without `embedded` the index of `a.laz` is `a.lax` in the same directory, and
 the file itself is not touched. **With `embedded` your LAZ files are replaced**,
@@ -2438,10 +2447,10 @@ lasr run pipeline.json [options]
 ```
 
 `lasr plan` makes every check of a run and prints its chunks, the attributes
-that are decoded, and estimates of points, bytes and memory, and of the room that
-rasters and COPC files take in scratch files on the disk while the run goes on.
-It reads no point and writes no file. `lasr info tiles/` prints what the headers
-of the sources say. `run` and `plan` take these options:
+that are decoded, and estimates of points, bytes and memory, and of the room
+that rasters and COPC files take in scratch files on the disk while the run goes
+on. It reads no point and writes no file. `lasr info tiles/` prints what the
+headers of the sources say. `run` and `plan` take these options:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -2460,8 +2469,8 @@ The value of an option follows it, or is joined to it: `--threads=4`.
 
 **Memory.** As many chunks run at once as the budget has room for, by their
 estimates. One that is larger than the budget runs alone, with a warning; a
-smaller `chunk` helps then. A pipeline that takes rasters from files and reads no
-point is cut into small enough squares without being asked, unless it has
+smaller `chunk` helps then. A pipeline that takes rasters from files and reads
+no point is cut into small enough squares without being asked, unless it has
 queries, `chunk`, `independent_files`, a `stop_if` or a file for each chunk; the
 files that it writes are the same. `lasr plan` and the report give the side of
 these squares, under `squares` in their JSON. A pipeline whose stages all work
@@ -2526,11 +2535,50 @@ On Windows the scratch files are to be seen too while a run goes on, under names
 that end in `.part`; the system removes them when the program ends, also when it
 is killed.
 
+## What the warnings mean
+
+A warning does not end the run, and the files are written. Most begin with the
+number and the name of the stage that they are about, counted from 1 with
+`build_catalog`. This table has the words to
+look for:
+
+| The warning says | Meaning | What helps |
+|---|---|---|
+| `have no value, and points that their chunks did not read could give them one` | A raster of triangles has cells without data near the edge of a file or a chunk. Most often they lie outside all points, and nothing is wrong | Look at the raster. When there is a hole along the edge between two tiles, give the `buffer` that the warning names, or more |
+| `have a value that points that their chunks did not read could change` | These cells lie in triangles larger than the buffer, as across a lake or a wide roof. Their heights are between real points, but with another cut they could be a little different | A larger `buffer` |
+| `is not sure` | The same for the points of a `transform_with`: they have a value, taken from what the chunk had read | A larger `buffer` |
+| `without a value` | `transform_with` deleted points for which there was no height, as in the holes that `max_edge` leaves | A larger `max_edge`, or 0 |
+| `may have nearer neighbours than those that were found` | Points are so sparse that the nearest `k` may lie beyond the buffer | A larger `buffer` |
+| `before it decides for each chunk by itself` | The ground or the noise was found chunk by chunk, so the triangles made of it depend on the chunks a little | No `chunk`; else nothing |
+| `are cut into pieces, on which results depend` | A very large COPC file or EPT dataset is cut further: see [there](#very-large-copc-files-and-ept-datasets) | A `chunk` |
+| `the cloth still fell when its steps ended` | Ground is missing: see [`classify_with_csf`](#classify_with_csf) | More `iterations` |
+| `the cloth ended where it began` | Ground is missing, for another reason | A larger `time_step` |
+| `where lasR looks within the square root of the number` | It is for pipelines that were written for lasR. If yours was not, nothing | Nothing |
+| `the points have no CRS` | A GeoJSON file is written, which programs take for longitude and latitude when it has no CRS | [`set_crs`](#set_crs) before the stage, or a `.fgb` file |
+| `is unknown and is ignored` | A key is misspelt, or belongs to another stage | Look at the table of the stage |
+| `has no effect` | A key is there that changes nothing in this pipeline | Remove it |
+| `it reads as 0` | A filter or a metric names an attribute that the points do not have | The stage [`info`](#info) lists the names |
+| `it runs alone and may exceed the budget` | A chunk needs more than the memory | A `chunk`, or a smaller one, or more `--memory` |
+| `nothing is converted` | A raster and the points have different CRS | Bring one to that of the other with another program |
+| `it seems to be cut short, as by a broken download` | The LAZ file is damaged | Fetch it again |
+| `without it a query decodes the whole file` | The `.lax` index does not fit its file. The result is right, but takes longer | [`write_lax`](#write_lax) with `overwrite` |
+
+**A terrain model by files** often gives the first two of these, and a
+`transform_with` after it the third. Whether to worry goes by the numbers. Four
+real tiles side by side, 455 m by 455 m together, gave 145 cells that points
+could change and 4,825 without a value, of 200,000. With all points in the
+buffer 39 of the 145 did change, half of them by less than 40 cm and the most by
+1.3 m, and 468 of the 4,825 got a value; the others lie beyond the ground points
+at the outer edge, and no buffer gives them one. On a tile with a lake, in
+squares of 100 m, a `buffer` of 60 in place of 20 made all cells right that had
+a value. So a small number along the edges is no reason to run again, and for a
+lake, a quarry or a wide roof across an edge give a `buffer` as wide as it is.
+
 ## From R or Python
 
-The JSON of this reference is the format that lasR writes, for each run. In R its
-own function for that, which is not part of its documented interface, writes it
-without a run:
+The JSON of this reference is the format that lasR writes, for each run. In R
+its own function for that, which is not part of its documented interface, writes
+it without a run:
 
 ```text
 pipeline <- reader() + classify_with_sor() + delete_noise() + dtm(1, ofile = "dtm.tif")
@@ -2544,7 +2592,8 @@ In Python, `pipeline.set_files(["tiles/"])` and
 
 - Name every file that you want. The functions of lasR put a file without a name
   into the temporary directory of R, and that path is then in the JSON.
-- The result is JSON with the names of the files, where `exec()` gives R objects.
+- The result is JSON with the names of the files, where `exec()` gives R
+  objects.
 - A default in this reference is that of a key that the JSON does not have. The
   functions of lasR write nearly every key, some with another value:
 
