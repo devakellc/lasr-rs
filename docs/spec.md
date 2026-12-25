@@ -3798,7 +3798,13 @@ needs no native code (section 12, V5).
   the keys. Not kept is how it holds to its memory (D370): points are not
   sampled as they come, no octant is closed when the budget is spent, and no
   large node is left unsorted. The hash is another one, so that the points of a
-  node differ from those of lasR's, and their density does not.
+  node differ from those of lasR's, and their density does not. A node of the
+  deepest level takes what reaches it and can have more points than
+  `max_points_per_chunk`. As in lasR a file with such nodes is written, with one
+  warning at its end, which gives their number and the points of the largest; of
+  the files of chunks four are named and the others counted. lasR also warns
+  when the grid of `density` has more cells than `max_points_per_chunk` and is
+  made smaller (IO-64); lasr-rs does that in silence.
 - **IO-64.** Keys of `write_las` for COPC, as on that branch: `density` (64,
   128, 256 or 512, which lasR's builder always writes; 128 when absent, the
   default of the branch's experimental writer, while its default writer and

@@ -304,6 +304,26 @@ pub(super) struct Copc {
     of_chunk: (Option<Apart>, u64, Extents),
 }
 
+/// What there is to say of a file that was made.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Told {
+    /// The bytes by which its memory was too little.
+    pub(super) over: u64,
+    pub(super) crowded: Option<Crowded>,
+}
+
+/// The nodes of more points than are asked for, which only those of the deepest level
+/// can have: no level is below them that would take some.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Crowded {
+    pub(super) nodes: u64,
+    /// The points of the largest.
+    pub(super) largest: u64,
+    /// The most that are asked for.
+    pub(super) most: u64,
+    pub(super) deepest: u32,
+}
+
 impl Copc {
     /// Creates the file, under a temporary name, and the scratch file beside it.
     pub(super) fn create(
@@ -378,13 +398,13 @@ impl Copc {
     }
 
     /// Samples the points and writes the file. Not on the pool, which does the
-    /// work. With the file, the bytes by which its memory was too little.
+    /// work.
     pub(super) fn finish(
         mut self,
         points: u64,
         pool: &Pool,
         check: &Check<'_, Error>,
-    ) -> Result<(OutputFile, Written, u64), Error> {
+    ) -> Result<(OutputFile, Written, Told), Error> {
         let bounds = self.bounds();
         self.check_box(bounds)?;
         let tree = self.file.tree(self.points, bounds);
@@ -395,8 +415,12 @@ impl Copc {
         let nodes = File {
             plan: &self.file.plan,
             out: Mutex::new(&mut self.out),
+            most: tree.most() as u64,
+            crowded: AtomicU64::new(0),
+            largest: AtomicU64::new(0),
         };
         let over = (input.input).finish(&tree, memory, pool.own(), &nodes, check)?;
+        let crowded = nodes.crowded(tree.deepest());
         let octree = Octree {
             center: tree.space().center(),
             halfsize: tree.space().halfsize(),
@@ -404,7 +428,7 @@ impl Copc {
         };
         let (out, written) = self.out.finish(&octree, points)?;
         let (out, written) = write::ready(out, &self.path, written)?;
-        Ok((out, written, over))
+        Ok((out, written, Told { over, crowded }))
     }
 
     /// What there is for the passes and for sampling on so many threads: what the
@@ -472,6 +496,23 @@ fn resident() -> Option<u64> {
 struct File<'a> {
     plan: &'a CopcPlan,
     out: Mutex<&'a mut CopcWriter<BufWriter<OutputFile>>>,
+    /// The most points that a node is to have.
+    most: u64,
+    /// The nodes that have more, and the points of the largest.
+    crowded: AtomicU64,
+    largest: AtomicU64,
+}
+
+impl File<'_> {
+    fn crowded(&self, deepest: u32) -> Option<Crowded> {
+        let nodes = self.crowded.load(Ordering::Relaxed);
+        (nodes > 0).then(|| Crowded {
+            nodes,
+            largest: self.largest.load(Ordering::Relaxed),
+            most: self.most,
+            deepest,
+        })
+    }
 }
 
 impl Nodes<Error> for File<'_> {
@@ -492,7 +533,12 @@ impl Nodes<Error> for File<'_> {
     }
 
     fn end(&self, node: NodeEncoder) -> Result<EncodedNode, Error> {
-        Ok(node.end()?)
+        let node = node.end()?;
+        if node.points() > self.most {
+            self.crowded.fetch_add(1, Ordering::Relaxed);
+            self.largest.fetch_max(node.points(), Ordering::Relaxed);
+        }
+        Ok(node)
     }
 
     fn held(&self, node: &EncodedNode) -> u64 {

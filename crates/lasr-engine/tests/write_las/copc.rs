@@ -116,8 +116,12 @@ fn a_file_says_when_its_memory_was_too_little() {
         assert_eq!(done.error, None);
         (dir.read("all.copc.laz"), done.warnings)
     };
-    let (whole, none) = written(CopcMemory::default());
-    assert_eq!(none, [""; 0]);
+    let (whole, told) = written(CopcMemory::default());
+    // Of its large nodes alone, which are the same when they are sorted in parts.
+    let [large] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(large.contains("nodes have more points"), "{large}");
     let little = CopcMemory { all: 0, ..NONE };
     for copc in [
         little,
@@ -128,6 +132,7 @@ fn a_file_says_when_its_memory_was_too_little() {
     ] {
         let (same, warnings) = written(copc);
         assert!(same == whole);
+        assert!(warnings.contains(large), "{warnings:?}");
         let said = warnings
             .iter()
             .filter(|w| w.contains("exceeded the budget"));

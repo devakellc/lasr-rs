@@ -117,6 +117,8 @@ pub(super) struct Written {
     /// Its path from then on.
     path: Option<OutputPath>,
     warning: Option<WriteWarning>,
+    /// That nodes of the file have too many points.
+    crowded: Option<WriteWarning>,
 }
 
 /// What the run wrote.
@@ -129,6 +131,8 @@ pub(super) struct Sum {
     ready: Option<ReadyFile>,
     /// The spatial indexes that lay beside files of chunks.
     indexes: usize,
+    /// The files of chunks with nodes of too many points.
+    crowded: usize,
 }
 
 impl<'c> Execute for WriteLas<'_, 'c> {
@@ -220,6 +224,7 @@ impl<'c> Execute for WriteLas<'_, 'c> {
     fn commit(&self, _: &StageChunk<'_>, written: &mut Written) -> Result<(), Error> {
         if let Some(file) = written.file.take() {
             let path = file.path().clone();
+            written.crowded = file.crowded();
             written.warning = file.commit()?;
             written.path = Some(path);
         }
@@ -246,6 +251,12 @@ impl<'c> Execute for WriteLas<'_, 'c> {
                 run.warn(warning);
             }
         }
+        if let Some(warning) = written.crowded {
+            sum.crowded += 1;
+            if sum.crowded <= MAX_WARNINGS_PER_KIND {
+                run.warn(warning);
+            }
+        }
         Ok(())
     }
 
@@ -253,7 +264,8 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         if let Some((merged, _)) = &self.merged {
             match merged.finish(sum.points, run.pool(), &|| run.check())? {
                 MergedEnd::Ready(file) => {
-                    file.warning().into_iter().for_each(|w| run.warn(w));
+                    let told = file.warning().into_iter().chain(file.crowded());
+                    told.for_each(|w| run.warn(w));
                     sum.ready = Some(file);
                 }
                 MergedEnd::NotWritten(warning) => run.warn(warning),
@@ -271,6 +283,10 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         let more = sum.indexes.saturating_sub(MAX_WARNINGS_PER_KIND);
         if more > 0 {
             run.warn(WriteWarning::IndexesLeft { count: more });
+        }
+        let more = sum.crowded.saturating_sub(MAX_WARNINGS_PER_KIND);
+        if more > 0 {
+            run.warn(WriteWarning::CrowdedFiles { count: more });
         }
         Ok(Some(StageResult::WriteLas(sum.files)))
     }

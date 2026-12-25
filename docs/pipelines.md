@@ -1443,8 +1443,8 @@ Writes the points to LAS, LAZ or COPC files, by the extension of the name.
 | `gps_time_type` | what the headers say | `week` or `adjusted`: the encoding of the GPS times, for sources whose headers give a wrong one. It changes no time |
 | `density` | 128 | COPC: how fine the levels are above the deepest: 64, 128, 256 or 512. A node has a grid of twice as many cells along each side, at most the square root of `max_points_per_chunk`, with one point in a cell |
 | `max_depth` | chosen from the points | COPC: the deepest level of the octree, 0 to 16 |
-| `max_extra_depth` | 1 | COPC: how many levels deeper than `max_depth`, or than was chosen, a part with many points may go, 0 to 16; -1 for as many as it takes |
-| `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100 |
+| `max_extra_depth` | 1 | COPC: how many levels deeper than was chosen a part with many points may go, 0 to 16; -1 for as many as it takes. With `max_depth` it has no effect |
+| `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100. Nodes of the deepest level may have more |
 | `bbox` | that of the points | COPC: the box of the octree, xmin, ymin, zmin, xmax, ymax and zmax. It must hold every point |
 
 It needs a reader before it.
@@ -1506,8 +1506,15 @@ size of the points without compression, 30 bytes for each and more with colours
 or extra attributes: some 1.4 GB for 45 million points, five times the COPC
 file. It is gone at the end of the run, whatever that is. Writing COPC wants a
 `--memory` of about 1 GiB for 8 threads and 2 GiB for 32; with less it can take
-more than it was given, and a warning says so. The same points give
-the same file, in whatever order they come:
+more than it was given, and a warning says so.
+
+A warning also names a file with nodes of more points than
+`max_points_per_chunk`, which only the deepest level can have. The file is valid,
+but a viewer loads such a node whole: with a few points too many there is nothing
+to do, and with many times as many a larger `max_depth` divides the node, unless
+its points lie in one place.
+
+The same points give the same file, in whatever order they come:
 
 ```json
 {

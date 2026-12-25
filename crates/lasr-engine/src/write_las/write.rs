@@ -9,7 +9,7 @@ use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_io::las::{LasWriter, Mark, Piece, Run, Written};
 
-use super::copc::{Copc, CopcMemory, Points, Records};
+use super::copc::{Copc, CopcMemory, Points, Records, Told};
 use super::gather::{self, Held};
 use super::plan::LasFile;
 use super::{WriteError, WriteWarning};
@@ -71,19 +71,19 @@ impl Writer {
         pool: &Pool,
         check: &Check<'_, Error>,
     ) -> Result<ReadyFile, Error> {
-        let (file, written, over) = match self {
+        let (file, written, told) = match self {
             Self::Las(writer) => {
                 let (out, written) = writer.finish(points)?;
                 let path = out.get_ref().output().clone();
                 let (file, written) = ready(out, &path, written)?;
-                (file, written, 0)
+                (file, written, Told::default())
             }
             Self::Copc(copc) => copc.finish(points, pool, check)?,
         };
         Ok(ReadyFile {
             file,
             written,
-            over,
+            told,
         })
     }
 }
@@ -183,17 +183,28 @@ pub(super) fn ready(
 pub struct ReadyFile {
     file: OutputFile,
     written: Written,
-    /// The bytes by which the memory of a COPC file was too little.
-    over: u64,
+    /// What there is to say of a COPC file.
+    told: Told,
 }
 
 impl ReadyFile {
     /// That the memory was too little for a COPC file, which may have taken more
     /// (IO-66).
     pub fn warning(&self) -> Option<WriteWarning> {
-        (self.over > 0).then(|| WriteWarning::Memory {
+        (self.told.over > 0).then(|| WriteWarning::Memory {
             file: printable(self.path().name()).into_owned(),
-            more: self.over,
+            more: self.told.over,
+        })
+    }
+
+    /// That nodes of a COPC file have more points than were asked for (IO-63).
+    pub fn crowded(&self) -> Option<WriteWarning> {
+        self.told.crowded.map(|crowded| WriteWarning::Crowded {
+            file: printable(self.path().name()).into_owned(),
+            nodes: crowded.nodes,
+            largest: crowded.largest,
+            most: crowded.most,
+            deepest: crowded.deepest,
         })
     }
 

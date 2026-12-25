@@ -285,7 +285,8 @@ fn run_planned(
                 .map_err(|e| e.to_string())?;
             let warning = match end {
                 MergedEnd::Ready(ready) => {
-                    done.warnings.extend(ready.warning().map(|w| w.to_string()));
+                    let told = ready.warning().into_iter().chain(ready.crowded());
+                    done.warnings.extend(told.map(|w| w.to_string()));
                     ready.commit().map_err(|e| e.to_string())?
                 }
                 MergedEnd::NotWritten(warning) => Some(warning),
