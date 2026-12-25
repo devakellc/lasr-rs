@@ -239,13 +239,15 @@ from which the other recipes can then read:
   [`classify_with_ptd`](#classify_with_ptd) is another way.
 
 **The ground that is found depends on what is in a chunk**, and the terrain
-model with it, not only along the edges. Four real tiles by files, against all
-four in one chunk: 2,867 of 201,763 cells of 1 m differ by more than half a
-metre, by 3 m at most. A hilly tile in four squares, against the whole: 8,239 of
-81,289 cells, by 6.4 m at most. A `buffer` of 50 changed little. With the ground
-that the files came with it was 17 and 7 cells. So give no `chunk`, keep the
-files as large as they are, and look at the model before you use it, on slopes
-most of all.
+model with it, all over the chunk and not only along its edges, as in lasR: the
+cloth starts at the lowest point that the chunk reads, and so meets the ground
+at another speed. Four real tiles by files, against all four in one chunk: 2,867
+of 201,763 cells of 1 m differ by more than half a metre, by 3 m at most. A
+hilly tile in four squares, against the whole: 8,239 of 81,289 cells, by 6.4 m
+at most. A larger `buffer` is no cure: one of 50 changed little. With the
+ground that the files came with it was 17 and 7 cells. So use the ground that
+the files came with where there is one, look at the model before you use it, on
+slopes most of all, and do not compare models from runs with other chunks.
 
 ### Terrain, heights and trees in one run
 
