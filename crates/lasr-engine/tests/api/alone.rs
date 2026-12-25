@@ -87,6 +87,8 @@ fn no_thread_is_left_after_a_run() {
     let good = pipeline(&text(&[&data("pdrf6/dataset.las")], 10.0, &stage));
     let flood = pipeline(&flood(&scratch));
     let failing = pipeline(&text(&[&bad], 0.0, r#"{"algoname": "summarise"}"#));
+    // After it a run has a thread that looks at the memory to the end (EN-28).
+    drop(std::hint::black_box(vec![1_u8; 1 << 30]));
     let (before, state_before) = (threads(), state());
     let check = |outcome: &Outcome, kind| {
         let after = threads();

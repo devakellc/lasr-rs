@@ -254,10 +254,15 @@ impl Peak {
                 }
             };
             // Without a thread it is looked at once more, at the end.
-            let _ = thread::Builder::new().spawn_scoped(scope, looks);
-            // Dropped after the work, also when that panics.
-            let _ended = ended;
-            work()
+            let watcher = thread::Builder::new().spawn_scoped(scope, looks);
+            let done = work();
+            // Dropped too when the work panics.
+            drop(ended);
+            // The scope waits for the closure alone, and the thread is to be gone (BN-5).
+            if let Ok(watcher) = watcher {
+                let _ = watcher.join();
+            }
+            done
         })
     }
 
