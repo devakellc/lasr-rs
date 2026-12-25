@@ -138,11 +138,17 @@ and frees the run. A test runs it as it stands here.
 import json, sys
 from ctypes import CDLL, POINTER, byref, c_char_p, c_int32, c_uint32, c_void_p
 
+class Run(c_void_p):
+    def close(self):  # stops it first, if it still goes on; may be called twice
+        run, self.value = self.value, None
+        lasr.lasr_run_free(run)
+    __del__ = close
+
 lasr = CDLL(sys.argv[1])  # target/release/liblasr_capi.so, .dylib or lasr_capi.dll
 for name, gives, *takes in [
     ("lasr_pipeline_from_file", c_void_p, c_char_p),
     ("lasr_pipeline_free", None, c_void_p),
-    ("lasr_run_start", c_void_p, c_void_p, c_char_p),
+    ("lasr_run_start", Run, c_void_p, c_char_p),
     ("lasr_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
     ("lasr_run_error", c_char_p, c_void_p), ("lasr_run_result", c_char_p, c_void_p),
     ("lasr_run_stop", None, c_void_p), ("lasr_run_free", None, c_void_p)]:
@@ -150,10 +156,11 @@ for name, gives, *takes in [
     function.restype, function.argtypes = gives, takes
 
 def run(path, options={}, show=print):
-    pipeline = lasr.lasr_pipeline_from_file(path.encode())
-    handle = lasr.lasr_run_start(pipeline, json.dumps(options).encode())
-    lasr.lasr_pipeline_free(pipeline)
+    handle = None
     try:
+        pipeline = lasr.lasr_pipeline_from_file(path.encode())
+        handle = lasr.lasr_run_start(pipeline, json.dumps(options).encode())
+        lasr.lasr_pipeline_free(pipeline)
         event = c_char_p()
         while (came := lasr.lasr_run_next(handle, 100, byref(event))) != 2:  # LASR_ENDED
             if came == 1:  # LASR_EVENT
@@ -162,7 +169,8 @@ def run(path, options={}, show=print):
             raise RuntimeError(error.decode())
         return json.loads(lasr.lasr_run_result(handle))
     finally:
-        lasr.lasr_run_free(handle)  # stops it first, if it still goes on
+        if handle:
+            handle.close()
 
 print(json.dumps(run(sys.argv[2], {"threads": 2})))
 ```
@@ -173,8 +181,14 @@ python3 binding.py target/release/liblasr_capi.so pipeline.json
 
 - **To stop.** Ctrl-C comes at the latest after the 100 ms, as
   `KeyboardInterrupt`. `finally` then stops the run, waits until it has removed
-  what it had begun, and frees it. A button in a window calls `lasr_run_stop`
+  what it had begun, and frees it. It can also come while `lasr_run_start`
+  works, before the run has a name: that is what the class `Run` is for, which
+  frees a run that nobody holds. A button in a window calls `lasr_run_stop`
   instead, from any thread, and the loop ends by itself.
+- **At the end of the program** a run that still goes on ends with it, and leaves
+  the files that it had begun, whose names end in `.part`. It happens in Python to
+  a run in a daemon thread, and to one that nobody closed: close each run, and
+  start none in a daemon thread. R frees what is left by its finalisers.
 - **What went wrong** is always in `lasr_run_error`, also a file that is no
   pipeline and a wrong option: there is one place to look. A run that lost some
   chunks (`keep-going`) has an error and a result both; who wants that result
@@ -189,7 +203,9 @@ cannot call the library without a small file in C:
 [shim.R](../tools/bindings/shim.R) to call it. The two show what is different
 there: R asks for an interrupt by `R_CheckUserInterrupt`, which leaves a function
 by a jump, so that the run would go on; `R_ToplevelExec` around it catches that.
-lasR's own tests of R and Python run through both (P6c-2).
+R reads a number as a double, so that an integer beyond 2^53 is rounded; in a
+result only the `bin` of a histogram with absurdly narrow bins gets there. lasR's
+own tests of R and Python run through both (P6c-2).
 
 ## The tests
 

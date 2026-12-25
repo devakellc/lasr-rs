@@ -24,7 +24,7 @@ tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
 | [run.sh](run.sh), [inside.sh](inside.sh) | The steps above; what runs in the image, without a network |
 | [tests.R](tests.R), [ours.py](ours.py) | Run lasR's tests, with the one call to its engine replaced |
 | [shim.R](shim.R), [shim.c](shim.c), [shim.py](shim.py) | Run a pipeline through the C interface: what a package of R and a module of Python would have |
-| [stop.py](stop.py) | Ctrl-C in the middle of a run of R and of Python: the run ends and leaves no file, and the process goes on |
+| [stop.py](stop.py) | Ctrl-C in the middle of a run of R and of Python, and in Python while one starts, also with the binding that the documents show: the run ends and leaves no file, and the process goes on; and an error of the function that shows the events |
 | [call.py](call.py) | Runs lasr-rs, and gives the result to R in the shape lasR gives it |
 | [known.py](known.py), [known.tsv](known.tsv), [test_known.py](test_known.py) | The list of all tests and of what each gives, the check, and its own test |
 
