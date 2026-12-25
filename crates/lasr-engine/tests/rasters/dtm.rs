@@ -1318,17 +1318,17 @@ fn cells_of_chunks_without_points_are_counted() {
         let chunks = of(json!({"chunk": 20, "buffer": 1}), json!({}), keep_going);
         assert_eq!(has_value(&chunks.image("a.tif")), 200);
         assert!(counted(&chunks) >= 800, "{:?}", chunks.warnings);
-        // No point is left at all, and no chunk knows it.
+        // No point is left at all: no chunk knows it, but the run does, and says so (D455).
         let filter = json!({"filter": ["Classification == 9"]});
         let none = of(json!({"chunk": 20, "buffer": 1}), filter, keep_going);
         let image = none.image("a.tif");
-        let cells = image.size[0] * image.size[1];
-        assert_eq!((has_value(&image), counted(&none)), (0, cells));
+        assert_eq!((has_value(&image), counted(&none)), (0, 0));
+        assert!(none.warnings[0].contains("there is no triangle in the whole run"));
     }
 }
 
-/// Each cell of a run counts once, however it is cut: here none is sure, since no chunk
-/// has a point.
+/// Each cell of a run counts once, however it is cut: here none is sure, since the run has
+/// one point.
 #[test]
 fn each_cell_counts_once() {
     let mut points = Vec::new();
@@ -1343,7 +1343,7 @@ fn each_cell_counts_once() {
         let dir = Dir::new();
         let stages = json!([
             {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t",
-                "filter": ["Classification == 9"]},
+                "filter": ["X <= 0", "Y <= 0"]},
             {"algoname": "rasterize", "connect": "t", "res": 1.7, "output": dir.text("a.tif")},
         ]);
         let catalog = json!({"chunk": chunk, "buffer": 1});

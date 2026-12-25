@@ -808,7 +808,11 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
             true,
         );
         let whole = over(&tiles(), &json!({"chunk": 1_000_000}), stages.clone());
-        let whole = left(&whole, attribute, 1);
+        let mut whole = left(&whole, attribute, 1);
+        // With a `max_edge` of 8 no triangle counts, which the run says (D455).
+        let is_of_nothing = |w: &String| w.contains("there is no triangle in the whole run");
+        assert_eq!(whole.warnings.iter().any(is_of_nothing), max_edge == 8.0);
+        whole.warnings.retain(|w| !is_of_nothing(w));
         assert_eq!(whole.warnings, [""; 0]);
         let right: BTreeMap<_, _> = (whole.points.iter())
             .map(|(place, value)| (place.map(f64::to_bits), *value))
@@ -821,7 +825,7 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
             json!({"chunk": 30, "buffer": 45}),
             json!({"buffer": 1000}),
         ] {
-            let [one, more] = [1, 8].map(|threads| {
+            let [mut one, more] = [1, 8].map(|threads| {
                 left(
                     &over(&tiles(), &catalog, stages.clone()),
                     attribute,
@@ -829,6 +833,7 @@ fn a_triangulation_gives_in_chunks_what_one_chunk_gives() {
                 )
             });
             assert_eq!(one.warnings, more.warnings);
+            one.warnings.retain(|w| !is_of_nothing(w));
             assert!(one.by_place() == more.by_place(), "{catalog}");
             assert_eq!(one.points.len(), whole.points.len());
             let differ = (one.points.iter())
