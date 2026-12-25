@@ -408,7 +408,7 @@ with evidence; the step is named.
 | D367 | The need of `svd` and `neighborhood_metrics` when `k` alone is given | 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond (ST-35). Answers OQ-357 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D368 | `svd` where there is no direction | Not a number for the normal, the inclination and `coeff`, and for the ratios as in lasR (FX-35). Answers OQ-358 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D369 | The `density` of the COPC writer when the key is absent | 128, which has the meaning of the writer whose rule is kept (IO-63); lasR's default writer has 256. Answers OQ-21 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D370 | How the COPC writer keeps to its memory | The points wait for the end of the input, in memory and beyond a share of the budget in a scratch file, and are then sampled with the rule of lasR's writer. The nodes depend on the points alone, not on their order, the budget or the threads. When the headers foretell the octree, the first depths are sampled as the points come, so that a point goes to the disk once; a wrong forecast costs time and changes nothing. The condition: on the benchmark tile of 45 million points, as it is, shuffled and sorted by GPS time, with a budget of about 600 MB, it takes no more wall time than lasR beside it on the same machine; otherwise closing octants, as lasR does, is looked at again. The measurement, a series of runs with the three orders, waits for the owner's word. Answers OQ-380 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D370 | How the COPC writer keeps to its memory | The points wait for the end of the input, in memory and beyond a share of the budget in a scratch file, and are then sampled with the rule of lasR's writer. The nodes depend on the points alone, not on their order, the budget or the threads. When the headers foretell the octree, the first depths are sampled as the points come, so that a point goes to the disk once; a wrong forecast costs time and changes nothing. The condition: on the benchmark tile of 45 million points, as it is, shuffled and sorted by GPS time, with a budget of about 600 MB, it takes no more wall time than lasR beside it on the same machine; otherwise closing octants, as lasR does, is looked at again. Run once beside lasR, on the tile as it is with one thread each, at a busy machine: 125 s against 172 s; the series with the three orders waits for the owner's word. Answers OQ-380 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D371 | `version` and `pdrf` of a COPC file | `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields; a `version` other than 4 is refused with the pipeline. Answers OQ-381 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D372 | Values of the keys of COPC that make no octree | −1 is an absent value for `max_depth`, `max_extra_depth` and `max_points_per_chunk` with the meaning it has in lasR; any other value outside 0 to 16, 0 to 16 and 100 to 2,147,483,647, and a `density` other than 64, 128, 256 and 512, is refused with the pipeline. Answers OQ-382 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D373 | The order of the nodes in a COPC file | The subtrees of depth 3 one after the other, by X, Y and Z, and the depths 0 to 2 after them by depth, X, Y and Z. Each subtree is ordered in the same way: the subtrees three depths below its root, then the depths above those; where the octree ends earlier, its deepest nodes stand for them. The budget, which decides how much of a subtree is sampled at once, therefore does not show in the file. Answers OQ-383 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -4033,7 +4033,13 @@ needs no native code (section 12, V5).
   the keys. Not kept is how it holds to its memory (D370): points are not
   sampled as they come, no octant is closed when the budget is spent, and no
   large node is left unsorted. The hash is another one, so that the points of a
-  node differ from those of lasR's, and their density does not.
+  node differ from those of lasR's, and their density does not. A node of the
+  deepest level takes what reaches it and can have more points than
+  `max_points_per_chunk`. As in lasR a file with such nodes is written, with one
+  warning at its end, which gives their number and the points of the largest; of
+  the files of chunks four are named and the others counted. lasR also warns
+  when the grid of `density` has more cells than `max_points_per_chunk` and is
+  made smaller (IO-64); lasr-rs does that in silence.
 - **IO-64.** Keys of `write_las` for COPC, as on that branch: `density` (64,
   128, 256 or 512, which lasR's builder always writes; 128 when absent, the
   default of the branch's experimental writer, while its default writer and
@@ -4068,7 +4074,15 @@ needs no native code (section 12, V5).
   not fit. A run that is stopped ends within a second or so also while the
   points are sampled. Points beyond the memory go to a
   scratch file beside the output, without a name where the system allows that;
-  the disk needed is about the uncompressed size of the points.
+  the disk needed is about the uncompressed size of the points. The threads that
+  encode the points of a chunk also take them into the octree, all into the same
+  one, in whatever order they come; what that needs for each thread counts too.
+  The scratch file is written by a thread of its own, for which at most 8 MiB
+  wait beside what these threads gave last; a chunk that gives more is held back.
+  An error of that thread ends the run.
+  A node of more points than `max_points_per_chunk`, as a small `max_depth` makes
+  it, counts in full, and its compressed form is held until it is written: the
+  warning says by how much that was more than there is.
 - **IO-67.** The level of detail does not depend on the order of the input.
   For the same points in file order, sorted by GPS time, and shuffled, each
   with a tight budget: the cumulative point count per depth agrees within
@@ -10309,6 +10323,15 @@ P5a-1b, the file of the COPC writer (2026-12-24):
 - After the review the range of GPS times is that of all points (D392).
 - New: D392, V423, V424, OQ-397 to OQ-399. The list of assertions in section 10a
   of the plan has the numbers of the checker, `crates/lasr-io/tests/copc_check`.
+
+P5a-1c, the input of the octree (2026-12-24):
+
+- IO-66 says which threads take the points of a COPC file and which one writes
+  its scratch file, and what of that counts in the memory. The points no longer
+  pass through the ordered output of the run (EN-30): the octree is the same in
+  any order. No byte of a file changes.
+- IO-66 also counts a node of more points than `max_points_per_chunk` in full, and
+  the run says when the budget does not hold it.
 
 After lasR's own tests, the outline of a `spikefree` (2026-12-24):
 

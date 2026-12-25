@@ -104,8 +104,6 @@ struct Cells {
     low: [f64; 2],
     /// The side of a cell.
     size: f64,
-    /// The edges between the octants below.
-    middle: [f64; 3],
 }
 
 /// An octant and the points it holds.
@@ -189,7 +187,6 @@ impl Tree {
         Cells {
             low: [cube[0], cube[1]],
             size: self.space.size(key.depth) / f64::from(self.grid),
-            middle: self.space.middle(key),
         }
     }
 
@@ -271,9 +268,18 @@ impl Tree {
         check: &Check<'_, E>,
     ) -> Result<(), E> {
         let at = |i: u32| self.at(records, i);
+        // What decides nearly always lies beside the numbers of the points.
+        let key = |&i: &u32| (order_key(at(i)), i);
         points.par_chunks_mut(PIECE).try_for_each(|piece| {
             check()?;
-            piece.sort_unstable_by(|&a, &b| order(at(a), at(b)));
+            let mut keys: Vec<((u64, u64), u32)> = piece.iter().map(key).collect();
+            keys.sort_unstable_by(|a, b| {
+                let whole = || order(at(a.1), at(b.1));
+                a.0.cmp(&b.0).then_with(whole)
+            });
+            for (point, (_, i)) in piece.iter_mut().zip(keys) {
+                *point = i;
+            }
             Ok(())
         })?;
         if points.len() <= PIECE {
@@ -284,6 +290,7 @@ impl Tree {
         let next = |piece: usize, from: &mut std::iter::Copied<std::slice::Iter<'_, u32>>| {
             let point = from.next()?;
             Some(Reverse(Next {
+                key: order_key(at(point)),
                 record: at(point),
                 point,
                 piece,
@@ -323,11 +330,17 @@ impl Tree {
         let mut out = Vec::with_capacity(points.len() * self.record);
         for some in points.chunks(ASK) {
             check()?;
-            for &i in some {
-                out.extend_from_slice(self.at(records, i));
-            }
+            self.copy(records, some, &mut out);
         }
         Ok(out)
+    }
+
+    /// Puts the records of these numbers behind others.
+    fn copy(&self, records: &[u8], points: &[u32], to: &mut Vec<u8>) {
+        to.reserve(points.len() * self.record);
+        for &i in points {
+            to.extend_from_slice(self.at(records, i));
+        }
     }
 
     fn at<'r>(&self, records: &'r [u8], i: u32) -> &'r [u8] {
@@ -400,8 +413,24 @@ fn order(a: &[u8], b: &[u8]) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
+/// The first fields of [`order`] as numbers of the same order: the GPS time, then
+/// the channel, the return, Y and as much of X as there is room for. Records of
+/// equal ones are left to [`order`].
+fn order_key(record: &[u8]) -> (u64, u64) {
+    let mut bytes = [0; 8];
+    bytes.copy_from_slice(&record[22..30]);
+    let time = i64::from_le_bytes(bytes);
+    // As `f64::total_cmp` turns negative numbers around.
+    let time = time ^ (time >> 63) & i64::MAX;
+    let unsigned = |at| u64::from(integer(record, at) as u32 ^ 1 << 31);
+    let (channel, number) = (u64::from(record[15] >> 4 & 3), u64::from(record[14] & 0x0F));
+    let place = unsigned(4) << 26 | unsigned(0) >> 6;
+    (time as u64 ^ 1 << 63, channel << 62 | number << 58 | place)
+}
+
 /// The next point of a sorted piece of an octant, ordered as the file is.
 struct Next<'a> {
+    key: (u64, u64),
     record: &'a [u8],
     point: u32,
     piece: usize,
@@ -409,7 +438,8 @@ struct Next<'a> {
 
 impl Ord for Next<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        order(self.record, other.record)
+        let whole = || order(self.record, other.record);
+        self.key.cmp(&other.key).then_with(whole)
     }
 }
 
