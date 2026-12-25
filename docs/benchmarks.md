@@ -3337,10 +3337,12 @@ compared.
   The result is the same.
 - A thread that waits spins for some 50 µs and then sleeps until the one
   before it is 512 columns ahead. Before, it gave its turn away again and
-  again, up to six million times a cloth. A sign only, from the 36 CPUs while
-  other builds kept them busy, 2026-12-25: medians of 5 pairs in turns, wall
-  and processor time in seconds, in how many pairs the clock was slower now,
-  and the load average of each pair. The builds ran at a lower priority.
+  again: in one run of the table below the system took a thread off its
+  processor up to 16.5 million times, and now 118,000 times. A sign only, from
+  the 36 CPUs while other builds kept them busy, 2026-12-25: medians of 5
+  pairs in turns, wall and processor time in seconds, in how many pairs the
+  clock was slower now, and the load average of each pair. The builds ran at a
+  lower priority.
 
   | Cloth, `cloth_resolution` | Threads | Before | Now | Slower now | Load |
   |---|---|---|---|---|---|
@@ -3373,6 +3375,27 @@ compared.
   processor time rise. By the clock the spread is wide, and with 2 threads
   nothing is gained. Of the quietest pairs, at a load of 123 to 160, some with 8
   and 16 threads were slower now, the worst 23.1 s for 18.0.
+
+  **By the clock this table is no proof of a gain.** Runs that were held to
+  some of the processors, which other builds used too, were slower now. From
+  the review, 2026-12-25, the clouds of `csf_threads.py` with 20 iterations, 4
+  to 6 pairs in turns at a load of 83 to 294, time by the clock now to before:
+
+  | Cloth | Threads | Processors | Now to before | Slower now |
+  |---|---|---|---|---|
+  | square, 0.25 m | 8 | 8 | 1.57 | 4 of 4 |
+  | square, 0.25 m | 16 | 16 | 1.20 | 4 of 4 |
+  | narrow, 0.5 m | 8 | 8 | 1.15 | 5 of 6 |
+  | narrow, 0.5 m | 16 | 8 | 1.23 | 6 of 6 |
+  | narrow, 0.5 m | 32 | 8 | 1.31 | 6 of 6 |
+  | narrow, 0.5 m | 16 | 16 | 1.18 | 5 of 6 |
+  | narrow, 0.5 m | 16 | all 36 | 0.91 | |
+  | narrow, 0.5 m | 32 | all 36 | 0.94 | |
+
+  The processor time fell by 12 to 39 % in all of them. Probably, and not
+  shown, a thread that keeps asking keeps its share of a busy processor, and one
+  that sleeps leaves it to the other programs. To sleep only until the next
+  columns are ready, and not for 512, changed little (1.56 for the first row).
 - The same on two machines of GitHub with nothing else to do, 2026-12-25: 4
   CPUs of an EPYC 7763, which are 2 cores, and 10 pairs in turns. The square
   cloth is 1 by 1 km at 0.25 m with 20 iterations, the narrow one 2500 by 200 m
@@ -3395,7 +3418,8 @@ compared.
   still differs by 1 to 2 %: so much is not from the sleeping. With 8 threads on
   the 4 CPUs the processor time falls by 13 to 17 %, and the square cloth took
   2 % longer on one of the machines. 8 and 16 threads on as many idle CPUs are
-  still to be measured, with nothing else running, by
+  still to be measured, and OQ-455 waits for that. With nothing else running, on
+  Linux or in WSL2:
 
   ```sh
   python3 tools/bench/csf_threads.py

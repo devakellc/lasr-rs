@@ -5,7 +5,10 @@
 It builds the example `csf` of lasr-algo twice, with `simulation.rs` as it was before
 that change and as it is in HEAD, makes a cloud of a square kilometre from numbers, and
 runs the two in turns with 8, 16 and 1 threads. Nothing else should run meanwhile. The
-arguments ask for other series. All it writes is in `target/csf-threads`.
+arguments ask for other series. After Ctrl-C it gives the table of the pairs so far.
+
+It runs on Linux and in WSL2 only, and needs git with the history of the repository, tar
+and cargo. All it writes is in `target/csf-threads`, which it removes at the end.
 """
 
 import argparse
@@ -29,6 +32,34 @@ CLOUDS = {
     "square": (1000, 1000, 3_000_000, 0.25, 20),
     "narrow": (2500, 200, 300_000, 0.5, 100),
 }
+
+
+# One thread never waits, and still differed by as much between the two programs.
+NOISE = 0.02
+
+
+def processors():
+    """How many this program may use."""
+    return len(os.sched_getaffinity(0))
+
+
+def check(names):
+    """Ends with a sentence when something is missing, before anything is built."""
+    if sys.platform != "linux":
+        sys.exit("This runs on Linux and in WSL2 only.")
+    for name in names:
+        if name not in CLOUDS:
+            sys.exit(f"There is no cloud '{name}', only {' and '.join(CLOUDS)}.")
+    for program in ("git", "tar", "cargo"):
+        if not shutil.which(program):
+            sys.exit(f"The program {program} is not found.")
+    for commit in (BEFORE, "HEAD"):
+        known = ["git", "cat-file", "-e", f"{commit}:{FILE}"]
+        if subprocess.run(known, cwd=ROOT, stderr=subprocess.DEVNULL).returncode:
+            sys.exit(
+                f"The commit {commit} is not in this clone: `git fetch --unshallow`"
+                " gets the history of a shallow one."
+            )
 
 
 def output(*command, **more):
@@ -94,18 +125,52 @@ def run(program, path, name, threads, iterations):
     return float(found[1]), usage.ru_utime, usage.ru_stime, int(found[2])
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--clouds", default="square")
-    parser.add_argument("--threads", default="8,16,1")
-    parser.add_argument("--pairs", type=int, default=10)
-    parser.add_argument("--iterations", type=int, help="instead of those of the cloud")
-    given = parser.parse_args()
+def verdict(ratios):
+    """What the pairs say by the clock."""
+    if len(ratios) < 5:
+        return "too few pairs to tell"
+    middle, most = statistics.median(ratios), 0.8 * len(ratios)
+    if middle > 1 + NOISE and sum(r > 1 for r in ratios) >= most:
+        return f"SLOWER now by {middle - 1:.0%}"
+    if middle < 1 - NOISE and sum(r < 1 for r in ratios) >= most:
+        return f"faster now by {1 - middle:.0%}"
+    return "no clear difference"
+
+
+def table(rows):
+    print("\nMedians in seconds: wall, user, system time\n")
+    print("| Cloud | Threads | Before | Now | Now to before, wall | Slower now |")
+    print("|---|---|---|---|---|---|")
+    said = []
+    for (name, count), row in rows.items():
+        # The last pair may lack one of the two.
+        pairs = list(zip(row.get("before", []), row.get("now", [])))
+        if not pairs:
+            continue
+        middle = [
+            ", ".join(f"{statistics.median(p[w][i] for p in pairs):.2f}" for i in range(3))
+            for w in (0, 1)
+        ]
+        ratios = [now[0] / before[0] for before, now in pairs]
+        spread = f"{statistics.median(ratios):.3f} ({min(ratios):.2f} to {max(ratios):.2f})"
+        slower = f"{sum(r > 1 for r in ratios)} of {len(ratios)}"
+        print(f"| {name} | {count} | {middle[0]} | {middle[1]} | {spread} | {slower} |")
+        said.append(f"{name} with {count} threads: {verdict(ratios)}")
+    if not said:
+        print("\nNo pair is done, so this shows nothing.")
+        return
+    print(
+        f"\nBy the clock, {'; '.join(said)}. This holds for this machine and the load"
+        " beside each run above, and says nothing about other machines or about one that"
+        " other programs keep busy."
+    )
+
+
+def series(given, names, threads, rows):
     programs = build()
-    names, threads = given.clouds.split(","), [int(t) for t in given.threads.split(",")]
     paths = {name: cloud(name) for name in names}
-    print(f"{os.cpu_count()} processors, load {os.getloadavg()[0]:.1f}", flush=True)
-    rows, results = {}, {}
+    print(f"{processors()} processors, load {os.getloadavg()[0]:.1f}", flush=True)
+    results = {}
     for pair in range(given.pairs):
         for name in names:
             for count in threads:
@@ -114,7 +179,7 @@ def main():
                     steps = given.iterations or CLOUDS[name][4]
                     one = run(programs[which], paths[name], name, count, steps)
                     if results.setdefault(name, one[3]) != one[3]:
-                        sys.exit("the two find other ground points")
+                        sys.exit("The two find other ground points.")
                     rows.setdefault((name, count), {}).setdefault(which, []).append(one)
                     wall, user, system, _ = one
                     print(
@@ -122,19 +187,34 @@ def main():
                         f" user {user:.2f} system {system:.2f} load {load:.1f}",
                         flush=True,
                     )
-    print("\nMedians in seconds: wall, user, system time\n")
-    print("| Cloud | Threads | Before | Now | Now to before, wall | Slower now |")
-    print("|---|---|---|---|---|---|")
-    for (name, count), row in rows.items():
-        before, now = row["before"], row["now"]
-        middle = [
-            ", ".join(f"{statistics.median(o[i] for o in of):.2f}" for i in range(3))
-            for of in (before, now)
-        ]
-        ratios = [n[0] / b[0] for b, n in zip(before, now)]
-        spread = f"{statistics.median(ratios):.3f} ({min(ratios):.2f} to {max(ratios):.2f})"
-        slower = f"{sum(r > 1 for r in ratios)} of {len(ratios)}"
-        print(f"| {name} | {count} | {middle[0]} | {middle[1]} | {spread} | {slower} |")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--clouds", default="square", help=", ".join(CLOUDS))
+    parser.add_argument("--threads", default="8,16,1")
+    parser.add_argument("--pairs", type=int, default=10)
+    parser.add_argument("--iterations", type=int, help="instead of those of the cloud")
+    given = parser.parse_args()
+    names, threads = given.clouds.split(","), [int(t) for t in given.threads.split(",")]
+    check(names)
+    over = ", ".join(str(t) for t in threads if t > processors())
+    over = over and (
+        f"There are only {processors()} processors for {over} threads: those runs show"
+        " threads that share processors, not what more processors bring."
+    )
+    if over:
+        print(over, flush=True)
+    rows = {}
+    try:
+        series(given, names, threads, rows)
+    except KeyboardInterrupt:
+        print("\nStopped. The pairs so far:")
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+    table(rows)
+    if over:
+        print(over)
 
 
 if __name__ == "__main__":
