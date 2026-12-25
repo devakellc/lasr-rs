@@ -5314,9 +5314,11 @@ git worktree add --detach ../csf-threads FETCH_HEAD
 (cd ../csf-threads && python3 tools/bench/csf_threads.py)
 ```
 
-It needs no lasR, no Docker and no tiles, and writes only to
-`target/csf-threads` there. What is wanted of it is the table at its end and the
-line with the processors and the load, which it prints and does not store.
+It runs on Linux and in WSL 2, and needs no lasR, no Docker and no tiles, but
+the history of the repository: after a shallow clone, `git fetch --unshallow`
+first. It keeps nothing: what is wanted of it is all that the screen shows from
+the line with the processors and the load to the end. After Ctrl-C it still
+gives the table of the pairs that are done.
 
 **To stop**: Ctrl-C, at any point. What was measured until then stays, processes
 and containers end, `/dev/shm` is freed within seconds, and the last line says
