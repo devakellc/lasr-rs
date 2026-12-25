@@ -152,17 +152,18 @@ impl<'c> Spikefree<'c> {
 }
 
 /// The heights of a surface at the centres of these cells, or of those in the region of a
-/// chunk alone (D357).
+/// chunk alone (D357), and whether there is one at any of these cells.
 pub(super) fn patch(
     surface: &Surface,
     layout: &Layout,
     cells: &ChunkCells,
     regions: Option<&Regions>,
-) -> Patch {
+) -> (Patch, bool) {
     let block = cells.block().clone();
     let mut values = vec![0.0; block.len() as usize];
     let (rows, cols) = (block.rows.clone(), block.cols.clone());
     surface.fill(layout.grid(), rows, cols, &mut values);
+    let has_value = values.iter().any(|&value| value != lasr_core::NODATA);
     let mut patch = Patch::of_block(layout, block.clone());
     let is_in = regions.map(|regions| regions.of(&block));
     for (at, (cell, value)) in block.cells().zip(values).enumerate() {
@@ -173,7 +174,7 @@ pub(super) fn patch(
             patch.add(0, slot, value);
         }
     }
-    patch
+    (patch, has_value)
 }
 
 /// The columns of the points in these scales and offsets. X and Y are taken as the

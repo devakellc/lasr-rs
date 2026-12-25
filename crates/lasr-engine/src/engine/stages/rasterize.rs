@@ -539,7 +539,11 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let (metrics, filter) = match values {
             Values::Metrics(metrics, filter) => (metrics, *filter),
             Values::Surface(surface) => {
-                return Ok(vec![spikefree::patch(surface, layout, cells, regions)]);
+                let (patch, has_value) = spikefree::patch(surface, layout, cells, regions);
+                if let (true, Some(nothing)) = (has_value, &self.nothing) {
+                    nothing.has_value();
+                }
+                return Ok(vec![patch]);
             }
         };
         let cloud = Cloud {
@@ -1255,7 +1259,8 @@ impl Execute for Rasterize<'_, '_> {
             return Err(Error::Misused("points without the places of their sources"));
         }
         if let Some(nothing) = &self.nothing {
-            nothing.points(&self.plan.pipeline().stages()[self.index], points);
+            let is_value = matches!(self.makes, Makes::Metrics(..));
+            nothing.points(&self.plan.pipeline().stages()[self.index], points, is_value);
         }
         let check = || chunk.runner().check();
         let spare = chunk.spare();

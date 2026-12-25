@@ -240,6 +240,16 @@ impl Triangulation {
         matches!(self.shape, Shape::Triangles(_))
     }
 
+    /// Whether a triangle counts under the `max_edge`.
+    pub(super) fn keeps_any(&self) -> bool {
+        let Shape::Triangles(all) = &self.shape else {
+            return false;
+        };
+        let delaunay = all.locator.delaunay();
+        let each = (0..delaunay.len() as u32).into_par_iter();
+        each.any(|triangle| delaunay.keeps(triangle, self.max_edge))
+    }
+
     /// The vertices, each with its X, its Y and its value: one for each place that has
     /// points, the highest of them (D249, D336), in no order that means something. Those of a
     /// chunk without triangles are here too.
@@ -784,7 +794,7 @@ impl Execute for Triangulate<'_> {
         let written = written.transpose()?;
         if self.is_taken {
             let of = &made.triangulation;
-            self.nothing.made(!of.is_empty(), of.has_triangles());
+            chunk.runner().compute(|| self.nothing.triangles(of))?;
             chunk.give(made.triangulation)?;
         }
         Ok(written)

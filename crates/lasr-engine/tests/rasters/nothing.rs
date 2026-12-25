@@ -190,6 +190,40 @@ fn the_reason_is_told() {
     );
 }
 
+/// Triangles that `max_edge` leaves out, all of them, and a surface of one point: there are
+/// points, and nothing is made of them.
+#[test]
+fn points_of_which_nothing_is_made_are_told_of() {
+    let small = |max_edge: f64| {
+        let mut stage = triangles("");
+        stage["max_edge"] = json!(max_edge);
+        stage
+    };
+    let start = "stage 3, 'triangulate': there is no triangle in the whole run, and stage 4, ";
+    let stages = |dir: &Dir| json!([small(0.01), heights(dir)]);
+    let end = "'rasterize', gets nothing: its `max_edge` of 0.01 leaves out every triangle";
+    assert_eq!(told(&stages), [format!("{start}{end}")]);
+    let stages = |_: &Dir| json!([small(0.01), with("g", "=")]);
+    let end = "'transform_with', gets nothing: its `max_edge` of 0.01 leaves out every triangle";
+    assert_eq!(told(&stages), [format!("{start}{end}")]);
+    assert_eq!(told(&|dir| json!([small(5.0), heights(dir)])), [""; 0]);
+
+    let surface = |filter: &'static str| {
+        told(&move |dir| {
+            json!([{"algoname": "spikefree", "uid": "r", "res": 2, "freeze_distance": 2,
+                "filter": filter},
+            {"algoname": "focal", "connect": "r", "size": 6, "fun": "mean",
+                "output": dir.text("f.tif")}])
+        })
+    };
+    let start = "stage 3, 'spikefree': there is no cell with a value in the whole run, and \
+                 stage 4, 'focal', gets nothing: ";
+    let end = "its points make no triangle over the centre of a cell";
+    assert_eq!(surface("X <= 0"), [format!("{start}{end}")]);
+    assert_eq!(surface(NOBODY), [format!("{start}{LOOK}")]);
+    assert_eq!(surface(""), [""; 0]);
+}
+
 /// None when one chunk had something, when nobody takes it, when the taker speaks itself
 /// or got the value of a point, and when a chunk failed.
 #[test]
