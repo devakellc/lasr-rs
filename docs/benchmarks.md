@@ -5219,11 +5219,17 @@ turn. `classify_with_csf`, medians of five pairs each:
   so that it becomes vector code in either case, also where the function is kept
   apart from its caller (1.09 of the time).
 - All stages at 76f44a83, one unit by 16, one pair each: 0.81 and 0.76 for the
-  two settings of `classify_with_csf`, 0.90 to 1.04 for the others.
-- A clean `cargo build --release -p lasr-cli -j 6`, once each: 450 s of processor
-  time and 224 s by the clock with one unit at a load of 51, 581 and 315 with 16
-  at a load of 260. The loads differ too much to compare them closely. The
-  program has 21.8 MB in place of 26.0. The jobs on GitHub were not timed.
+  two settings of `classify_with_csf`, 0.90 to 1.04 for the others. Of those that
+  were run again, `neighborhood_metrics`, hard, had 1.05 (9 pairs) and
+  `classify_with_ptd`, hard, 1.05 (5 pairs). Single pairs scatter from 0.76 to
+  1.27, so that no other stage is clearly slower, and up to 5 % is not told apart.
+- With the new loop, at d111a971, one unit by 16 is 1.00 for the hard setting of
+  `classify_with_csf` (9 pairs), and 0.96 and 1.05 for `neighborhood_metrics`,
+  hard (9 pairs each). The setting is a safeguard from here on.
+- A clean `cargo build --release -p lasr-cli -j 4` on the same 4 processors, once
+  each at a load of 15 to 35: 164.5 s by the clock and 358 s of processor time
+  with one unit, 99.5 and 372 with 16. The program has 21.8 MB in place of 26.0.
+  The jobs on GitHub were not timed.
 
 ```sh
 python3 tools/bench/stages.py pairs DIRECTORY one/lasr other/lasr
