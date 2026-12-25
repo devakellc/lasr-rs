@@ -27,7 +27,7 @@ use super::{Error, NONE, Triangle, next, previous};
 use crate::plane::{Plane, Site, orient};
 
 /// The buckets of the hash that are looked at for a point of the hull, or as many as the
-/// hull has points if that is more, which is what a walk over all of it takes. Most
+/// hull has points if that is more: no more looks than a walk over all of it. Most
 /// buckets are empty in a large cloud, and without a point near the direction sought the
 /// walk begins anywhere on the hull.
 const PROBES: usize = 8;

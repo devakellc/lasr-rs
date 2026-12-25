@@ -352,7 +352,7 @@ fn a_point_takes_no_more_steps_along_the_hull_in_a_larger_cloud() {
         let sweep = swept.unwrap().unwrap();
         let [steps, looks] = [sweep.steps, sweep.looks].map(|all| all as f64 / n as f64);
         println!("{n} points: {steps:.2} steps, {looks:.2} buckets");
-        assert!(steps < 1.2 && looks < 12.0, "{n}: {steps} {looks}");
+        assert!(steps < 1.03 && looks < 12.0, "{n}: {steps} {looks}");
     }
 }
 

@@ -3832,14 +3832,17 @@ compared. The memory is what the resident set grew by, without the input.
   grid took more there, 1.6 ms, and 1.7 times as long for usual points.
 - Since 2026-12-25 the hash of the hull is searched as far as the hull is long,
   not for 8 buckets alone. Without a point in those 8 the walk to the side that
-  a new point sees began anywhere on the hull, and grew with it: 2.4, 5.5 and 14.2
-  steps a point among 0.14, 0.57 and 2.5 million ground points of a benchmark
-  tile, 4.6, 11.4 and 27.5 among 0.49, 2.0 and 8.1 million of all its points, up
-  to 451 for one. Now it is 1.0 at each size, and 4 at most. The triangles are
-  the same bytes, for the clouds of the next table and for each kind of the
-  example (300,000 or 1,000,000 points). Processor seconds of the example without
-  its search of places, on one thread, before and now in turn, three times, at a
-  load of 130 to 150:
+  a new point sees began anywhere on the hull, and grew with it: 2.4, 5.5 and
+  14.2 steps a point among 0.14, 0.57 and 2.5 million ground points of a
+  benchmark tile, 4.6, 11.4 and 27.5 among 0.49, 2.0 and 8.1 million of all its
+  points, up to 451 for one. Now it is 1.0 on average at each size; among 9.0
+  million of another tile 1.01, and 60 at most. A growing spiral of 1,000,000
+  points can cost more than before, 36.7 buckets and steps a point against 8.4,
+  and was not slower in two pairs of runs. The triangles are the same bytes, for
+  the clouds of the next table and for each kind of the example (300,000 or
+  1,000,000 points). Processor seconds of the example without its search of
+  places, on one thread, before and now in turn, three times, on a busy machine
+  (a load of 130 to 150):
 
 | Points | Before | Now |
 |---|---|---|
