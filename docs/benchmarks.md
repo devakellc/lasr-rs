@@ -5019,24 +5019,38 @@ processors, on a machine that did much else (a load of 150 on 36 processors):
 308 s through lasR, 214 and 228 s through `lasr run`. On a runner of GitHub the
 step that builds the program and the image and runs them takes 3.8 minutes.
 Three runs of the program gave every test the same class and, but for the names
-of temporary files and ports, the same text. The list is that of lasr-rs at
-0b81a458. At 8366da33, which had no `transform_with` a raster yet, 104 tests
-passed with a run and 57 waited.
+of temporary files and ports, the same text.
+
+The list is that of lasr-rs at 2873ac6c, which has trees, outlines, `svd` and
+`write_cog`. At 0b81a458, without them, 105 tests passed with a run and 56
+waited for a stage; none waits now.
 
 | Class | Tests |
 |---|---|
-| Pass, with a run of lasr-rs | 105 |
+| Pass, with a run of lasr-rs | 125 |
 | Pass without one: the test only makes pipelines | 96 |
 | Pass, but lasR alone ran, for `callback` | 20 |
-| Wait for a stage | 56 |
+| Pass behind GeoPackage | 17 |
+| Another result behind GeoPackage | 12 |
 | Not supported by decision: data of R and its code, PCD, `write_vpc`, `write_lax` | 56 |
-| Another text of an error (D402) | 22 |
-| Another result, or another refusal | 29 |
+| Another text of an error (D402) | 23 |
+| Another result, or another refusal | 35 |
 | Skipped, for a gap of the front end | 1 |
 | Do not pass through lasR in this image | 21 |
 
+lasr-rs refuses GeoPackage by decision (IO-61), and 28 of the tests that waited
+ask for it. So that their values are seen, such a run is made again with
+GeoJSON, of which `sf` makes the file that the test reads. Of the 12 that
+differ then, 10 are by the rule for equal tops (V380), among them the crowns of
+two trees; one is by `-keep_every_nth` (V42), and one is `hulls` before the
+reader (V474).
+
+An error with other words than the test wants does not end a test any more, so
+that the errors after it are seen as well. That showed V474, and V63 in
+`sampling_pixel` with cells of 0.001.
+
 With the stand-ins of P6-0, 75 tests did not pass through lasR. The reasons of
-the 29 are in `known.tsv`. In three of them a raster of `spikefree` on
+all that differ are in `known.tsv`. In three of them a raster of `spikefree` on
 `Megaplot.las` has 8 cells without data that lasR fills. The outline of the
 points runs through the centres of 401 cells, of which lasR leaves 393 empty and
 fills these 8, by the triangle that its index names first; here none has a value
