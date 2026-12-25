@@ -96,7 +96,8 @@
 //! is an error of that run; a hook notes its place, and then calls the one that was there.
 //! Its threads block `SIGPIPE` and `SIGXFSZ`, and nothing is written on the thread of the
 //! caller: a pipe that nobody reads any more, or a file beyond the limit of the process,
-//! is an error, also in a program that these signals would end.
+//! is an error, also in a program that these signals would end. Memory that the system
+//! refuses, as with `ulimit -v`, aborts the program, as it does every one in Rust.
 //!
 //! Its threads are gone when [`Run::wait`] or [`Run::outcome`] gives the outcome, or the
 //! [`Run`] is dropped. After a stop some can be left: one that looks up the name of a
@@ -120,7 +121,8 @@
 //! many runs it will have gives each its `memory`.
 //!
 //! A process made by `fork` while no run goes on can have runs of its own. A [`Run`] of
-//! its parent has no threads there: it is not to be used, nor dropped.
+//! its parent has no threads there: it is not to be used, nor dropped, and what it was
+//! given counts there as given.
 //!
 //! # Errors
 //!

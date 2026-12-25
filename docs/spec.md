@@ -7074,23 +7074,28 @@ cheap. What lasR's own front ends need was read in its sources and tried
   these block `SIGPIPE` and `SIGXFSZ` (D441), which the system sends to the
   thread that writes, to a pipe that nobody reads any more or beyond the limit
   of `ulimit -f`: so the write fails with its error, whatever the program does
-  with these signals, and nothing of the program is changed. It has a pool of
-  threads of its own, which ends with it (D397), as do all of its other threads:
-  whoever has the outcome has a process without them, but for those that a stop
-  does not reach at once, which look up a name or open a connection, for which
-  the end waits a second. The global pool is made once for a process, so that a
-  second run with another `ncores` would keep the first number, and a process
-  made by `fork` would have a pool without threads. A panic is an error of the
-  run (EN-20); its place is noted by a hook that calls the one that was there.
+  with these signals, and nothing of the program is changed. One thing is beyond
+  it: when the system refuses the memory of an allocation, as with `ulimit -v`,
+  the program is aborted, as is every program in Rust. It has a pool of threads
+  of its own, which ends with it (D397), as do all of its other threads: whoever
+  has the outcome has a process without them, but for those that a stop does not
+  reach at once, which look up a name or open a connection, for which the end
+  waits a second. The global pool is made once for a process, so that a second
+  run with another `ncores` would keep the first number, and a process made by
+  `fork` would have a pool without threads. A panic is an error of the run
+  (EN-20); its place is noted by a hook that calls the one that was there.
   Several runs can go on at once, each with its budget; by default a run is
   given 60 % of what those under way were not (D432, EN-22). A process that was
-  made by `fork` while no run went on has runs of its own. Relative names, of
-  sources, outputs and the files that the environment names, are those of the
-  current directory when the run starts, and the process may leave it then;
-  messages and results have them as they were given. The environment is read
-  then, once. On Windows, until P6a-4, a run that is stopped while a server
-  hangs ends at once, and can leave a thread and a connection behind for each
-  request in flight, 64 at most, for up to 30 s (5.2, D177).
+  made by `fork` while no run went on has runs of its own. Every stage computes
+  on the pool of its run, since the global one, once made, has no threads in
+  such a process. After a `fork` while a run went on, its budget counts in the
+  child as given, for good. Relative names, of sources, outputs and the files
+  that the environment names, are those of the current directory when the run
+  starts, and the process may leave it then; messages and results have them as
+  they were given. The environment is read then, once. On Windows, until P6a-4,
+  a run that is stopped while a server hangs ends at once, and can leave a
+  thread and a connection behind for each request in flight, 64 at most, for up
+  to 30 s (5.2, D177).
 - **BN-6.** *Points of the caller.* The stages that run code of R or Python
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines

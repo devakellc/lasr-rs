@@ -121,10 +121,12 @@ void lasr_run_free(lasr_run *run);
   that it starts. The library starts no program, and calls nothing of the caller
   on a thread of a run, so nothing of the caller gets this mask; code that would
   run there one day, and start a program, would have to take it off first.
-- **Panics** stay inside: they are the end of the run, `LASR_FAILED`.
+- **Panics** stay inside: they are the end of the run, `LASR_FAILED`. Memory that
+  the system refuses, as with `ulimit -v`, does not: it aborts the program.
 - **`fork`.** A child process may start runs of its own, when no run went on in
-  the parent at the moment of the `fork`. The runs of the parent have no threads
-  in the child. A handle knows the process that made it: in another one its kind
+  the parent at the moment of the `fork`. The runs of the parent have no threads in the child, and what they
+  were given counts there as given, so that a run in the child with the default
+  budget has a smaller one: give it a `memory`. A handle knows the process that made it: in another one its kind
   is `LASR_FAILED`, its error says why, and `lasr_run_free` waits for nothing and
   leaves its memory. Without this the finaliser of an object in R would hang in
   each child of `mclapply`.
@@ -175,7 +177,7 @@ would go on.
 | Freed while it goes on, twenty times | No file of the run is left, and no more files are open than before |
 | A handler of `SIGINT` and the limit of open files that the program has set | They are as they were |
 | `SIGPIPE` and `SIGXFSZ` as a program has them that never heard of them: a log to a pipe whose reader goes, an output larger than `ulimit -f` | The run ends, with a warning or an error; the program lives, and the mask of its thread is what it was |
-| `fork` after a run | The child completes a run of its own |
+| `fork` after a run, both with `rasterize`, `focal` and `pit_fill`, which have loops in parallel | The child completes a run of its own |
 | `fork` while a run goes on | In the child the handle says so and is freed at once; in the parent the run goes on, is stopped and freed |
 | A panic within a function | `LASR_FAILED`; a build for tests has a function that panics. *Not in the trial* |
 | All of this with the address sanitizer and that of undefined behaviour | No finding. In the trial the C side alone was compiled with them |
