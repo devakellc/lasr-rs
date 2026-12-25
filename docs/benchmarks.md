@@ -4340,7 +4340,8 @@ for each column.
   as a COPC file for each such chunk, and 3.3 s as a LAZ file for each. P5a-1c
   is to bring this down.
 
-The most memory of a run, resident, looked at every 50 ms: 12 million random
+The most memory of a run, resident, read from the system every 50 ms until the
+process ended, so that a shorter peak may be missing: 12 million random
 points that fill a cube of 1,000 m, a LAS file of 360 MB, as one COPC file, by
 the code of 39e136c5. One run each, at a load of 230 to 480:
 
@@ -5087,8 +5088,8 @@ PIECES=readers tools/bench/night.sh "$RUNS/readers"
 | Step | What | Length, estimated |
 |---|---|---|
 | 1 | Tiles and images, once. `lasr-copc` is lasR's branch `copc-stack` at 4c33c16a, for step 8, and takes 4 min of them | the download, and 15 min |
-| 2 | `check`: names all that is missing, measures nothing | 3 min at most |
-| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged" | 10 min of builds, and some 20, a guess |
+| 2 | `check`: names all that is missing, measures nothing. It also begins and ends each script without its measurements, and looks into the images | 4 min at most, a guess |
+| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess |
 | 4 | The comparison of the points, for steps 5 and 7. It holds as long as the code is the same: a commit of logs or documents does not void it, any other does | 45 min |
 | 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops | 2 h 30 min |
 | 6 | The readers alone, as in P1-11 | 1 h 25 min |
@@ -5112,16 +5113,19 @@ PIECES=numbers OCTREE=$RUNS/four.copc.laz tools/bench/night.sh "$RUNS/numbers"
 ```
 
 Step 10 decides whether the branch `csf-threads` is merged: whether its threads
-gain or lose on a quiet machine. The script is in no other branch. From the root
-of a checkout of it, with nothing else running:
+gain or lose on a quiet machine. The script is in no other branch. When `git
+fetch` says that the branch is not there, leave this step out. Nothing else
+should run meanwhile:
 
 ```sh
-python3 tools/bench/csf_threads.py
+git fetch origin csf-threads
+git worktree add --detach ../csf-threads f15efbc8
+(cd ../csf-threads && python3 tools/bench/csf_threads.py)
 ```
 
 It needs no lasR, no Docker and no tiles, and writes only to
-`target/csf-threads`. What is wanted of it is the table at its end and the line
-with the processors and the load, which it prints and does not store.
+`target/csf-threads` there. What is wanted of it is the table at its end and the
+line with the processors and the load, which it prints and does not store.
 
 **Where the results land**: in `tables.md` of each piece below the directory
 that was named, as `$RUNS/exits/exits-program/tables.md`, and the raw log beside

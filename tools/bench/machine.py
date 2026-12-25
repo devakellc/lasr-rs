@@ -69,6 +69,26 @@ NEEDS = {
     # PDAL holds every point at once: 25 GB, and some room.
     "octree": (8, 27, 0, True, False, ()),
 }
+# The scripts of each piece as tools/bench/night.sh runs them, with their parts.
+SCRIPTS = {
+    "exits": (("whole", "cells raster memory remote"), ("terrain_time", "dtm trees"), ("engine", "tile memory")),
+    "tiles": (("engine", "tiles"),),
+    "raster": (("whole", "cells raster"),),
+    "surfaces": (("terrain_time", "surfaces ground noise"),),
+    "terrain": (("terrain_time", "tiles"),),
+    "copc": (("copc", "tile"),),
+    "copc-orders": (("copc", "orders"),),
+    "numbers": (("engine", "most split"),),
+    "rest": (("engine", "fine beyond small look"),),
+    "second": (("whole", "second"),),
+}
+# What the scripts call in each image.
+INSIDE = {
+    IMAGE: "Rscript -e 'library(lasR, lib.loc = \"/opt/lasr/rlib\")' && test -x /usr/local/bin/las2las && "
+           "pdal --version && python3 -c 'import numpy; from osgeo import gdal'",
+    EPT_IMAGE: "Rscript -e 'library(lasR, lib.loc = \"/opt/lasr/rlib-pea\")'",
+    COPC_IMAGE: "Rscript -e 'library(lasR, lib.loc = \"/opt/lasr/rlib-pea\")'",
+}
 # GB on the disk: of the builds and of the logs, and of the files of the pieces `copc`.
 DISK, WRITTEN = 6, 4
 
@@ -219,6 +239,11 @@ def docker(images: dict, cpu: int) -> list:
         return [f"docker does not answer: {done.stderr.strip()[:200]}"]
     lacks = [f"no image {image}: {how}" for image, how in images.items()
              if run("image", "inspect", image).returncode]
+    for image in images:
+        if not any(image in one for one in lacks):
+            done = run("run", "--rm", "--network", "none", image, "sh", "-c", INSIDE[image])
+            if done.returncode:
+                lacks.append(f"the image {image} lacks what the scripts call: {last(done)}")
     if any(IMAGE in one for one in lacks):
         return lacks
     if not usable(WORK_IN):
@@ -235,6 +260,47 @@ def docker(images: dict, cpu: int) -> list:
     elif "usage_usec" not in done.stdout:
         lacks.append("a container has no /sys/fs/cgroup/cpu.stat (control groups of version 2), so that "
                      "lasR's work would be taken for that of others")
+    return lacks
+
+
+def last(done) -> str:
+    """The last lines that a process gave."""
+    lines = (done.stdout + done.stderr).strip().splitlines()
+    return " / ".join(lines[-3:])[-300:] if lines else f"it ended with {done.returncode} and said nothing"
+
+
+def begun(pieces: list) -> list:
+    """Which scripts of the pieces do not come from their command line to their tables, on
+    files that are no tiles: nothing is built or measured."""
+    lacks = []
+    for name, parts in dict.fromkeys(one for piece in pieces for one in SCRIPTS.get(piece, ())):
+        with tempfile.TemporaryDirectory(prefix="lasr-rs-check-", dir=WORK_IN) as work:
+            for entry in json.loads((ROOT / "tools/data/manifest.json").read_text("utf-8"))["files"]:
+                if entry["group"] == "benchmark":
+                    Path(work, Path(entry["path"]).name).write_bytes(b"no tile")
+            more = {"NOTHING": "1", "PARTS": parts, "UNCHECKED": "1", "NO_REPLAY": "1"}
+            if "split" in parts:
+                Path(work, "octree").write_bytes(b"no tile")
+                more["OCTREE"] = f"{work}/octree"
+            environment = {key: value for key, value in os.environ.items() if key not in ("CHECKED", "OCTREE")}
+            command = [ROOT / f"tools/bench/{name}.sh", f"{work}/out", work]
+            try:
+                done = subprocess.run(command, text=True, capture_output=True, timeout=120, check=False,
+                                      env=environment | more)
+            except subprocess.TimeoutExpired:
+                lacks.append(f"tools/bench/{name}.sh does not end when it has nothing to do")
+                continue
+            if done.returncode or not Path(work, "out/tables.md").is_file():
+                lacks.append(f"tools/bench/{name}.sh with the parts {parts} does not begin: {last(done)}")
+    # These two have no such argument: as far as they go without a build.
+    others = {"readers": (["readers.sh", "-", "-", "-"], {"PARTS": "sets"}), "hosts": (["hosts.py", "--help"], {})}
+    for piece in set(pieces) & set(others):
+        (script, *options), more = others[piece]
+        path = ROOT / "tools/bench" / script
+        done = subprocess.run([*([sys.executable] if script.endswith(".py") else []), path, *options], text=True,
+                              capture_output=True, timeout=120, check=False, env=os.environ | more)
+        if done.returncode:
+            lacks.append(f"tools/bench/{script} does not begin: {last(done)}")
     return lacks
 
 
@@ -287,6 +353,8 @@ def check(arguments) -> int:
             images[COPC_IMAGE] = "tools/bench/lasr-copc/build.sh"
         lacks += docker(images, found["order"][-1])
         lacks += tiles(Path(arguments.data), arguments.busy)
+    if usable(WORK_IN):
+        lacks += begun(pieces)
     if "numbers" in pieces and not Path(arguments.octree or "").is_file():
         lacks.append("no octree file: python3 tools/bench/engine.py octree FILE.copc.laz")
     if not arguments.offline:

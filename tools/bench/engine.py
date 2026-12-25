@@ -726,6 +726,9 @@ def run(arguments) -> None:
                  "unchecked": arguments.unchecked, "tiles": hashes(bench.tiles),
                  "at": time.strftime("%FT%TZ", time.gmtime())})
     try:
+        if arguments.nothing:
+            bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
+            return
         if not arguments.cpus:
             wait_for_quiet()
         if arguments.checked:
@@ -1057,6 +1060,8 @@ def main() -> None:
     commands = parser.add_subparsers(required=True, dest="command")
     one = commands.add_parser("run")
     one.add_argument("log")
+    one.add_argument("--nothing", action="store_true",
+                     help="begin and end, and measure nothing: for tools/bench/machine.py")
     one.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
     one.add_argument("--rounds", type=int, default=7)
     one.add_argument("--threads", nargs="+", type=int)

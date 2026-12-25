@@ -48,6 +48,7 @@
 # OUT must not exist yet. For a trial, ROUNDS, PASSES and CPUS go to the scripts as they
 # are, HOST_ARGS to hosts.py, and OFFLINE=1 leaves the public datasets out.
 set -euo pipefail
+unset NOTHING
 
 if [ $# -lt 1 ]; then
     sed -n '2,/^set -/{/^#/p}' "$0" >&2

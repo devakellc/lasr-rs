@@ -24,20 +24,21 @@ OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
-if [ -n "$(git status --porcelain)" ]; then
+# NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
+if [ -z "${NOTHING:-}" ] && [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
 read -ra parts <<<"${PARTS:-dtm trees surfaces ground noise tiles}"
 timeout 60 docker image inspect "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" >/dev/null
-cargo build --release -p lasr-cli
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-cli
 WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-terrain-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 tiles=(502378)
 [[ " ${parts[*]} " != *" tiles "* ]] || tiles=(502378 502379 503378 503379)
 for tile in "${tiles[@]}"; do cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_$tile.laz" "$WORK"; done
 
-python3 tools/bench/terrain_time.py run "$OUT/terrain.log" --data "$WORK" --parts "${parts[@]}" \
+python3 tools/bench/terrain_time.py run "$OUT/terrain.log" ${NOTHING:+--nothing} --data "$WORK" --parts "${parts[@]}" \
     --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"}
 python3 tools/bench/terrain_time.py tables "$OUT/terrain.log" >"$OUT/tables.md"
 echo "done: $OUT/tables.md"

@@ -23,7 +23,8 @@ OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
-if [ -n "$(git status --porcelain)" ]; then
+# NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
+if [ -z "${NOTHING:-}" ] && [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
@@ -31,12 +32,12 @@ read -ra parts <<<"${PARTS:-tile orders}"
 for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_COPC_IMAGE:-lasr-rs-copc:4c33c16a}"; do
     timeout 60 docker image inspect "$image" >/dev/null
 done
-cargo build --release -p lasr-cli
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-cli
 WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-copc-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz" "$WORK"
 
-python3 tools/bench/copc.py run "$OUT/copc.log" --data "$WORK" --parts "${parts[@]}" \
+python3 tools/bench/copc.py run "$OUT/copc.log" ${NOTHING:+--nothing} --data "$WORK" --parts "${parts[@]}" \
     --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"}
 python3 tools/bench/copc.py tables "$OUT/copc.log" >"$OUT/tables.md"
 echo "done: $OUT/tables.md"

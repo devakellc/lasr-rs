@@ -44,19 +44,20 @@ mkdir "$1"
 OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 cd "$(dirname "$0")/../.."
-if [ -n "$(git status --porcelain)" ]; then
+# NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
+if [ -z "${NOTHING:-}" ] && [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
-cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
-cargo test --release -p lasr-engine --test runs --no-run
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
+[ -n "${NOTHING:-}" ] || cargo test --release -p lasr-engine --test runs --no-run
 WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-engine-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
 [ -z "${OCTREE:-}" ] || cp "$OCTREE" "$WORK/octree.copc.laz"
 read -ra parts <<<"${PARTS:-tile tiles memory most ${OCTREE:+split} fine beyond small look}"
-python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${parts[@]}" \
+python3 tools/bench/engine.py run "$OUT/engine.log" ${NOTHING:+--nothing} --data "$WORK" --parts "${parts[@]}" \
     --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean} ${CHECKED:+--checked "$CHECKED"} ${UNCHECKED:+--unchecked} \
     ${OCTREE:+--octree "$WORK/octree.copc.laz"}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"

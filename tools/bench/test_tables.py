@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -703,6 +704,27 @@ class Machines(unittest.TestCase):
         self.assertEqual(machine.rows((1, 4, 8, 16), 12), [1, 4, 8])
         self.assertEqual(machine.budgets((1024, 4096, 16384), 64_000), [1024, 4096, 16384])
         self.assertEqual(machine.budgets((1024, 4096, 16384), 16_000), [1024, 4096])
+
+    def test_the_check_starts_the_scripts_of_each_piece(self):
+        night = (engine.ROOT / "tools/bench/night.sh").read_text("utf-8")
+        ran = {(script, parts) for script, parts in re.findall(r'measure \S+ (\w+) "([^"$]+)"', night)}
+        ran.add(("whole", re.search(r'parts="(cells raster memory remote)"', night)[1]))
+        self.assertEqual(ran, {one for scripts in machine.SCRIPTS.values() for one in scripts})
+        self.assertEqual(set(machine.SCRIPTS) | {"readers", "hosts", "octree"}, set(machine.NEEDS))
+        with tempfile.TemporaryDirectory() as directory:
+            docker = Path(directory) / "docker"
+            docker.write_text("#!/bin/sh\n", "utf-8")
+            docker.chmod(0o755)
+            path = {"PATH": f"{directory}:{os.environ['PATH']}", "CPUS": "0"}
+            with mock.patch.object(machine, "WORK_IN", directory), \
+                    mock.patch.dict(os.environ, path | {"WORK_IN": directory}):
+                self.assertEqual(machine.begun(list(machine.NEEDS)), [])
+                # An argument that a script does not know, and an image that is not there.
+                with mock.patch.dict(machine.SCRIPTS, {"copc": (("copc", "nosuch"),)}):
+                    self.assertIn("invalid choice: 'nosuch'", machine.begun(["copc"])[0])
+                docker.write_text("#!/bin/sh\necho no such image >&2; exit 1\n", "utf-8")
+                self.assertIn("does not begin: no such image", machine.begun(["surfaces"])[0])
+            self.assertEqual([one.name for one in Path(directory).iterdir()], ["docker"])
 
     def test_an_older_python_is_told(self):
         text = (engine.ROOT / "tools/bench/machine.py").read_text("utf-8")

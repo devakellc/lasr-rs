@@ -25,7 +25,8 @@ OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
-if [ -n "$(git status --porcelain)" ]; then
+# NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
+if [ -z "${NOTHING:-}" ] && [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
@@ -33,13 +34,13 @@ read -ra parts <<<"${PARTS:-cells raster memory remote second}"
 for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_EPT_IMAGE:-lasr-rs-ept:67b1cb14}"; do
     timeout 60 docker image inspect "$image" >/dev/null
 done
-cargo build --release -p lasr-cli
-cargo build --release -p lasr-engine --example compute
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-cli
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-engine --example compute
 WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-whole-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
-python3 tools/bench/whole.py run "$OUT/whole.log" --data "$WORK" --parts "${parts[@]}" \
+python3 tools/bench/whole.py run "$OUT/whole.log" ${NOTHING:+--nothing} --data "$WORK" --parts "${parts[@]}" \
     --rounds "${ROUNDS:-7}" --passes "${PASSES:-5}" ${THREADS:+--threads $THREADS} ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean}
 python3 tools/bench/whole.py tables "$OUT/whole.log" >"$OUT/tables.md"
 echo "done: $OUT/tables.md"
