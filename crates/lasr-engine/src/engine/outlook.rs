@@ -73,7 +73,7 @@ pub(super) fn ending(
         let of = stage.ending(threads, spare);
         if of.memory > spare {
             warnings.push(format!(
-                "{}: writing its raster needs {} of memory once the chunks are done, and there \
+                "{}: writing its file needs {} of memory once the chunks are done, and there \
                  are {}: it may exceed the budget",
                 contract::name(plan.pipeline(), index),
                 size(of.memory),

@@ -19,6 +19,7 @@ use super::copc::{CopcFile, CopcMemory, Expected, LEAST_MEMORY};
 use super::write::BUFFER;
 use super::{WriteError, WriteWarning};
 use crate::describe::replaces_gps_times;
+use crate::engine::Ending;
 use crate::output::OutputPath;
 use crate::pipeline::{CopcOptions, Operation, Pipeline, Stage, StageName};
 use crate::plan::Chunk;
@@ -148,6 +149,9 @@ struct Waiting {
     run: u64,
     /// The most points that a chunk can give.
     most: u64,
+    /// The most points that all chunks give, those of a buffer that is written not
+    /// counted; `None` for a source that does not say (D95).
+    all: Option<u64>,
     /// A COPC file that the stage writes.
     copc: Option<CopcFile>,
 }
@@ -363,6 +367,7 @@ impl<'c> LasOutputs<'c> {
         let mut of_run: Option<(Chunk, OutputPath)> = None;
         let mut from = HashSet::new();
         let mut most_points = 0;
+        let mut sources = BTreeSet::new();
         for chunk in reads.chunks().iter() {
             if !Self::reaches(reads, writer, &chunk) {
                 continue;
@@ -371,6 +376,7 @@ impl<'c> LasOutputs<'c> {
                 continue;
             };
             most_points = most_points.max(self.points_of(&chunk));
+            sources.extend(Self::receives(writer, &chunk));
             if writer.is_merged {
                 from.extend(Self::receives(writer, &chunk));
                 if of_run.is_none() {
@@ -442,6 +448,9 @@ impl<'c> LasOutputs<'c> {
         let (stage, stated) = (writer.stage, writer.stated);
         let mut held = Waiting {
             most: most_points,
+            all: (sources.into_iter())
+                .map(|index| self.catalog.sources()[index].point_count())
+                .try_fold(0u64, |all, points| Some(all.saturating_add(points?))),
             ..Waiting::default()
         };
         let mut timed = false;
@@ -732,9 +741,9 @@ impl<'c> LasOutputs<'c> {
                 let most = copc.expected.map(|expected| expected.points);
                 let (coming, _) = copc.memory(share, most);
                 // The rest is done after the last chunk, whose memory is free then, as is
-                // that of the jobs of the chunks, with what the budget leaves.
-                let after = LEAST_MEMORY
-                    .saturating_add(copc.encoding_memory(threads, most.unwrap_or(u64::MAX)));
+                // that of the jobs of the chunks, with what the budget leaves
+                // ([`ending`](Self::ending)).
+                let after = LEAST_MEMORY.saturating_add(copc.encoding(threads, most));
                 run = run.max(after.saturating_sub(budget / 2));
                 run = run.saturating_add(coming);
             } else {
@@ -749,6 +758,61 @@ impl<'c> LasOutputs<'c> {
             chunk,
             point,
             at_most,
+        }
+    }
+
+    /// What the stage at a place takes once the last chunk has ended, beside
+    /// [`LasMemory::run`], when so much is left for it, and the most that its scratch
+    /// files take on the disk: only a COPC file has either (IO-66). Of a source that
+    /// does not count its points nothing is said of the disk.
+    pub fn ending(&self, stage: usize, threads: usize, budget: u64, spare: u64) -> Ending {
+        let at = self.writers.iter().position(|writer| writer.stage == stage);
+        let Some(waiting) = at.and_then(|at| self.waiting.get(at)) else {
+            return Ending::default();
+        };
+        let Some(copc) = &waiting.copc else {
+            return Ending::default();
+        };
+        let is_merged = self.merged.contains_key(&stage);
+        let share = CopcMemory::of(budget, is_merged);
+        let threads = threads as u64;
+        let all = waiting.all.unwrap_or(0);
+        // The files of the chunks that run at once, each gone with its chunk.
+        let (each, points) = match is_merged {
+            true => (all, all),
+            false => (
+                waiting.most.min(all),
+                waiting.most.saturating_mul(threads).min(all),
+            ),
+        };
+        let spills = each.saturating_mul(waiting.record) > share.waiting;
+        let scratch = if spills {
+            points.saturating_mul(waiting.record)
+        } else {
+            0
+        };
+        if !is_merged {
+            return Ending { memory: 0, scratch };
+        }
+        let most = copc.expected.map(|expected| expected.points);
+        let encoding = copc.encoding(threads, most);
+        let (coming, sampling) = copc.memory(share, most);
+        // What was set aside for the points that came is still there, and holds a file
+        // that needs no pass whole.
+        let sampling = match copc.is_small(share, most) {
+            true => 0,
+            false => sampling.min(copc.whole(most)),
+        };
+        let aside = self
+            .memory(stage, threads as usize, budget)
+            .run
+            .saturating_sub(coming);
+        let beside = |sampling: u64| sampling.saturating_add(encoding).saturating_sub(aside);
+        // Sampling takes less when little is left, down to the least.
+        let least = beside(sampling.min(LEAST_MEMORY));
+        Ending {
+            memory: beside(sampling).min(spare.max(least)),
+            scratch,
         }
     }
 }

@@ -148,13 +148,8 @@ impl CopcFile {
     /// that, once they have come. `most` is the most points it may have, if that is
     /// known.
     pub(super) fn memory(&self, share: CopcMemory, most: Option<u64>) -> (u64, u64) {
-        let record = u64::from(self.plan.las().record_length());
-        let all = most.map_or(u64::MAX, |most| {
-            let sampling = Tree::sampling_memory(most);
-            most.saturating_mul(record).saturating_add(sampling)
-        });
-        if all <= share.begins.min(share.waiting).min(share.sampling) {
-            // No pass is needed.
+        if self.is_small(share, most) {
+            let all = self.whole(most);
             return (all, all);
         }
         let (tree, bounds) = match (self.guess(), self.expected) {
@@ -169,6 +164,26 @@ impl CopcFile {
             .saturating_add(Pass::memory(&tree, DEPTHS, bounds))
             .saturating_add(FILLING);
         (coming, share.sampling)
+    }
+
+    /// What this many points and sampling them take, all in memory.
+    pub(super) fn whole(&self, points: Option<u64>) -> u64 {
+        let record = u64::from(self.plan.las().record_length());
+        points.map_or(u64::MAX, |points| {
+            let sampling = Tree::sampling_memory(points);
+            points.saturating_mul(record).saturating_add(sampling)
+        })
+    }
+
+    /// Whether a file of at most so many points needs no pass over them.
+    pub(super) fn is_small(&self, share: CopcMemory, most: Option<u64>) -> bool {
+        self.whole(most) <= share.begins.min(share.waiting).min(share.sampling)
+    }
+
+    /// [`encoding_memory`](Self::encoding_memory) for the most points that are
+    /// expected, if that is known.
+    pub(super) fn encoding(&self, threads: u64, most: Option<u64>) -> u64 {
+        self.encoding_memory(threads, most.unwrap_or(u64::MAX))
     }
 
     /// What a file takes for each point while it is one of few, all in memory: twice

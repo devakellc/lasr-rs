@@ -2112,9 +2112,9 @@ lasr run pipeline.json [options]
 
 `lasr plan` makes every check of a run and prints its chunks, the attributes
 that are decoded, and estimates of points, bytes and memory, and of the room that
-rasters take in scratch files on the disk while the run goes on. It reads no point
-and writes no file. `lasr info tiles/` prints what the headers of the sources
-say. `run` and `plan` take these options:
+rasters and COPC files take in scratch files on the disk while the run goes on.
+It reads no point and writes no file. `lasr info tiles/` prints what the headers
+of the sources say. `run` and `plan` take these options:
 
 | Option | Default | Meaning |
 |---|---|---|

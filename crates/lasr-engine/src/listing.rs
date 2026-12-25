@@ -322,7 +322,7 @@ impl<'p, 'c> Listing<'p, 'c> {
             let most = size(ending.memory);
             writeln!(
                 out,
-                "             {most} to write rasters, after the last chunk"
+                "             {most} to finish files, after the last chunk"
             )?;
         }
         if ending.scratch > 0 {

@@ -791,11 +791,51 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
         let text = plan(&stages, &[]);
         let told = |what: &str| text.contains(what);
         assert_eq!(
-            told(" to write rasters, after the last chunk\n"),
+            told(" to finish files, after the last chunk\n"),
             ends,
             "{text}"
         );
         assert_eq!(told(" on the disk at most\n"), spills, "{text}");
+    }
+}
+
+/// EN-17, IO-66: so it is with a COPC file, whose points wait on the disk when a part of the
+/// memory does not hold them, each once; not with a LAS file.
+#[test]
+fn a_plan_tells_what_a_copc_file_takes_at_the_end() {
+    const POINTS: u32 = 2_000_000;
+    const RECORD: u64 = 30;
+    let scratch = Scratch::new();
+    // Only its header is read, so the points are a hole in the file.
+    let mut large = fs::read(data().join("synthetic/edges/tiles/west.las")).unwrap();
+    let number = |at: usize| u32::from_le_bytes(large[at..at + 4].try_into().unwrap());
+    let begin = u64::from(number(96));
+    let record = u64::from(u16::from_le_bytes([large[105], large[106]]));
+    large[107..111].copy_from_slice(&POINTS.to_le_bytes());
+    let path = scratch.0.join("large.las");
+    fs::write(&path, &large).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(begin + record * u64::from(POINTS)).unwrap();
+    let large = serde_json::to_string(&path).unwrap();
+
+    let all = u64::from(POINTS) * RECORD;
+    for (files, output, memory, ends, spills) in [
+        (large.as_str(), "a.copc.laz", "400M", true, all),
+        (large.as_str(), "a.copc.laz", "4G", true, 0),
+        (large.as_str(), "*.copc.laz", "400M", false, all),
+        (large.as_str(), "a.laz", "400M", false, 0),
+        (WEST, "a.copc.laz", "400M", false, 0),
+    ] {
+        let stage = format!(r#", {{"algoname": "write_las", "output": "never-made/{output}"}}"#);
+        let file = scratch.write("p.json", pipeline(files, &stage));
+        let options = ["--memory", memory, "--threads", "1", "--json"];
+        let (status, out, error) = run(&[&["plan", &file], &options[..]].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""), "{output} {memory}");
+        let found: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let found = |name: &str| found["memory"][name].as_u64().unwrap();
+        assert_eq!(found("ending") > 0, ends, "{files} {output} {memory}");
+        assert!(found("ending") <= found("chunks"), "{output} {memory}");
+        assert_eq!(found("scratch"), spills, "{files} {output} {memory}");
     }
 }
 

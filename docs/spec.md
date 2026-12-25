@@ -4350,8 +4350,11 @@ Before reading any point the planner decides what to read and how.
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
     and `memory`, in bytes, as the run has them (EN-23): the `budget`, what is
     left of it for `chunks`, what `ending` the run takes at most, once the chunks
-    are gone, to write its rasters, and the most that their `scratch` files take
-    on the disk, 0 when there are none;
+    are gone, to write its rasters and its COPC files, and the most that their
+    `scratch` files take on the disk, 0 when there are none. For a COPC file the
+    latter is a record for every point of its sources, when more than the memory
+    holds; it leaves out the points of a `keep_buffer`, and the file of a source
+    that does not count its points (D95);
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
     sources whose headers were read, flags included; both empty when no point is
     read;
@@ -10249,6 +10252,8 @@ P5a-1c, the input of the octree (2026-12-24):
   any order. No byte of a file changes.
 - IO-66 also counts a node of more points than `max_points_per_chunk` in full, and
   the run says when the budget does not hold it.
+- EN-17: `ending` and `scratch` of the memory in a plan also count a COPC file,
+  but not such a node, which no header tells of.
 
 After lasR's own tests, the outline of a `spikefree` (2026-12-24):
 
