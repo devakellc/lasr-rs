@@ -146,7 +146,7 @@ enum To {
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
         largest: Option<Box<GeoTiffPlan>>,
-        vrt: Option<Mosaic>,
+        vrt: Option<Box<Mosaic>>,
     },
 }
 
@@ -405,7 +405,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let vrt = vrt.map(|path| -> Result<_, Refusal> {
                 let vrt = Mosaic::new(path)?;
                 if listed.is_empty() {
-                    return Ok(vrt);
+                    return Ok(Box::new(vrt));
                 }
                 let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &makes, crs.as_ref())?;
                 // GDAL would read the VRT itself so as well.
@@ -414,7 +414,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     shown.check_name(&vrt.name_of(file)?)?;
                 }
                 warnings.extend(shown.warnings().iter().map(ToString::to_string));
-                Ok(vrt)
+                Ok(Box::new(vrt))
             });
             To::Chunks {
                 cells: Box::new(cells),
