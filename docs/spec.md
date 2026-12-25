@@ -464,6 +464,7 @@ with evidence; the step is named.
 | D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D437 | A `stop_if` that stops a query between two stages that write triangles, where queries share triangles | Refused with the plan where the later stage writes a file of the run and a query that gets to it reads points of the stopped one, its buffer included: a triangle that two queries share has a corner in each, so that no other query can lose one. It holds for every stage that writes triangles, `triangulate` with an `output` and `hulls` of a triangulation. The message names both stages and says what works: the `stop_if` before the first of them, or two runs. An owner for each such stage when somebody needs it, one byte more for each point and stage. Answers OQ-445 with option (a) (ST-33, V472, D424) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23; amended on 2026-12-25 |
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D445 | `copcverify` as a second opinion (IO-65, VF-5) | Run by hand and no step of a job. It needs only a C++ compiler, but asks for nothing that the assertions of `crates/lasr-io/tests/copc_check` do not: over the 26 COPC files of the repository, at its commit c7d8c5ac, it faults no file that they pass, but for one without a point, whose bounds it cannot tell, and passes files that they fault. It also decodes with the library of PDAL, which reads our files already. Its exit status is 0 whatever it finds, and it does not end on a hierarchy that leads back to itself. It is run again when the writer changes what the file is made of | Author of P5a-1c, 2026-12-25; the main session looks at it |
 
 ## 2. Terms
 
@@ -4082,7 +4083,7 @@ needs no native code (section 12, V5).
   a `.copc.laz` name these are unknown keys (EN-7).
 - **IO-65.** The output is valid COPC 1.0: PDAL and the `copc-reader` crate each
   read back every point, the assertions listed in the plan (section 10a) hold,
-  and `copcverify` passes in the optional interoperability job. Among them, the
+  and `copcverify` finds no fault, which is tried by hand (D445). Among them, the
   points of a node lie in its cube by the coordinates that the file stores,
   after rounding to its scale; the writer refuses any other file, at which a
   reader would end its run (D161). The info record gives the smallest and the
@@ -7210,7 +7211,7 @@ v0.23 did not change how lasR reads EPT tiles.
   - round trip: read then write then read gives the same points, and the
     same records except those IO-23 rebuilds or drops.
 - **VF-5.** Second opinions: PDAL for point counts and bounds; GDAL for the
-  rasters this engine writes; `copcverify` for COPC files.
+  rasters this engine writes; `copcverify` for COPC files, by hand (D445).
 - **VF-6.** Remote code is tested against a local HTTP server that can delay,
   throttle, drop and truncate answers and that can replay recorded traffic.
   Tests against public data are optional and report requests and bytes, not
@@ -10440,3 +10441,8 @@ P5b-2, `write_lax` (2026-12-24):
   passed over before, and the error of an index that the points show to be wrong
   (D191) names the stage. EN-8 has one message less.
 - New: V465 to V469, OQ-415 to OQ-419.
+
+The exit of the COPC writer (2026-12-25):
+
+- IO-65 and VF-5 name `copcverify` as a check by hand, not as a job. New: D445.
+- IO-67 is tested on a whole tile too, `tests/write_las/order.rs`.

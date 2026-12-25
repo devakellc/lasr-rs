@@ -11,7 +11,8 @@
 //! - `ends`: runs that fail, are interrupted, or keep going;
 //! - `stage`: what only the engine does: every kind of source, both modes, other
 //!   stages, and ends in the middle;
-//! - `memory`: what a run takes beside its budget.
+//! - `memory`: what a run takes beside its budget;
+//! - `order`: the COPC file of a whole tile, whatever the order of its points.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -37,6 +38,7 @@ mod engine;
 #[allow(dead_code)]
 mod made;
 mod memory;
+mod order;
 mod random;
 mod rules;
 mod run;

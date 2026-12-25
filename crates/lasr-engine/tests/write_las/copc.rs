@@ -7,7 +7,7 @@ use lasr_core::{PointCloud, ValuesMut};
 use lasr_engine::write_las::CopcMemory;
 use serde_json::{Value, json};
 
-use super::copc_check::check;
+use super::copc_check::{Report, check};
 use super::engine::{On, on_engine};
 use super::made::directory;
 use super::random::made;
@@ -279,6 +279,29 @@ fn a_full_disk() {
     }
 }
 
+/// The number of records and the sum of a hash of each, which does not depend on their
+/// order.
+pub fn sum(records: &[u8], length: usize) -> (usize, u64) {
+    assert_eq!(records.len() % length, 0);
+    let hash = |record: &[u8]| {
+        record.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    let hashes = records.chunks(length).map(hash);
+    (
+        records.len() / length,
+        hashes.fold(0_u64, u64::wrapping_add),
+    )
+}
+
+/// [`sum`] of all nodes of a file.
+pub fn sum_of(report: &Report) -> (usize, u64) {
+    let nodes = report.records.values();
+    let nodes = nodes.map(|node| sum(node, report.record_length));
+    nodes.fold((0, 0), |a, b| (a.0 + b.0, a.1.wrapping_add(b.1)))
+}
+
 /// A file of a whole tile: the assertions of the plan, and every point as a LAS file
 /// has it.
 #[test]
@@ -301,24 +324,12 @@ fn large_fixtures_benchmark_a_copc_file_is_whole() {
     };
     assert_eq!(on_engine(&document, on).unwrap().ended.message, None);
 
-    // The sum of a hash of each record does not depend on their order.
-    let sum = |records: &[u8], length: usize| {
-        assert_eq!(records.len() % length, 0);
-        let hash = |record: &[u8]| {
-            record.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-            })
-        };
-        let hashes = records.chunks(length).map(hash);
-        (
-            records.len() / length,
-            hashes.fold(0_u64, u64::wrapping_add),
-        )
-    };
+    let took = lasr_engine::platform::process_memory();
+    println!("peak: {:?} MiB", took.map(|took| took.peak >> 20));
+
     let report = check(&std::fs::read(&copc).unwrap()).holds();
     let length = report.record_length;
-    let nodes = report.records.values().map(|node| sum(node, length));
-    let found = nodes.fold((0, 0_u64), |a, b| (a.0 + b.0, a.1.wrapping_add(b.1)));
+    let found = sum_of(&report);
     drop(report);
 
     let las = std::fs::read(&las).unwrap();
