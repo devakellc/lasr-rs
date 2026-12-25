@@ -55,9 +55,20 @@ impl Files {
         for (from, to) in [
             ("edges/tiles/west.las", "tiles/west.las"),
             ("edges/tiles/east.las", "tiles/east.las"),
+            ("edges/tiles.vpc", "tiles.vpc"),
             ("pdrf6/dataset.copc.laz", "forest.copc.laz"),
         ] {
             fs::copy(data.join(from), dir.join(to)).unwrap();
+        }
+        for part in ["", "ept-data", "ept-hierarchy"] {
+            let to = dir.join("forest-ept").join(part);
+            fs::create_dir_all(&to).unwrap();
+            for entry in fs::read_dir(data.join("pdrf6/ept").join(part)).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+                }
+            }
         }
         Self(dir)
     }
@@ -87,8 +98,9 @@ impl Files {
             assert_eq!(
                 status,
                 Some(0),
-                "`lasr {command}` refuses an example, which has only `tiles/` and \
-                 `forest.copc.laz` as sources:\n{pipeline}\n{error}"
+                "`lasr {command}` refuses an example, which has only `tiles/`, `tiles.vpc`, \
+                 `forest.copc.laz`, `forest-ept/` and what the examples before it write as \
+                 sources:\n{pipeline}\n{error}"
             );
             let told = |line: &str| line.starts_with("warning: ") || line.starts_with("error: ");
             assert!(
@@ -101,10 +113,43 @@ impl Files {
                 "{error}"
             );
             if command == "run" {
-                return serde_json::from_str(&out).unwrap();
+                let result = serde_json::from_str(&out).unwrap();
+                self.holds_files_of(&result);
+                return result;
             }
         }
         unreachable!()
+    }
+}
+
+impl Files {
+    /// The files that a result names are there.
+    fn holds_files_of(&self, result: &Value) {
+        let of_stages = result.as_array().unwrap().iter();
+        let values = of_stages
+            .filter_map(Value::as_object)
+            .flat_map(|o| o.values());
+        let names = values.filter_map(Value::as_array).flatten();
+        for name in names.filter_map(Value::as_str) {
+            assert!(self.0.join(name).is_file(), "{name} is not written");
+        }
+    }
+
+    /// Runs the lines of a block of commands that start `lasr`.
+    fn commands(&self, block: &str) -> usize {
+        let mut count = 0;
+        for line in block.lines() {
+            let command = line.split(['#', '>']).next().unwrap();
+            let words: Vec<&str> = command.split_whitespace().collect();
+            if words.first() != Some(&"lasr") || line.contains("://") {
+                continue;
+            }
+            let (status, out, error) = self.lasr(&words[1..]);
+            assert_eq!(status, Some(0), "{line}: {error}");
+            assert!(!out.is_empty() || line.contains("--result"), "{line}");
+            count += 1;
+        }
+        count
     }
 }
 
@@ -156,9 +201,14 @@ fn every_example_runs() {
         let text = document(name);
         let mut before = None;
         let mut count = 0;
+        // The commands of the README have a test of their own.
+        let mut commands = 0;
         for (language, block) in blocks(&text) {
             if language != "json" {
                 assert!(["sh", "text"].contains(&language), "{name}: {language}");
+                if language == "sh" && name != "README.md" {
+                    commands += files.commands(block);
+                }
                 continue;
             }
             let value: Value =
@@ -172,11 +222,22 @@ fn every_example_runs() {
                 );
             } else {
                 assert!(value["pipeline"].is_array(), "{name}: no pipeline: {block}");
+                if block.contains("://") {
+                    // It needs a server: the document is read, and nothing more. No command
+                    // that follows may take it for its own, or a test asks that server.
+                    let read = lasr_engine::pipeline::read(block.as_bytes());
+                    let read = read.unwrap_or_else(|e| panic!("{e}: {block}"));
+                    assert!(read.warnings.is_empty(), "{:?}: {block}", read.warnings);
+                    continue;
+                }
+                // For the commands that follow, which name it so.
+                fs::write(files.0.join("pipeline.json"), block).unwrap();
                 before = Some(files.run(block));
                 count += 1;
             }
         }
         assert!(count >= least, "{name} has {count} examples");
+        assert!(commands >= 4 || name == "README.md", "{commands} commands");
     }
 }
 
@@ -189,19 +250,8 @@ fn every_command_of_the_readme_runs() {
     let blocks = blocks(&text);
     let pipeline = blocks.iter().find(|(language, _)| *language == "json");
     fs::write(files.0.join("pipeline.json"), pipeline.unwrap().1).unwrap();
-    let lines = blocks.iter().filter(|(language, _)| *language == "sh");
-    let mut count = 0;
-    for line in lines.flat_map(|(_, block)| block.lines()) {
-        let command = line.split(['#', '>']).next().unwrap();
-        let words: Vec<&str> = command.split_whitespace().collect();
-        if words.first() != Some(&"lasr") || line.contains("://") {
-            continue;
-        }
-        let (status, out, error) = files.lasr(&words[1..]);
-        assert_eq!(status, Some(0), "{line}: {error}");
-        assert!(!out.is_empty(), "{line}");
-        count += 1;
-    }
+    let of_shell = blocks.iter().filter(|(language, _)| *language == "sh");
+    let count: usize = of_shell.map(|(_, block)| files.commands(block)).sum();
     assert!(count >= 4, "{count} commands");
 }
 

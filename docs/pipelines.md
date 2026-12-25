@@ -12,14 +12,15 @@ same.
 
 - [A first pipeline](#a-first-pipeline)
 - [What do you want?](#what-do-you-want): from a wish to the stages
+- [Recipes](#recipes): terrain, trees, plots, tiles, servers
 - [The file](#the-file)
 - [The sources](#the-sources): `build_catalog`
-- [Chunks and the buffer](#chunks-and-the-buffer)
+- [Chunks and the buffer](#chunks-and-the-buffer): what differs with the chunks,
+  units, threads
 - [Processing](#processing): threads, progress and logs
 - [Filters](#filters)
 - [Metrics](#metrics)
 - [The stages](#the-stages), by the alphabet
-- [From points to a terrain model](#from-points-to-a-terrain-model)
 - [Running a pipeline](#running-a-pipeline): options, memory, result, report,
   exit status
 - [From R or Python](#from-r-or-python): the functions of lasR and what they are
@@ -95,9 +96,8 @@ sources      2
 chunks       2
 ```
 
-A chunk is a part of the area that is worked on at once, here one file. Of a
-chunk that is larger than the memory, or of data in one large file, read
-[Chunks and the buffer](#chunks-and-the-buffer).
+A chunk is a part of the area that is worked on as a whole, here one file. When
+the files are large, read [Chunks and the buffer](#chunks-and-the-buffer) next.
 
 `lasr run` shows its progress and writes `top.tif`. The counts, and the names of
 the files that were written, are the result, here in `result.json`; without
@@ -129,6 +129,258 @@ it ended.
 | A raster for a web map | [`write_cog`](#write_cog) |
 | The outline of the data | [`hulls`](#hulls) |
 | Quicker queries of LAS and LAZ files | [`write_lax`](#write_lax) |
+
+## Recipes
+
+Pipelines for common wishes, each to be copied and changed. The names of the
+files that they write are in their `output`.
+
+### From points to a terrain model
+
+Noise is found and deleted, the ground is
+found, and three rasters of 1 m are made: the terrain model from the ground, the
+surface model from the highest points, and the canopy height model from their
+heights above the terrain.
+
+```json
+{
+  "processing": {"ncores": 4},
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_sor", "k": 8, "m": 6, "class": 18},
+    {"algoname": "filter", "filter": "Classification == 18"},
+    {"algoname": "classify_with_csf", "cloth_resolution": 1},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification %in% 2 9"},
+    {"algoname": "rasterize", "uid": "terrain", "connect": "ground", "res": 1,
+     "output": "dtm.tif"},
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "dsm.tif"},
+    {"algoname": "transform_with", "connect": "terrain"},
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "chm.tif"}
+  ]
+}
+```
+
+- [`classify_with_sor`](#classify_with_sor) gives class 18 to isolated points
+  and [`filter`](#filter) deletes them, before the ground is looked for: a point
+  far below it would hold the cloth up.
+- [`classify_with_csf`](#classify_with_csf) finds the ground;
+  [`classify_with_ptd`](#classify_with_ptd) is another way. Leave it out where the
+  files have their ground classified already, which most deliveries do.
+- [`triangulate`](#triangulate) takes the ground, class 2, and the water, class
+  9, and `rasterize` with [`connect`](#rasterize) reads the heights between
+  those points, so that the terrain model has no holes under trees.
+- The second `rasterize` sees every point that is left. Points of high noise that
+  the file already had, class 7, would be in it: a `filter` of
+  `"Classification != 7"` on the reader leaves them out from the start.
+- [`transform_with`](#transform_with) takes the terrain model from the height of
+  every point, for all stages after it, so that the last `rasterize` gives
+  heights above the ground. A [`write_las`](#write_las) or a
+  [`summarise`](#summarise) there gets such heights too. To take the heights
+  from the triangles and not from a raster of them, as the `normalize()` of lasR
+  does, name the `triangulate` in the `connect` of `transform_with`: the values
+  differ a little, most where the ground bends sharply.
+- The `chunk` of 1000 puts both small tiles into one chunk. For tiles as they are
+  delivered leave it out: each file is then a chunk, and the buffer is read by
+  itself. A run by files often warns of cells that have no value or points that
+  are not sure.
+
+A surface model has pits where the first return came from below the top of a
+crown. [`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them, and
+[`spikefree`](#spikefree) makes one without them.
+
+### Trees, their crowns, and points that know their tree
+
+The first run makes heights above the ground, finds the tops of the trees in a
+canopy model, and grows a crown around each. It keeps the points with their
+heights for the second run:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader", "filter": "Classification != 7"},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "transform_with", "connect": "ground"},
+    {"algoname": "rasterize", "uid": "canopy", "res": 1, "method": "max",
+     "output": "canopy.tif"},
+    {"algoname": "local_maximum", "uid": "trees", "connect": "canopy", "ws": 5,
+     "min_height": 3, "output": "trees.geojson"},
+    {"algoname": "region_growing", "connect1": "canopy", "connect2": "trees",
+     "max_cr": 10, "output": "crowns.tif"},
+    {"algoname": "write_las", "output": "heights.laz"}
+  ]
+}
+```
+
+The second gives each point above 2 m the number of its tree, the `id` that the
+tree has in `trees.geojson`, in a new attribute:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "heights.laz"},
+    {"algoname": "reader", "filter": "Z >= 2"},
+    {"algoname": "add_attribute", "name": "tree", "data_type": "int",
+     "description": "Number of the tree"},
+    {"algoname": "load_raster", "uid": "crowns", "file": "crowns.tif"},
+    {"algoname": "transform_with", "connect": "crowns", "operator": "=",
+     "bilinear": false, "store_in_attribute": "tree"},
+    {"algoname": "write_las", "output": "labelled.laz"}
+  ]
+}
+```
+
+- Two runs are needed when there are several chunks, since the numbers of the
+  trees are known at the end of the first. In one chunk `transform_with` can
+  `connect` to the `region_growing` itself.
+- `ws` and `max_cr` are the size of the crowns that you expect.
+- The numbers start at 0, which is a tree like the others.
+- The filter of the second reader leaves out the ground and the low plants, which
+  would get the number of the nearest tree. They are not in `labelled.laz`.
+
+### Cut out plots
+
+One LAZ file for each disc, named by its centre:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader", "xcenter": [1050, 1150], "ycenter": [2050, 2050],
+     "radius": [25, 25]},
+    {"algoname": "write_las", "output": "plots/{XCENTER}_{YCENTER}.laz"}
+  ]
+}
+```
+
+gives
+
+```json
+[{"write_las": ["plots/1050_2050.laz", "plots/1150_2050.laz"]}]
+```
+
+A disc across the edge of two tiles has the points of both. Files on which many
+queries are run are read more quickly with an index: [`write_lax`](#write_lax).
+
+### Clean points as one COPC file
+
+Noise is found and deleted, with the noise that the files had already, class 7,
+and the rest goes to one file that a viewer can show at once:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_sor"},
+    {"algoname": "filter", "filter": "Classification %in% 7 18"},
+    {"algoname": "write_las", "output": "clean.copc.laz"}
+  ]
+}
+```
+
+### The trees of each tile in a file of its own
+
+A `*` in the name of an output stands for the name of the chunk, here of the
+file. The source is a virtual point cloud, which lists the tiles:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles.vpc"},
+    {"algoname": "reader"},
+    {"algoname": "local_maximum", "ws": 15, "output": "tops/*.fgb"}
+  ]
+}
+```
+
+gives
+
+```json
+[{"local_maximum": ["tops/west.fgb", "tops/east.fgb"]}]
+```
+
+A tree at the edge of a tile is in one of the files, and no tree is in two.
+
+### An index of the tiles
+
+One rectangle for each file, to be shown on a map. No point is read, so that it
+takes a moment for thousands of files:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "hulls", "output": "index.fgb"}
+  ]
+}
+```
+
+### Plots that have nothing to do with each other
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/",
+     "independent_files": true},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "z_mean"],
+     "output": "alone/*.tif"}
+  ]
+}
+```
+
+gives each file its raster, as if it were the only one: see
+[Each file by itself](#each-file-by-itself).
+
+```json
+[{"rasterize": ["alone/east.tif", "alone/west.tif"]}]
+```
+
+### Data on a server
+
+An Entwine dataset (EPT), of which `-depth 1` reads the coarse levels alone, for
+a first look:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest-ept/ept.json"},
+    {"algoname": "reader", "filter": "-depth 1"},
+    {"algoname": "rasterize", "res": 5, "method": "max", "output": "look.tif"}
+  ]
+}
+```
+
+Here it lies on this machine. On a server only the address is another, as in this
+one, which needs a bucket of yours to run. It reads one square of a large COPC
+file and fetches only the parts that hold it:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "s3://bucket/survey.copc.laz"},
+    {"algoname": "reader", "xmin": 500000, "ymin": 4400000, "xmax": 500100,
+     "ymax": 4400100},
+    {"algoname": "write_las", "output": "square.laz"}
+  ]
+}
+```
+
+### A record of the run
+
+A run that others will ask about can write down what it did: its chunks, its
+times, its memory and its warnings.
+
+```sh
+lasr run pipeline.json --result result.json --report report.json
+```
+
+[The report](#running-a-pipeline) describes the members of `report.json`.
 
 ## The file
 
@@ -225,54 +477,81 @@ in `processing`, but not `chunk`.
 
 The points are processed in chunks, several at once. A chunk is, in this order:
 
-- one query of the [reader](#reader), when it has any;
+- one query of the [reader](#reader), a disc or a rectangle, when it has any;
 - one square of `chunk` units, when that is not 0; squares without a source are
-  left out;
-- one source.
+  left out. Their corners lie on whole multiples of `chunk`, so that even a very
+  large one can cut data that lie on both sides of a multiple, such as 0;
+- one source, which is what most data want.
 
 Between squares, and between sources, each point belongs to exactly one chunk,
 also on an edge that two share. Queries that touch or overlap can share points,
 which then count in each of them.
 
-A COPC file or an EPT dataset with very many points is cut further, along its
-octree, when `chunk` is 0 and no stage gives something for each chunk. The
-result is the same, but for the few stages that judge a chunk as a whole,
-`classify_with_csf`, `classify_with_ptd`, `classify_with_sor` and `spikefree`: a
-warning names them then, and with `chunk` nothing is cut. `sampling_poisson` can
-keep a few other points at the new edges.
+### What differs with the chunks
 
-The buffer is what a stage sees beyond the edge of its chunk. Its points are read
-for the stages that look at neighbours and are never counted or written unless
-asked for. With it most stages give the same whatever the chunks are. These do
-not:
+**The buffer** is what a stage sees beyond the edge of its chunk. Its points are
+read for the stages that look at neighbours, and are never counted or written
+unless asked for. A stage that needs more buffer than `buffer` gets it by itself;
+`lasr plan` and the `log_file` say how much is read. So `buffer` is for
+`write_las` with `keep_buffer`, and for when a warning asks for a larger one.
 
-- `classify_with_csf`, `classify_with_ptd` and `classify_with_sor` judge each
-  chunk by itself, and what is made of their classes differs with them. With the
-  cloths of `classify_with_csf` it can be much: on 120 m of a hilly tile, with
-  a `cloth_resolution` of 1, squares of 40 m gave 94,930 points of ground in
-  place of 182,118. Set no `chunk` for these stages, so that each file is a chunk
-  as it is, except for the very large COPC files and EPT datasets above.
-- `spikefree`, `region_growing` and `sampling_poisson` can differ in a few cells
-  or points near the edges.
-- What is made of a `triangulate`, or takes heights from it or from a raster, can
-  differ where points are far apart. A warning counts these cells or points.
+With it most stages give the same whatever the chunks are. These do not:
 
-A stage that needs more buffer than `buffer` gets it by itself; `lasr plan` and
-the `log_file` say how much is read. So `buffer` is for `write_las` with
-`keep_buffer`, and for when a warning asks for a larger one, as those of a raster
-of a [`triangulate`](#triangulate) do.
-With `independent_files` there is none, and results have seams. Each file then
-gives what it gives alone, whatever other files are in the run: filters of a
-raster, tops, crowns and heights taken from a raster. A COPC or EPT source of more
-than 8 million points can be cut into pieces, and then has seams along the cuts
-too. In one raster for the run,
-`rasterize` puts a point on the south or east edge of a file, where that is a line
-between cells, into the cell beyond. What `focal`, `pit_fill` and
-`region_growing` make has no value beyond the file: they take the point in its
-last row or column, so it is not lost. A raster from `load_raster` goes on beside
-a file: a crown at its edge whose top lies in the next file then has a number
-that no feature has, and in one raster for the run such a tree has two numbers,
-one on each side of the edge.
+| Stage | What differs | What helps |
+|---|---|---|
+| `classify_with_csf` | Each chunk has a cloth of its own. The classes can differ much: on 120 m of a hilly tile, with a `cloth_resolution` of 1, squares of 40 m gave 94,930 points of ground in place of 182,118 | No `chunk`, so that each file is a chunk |
+| `classify_with_ptd`, `classify_with_sor` | A few classes, since each chunk is judged by itself | The same |
+| `triangulate`, and what is made of it: rasters, heights, outlines | Triangles in gaps that are wider than the buffer. A warning counts the cells or points | A larger `buffer`, or a `max_edge` below it |
+| `transform_with` a raster | Points far from a cell with data. A warning counts them | A larger `buffer` |
+| `svd`, `neighborhood_metrics` | Neighbours that lie beyond the buffer. A warning counts them | A larger `buffer` |
+| `spikefree`, `region_growing` | A few cells near the edges | A larger `buffer`; a `max_cr` that is not below the size of the crowns |
+| `sampling_poisson` | A few points near the edges, many with a `shuffle_size` of 0 | A random order |
+| Rasters with [a file for each chunk](#rasterize) | Points on an edge can count in two files, or in none | One file |
+
+**Very large COPC files and EPT datasets** are cut further, along the levels of
+their octree, when `chunk` is 0 and no stage gives something for each chunk. The
+result is the same, but for the first three stages of the table and `spikefree`,
+which a warning then names: give a `chunk`, and nothing is cut.
+`sampling_poisson` can keep a few other points at the new edges.
+
+### Each file by itself
+
+With `independent_files` each file gives what it gives alone, whatever other
+files are in the run. There is no buffer, and results have seams along the edges
+of the files. It is for files that have nothing to do with each other, such as
+plots. A file that has neighbours is better run with them. Then:
+
+- A COPC or EPT source of more than 8 million points can be cut into pieces, and
+  has seams along the cuts too.
+- In one raster for the run, `rasterize` puts a point on the south or east edge
+  of a file, where that is a line between cells, into the cell beyond. What
+  `focal`, `pit_fill` and `region_growing` make takes it in the last row or
+  column of the file.
+- A raster from `load_raster` goes on beside a file. A crown at its edge whose
+  top lies in the next file then has a number that no tree has, and in one raster
+  for the run such a tree has two numbers.
+
+### Units
+
+A length, such as `res`, `radius`, `chunk` or `buffer`, is in the units of the
+coordinates: metres, or feet where the CRS is in feet. A height is in the units
+of `Z`. These are in metres whatever the CRS, and are converted:
+
+- `freeze_distance` and `height_buffer` of [`spikefree`](#spikefree);
+- the buffers that stages read by themselves, where this reference gives them in
+  metres, and the default of the `buffer_size` of
+  [`classify_with_ptd`](#classify_with_ptd);
+- the squares of [`sort`](#sort).
+
+Points in degrees, longitude and latitude, are refused by `classify_with_csf` and
+`classify_with_ptd`, and make no sense for most other stages: project them first,
+with another program.
+
+### Chunks, threads and memory
+
+As many chunks are worked on at once as there are threads and
+[memory](#running-a-pipeline) for. A chunk that does not fit runs alone, with a
+warning: a `chunk` makes smaller ones.
 
 Most stages share out the points of one chunk among all threads. `triangulate`,
 `spikefree` and `classify_with_ptd` sort them on all threads, but join them to
@@ -2151,61 +2430,6 @@ that one is not used, `"overwrite": true` puts it right.
 Unlike lasR: COPC files are refused and not passed over, and a LAZ file is never
 changed in its place.
 
-## From points to a terrain model
-
-The stages above in one pipeline: noise is found and deleted, the ground is
-found, and three rasters of 1 m are made: the terrain model from the ground, the
-surface model from the highest points, and the canopy height model from their
-heights above the terrain.
-
-```json
-{
-  "processing": {"ncores": 4},
-  "pipeline": [
-    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
-    {"algoname": "reader"},
-    {"algoname": "classify_with_sor", "k": 8, "m": 6, "class": 18},
-    {"algoname": "filter", "filter": "Classification == 18"},
-    {"algoname": "classify_with_csf", "cloth_resolution": 1},
-    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
-     "use_attribute": "Z", "filter": "Classification %in% 2 9"},
-    {"algoname": "rasterize", "uid": "terrain", "connect": "ground", "res": 1,
-     "output": "dtm.tif"},
-    {"algoname": "rasterize", "res": 1, "method": "max", "output": "dsm.tif"},
-    {"algoname": "transform_with", "connect": "terrain"},
-    {"algoname": "rasterize", "res": 1, "method": "max", "output": "chm.tif"}
-  ]
-}
-```
-
-- [`classify_with_sor`](#classify_with_sor) gives class 18 to isolated points
-  and [`filter`](#filter) deletes them, before the ground is looked for: a point
-  far below it would hold the cloth up.
-- [`classify_with_csf`](#classify_with_csf) finds the ground;
-  [`classify_with_ptd`](#classify_with_ptd) is another way. Leave it out where the
-  files have their ground classified already, which most deliveries do.
-- [`triangulate`](#triangulate) takes the ground, class 2, and the water, class
-  9, and `rasterize` with [`connect`](#rasterize) reads the heights between
-  those points, so that the terrain model has no holes under trees.
-- The second `rasterize` sees every point that is left. Points of high noise that
-  the file already had, class 7, would be in it: a `filter` of
-  `"Classification != 7"` on the reader leaves them out from the start.
-- [`transform_with`](#transform_with) takes the terrain model from the height of
-  every point, for all stages after it, so that the last `rasterize` gives
-  heights above the ground. A [`write_las`](#write_las) or a
-  [`summarise`](#summarise) there gets such heights too. To take the heights
-  from the triangles and not from a raster of them, as the `normalize()` of lasR
-  does, name the `triangulate` in the `connect` of `transform_with`: the values
-  differ a little, most where the ground bends sharply.
-- The `chunk` of 1000 puts both small tiles into one chunk. For tiles as they are
-  delivered leave it out: each file is then a chunk, and the buffer is read by
-  itself. Where a warning counts cells or points that are not sure, give a larger
-  `buffer`.
-
-A surface model has pits where the first return came from below the top of a
-crown. [`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them, and
-[`spikefree`](#spikefree) makes one without them.
-
 ## Running a pipeline
 
 ```text
@@ -2305,8 +2529,8 @@ is killed.
 ## From R or Python
 
 The JSON of this reference is the format that lasR writes, for each run. In R its
-own function for that, which is not
-part of its documented interface, writes it without a run:
+own function for that, which is not part of its documented interface, writes it
+without a run:
 
 ```text
 pipeline <- reader() + classify_with_sor() + delete_noise() + dtm(1, ofile = "dtm.tif")
