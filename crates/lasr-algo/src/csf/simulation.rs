@@ -38,6 +38,9 @@ const REACH: usize = 2 + 2 * LAG;
 /// How many steps a thread goes before it looks at the band before again,
 /// [`REACH`] at least.
 const STRIDE: usize = 64;
+/// How often a thread looks at the band before until it sleeps. The tests take less, so
+/// that threads sleep in them.
+const SPINS: usize = if cfg!(test) { 1 } else { 2000 };
 /// How many strides the band before is to be ahead by when a thread that slept goes on.
 const AHEAD: usize = 8;
 /// How many strides a thread goes before it asks whether to stop, less than a
@@ -458,7 +461,7 @@ impl Progress {
     /// Waits until the thread of this band has got to `needed`, and sees what it wrote.
     fn wait(&self, needed: usize) {
         // Some 50 µs, the time of several strides: mostly the band is as far by then.
-        for _ in 0..2000 {
+        for _ in 0..SPINS {
             if self.done.load(Ordering::Acquire) >= needed {
                 return;
             }
@@ -608,6 +611,42 @@ mod tests {
             let needed = receiver.recv_timeout(limit).expect("the thread sleeps");
             assert_eq!(needed, 1 + i * 10 * AHEAD * STRIDE);
         }
+    }
+
+    /// A band can end at any moment while the thread behind it falls asleep: no call is
+    /// lost.
+    #[test]
+    fn a_thread_that_falls_asleep_is_woken() {
+        const ROUNDS: usize = 50_000;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let all: Vec<Progress> = (0..ROUNDS).map(|_| Progress::new()).collect();
+            let begun = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for (round, progress) in all.iter().enumerate() {
+                        begun.store(round + 1, Ordering::SeqCst);
+                        progress.wait(1);
+                    }
+                });
+                for (round, progress) in all.iter().enumerate() {
+                    let mut tries = 0;
+                    while begun.load(Ordering::SeqCst) <= round {
+                        tries += 1;
+                        match tries % 1000 {
+                            0 => std::thread::yield_now(),
+                            _ => std::hint::spin_loop(),
+                        }
+                    }
+                    // Some nanoseconds later each time.
+                    (0..round % 100).for_each(|n| _ = std::hint::black_box(n));
+                    progress.reach(usize::MAX);
+                }
+            });
+            sender.send(()).unwrap();
+        });
+        let limit = std::time::Duration::from_secs(60);
+        receiver.recv_timeout(limit).expect("a thread sleeps");
     }
 
     /// D322: a cloth that would take all threads of the pool takes no more than it may.
