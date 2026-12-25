@@ -483,6 +483,7 @@ with evidence; the step is named.
 | D442 | The raster that later stages of a file take with `independent_files` | That on the grid of the file itself, as in a run over it alone: a point on an edge of the file that lies on a line between cells is in the last row or column, whichever files are in the run beside it. So every file gives exactly what it gives alone: `focal`, `pit_fill`, tops, crowns and what `transform_with` takes from the raster. lasR does so too (the case `independent_files_filters`). The merged raster of `rasterize`, a triangulation or a `spikefree`, made from the points, stays as it is (DM-30, V21). That of `focal`, `pit_fill` and `region_growing` holds what the files give alone, and nothing in the row or column beyond a file: the point on the line counts in the last one of its file there, so that nothing is lost. In a cell that several files have, DM-32 decides as before | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D443 | Which signal ended a run, in the report | A member of its own, `signal`: `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGXCPU` when one ended the run, with the same names on Windows, else null. So it is null too when the program that has lasr-rs inside stopped the run. `error` stays null unless the run failed, as the documentation has promised. It only adds to the format | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D444 | A file named `.lax` that is no index, for `write_lax` without `overwrite` | It stays, whatever it is: another file, an empty one, a directory, or a link, also to nothing. The warning of IO-48 names it, once, in `lasr plan` too, and advises `overwrite`, or to delete it where `overwrite` is refused: a directory, a pipe, a link that leads to itself, a file that the user may not write to, and anything beside a LAZ file with `embedded`; the file of points gets no index, and the run goes on and reads without one. With `embedded` the same holds for a LAZ file: what lies beside it would be read before an index inside, so that none is put there. Before, a file that does not begin as an index does was replaced without a word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D445 | `copcverify` as a second opinion (IO-65, VF-5) | By hand, at its commit c7d8c5ac, and no step of a job: it crashes on damaged files, with a segmentation fault on one that is cut, ends with the status 0 on faulty ones that it reports, and does not end on a hierarchy that leads back to itself. It needs only a C++ compiler, but asks for nothing of a file that the assertions of `crates/lasr-io/tests/copc_check` do not, since these also ask that the entry of a parent is in the page of its child or in one above it, and it decodes with the library of PDAL, which reads our files already. It finds no fault on the benchmark tile. On two kinds of our files it does, by its own arithmetic: on one without a point, whose bounds it cannot tell, and on one with GPS times that are infinite or no number, since the difference of two infinite times is no number, and what it keeps as the smallest and the largest time after one that is no number depends on the order. COPC 1.0 calls the two fields the minimum and the maximum of the time and says nothing of such times: ours are those of the times that are numbers, infinite ones too, and 0 to 0 without any. It is run again when the writer changes what the file is made of | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the public repository: User, 2026-12-24; the rest: main session, 2026-12-25 |
 | D454 | The files that a run which failed or was interrupted leaves, in the report | `new_files` names every output that the run wrote whole and that is there under its name, whichever part of the run wrote it: finished chunks and the end of the run. Those of a chunk that failed are with the chunk in `failed_chunks`, and not here. A file that gets its name only at the end, as those of a VRT (D328), is not there after a failure. The first 1,000 in the order of the chunks are named and the others counted, so that a run of a million chunks keeps no more. Before, the files of finished chunks were in no list | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
@@ -4116,7 +4117,7 @@ needs no native code (section 12, V5).
   a `.copc.laz` name these are unknown keys (EN-7).
 - **IO-65.** The output is valid COPC 1.0: PDAL and the `copc-reader` crate each
   read back every point, the assertions listed in the plan (section 10a) hold,
-  and `copcverify` passes in the optional interoperability job. Among them, the
+  and `copcverify` finds no fault on the benchmark tile (D445). Among them, the
   points of a node lie in its cube by the coordinates that the file stores,
   after rounding to its scale; the writer refuses any other file, at which a
   reader would end its run (D161). The info record gives the smallest and the
@@ -7290,7 +7291,7 @@ v0.23 did not change how lasR reads EPT tiles.
   - round trip: read then write then read gives the same points, and the
     same records except those IO-23 rebuilds or drops.
 - **VF-5.** Second opinions: PDAL for point counts and bounds; GDAL for the
-  rasters this engine writes; `copcverify` for COPC files.
+  rasters this engine writes; `copcverify` for COPC files, by hand (D445).
 - **VF-6.** Remote code is tested against a local HTTP server that can delay,
   throttle, drop and truncate answers and that can replay recorded traffic.
   Tests against public data are optional and report requests and bytes, not
@@ -10746,3 +10747,8 @@ The cloths of `classify_with_csf` and a terrain model (2026-12-25):
 
 - D332 has what the chunks do to a terrain model, in lasr-rs and in lasR, and as
   later work a parameter for one start and one grid.
+
+The exit of the COPC writer (2026-12-25):
+
+- IO-65 and VF-5 name `copcverify` as a check by hand, not as a job. New: D445.
+- IO-67 is tested on a whole tile too, `tests/write_las/order.rs`.

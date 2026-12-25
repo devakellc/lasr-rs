@@ -1682,13 +1682,15 @@ tile; about 250 s and 740 MB for the four tiles merged.
 **Exit.** Written COPC files meet IO-65 and IO-67. Written COG files pass
 GDAL's validation script.
 
-State on 2026-12-25: IO-67 is not shown on a benchmark tile, and `copcverify`
-(IO-65) was not run. The line on COG files is met.
+State on 2026-12-25: all three lines are met. What the COPC writer gave on the
+benchmark tile is in `docs/benchmarks.md`, "P5a-1: a COPC file of a whole tile,
+checked". The series beside lasR (D370) is still to be run, when the
+owner says so.
 
 | Line | State |
 |---|---|
-| IO-65 | The assertions of 10a, by `crates/lasr-io/tests/copc_check`, on files of its own (`copc/written.rs` of `lasr-io`, where `copc-reader` reads them too) and of the stage (`engine/copc.rs` and `write_las/copc.rs` of `lasr-engine`); PDAL reads those of `tests/golden/written`. The test on a whole tile, `large_fixtures_benchmark_a_copc_file_is_whole`, is not run by the nightly job, which has no tile. `copcverify` (VF-5) was not run |
-| IO-67 | On small made clouds alone, where the bytes are the same: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo`, shuffled and sorted, with little memory and with enough, on 1 and 3 threads; `the_order_of_the_points_does_not_count` in `engine/copc.rs` of `lasr-engine`, 3,002 points as they are, by GPS time and shuffled, with the least memory and with enough. The series on the benchmark tile is still to be run |
+| IO-65 | The assertions of 10a, by `crates/lasr-io/tests/copc_check`, on files of its own (`copc/written.rs` of `lasr-io`, where `copc-reader` reads them too) and of the stage (`engine/copc.rs` and `write_las/copc.rs` of `lasr-engine`); PDAL reads those of `tests/golden/written`. The test on a whole tile, `large_fixtures_benchmark_a_copc_file_is_whole`, is not run by the nightly job, which has no tile; it passed by hand on 2026-12-25. `copcverify` (VF-5) finds no fault on that tile, by hand and not in a job (D445) |
+| IO-67 | On small made clouds, where the bytes are the same: `one_file_for_the_same_points` in `octree/tests.rs` of `lasr-algo`, shuffled and sorted, with little memory and with enough, on 1 and 3 threads; `the_order_of_the_points_does_not_count` in `engine/copc.rs` of `lasr-engine`, 3,002 points as they are, by GPS time and shuffled, with the least memory and with enough. On the benchmark tile, by hand: `large_fixtures_benchmark_the_order_of_the_points_does_not_count` in `write_las/order.rs` of `lasr-engine`, five runs with 300 MiB to 16 GiB, the same bytes and each peak in its budget |
 | COG | GDAL's script has no message on any file of `tests/golden/cog/gdal.json`, and the tests hold what is written to the digests there. Files of the writer: `the_files_are_those_that_gdal_validated` and its large fixtures in `geotiff/cog.rs` of `lasr-io`. Files of the stage `write_cog`, six runs over one chunk and several: `gdal_validated_the_cog_files_of_runs` in `rasters/cog.rs` of `lasr-engine`. The nightly job writes both again and has the script look at them (`run.sh cog --check`) |
 
 The time and the memory of a COPC file beside lasR are no line of the exit; one
@@ -1750,7 +1752,7 @@ file, from its bytes and not through our reader:
 5. The root page, as every page that a pointer names, lies in the hierarchy
    record and is a whole number of entries, 1 to 4,096.
 6. A key is valid for its depth and has one entry that is no pointer; every node
-   but the root has the entry of its parent.
+   but the root has the entry of its parent, in its own page or in one above it.
 7. A pointer leads to a page of the record that holds the entry of its own key
    and nothing outside its subtree; pages do not overlap, and with the record
    header they fill the record.
