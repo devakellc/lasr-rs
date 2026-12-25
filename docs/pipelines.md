@@ -2623,6 +2623,7 @@ look for:
 | `no point to triangulate` | `transform_with` deleted all points of a chunk, for none in it meets the `filter` of `triangulate` | See whether the files [have ground](#from-points-to-a-terrain-model) |
 | `there is no triangle in the whole run` | A stage that takes triangles gets nothing, and a terrain model is empty: most often no point meets the `filter` of `triangulate` | See whether the files [have ground](#from-points-to-a-terrain-model) |
 | `there is no cell with a value in the whole run` | The same for a raster of the points | Look at the `filter` |
+| `neighbouring cells can both become tops` | The `ws` of a `local_maximum` is too small for the cells of its raster, and one tree can have several tops | A `ws` of three times the `res`, or a smaller `res` |
 | `may have nearer neighbours than those that were found` | Points are so sparse that the nearest `k` may lie beyond the buffer | A larger `buffer`; the warning names one when it can |
 | `before it decides for each chunk by itself` | The ground or the noise was found chunk by chunk, and the terrain model depends on the cut, by metres in places. No other warning counts these cells | No `chunk`, so that a chunk is as large as a file: [how much it is](#when-the-ground-is-not-classified) |
 | `are cut into pieces, on which results depend` | A very large COPC file or EPT dataset is cut further: see [there](#very-large-copc-files-and-ept-datasets) | A `chunk` |
