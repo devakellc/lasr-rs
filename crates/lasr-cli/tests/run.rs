@@ -1117,12 +1117,80 @@ fn every_warning_is_told_once() {
         "its header counts 60",
         "'Amplitude'",
         alone,
+        // What the process held, whatever the estimates say (EN-28).
+        "more than the budget of 1.0 MiB",
     ] {
         assert_eq!(count(text), 1, "{text}: {error}");
         let held = listed.iter().filter(|w| w.to_string().contains(text));
         assert_eq!(held.count(), 1, "{text}: {report}");
     }
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
+    // What helps against that depends on the threads.
+    assert!(error.contains("a run with fewer threads"), "{error}");
+    let (_, _, error) = run(&["run", &file, "--threads=1", "--memory=1M", "--no-progress"]);
+    let advice = "more than the budget of 1.0 MiB: give a larger one (`--memory`)";
+    assert!(error.contains(advice), "{error}");
+    assert!(!error.contains("fewer threads"), "{error}");
+}
+
+/// A run with a small budget leaves glibc few arenas, which keep what each thread freed,
+/// and obeys who says otherwise (EN-22, D436). An arena reserves 64 MiB of addresses, so
+/// that the most that a run of many small chunks on 16 threads had tells them apart: some
+/// 300 MiB with 3, and 2,800 to 3,700 with an arena for each thread.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_small_budget_has_few_arenas() {
+    let scratch = Scratch::new();
+    let tiles = in_json(&data("synthetic/edges/tiles"));
+    let file = scratch.at("p.json");
+    let text = format!(
+        r#"{{"pipeline": [{{"algoname": "build_catalog", "files": [{tiles}], "chunk": 8}},
+        {{"algoname": "reader"}}{SUMMARISE}, {{"algoname": "nothing", "loop": true}}]}}"#
+    );
+    fs::write(&file, text).unwrap();
+    let addresses = |memory: &str, set: Option<(&str, &str)>| {
+        let mut command = lasr(&["run", &file, "--threads=16", memory, "--no-progress"]);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command
+            .env_remove("MALLOC_ARENA_MAX")
+            .env_remove("GLIBC_TUNABLES")
+            .envs(set);
+        let mut child = command.spawn().unwrap();
+        let status = format!("/proc/{}/status", child.id());
+        let mut most = 0;
+        let ended = loop {
+            // Of a process that has ended it has no such line.
+            let text = fs::read_to_string(&status).unwrap_or_default();
+            let line = text.lines().find_map(|line| line.strip_prefix("VmPeak:"));
+            if let Some(line) = line {
+                let number = line.trim().strip_suffix(" kB").unwrap();
+                most = most.max(number.parse::<u64>().unwrap() >> 10);
+            }
+            if let Some(ended) = child.try_wait().unwrap() {
+                break ended;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(ended.success());
+        most
+    };
+    let few = addresses("--memory=600M", None);
+    assert!((1..1000).contains(&few), "{few} MiB");
+    // Another setting of glibc says nothing of the arenas.
+    let other = ("GLIBC_TUNABLES", "glibc.malloc.tcache_count=0");
+    let with_other = addresses("--memory=600M", Some(other));
+    assert!((1..1000).contains(&with_other), "{with_other} MiB");
+    let of_the_user = ("MALLOC_ARENA_MAX", "64");
+    let tuned = ("GLIBC_TUNABLES", "glibc.malloc.arena_max=64");
+    for (memory, set) in [
+        // Enough for an arena for each thread.
+        ("--memory=4G", None),
+        ("--memory=600M", Some(of_the_user)),
+        ("--memory=600M", Some(tuned)),
+    ] {
+        let many = addresses(memory, set);
+        assert!(many > 2 * few, "{memory}, {set:?}: {many} MiB, and {few}");
+    }
 }
 
 /// So is one of an index that `write_lax` leaves, which the plan finds and the read of

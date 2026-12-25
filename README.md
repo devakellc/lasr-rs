@@ -92,7 +92,7 @@ well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
 [docs/pipelines.md](docs/pipelines.md) is the reference: every stage and its
 keys with examples, filters, metrics, options, result and report. `lasr help`
 lists the options. `--memory` is what a run plans with, not a limit that holds:
-the process can take more, up to a third more of 1 GiB in what was measured.
+the process can take more, and says so at the end of the run when it did.
 
 `lasr info` prints the headers of LAS, LAZ and COPC files, of the files of
 directories, virtual point clouds and EPT datasets, on this machine, over HTTP

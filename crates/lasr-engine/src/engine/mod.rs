@@ -38,8 +38,7 @@ use crate::progress::Step;
 use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
 use crate::runner::{
-    Error, Failure, Ordered, OrderedSink, Peak, Pool, Runner, SmallerChunks, Warning, caught,
-    note_places,
+    Error, Failure, Ordered, OrderedSink, Pool, Runner, SmallerChunks, Warning, caught, note_places,
 };
 use crate::trees::{Numbers, Owners};
 use chunk::{Slot, Work};
@@ -353,7 +352,6 @@ impl<'p, 'c> Engine<'p, 'c> {
             products.push(stage.as_ref().and_then(|stage| stage.product()));
         }
         let mut joined = Joined::new(plan, &self.stages, run_of);
-        let mut peak = Peak::start();
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
             let mut sinks: Vec<&dyn Ordered> = vec![&sink];
@@ -382,7 +380,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             // The program `lasr`, whose pool is that of the process, has one run and no
             // thread for this.
             let finished = match settings.pool.is_own() {
-                true => peak.during(finish),
+                true => closing.peak.during(finish),
                 false => finish(),
             };
             // The file of a VRT whose chunk failed went with the chunk.
@@ -404,9 +402,6 @@ impl<'p, 'c> Engine<'p, 'c> {
                 Err(failed) => error = Some(of_run(failed)),
             }
         }
-        // The end of the run may take more than its chunks did (EN-28).
-        let of_chunks = outcome.outcome.peak_memory;
-        outcome.outcome.peak_memory = of_chunks.max(peak.end());
         closing.ran(outcome, &joined.counted);
         error
     }

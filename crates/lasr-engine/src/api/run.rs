@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::work::{self, Job};
 use super::{Info, Location, Options, Pipeline};
-use crate::platform::{Interrupt, Signal, block_write_signals};
+use crate::platform::{Interrupt, Signal, block_write_signals, limit_arenas};
 use crate::prepare::Prepared;
 use crate::printable;
 use crate::runner::{Error, caught, note_places};
@@ -407,6 +407,11 @@ impl Run {
             let prepared = Prepared::of(document, pipeline.file.as_ref(), options, job == Job::Run);
             prepared.map(Arc::new).map_err(|error| error.to_string())
         });
+        // The budget is known, no source is open and no thread of the run is there. The
+        // allocator of a program that has other work is left alone (D436).
+        if is_program && let Ok(prepared) = &prepared {
+            limit_arenas(prepared.settings.memory, prepared.settings.threads);
+        }
         let sources = prepared.as_ref().ok().map(|p| Arc::clone(&p.sources));
         Self::with(sources, program, move |shared| {
             work::work(shared, prepared, job, is_program)
