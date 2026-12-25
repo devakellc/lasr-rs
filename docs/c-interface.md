@@ -126,11 +126,69 @@ else
 lasr_run_free(run);
 ```
 
-In R, `user_wants_to_stop` has to call `R_CheckUserInterrupt` by
-`R_ToplevelExec`: called alone it leaves the function by a jump, and the run
-would go on. [shim.c](../tools/bindings/shim.c) does it, and
-[shim.py](../tools/bindings/shim.py) is a caller in Python by `ctypes`; lasR's
-own tests run through both (P6c-2).
+## A small binding
+
+This is a whole one in Python, with nothing beside the shared library. It loads
+the library and says which types its functions have (without that `ctypes` cuts
+pointers), starts a run, waits for its events and shows them, reads the result,
+and frees the run. A test runs it as it stands here.
+
+```python
+import json, sys
+from ctypes import CDLL, POINTER, byref, c_char_p, c_int32, c_uint32, c_void_p
+
+lasr = CDLL(sys.argv[1])  # target/release/liblasr_capi.so, .dylib or lasr_capi.dll
+for name, gives, *takes in [
+    ("lasr_pipeline_from_file", c_void_p, c_char_p),
+    ("lasr_pipeline_free", None, c_void_p),
+    ("lasr_run_start", c_void_p, c_void_p, c_char_p),
+    ("lasr_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
+    ("lasr_run_error", c_char_p, c_void_p), ("lasr_run_result", c_char_p, c_void_p),
+    ("lasr_run_stop", None, c_void_p), ("lasr_run_free", None, c_void_p)]:
+    function = getattr(lasr, name)
+    function.restype, function.argtypes = gives, takes
+
+def run(path, options={}, show=print):
+    pipeline = lasr.lasr_pipeline_from_file(path.encode())
+    handle = lasr.lasr_run_start(pipeline, json.dumps(options).encode())
+    lasr.lasr_pipeline_free(pipeline)
+    try:
+        event = c_char_p()
+        while (came := lasr.lasr_run_next(handle, 100, byref(event))) != 2:  # LASR_ENDED
+            if came == 1:  # LASR_EVENT
+                show(json.loads(event.value))
+        if error := lasr.lasr_run_error(handle):
+            raise RuntimeError(error.decode())
+        return json.loads(lasr.lasr_run_result(handle))
+    finally:
+        lasr.lasr_run_free(handle)  # stops it first, if it still goes on
+
+print(json.dumps(run(sys.argv[2], {"threads": 2})))
+```
+
+```sh
+python3 binding.py target/release/liblasr_capi.so pipeline.json
+```
+
+- **To stop.** Ctrl-C comes at the latest after the 100 ms, as
+  `KeyboardInterrupt`. `finally` then stops the run, waits until it has removed
+  what it had begun, and frees it. A button in a window calls `lasr_run_stop`
+  instead, from any thread, and the loop ends by itself.
+- **What went wrong** is always in `lasr_run_error`, also a file that is no
+  pipeline and a wrong option: there is one place to look. A run that lost some
+  chunks (`keep-going`) has an error and a result both; who wants that result
+  asks `lasr_run_kind`.
+- **The options** are those of the program, by the names of
+  [their schema](schemas/options.schema.json), and the events and the result
+  have [schemas](results.md) too.
+
+[shim.py](../tools/bindings/shim.py) is the same with progress on one line. R
+cannot call the library without a small file in C:
+[shim.c](../tools/bindings/shim.c) is one, under seventy lines, with
+[shim.R](../tools/bindings/shim.R) to call it. The two show what is different
+there: R asks for an interrupt by `R_CheckUserInterrupt`, which leaves a function
+by a jump, so that the run would go on; `R_ToplevelExec` around it catches that.
+lasR's own tests of R and Python run through both (P6c-2).
 
 ## The tests
 
@@ -157,6 +215,7 @@ addresses, leaks and undefined behaviour.
 | A handler of `SIGINT` and the limit of open files that the program has set | They are as they were |
 | `SIGPIPE` and `SIGXFSZ` as a program has them that never heard of them: a log to a pipe whose reader goes, an output larger than `ulimit -f` | The run ends, with a warning or an error; the program lives, and the mask of its thread is what it was. On macOS the log alone |
 | `fork` after a run, both with `rasterize`, `focal` and `pit_fill`, which have loops in parallel | The child completes a run of its own |
+| The binding in Python above | It runs as it stands, on Linux, macOS and Windows: a result, and an error for a file that is not there |
 | `fork` while a run goes on | In the child the handle says so and is freed at once; in the parent the run goes on, is stopped and freed |
 | Nothing is printed | The standard error of the program is empty |
 

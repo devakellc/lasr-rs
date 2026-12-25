@@ -211,6 +211,52 @@ fn damaged(dir: &Path, laz: &Path) -> PathBuf {
     path
 }
 
+/// The binding that `docs/c-interface.md` shows runs as it stands there.
+#[test]
+fn the_binding_of_the_documents_runs() {
+    let dir = Dir::new("binding");
+    let root = Path::new(CRATE).join("../..");
+    let text = fs::read_to_string(root.join("docs/c-interface.md")).unwrap();
+    let text = text.replace("\r\n", "\n");
+    let (_, code) = text.split_once("```python\n").unwrap();
+    let binding = dir.0.join("binding.py");
+    fs::write(&binding, code.split_once("```").unwrap().0).unwrap();
+    // One with other features does the same here.
+    let library = &libraries()[0];
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let run = |cloud: &Path| {
+        let pipeline = dir.0.join("pipeline.json");
+        let stages = serde_json::json!([
+            {"algoname": "build_catalog", "files": [cloud]},
+            {"algoname": "reader"},
+            {"algoname": "info"},
+            {"algoname": "summarise"},
+        ]);
+        let whole = serde_json::json!({"processing": {}, "pipeline": stages});
+        fs::write(&pipeline, whole.to_string()).unwrap();
+        let mut command = Command::new(python);
+        command.arg(&binding).arg(library).arg(&pipeline);
+        command.output().unwrap_or_else(|e| panic!("{python}: {e}"))
+    };
+
+    let output = run(&root.join("tests/data/synthetic/pdrf6/dataset.las"));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && said.is_empty(), "{said}");
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert!(shown.contains("'kind': 'text'"), "{shown}");
+    let result: Value = serde_json::from_str(shown.lines().last().unwrap()).unwrap();
+    schema::assert_valid("result", &result);
+    assert_eq!(result[0]["summary"]["npoints"], 3002);
+
+    let output = run(&dir.0.join("no_such.las"));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "it is an error");
+    assert!(
+        said.contains("RuntimeError: ") && said.contains("no_such.las"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_program_in_c_uses_all_of_it() {
     run_the_program("plain", &[]);
