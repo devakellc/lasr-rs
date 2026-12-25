@@ -5088,6 +5088,75 @@ spikes/flatgeobuf/run.sh DIRECTORY 1000000
   the index inside a new copy. The index has 198 KB. Times were not taken: the
   machine was under load.
 
+## P6-0: the tests of lasR's own front ends
+
+lasR's R tests (`tests/testthat`) and Python tests of the reference commit, run
+in the reference image through lasR itself and again through a shim that takes
+the JSON which lasR's package writes and gives it to `lasr run` of 7ff8c2a7
+(phase 2b and parts of phase 3), with 2 processors and no network
+(`spikes/results/p6-0-bindings.log`; `tools/bindings` has taken the place of the
+scripts). The image has no `testthat`, `terra`, `sf` and `pytest`; small
+stand-ins replace the first two. A test that fails or is skipped through lasR
+itself says nothing and is not counted below.
+
+| | R | Python |
+|---|---|---|
+| Tests | 302 | 102 |
+| Pass through lasR here | 229 | 100 |
+| Of these through `lasr run`: pass, with a run | 64 | 13 |
+| Pass, without a run (they only build pipelines) | 37 | 76 |
+| Fail: another text of an error | 13 | 5 |
+| Fail: a stage that was not there yet | 52 | 3 |
+| Fail: R code or R data (`callback`, `aggregate`, a data frame) | 34 | 0 |
+| Fail: PCD, `write_vpc` | 13 | 1 |
+| Fail: other | 16 | 2 |
+
+The passes without a run say nothing about lasr-rs, and 17 of the 37 of R ran
+lasR's own engine: the shim lets it read points back for `callback`. Warnings of
+lasr-rs are not shown by the shim; 5 of the passing tests would show one. The
+review repeated the trial with the same counts, but for one test of PCD that has
+the name of a passing one and was counted as it; a build of the same evening,
+with more of the stages of phase 3, passes 77. 55 R tests fail through lasR
+here, most for want of `sf` and of functions of `terra`, so that the derived
+image of D401 has to come before the list of P6c-1.
+
+The other 16 of R, each looked at:
+
+- Known deviations. `classify_with_ipf`: V305, a radius of 2 here gives lasR's
+  classes of a radius of 4 to the point. The points of an EPT query: V2. Two
+  tests of a VRT against one file: V8, where a cell of two files holds the
+  lowest of both, and the VRT shows one. The means of a moving window on two
+  files: V42, through `-keep_every_nth`; without the flag every cell is equal.
+  The same file given twice (two tests): D73. `.lax` files made while reading:
+  V4.
+- Not supported by decision: `-drop_random_fraction` (two tests), Drawflow, and
+  `write_lax`, which is optional in phase 5 (two tests).
+- The bin 0 of a histogram without points is made by lasR's R code, not its
+  JSON.
+- One message, of the number of threads that decode.
+- A query with a buffer and a metric that streams (below). No row named it; D394
+  decides it as lasR has it.
+
+The other two of Python: the points of two files over one place, which lasR
+counts twice (V13), and a cell of −1, which its test calls questionable and we
+refuse.
+
+The rim of a query. `Megaplot.las`, 1 m, a buffer of 10 m; a circle of 10 m and
+a rectangle of 20 by 19 m:
+
+| Metric | Circle: cells with data, lasr-rs and lasR | Values that differ | Rectangle: cells | Values that differ |
+|---|---|---|---|---|
+| `max` | 281, 295 | 7 | 367, 376 | 11 |
+| `min` | 281, 295 | 5 | 367, 376 | 12 |
+| `count` | 281, 295 | 17 | 367, 376 | 33 |
+| `z_mean` | 295, 295 | 0 | 376, 376 | 0 |
+
+lasR takes all points that it read for every metric. DM-32 gives the metrics
+that stream the core points alone, which for files is made good by the
+neighbour; a query has none. So `max` and `z_mean` of one run are not of the
+same points there, and a buffer even takes three cells from the circle that it
+has without one (284 of `max`; the mask of DM-31).
+
 ## P6c-1: lasR's own tests
 
 `tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
@@ -5136,7 +5205,8 @@ in each file, and 6,368 in a circle with its buffer, as with its own indexes.
 Of those that pass, 25 look at no value of a stage, but that no error comes or
 that a file is there; the list names them.
 
-The reasons of all that differ are in `known.tsv`. In three of them a raster of
+With the stand-ins of P6-0, 75 tests did not pass through lasR. The reasons of
+all that differ are in `known.tsv`. In three of them a raster of
 `spikefree` on `Megaplot.las` has 8 cells without data that lasR fills. The
 outline of the
 points runs through the centres of 401 cells, of which lasR leaves 393 empty and

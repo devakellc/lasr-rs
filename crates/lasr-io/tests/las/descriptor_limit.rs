@@ -308,7 +308,7 @@ fn a_copy_forgets_the_range_of_changed_values() {
             LasPlan::new(
                 &LAS,
                 &LasContent {
-                    location: &Location::Local("out.las".into()),
+                    location: &Location::local("out.las"),
                     schema: input.cloud.schema(),
                     crs: None,
                     header: &input.header,
@@ -557,7 +557,7 @@ fn merged_files_keep_the_bytes_and_drop_the_names() {
         let plan = LasPlan::new(
             &LAS,
             &LasContent {
-                location: &Location::Local("out.las".into()),
+                location: &Location::local("out.las"),
                 schema: one.cloud.schema(),
                 crs: None,
                 header: &one.header,
@@ -593,7 +593,7 @@ fn merged_files_keep_the_bytes_and_drop_the_names() {
         }
     }
     let told = |kind| lasr_io::Warning {
-        location: Location::Local("out.las".into()),
+        location: Location::local("out.las"),
         kind,
     };
     let told = |kind| told(kind).to_string();

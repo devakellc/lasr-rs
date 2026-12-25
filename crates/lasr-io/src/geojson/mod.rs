@@ -62,7 +62,7 @@ impl VectorFormat {
     /// Any other extension, or none.
     pub fn of(location: &Location) -> Result<Self, Error> {
         let name = match location {
-            Location::Local(path) => path.clone(),
+            Location::Local(path) => path.given().to_owned(),
             other => other.to_string().into(),
         };
         Self::of_name(&name).map_err(|reason| refused(location, reason))

@@ -79,7 +79,7 @@ fn a_dataset_gives_what_lasr_records() {
         let path = fixture(relative).join("ept.json");
         let catalog = build(&[&path]).unwrap();
         let source = only(&catalog);
-        assert_eq!(source.location(), &Location::Local(path.clone()));
+        assert_eq!(source.location(), &Location::local(path.clone()));
         assert_eq!(source.point_count(), Some(points));
         assert!(!source.is_counted());
         assert_eq!(catalog.point_count(), Some(points));
@@ -103,7 +103,7 @@ fn a_dataset_gives_what_lasr_records() {
 fn the_probe_tile_gives_the_format_the_scale_and_the_records() {
     let case = Manifest::load().case("write_las_ept_whole");
     let header = &case.summary("ept_whole.laz")["header"];
-    let input = [Location::Local(fixture(MULTI).join("ept.json"))];
+    let input = [Location::local(fixture(MULTI).join("ept.json"))];
     let catalog = Catalog::build_with_records(&input, &sources()).unwrap();
     let source = only(&catalog);
     let scaling = source.scaling().unwrap();
@@ -119,7 +119,7 @@ fn the_probe_tile_gives_the_format_the_scale_and_the_records() {
     assert!(source.is_filled() && source.is_crs_known());
     let (node, _) = source.ept().unwrap().probe();
     let tile = fixture(MULTI).join(format!("ept-data/{}.laz", node.key()));
-    let tile = Catalog::build_with_records(&[Location::Local(tile)], &sources()).unwrap();
+    let tile = Catalog::build_with_records(&[Location::local(tile)], &sources()).unwrap();
     let tile = only(&tile);
     assert_eq!(source.records(), tile.records());
     assert!(!source.records().unwrap().is_empty());
@@ -195,7 +195,7 @@ fn an_empty_dataset_is_left_out() {
                 missing,
                 ..CatalogOptions::default()
             };
-            let input = [Location::Local(path.clone())];
+            let input = [Location::local(path.clone())];
             let error = Catalog::build_with(&input, &sources(), options).unwrap_err();
             assert!(!matches!(error, Error::Catalog { .. }), "{error}");
             let text = error.to_string();
@@ -243,7 +243,7 @@ fn a_search_that_met_a_limit_shows_no_empty_dataset() {
                 missing: MissingUnits::Skip,
                 ..CatalogOptions::default()
             };
-            let input = [Location::Local(path)];
+            let input = [Location::local(path)];
             let error = Catalog::build_with(&input, &sources(), options).unwrap_err();
             let text = error.to_string();
             let Some(says) = says else {
@@ -269,7 +269,7 @@ fn pages_left_out_are_told_when_no_tile_serves() {
         missing: MissingUnits::Skip,
         ..CatalogOptions::default()
     };
-    let input = [Location::Local(path)];
+    let input = [Location::local(path)];
     let error = Catalog::build_with(&input, &sources(), options).unwrap_err();
     let text = error.to_string();
     let parts = [
@@ -316,7 +316,7 @@ fn the_catalog_gives_the_warnings_of_its_dataset() {
         dir.write(&name, nodes.to_string());
     }
     let sources = sources();
-    let catalog = Catalog::build(&[Location::Local(path)], &sources).unwrap();
+    let catalog = Catalog::build(&[Location::local(path)], &sources).unwrap();
     let before = catalog.warnings();
     let length = long.len() as u64;
     let unparsed = WarningKind::WktNotParsed {
@@ -401,7 +401,7 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
         damage(&mut bytes);
         std::fs::write(&tile, bytes).unwrap();
         let sources = sources();
-        let input = [Location::Local(path)];
+        let input = [Location::local(path)];
         let catalog = Catalog::build_with_records(&input, &sources).unwrap();
         let before = kinds(&told(&catalog));
         // The units of a tile are listed with it: a table that is not there
@@ -414,7 +414,7 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
         assert_eq!(names, expected);
         if name != "LazSequential" {
             // Its table is read with its points.
-            let alone = Catalog::build_with_records(&[Location::Local(tile)], &sources).unwrap();
+            let alone = Catalog::build_with_records(&[Location::local(tile)], &sources).unwrap();
             assert_eq!(kinds(&told(&alone)), before[..1]);
         }
         let dataset = only(&catalog).ept().unwrap();
@@ -434,7 +434,7 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
 fn the_dataset_is_opened_with_the_leave_to_skip() {
     let (dir, path) = dataset(json!({}));
     std::fs::remove_file(dir.0.join("ept-hierarchy/1-1-0-0.json")).unwrap();
-    let input = [Location::Local(path)];
+    let input = [Location::local(path)];
     let query = EptQuery::default();
     let catalog = Catalog::build(&input, &sources()).unwrap();
     let dataset = only(&catalog).ept().unwrap();

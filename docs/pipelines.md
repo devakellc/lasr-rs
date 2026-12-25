@@ -2243,15 +2243,17 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: `load_matrix`, `local_maximum`,
-`rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `triangulate`,
-`hulls`, `neighborhood_metrics`, `summarise`, `write_cog` and `write_las`. One
-that writes files gives their names, and nothing without an `output`. A pipeline
-without such a stage gives `[]`.
-Progress, warnings, errors and the text of `info` go to standard error.
-Of the warnings the first 1,000 are printed, those before a run and those during
-it counted together, and a last line says how many more there were; `lasr plan`
-prints no more either.
+something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,
+`local_maximum`, `neighborhood_metrics`, `pit_fill`, `rasterize`,
+`region_growing`, `spikefree`, `summarise`, `triangulate`, `write_cog` and
+`write_las`. One that writes files gives their names, and nothing without an
+`output`. A pipeline without such a stage gives `[]`. Progress, warnings, errors
+and the text of `info` go to standard error. Of the warnings the first 1,000 are
+printed, those before a run and those during it counted together, and a last
+line says how many more there were; `lasr plan` prints no more either.
+
+[results.md](results.md) describes both documents key by key, for programs that
+read them, and has a JSON Schema of each.
 
 **The report** says how the run went:
 
@@ -2259,6 +2261,7 @@ prints no more either.
 |---|---|
 | `outcome` | `completed`; `incomplete`, when a chunk failed in a run with `--keep-going`; `failed`; or `interrupted`, by a signal |
 | `error` | Why it failed, else `null` |
+| `signal` | The signal that ended it, such as `SIGTERM`, else `null` |
 | `lasr_rs` | The version of the program |
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
@@ -2266,7 +2269,7 @@ prints no more either.
 | `seconds_syncing` | The time that the run waited for the disk to have its files, which is in that of no stage |
 | `io` | Requests, bytes, retries and waits, in total and for each server |
 | `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
-| `new_files` | The files of the run that had got their names when it failed; those of a chunk are with the chunk in `failed_chunks` |
+| `new_files` | Of a run that failed or was interrupted: the files that it had written whole and that are there. Those of a chunk that failed are with the chunk in `failed_chunks` alone |
 | `outside_bounds` | Points outside the box that the header of their file declares |
 | `warnings` | The first 1,000 warnings, and how many more there were |
 
@@ -2294,6 +2297,14 @@ names end in `.part` stay behind.
 On Windows the scratch files are to be seen too while a run goes on, under names
 that end in `.part`; the system removes them when the program ends, also when it
 is killed.
+
+**Named pipes on macOS.** Now and then the reader of a pipe made with `mkfifo`,
+such as that of a `progress_file`, is not told its end: the run has closed the
+pipe, the reader has every byte, and still it waits. It is more likely with many
+runs at once. This comes from the system, and happens without lasr-rs too.
+`: > PIPE` in a shell, once the run has closed the pipe, opens and closes it
+again, which woke the reader each time that it was tried. A file in the place of
+the pipe does not have this.
 
 ## Stages of lasR that are not here
 

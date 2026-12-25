@@ -894,7 +894,7 @@ mod tests {
     /// the page is not left out, and the search for the probe tile ends.
     #[test]
     fn a_hierarchy_that_is_too_large_is_no_missing_page() {
-        let location = Location::Local("d/ept.json".into());
+        let location = Location::local("d/ept.json");
         let policy = Policy {
             location: &location,
             missing: MissingUnits::Skip,
@@ -917,7 +917,7 @@ mod tests {
     /// not left out, nor passed over in the search for the probe tile.
     #[test]
     fn a_run_that_ended_leaves_no_unit_out() {
-        let location = Location::Local("d/ept.json".into());
+        let location = Location::local("d/ept.json");
         let policy = Policy {
             location: &location,
             missing: MissingUnits::Skip,

@@ -85,7 +85,8 @@ impl Source {
 pub fn stem(location: &Location) -> String {
     let name = match location {
         Location::Local(path) => {
-            let stem = path.file_stem().unwrap_or(path.as_os_str());
+            let stem = path.given().file_stem();
+            let stem = stem.unwrap_or(path.given().as_os_str());
             stem.to_string_lossy().into_owned()
         }
         // Printed without the query string (IO-4).

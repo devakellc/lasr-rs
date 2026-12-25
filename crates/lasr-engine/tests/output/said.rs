@@ -8,16 +8,17 @@ use std::time::Duration;
 use lasr_engine::Location;
 use lasr_engine::output::{Claims, OutputPath};
 use lasr_engine::pipeline::{CatalogOptions, Options, Pipeline, stages};
+use lasr_engine::platform::Signal;
 use lasr_engine::progress::{
     ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime,
 };
-use lasr_engine::report::{MAX_LISTED, Outcome, RunReport, StageReport};
+use lasr_engine::report::{MAX_LISTED, Outcome, RunReport, StageReport, Volume};
 use lasr_io::copc::{MissingPage, MissingPages, VoxelKey};
 use lasr_io::ept::{EptKey, EptUnit, SkippedUnit, SkippedUnits};
 use lasr_io::{HostCounts, IoCounts};
 use serde_json::{Value, json as value};
 
-use super::Dir;
+use super::{Dir, schema};
 
 const SIGNED: &str = "https://user:SECRET@host/a.las?X-Amz-Signature=SECRET";
 
@@ -224,7 +225,49 @@ fn a_log_on_a_full_disk_fails_once() {
 fn json(report: &RunReport) -> Value {
     let text = report.to_json();
     assert!(text.ends_with("}\n") && !text.contains("SECRET"), "{text}");
-    serde_json::from_str(&text).unwrap()
+    let report = serde_json::from_str(&text).unwrap();
+    schema::assert_valid("report", &report);
+    report
+}
+
+/// The schema refuses a report without one of its keys, with one that has another name,
+/// or with one of another type. Gives how many keys there are.
+fn refused_without_its_keys(made: &Value) -> usize {
+    let of_report = schema::schema("report");
+    let mut keys = 0;
+    let mut open = vec![String::new()];
+    while let Some(parent) = open.pop() {
+        let Some(members) = made.pointer(&parent).unwrap().as_object() else {
+            if made.pointer(&format!("{parent}/0")).is_some() {
+                open.push(format!("{parent}/0"));
+            }
+            continue;
+        };
+        for key in members.keys() {
+            open.push(format!("{parent}/{key}"));
+            // The names of the servers are not those of the schema.
+            if parent == "/io/hosts" {
+                continue;
+            }
+            let old = made.pointer(&format!("{parent}/{key}")).unwrap();
+            for another in [
+                None,
+                Some((format!("{key}_"), old.clone())),
+                Some((key.clone(), value!({"of": "another type"}))),
+            ] {
+                let mut wrong = made.clone();
+                let members = wrong.pointer_mut(&parent).unwrap().as_object_mut().unwrap();
+                members.remove(key);
+                members.extend(another);
+                assert!(
+                    !schema::errors(&of_report, &wrong).is_empty(),
+                    "{parent}/{key}"
+                );
+            }
+            keys += 1;
+        }
+    }
+    keys
 }
 
 #[test]
@@ -236,6 +279,9 @@ fn the_report_holds_what_en_49_asks_for() {
     let mut io = IoCounts::default();
     let mut host = HostCounts::default();
     host.points.bytes = 7;
+    let points = &mut host.points;
+    (points.requests, points.retries, points.throttled) = (11, 12, 13);
+    (points.refetched, points.stopped) = (14, 15);
     host.metadata.waiting = ms(500);
     host.connections = 2;
     io.hosts.insert("host:443".into(), host.clone());
@@ -248,7 +294,12 @@ fn the_report_holds_what_en_49_asks_for() {
     report.peak_memory = Some(5);
     report.chunks = 3;
     report.buffer = 2.5;
-    report.estimated.points_decoded = Some(10);
+    report.estimated = Volume {
+        points_decoded: Some(10),
+        points_kept: Some(9),
+        bytes: Some(8),
+        chunk_memory: Some(6),
+    };
     report.stages.push(StageReport {
         stage: pipeline.stage_name(0).unwrap(),
         time: ms(250),
@@ -271,12 +322,19 @@ fn the_report_holds_what_en_49_asks_for() {
     assert_eq!(made["seconds_syncing"], 0.75);
     assert_eq!(made["new_files"]["listed"][0], "o/b.las");
     assert_eq!(made["memory"]["peak"], 5);
-    assert_eq!(made["plan"]["estimated"]["points_decoded"], 10);
+    let estimated = value!({
+        "points_decoded": 10, "points_kept": 9, "bytes": 8, "chunk_memory": 6,
+    });
+    assert_eq!(made["plan"]["estimated"], estimated);
     assert_eq!(made["plan"]["measured"]["points_decoded"], Value::Null);
     assert_eq!(made["stages"][0]["stage"], "reader");
     assert_eq!(made["stages"][0]["number"], 1);
     assert_eq!(made["stages"][0]["points_out"], 9);
-    assert_eq!(made["io"]["hosts"]["host:443"]["points"]["bytes"], 7);
+    let of_points = value!({
+        "bytes": 7, "requests": 11, "retries": 12, "throttled": 13, "refetched": 14,
+        "stopped": 15, "seconds_waiting": 0.0,
+    });
+    assert_eq!(made["io"]["hosts"]["host:443"]["points"], of_points);
     assert_eq!(made["io"]["total"]["metadata"]["seconds_waiting"], 0.5);
     // In chunk order (EN-44).
     let failed = &made["failed_chunks"];
@@ -294,10 +352,43 @@ fn the_report_holds_what_en_49_asks_for() {
     // Nothing that acts on a terminal.
     assert!(!report.to_json().contains('\u{9b}'));
 
+    let keys = refused_without_its_keys(&made);
+    assert!(keys > 60, "{keys}");
+    for (at, value) in [
+        ("/format", value!(2)),
+        ("/outcome", value!("failed")),
+        ("/error", value!("why")),
+        ("/signal", value!("SIGINT")),
+        ("/seconds", value!(-1.0)),
+        ("/stages/0/number", value!(0)),
+    ] {
+        let mut wrong = made.clone();
+        *wrong.pointer_mut(at).unwrap() = value;
+        assert!(
+            !schema::errors(&schema::schema("report"), &wrong).is_empty(),
+            "{at}"
+        );
+    }
+
     report.outcome = Outcome::Failed(format!("no {SIGNED}"));
     assert_eq!(json(&report)["error"], "no https://...");
-    report.outcome = Outcome::Interrupted;
-    assert_eq!(json(&report)["outcome"], "interrupted");
+    for (signal, name) in [
+        (None, value!(null)),
+        (Some(Signal::Interrupt), value!("SIGINT")),
+        (Some(Signal::Terminate), value!("SIGTERM")),
+        (Some(Signal::HangUp), value!("SIGHUP")),
+        (Some(Signal::ProcessorTime), value!("SIGXCPU")),
+    ] {
+        report.outcome = Outcome::Interrupted(signal);
+        let made = json(&report);
+        let of_end = ["outcome", "error", "signal"].map(|key| made[key].clone());
+        assert_eq!(of_end, [value!("interrupted"), value!(null), name]);
+        for wrong in [value!("SIGKILL"), value!(2)] {
+            let mut made = made.clone();
+            made["signal"] = wrong;
+            assert!(!schema::errors(&schema::schema("report"), &made).is_empty());
+        }
+    }
 }
 
 /// The reasons of what was left out come from errors, as the others do.
@@ -336,6 +427,7 @@ fn the_reasons_of_units_left_out_hold_no_secret() {
     assert_eq!(page["reason"], "invalid location 'https://...");
     let tile = &made["skipped_units"]["tiles"]["listed"][0];
     assert_eq!(tile["reason"], "no https://...");
+    refused_without_its_keys(&made);
 }
 
 /// Every list has an end, and the report says what it leaves out: the first

@@ -1,0 +1,541 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Report of lasr run",
+  "description": "What --report writes (EN-49). docs/results.md describes it. New keys may come with the same format: a reader passes over those that it does not know.",
+  "type": "object",
+  "required": [
+    "error",
+    "failed_chunks",
+    "format",
+    "io",
+    "lasr_rs",
+    "memory",
+    "new_files",
+    "outcome",
+    "outside_bounds",
+    "partial_files",
+    "plan",
+    "seconds",
+    "seconds_syncing",
+    "signal",
+    "skipped_units",
+    "stages",
+    "threads",
+    "warnings"
+  ],
+  "anyOf": [
+    {
+      "properties": {
+        "outcome": { "enum": ["completed", "incomplete"] },
+        "error": { "type": "null" },
+        "signal": { "type": "null" }
+      }
+    },
+    {
+      "properties": {
+        "outcome": { "const": "failed" },
+        "error": { "type": "string" },
+        "signal": { "type": "null" }
+      }
+    },
+    {
+      "properties": {
+        "outcome": { "const": "interrupted" },
+        "error": { "type": "null" }
+      }
+    }
+  ],
+  "properties": {
+    "format": {
+      "description": "The number of the form of the report. It goes up with a break (BN-9).",
+      "const": 1
+    },
+    "lasr_rs": {
+      "description": "The version of the program.",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "completed",
+        "incomplete",
+        "failed",
+        "interrupted"
+      ]
+    },
+    "error": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signal": {
+      "description": "The signal that ended the run, only with the outcome interrupted; null there when the program that has lasr-rs inside stopped it.",
+      "enum": ["SIGINT", "SIGTERM", "SIGHUP", "SIGXCPU", null]
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "seconds_syncing": {
+      "description": "The time that the run waited for the disk to have the outputs, that of chunks side by side added up. It is in the seconds of no stage.",
+      "type": "number",
+      "minimum": 0
+    },
+    "threads": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "memory": {
+      "type": "object",
+      "required": [
+        "budget",
+        "peak"
+      ],
+      "properties": {
+        "budget": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "peak": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "buffer",
+        "chunks",
+        "estimated",
+        "measured",
+        "squares",
+        "streaming"
+      ],
+      "properties": {
+        "chunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "streaming": {
+          "type": "boolean"
+        },
+        "buffer": {
+          "type": "number",
+          "minimum": 0
+        },
+        "estimated": {
+          "$ref": "#/$defs/volume"
+        },
+        "squares": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "measured": {
+          "$ref": "#/$defs/volume"
+        }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "number",
+          "points_in",
+          "points_out",
+          "seconds",
+          "stage"
+        ],
+        "properties": {
+          "number": {
+            "description": "Its place in the pipeline, with build_catalog.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "stage": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "points_in": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "points_out": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "io": {
+      "type": "object",
+      "required": [
+        "hosts",
+        "other_hosts",
+        "total"
+      ],
+      "properties": {
+        "total": {
+          "$ref": "#/$defs/host"
+        },
+        "hosts": {
+          "type": "object",
+          "maxProperties": 1000,
+          "additionalProperties": {
+            "$ref": "#/$defs/host"
+          }
+        },
+        "other_hosts": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "failed_chunks": {
+      "type": "object",
+      "required": [
+        "listed",
+        "others"
+      ],
+      "properties": {
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "error",
+              "files",
+              "index",
+              "name"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "maxItems": 1000
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "skipped_units": {
+      "type": "object",
+      "required": [
+        "pages",
+        "tiles"
+      ],
+      "properties": {
+        "pages": {
+          "type": "object",
+          "required": [
+            "listed",
+            "others"
+          ],
+          "properties": {
+            "listed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/unit"
+              },
+              "maxItems": 1000
+            },
+            "others": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "tiles": {
+          "type": "object",
+          "required": [
+            "listed",
+            "other_points",
+            "others"
+          ],
+          "properties": {
+            "listed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/unit"
+              },
+              "maxItems": 1000
+            },
+            "others": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "other_points": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "outside_bounds": {
+      "type": "object",
+      "required": [
+        "listed",
+        "others",
+        "points",
+        "without_owner"
+      ],
+      "properties": {
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "location",
+              "points",
+              "without_owner"
+            ],
+            "properties": {
+              "location": {
+                "type": "string"
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "without_owner": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "maxItems": 1000
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "without_owner": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "warnings": {
+      "type": "object",
+      "required": [
+        "listed",
+        "others"
+      ],
+      "properties": {
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "partial_files": {
+      "type": "object",
+      "required": [
+        "listed",
+        "others"
+      ],
+      "properties": {
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "new_files": {
+      "type": "object",
+      "required": [
+        "listed",
+        "others"
+      ],
+      "properties": {
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "$defs": {
+    "volume": {
+      "type": "object",
+      "required": [
+        "bytes",
+        "chunk_memory",
+        "points_decoded",
+        "points_kept"
+      ],
+      "properties": {
+        "points_decoded": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "points_kept": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "chunk_memory": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "requests": {
+      "type": "object",
+      "required": [
+        "bytes",
+        "refetched",
+        "requests",
+        "retries",
+        "seconds_waiting",
+        "stopped",
+        "throttled"
+      ],
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "throttled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refetched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stopped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds_waiting": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "required": [
+        "connections",
+        "metadata",
+        "points"
+      ],
+      "properties": {
+        "metadata": {
+          "$ref": "#/$defs/requests"
+        },
+        "points": {
+          "$ref": "#/$defs/requests"
+        },
+        "connections": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "required": [
+        "key",
+        "location",
+        "points",
+        "reason"
+      ],
+      "properties": {
+        "location": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "points": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn local_units_are_read_by_each_chunk() {
         let bytes: Vec<u8> = (0..100).collect();
-        let name = Location::Local("a.laz".into());
+        let name = Location::local("a.laz");
         let source: Arc<dyn ByteSource> = Arc::new(MemorySource::new(name, bytes.clone()));
         let read =
             |start: u64| BatchRead::range(Arc::clone(&source), start..start + 10, ReadKind::Points);

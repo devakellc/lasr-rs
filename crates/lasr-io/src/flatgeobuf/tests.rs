@@ -10,7 +10,7 @@ type Bytes = Cursor<Vec<u8>>;
 
 fn plan_of(geometry: GeometryType, fields: Vec<Field>, crs: Option<Crs>) -> FlatGeobufPlan {
     let layer = Layer::new("layer", geometry, false, fields, crs).unwrap();
-    FlatGeobufPlan::new(&Location::Local("a.fgb".into()), layer).unwrap()
+    FlatGeobufPlan::new(&Location::local("a.fgb"), layer).unwrap()
 }
 
 fn points() -> FlatGeobufPlan {
@@ -211,7 +211,7 @@ fn what_would_make_another_file_is_refused() {
 fn a_layer_has_no_more_than_the_format_holds() {
     let plan = |fields: Vec<Field>| {
         let layer = Layer::new("layer", GeometryType::Point, false, fields, None).unwrap();
-        FlatGeobufPlan::new(&Location::Local("a.fgb".into()), layer)
+        FlatGeobufPlan::new(&Location::local("a.fgb"), layer)
     };
     let field = |name: String| Field::new(name, FieldType::Real);
     let many = |n: usize| (0..n).map(|i| field(format!("{i}"))).collect();

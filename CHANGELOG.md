@@ -50,6 +50,8 @@ macOS (arm64) and Windows (x86-64).
   [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
+- The result and the report as an interface for programs, [described key by
+  key](docs/results.md), with a JSON Schema of each; the report has a `format`.
 
 ### What differs from lasR
 

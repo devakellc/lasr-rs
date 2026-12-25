@@ -59,7 +59,7 @@ use crate::pipeline::{
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Owners, Source, Split, add_up};
 use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
-use crate::runner::at_once;
+use crate::runner::{at_once, join};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -360,6 +360,19 @@ fn needs(
     let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
     let (needs, before) = add_up(&own, sources, changes);
     (needs, before.iter().map(Need::reach).collect())
+}
+
+/// The buffer of a run of this pipeline before its sources are known, in the unit of the
+/// coordinates: these are taken for metres where a stage needs a length in metres, and
+/// the cells of a raster file for points. The buffer that the pipeline asks for is in it.
+pub(crate) fn buffer_before(pipeline: &Pipeline, descriptions: &[Description]) -> f64 {
+    let options = pipeline.catalog();
+    if options.independent_files {
+        return 0.0;
+    }
+    let (needs, _) = needs(pipeline, None, 0.0, descriptions);
+    // One that is no number is refused with the plan.
+    Buffer::new(options.buffer, needs).map_or(options.buffer, |buffer| buffer.width())
 }
 
 /// How many cells around the region of each chunk a filter of cells writes into the raster
@@ -1502,11 +1515,13 @@ impl<'c> ReadPlan<'c> {
             }
         };
         std::thread::scope(|scope| {
+            let mut others = Vec::new();
             for _ in 1..closed.len().min(OPENERS) {
                 // One less when the system gives none: this thread opens them all.
-                let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+                others.extend(std::thread::Builder::new().spawn_scoped(scope, work));
             }
             work();
+            join(others);
         });
         errors.into_inner().unwrap_or_else(PoisonError::into_inner)
     }

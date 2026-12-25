@@ -33,6 +33,8 @@ pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::ProductKind;
 use crate::platform::Signal;
+use crate::prepare::beside_others;
+use crate::progress::Step;
 use crate::reads::{ReadPlan, Smaller};
 use crate::run::run;
 use crate::runner::{
@@ -66,6 +68,9 @@ pub struct Settings<'a> {
     pub pool: &'a Pool,
     /// The memory budget (EN-22), that of the settings of the sources too.
     pub budget: u64,
+    /// What the other runs in the process were given, when that made the budget less
+    /// (D432).
+    pub given: u64,
     /// Writes the files of the run, and is ended with it.
     pub files: &'a OutputFiles,
     /// Whether the run goes on after a chunk that failed (EN-44).
@@ -74,12 +79,18 @@ pub struct Settings<'a> {
     pub seed: u64,
     /// The signal that asks the run to stop, once there is one (EN-45).
     pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
+    /// Whether the program that has the run stopped it, and no signal did: `interrupted`
+    /// gives one then too, and the report names none (D443).
+    pub is_stopped: &'a (dyn Fn() -> bool + Sync),
     /// Prints what the run tells while it goes on, and at its end what it found by
     /// then, one message at a time. A progress line is out of the way meanwhile.
     pub tell: &'a (dyn Fn(Message<'_>) + Sync),
     /// Where the progress is shown: standard error, and whether it is a terminal;
     /// `None` shows none (`--no-progress`).
     pub screen: Option<(Box<dyn Write + Send>, bool)>,
+    /// Is told of the progress, for a caller that shows it in another way: each time that
+    /// `screen` would be, and at the end.
+    pub progress: Option<&'a (dyn Fn(&Step) + Sync)>,
     /// `progress_file` (EN-48), as the plan's claims give it, like the others.
     pub progress_file: Option<&'a OutputPath>,
     /// `log_file`.
@@ -104,12 +115,15 @@ impl<'a> Settings<'a> {
         Self {
             pool,
             budget,
+            given: 0,
             files,
             keep_going: false,
             seed: 0,
             interrupted: &|| None,
+            is_stopped: &|| false,
             tell: &|_| {},
             screen: None,
+            progress: None,
             progress_file: None,
             log_file: None,
             profile_file: None,
@@ -269,6 +283,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             budget: settings.budget,
             keep_going: settings.keep_going,
         };
+        let others = beside_others(settings.given);
         let warn = |warning: Warning| {
             // Where no point is read the plan knows which chunks are small enough (D433).
             let such = match &warning {
@@ -277,7 +292,9 @@ impl<'p, 'c> Engine<'p, 'c> {
                 }
                 _ => Smaller::Unknown,
             };
-            telling.of_run(format!("{warning}{such}"));
+            let is_large = matches!(warning, Warning::ChunkTooLarge { .. });
+            let others = if is_large { &*others } else { "" };
+            telling.of_run(format!("{warning}{such}{others}"));
         };
         runner.warn = &warn;
         let ended = |place, result: Result<(), &Error>| telling.ended(place, result);
@@ -334,7 +351,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             products.push(stage.as_ref().and_then(|stage| stage.product()));
         }
         let mut joined = Joined::new(plan, &self.stages, run_of);
-        let peak = Peak::start();
+        let mut peak = Peak::start();
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
             let mut sinks: Vec<&dyn Ordered> = vec![&sink];
@@ -347,6 +364,8 @@ impl<'p, 'c> Engine<'p, 'c> {
                 of_run: &products,
                 numbers: &numbers,
                 joined: &sink,
+                sinks: &sinks,
+                ended: std::sync::Mutex::default(),
                 telling,
             };
             run(plan, &runner, reading, &sinks, &work)
@@ -357,7 +376,13 @@ impl<'p, 'c> Engine<'p, 'c> {
                 Some(signal) => Err(Error::Interrupted(signal)),
                 None => Ok(()),
             };
-            let finished = caught(|| joined.finish(check)).flatten();
+            let mut finish = || caught(|| joined.finish(check)).flatten();
+            // The program `lasr`, whose pool is that of the process, has one run and no
+            // thread for this.
+            let finished = match settings.pool.is_own() {
+                true => peak.during(finish),
+                false => finish(),
+            };
             // The file of a VRT whose chunk failed went with the chunk.
             let failed: HashSet<usize> = (outcome.outcome.failed.iter())
                 .map(|(place, _)| *place)

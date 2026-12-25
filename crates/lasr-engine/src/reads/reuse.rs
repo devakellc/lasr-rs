@@ -235,7 +235,7 @@ mod tests {
     fn chunks_at_once_have_the_store_that_they_need() {
         for chunks in [files(true), files(false)] {
             let (file, tiles_at) = tiff([55, 73]);
-            let memory = MemorySource::new(Location::Local("a.tif".into()), file);
+            let memory = MemorySource::new(Location::local("a.tif"), file);
             let source = Arc::new(Asked(memory, tiles_at, Mutex::default()));
             let tiff = GeoTiff::open(source.clone()).unwrap();
             let needed = needed(&chunks, 8).unwrap();

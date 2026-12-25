@@ -7,7 +7,7 @@ use super::*;
 use crate::golden::Manifest;
 
 pub fn text(grids: &[Grid], names: &[&str], bands: &[&str], crs: Option<&Crs>) -> String {
-    let location = Location::Local("out/a.vrt".into());
+    let location = Location::local("out/a.vrt");
     let plan = VrtPlan::new(&location, grids, bands.iter().copied(), crs).unwrap();
     let mut out = Vec::new();
     plan.write(names, &mut out).unwrap();
@@ -97,7 +97,7 @@ fn each_band_lists_every_file() {
 fn the_crs_of_a_vrt_is_a_wkt_or_codes() {
     let one = [grid(0.0, 0.0, 1, 1, 1.0)];
     let of = |crs: &Crs| {
-        let location = Location::Local("a.vrt".into());
+        let location = Location::local("a.vrt");
         let plan = VrtPlan::new(&location, &one, ["a"], Some(crs)).unwrap();
         let vrt = text(&one, &["b.tif"], &["a"], Some(crs));
         let srs = vrt.split_once("<SRS>").map(|(_, rest)| {
@@ -148,7 +148,7 @@ fn the_crs_of_a_vrt_is_a_wkt_or_codes() {
 
 #[test]
 fn files_that_make_no_raster_are_refused() {
-    let location = Location::Local("a.vrt".into());
+    let location = Location::local("a.vrt");
     let new = |grids: &[Grid], bands: &[&str]| {
         VrtPlan::new(&location, grids, bands.iter().copied(), None).map_err(|e| e.to_string())
     };

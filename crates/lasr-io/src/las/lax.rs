@@ -509,13 +509,13 @@ impl LasFile {
         let Location::Local(path) = self.location() else {
             return (None, None);
         };
-        let path = path.with_extension("lax");
+        let path = path.renamed(|path| path.with_extension("lax"));
         // Opening a pipe would wait for someone to write to it.
-        let bytes = match std::fs::metadata(&path) {
+        let bytes = match std::fs::metadata(path.on_disk()) {
             Err(e) if e.kind() == ErrorKind::NotFound => return self.index_inside(),
             Err(e) => Err(e.to_string()),
             Ok(m) if !m.is_file() => Err("it is not a regular file".to_owned()),
-            Ok(_) => LocalFile::open(&path)
+            Ok(_) => LocalFile::open_local(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|source| self.index_bytes(&source)),
         };

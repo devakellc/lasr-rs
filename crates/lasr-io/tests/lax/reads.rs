@@ -43,7 +43,7 @@ impl ByteSource for Counting {
 
 fn counting(data: Vec<u8>) -> (LasFile, Arc<Counting>) {
     let source = Arc::new(Counting {
-        inner: MemorySource::new(Location::Local("made.las".into()), data),
+        inner: MemorySource::new(Location::local("made.las"), data),
         reads: Mutex::default(),
     });
     let file = LasFile::open(Arc::clone(&source) as Arc<dyn ByteSource>).unwrap();
@@ -901,7 +901,7 @@ fn the_index_beside_a_file() {
         let WarningKind::IndexNotUsed { index, reason } = &warning.kind else {
             panic!("{warning}")
         };
-        assert_eq!(*index, Location::Local(lax.clone()));
+        assert_eq!(*index, Location::local(lax.clone()));
         assert_eq!(reason, expected);
         assert_eq!(
             warning.to_string(),

@@ -93,13 +93,13 @@ pub(super) fn planned(
     let mut files = Vec::new();
     let paths: Vec<_> = (plan.catalog.sources().iter())
         .map(|source| match source.location() {
-            Location::Local(path) => Some(path.with_extension("lax")),
+            Location::Local(path) => Some(path.renamed(|path| path.with_extension("lax"))),
             _ => None,
         })
         .collect();
     // A reader of either would take the `.lax` for its own, whatever is inside a file.
     let names: Vec<_> = (paths.iter())
-        .map(|lax| lax.as_ref().and_then(|lax| claims.named(lax)))
+        .map(|lax| lax.as_ref().and_then(|lax| claims.named(lax.given())))
         .collect();
     let mut sharing: HashMap<_, Vec<usize>> = HashMap::new();
     for (index, name) in names.iter().enumerate() {
@@ -121,7 +121,7 @@ pub(super) fn planned(
             return Err(refused(reason));
         };
         // What has the name of an index stays, an index or not (D444).
-        let is_there = lax.symlink_metadata().is_ok();
+        let is_there = lax.on_disk().symlink_metadata().is_ok();
         if !overwrite && (is_there || source.index() == Some(SpatialIndex::Lax)) {
             let file = plan.catalog.open(index, plan.sources)?;
             let unused = match file.lax_index() {
@@ -152,13 +152,13 @@ pub(super) fn planned(
                 let reason = format!(
                     "{} lies beside {location}, and would be read instead of an index inside the \
                      file: delete it, or leave `embedded` out",
-                    crate::output::shown(lax)
+                    crate::output::shown(lax.given())
                 );
                 return Err(refused(reason));
             }
             let place = plan.catalog.open(index, plan.sources)?.lax_place();
             place.map_err(|error| refused(error.to_string()))?;
-            claims.claim_input(&owner, path)?
+            claims.claim_input(&owner, path.given())?
         } else {
             let of_name = names[index].as_ref().and_then(|name| sharing.get(name));
             let other = of_name.and_then(|all| all.iter().find(|&&other| other != index));
@@ -166,12 +166,12 @@ pub(super) fn planned(
                 let reason = format!(
                     "{} would be the index of {location} and of {}, whose points are others: put \
                      them in two directories",
-                    crate::output::shown(lax),
+                    crate::output::shown(lax.given()),
                     plan.catalog.sources()[other].location()
                 );
                 return Err(refused(reason));
             }
-            claims.claim_file(&owner, lax)?
+            claims.claim_file(&owner, lax.given())?
         };
         files.push(IndexOf {
             source: index,

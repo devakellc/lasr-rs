@@ -177,10 +177,7 @@ fn trees_of_every_size() {
                 })
                 .collect();
             let bounds = [origin[0], origin[1], origin[0] + width, origin[1] + width];
-            let file = MemorySource::new(
-                Location::Local("a.las".into()),
-                las(&points, origin, bounds),
-            );
+            let file = MemorySource::new(Location::local("a.las"), las(&points, origin, bounds));
             let file = LasFile::open(Arc::new(file)).unwrap();
             let made = sorted(&index_of(&file, 5_000));
             let cell = (made.edges[1] - made.edges[0]) / 2f32.powi(made.levels as i32);
@@ -352,7 +349,7 @@ fn an_index_inside_that_lies() {
 #[test]
 fn files_that_hold_no_index() {
     let refused = |data: Vec<u8>| {
-        let file = MemorySource::new(Location::Local("a.laz".into()), data);
+        let file = MemorySource::new(Location::local("a.laz"), data);
         let file = LasFile::open(Arc::new(file)).unwrap();
         match file.lax_place() {
             Err(Error::IndexNotEmbedded { reason, .. }) => reason,
@@ -395,7 +392,7 @@ fn a_catalog_knows_an_index_inside() {
         lasr_io::Environment::from_process(),
     );
     let index = |path: PathBuf| {
-        let files = [Location::Local(path)];
+        let files = [Location::local(path)];
         let catalog = lasr_io::Catalog::build(&files, &sources).unwrap();
         catalog.sources()[0].index()
     };

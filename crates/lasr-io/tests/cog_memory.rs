@@ -82,7 +82,7 @@ impl Scratch for Disk {
 
 #[test]
 fn a_cog_holds_rows_of_tiles_and_not_the_raster() {
-    let location = Location::Local("nowhere".into());
+    let location = Location::local("nowhere");
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build();
     let bbox = BoundingBox::new(0.5, 0.5, 1023.5, 512.0 * 30.0 - 0.5).unwrap();
     let cells = Noise(Grid::aligned(&bbox, 1.0).unwrap());
