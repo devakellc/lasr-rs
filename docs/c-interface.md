@@ -75,6 +75,10 @@ capital.
   disk does not give. A server that is silent is waited for up to a second. And
   [some of its threads](results.md) can be there for a while after its end, on
   Windows with their connections (D177).
+- **Memory.** The most memory that a report names (`peak`) is that of the whole
+  process: with several runs at once each report shows what all of them and the
+  program held together, and not what the run took. More on it is in
+  [results.md](results.md).
 - **Unloading.** The library stays loaded until the program ends: no `dlclose`,
   and no `dyn.unload` in R. After a stop a thread that looks up a name or opens
   a connection can be left for a while (BN-5), and its code must be there.
