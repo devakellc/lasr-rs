@@ -20,7 +20,7 @@ use lasr_core::{AttributeId, Owner, PointCloud, RasterView, Scaling, Whose};
 use rayon::prelude::*;
 
 use super::mesh::{self, Own, Unsure};
-use super::words::Nothing;
+use super::words::{Nothing, Seen};
 use super::{Refused, hulls};
 use crate::engine::{Connectable, Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
@@ -672,6 +672,11 @@ impl<'p> Triangulate<'p> {
             judged: setup.plan().judged(setup.index()),
             nothing: Nothing::new(setup),
         })
+    }
+
+    /// What its chunks see of the points.
+    pub(super) fn seen(&self) -> Arc<Seen> {
+        self.nothing.seen()
     }
 
     /// Whether anybody wants the triangles.

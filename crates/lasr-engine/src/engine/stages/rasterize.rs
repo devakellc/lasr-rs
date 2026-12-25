@@ -14,6 +14,7 @@ use lasr_core::{Crs, Grid, PointCloud, ReadTiles};
 use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan};
 
+use super::Making;
 use super::Triangulation;
 use super::crowns::{Crowns, Found, Numbered, Without, waiting_bytes};
 use super::filtered::Filtered;
@@ -22,7 +23,7 @@ use super::raster_files::{
     AUX, Files, Merged, memory_of_store, not_written, of_grid, of_output, while_running, write_aux,
 };
 use super::spikefree::{self, Spikefree};
-use super::words::Nothing;
+use super::words::{Nothing, Root};
 use crate::describe::{Description, cells_around};
 use crate::engine::{Ending, Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFiles, OutputPath};
@@ -71,6 +72,8 @@ pub(super) struct Rasterize<'p, 'c> {
     neighbours: Option<Neighbours>,
     /// Of values of points: whether there are any in the run.
     nothing: Option<Nothing<'p>>,
+    /// What the triangles were made of.
+    root: Option<Root>,
     to: To,
 }
 
@@ -234,8 +237,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     /// `None` for a stage that writes nothing, and whose raster no later stage takes.
     pub(super) fn new(
         setup: &Setup<'p, 'c>,
-        warnings: &mut Vec<String>,
+        making: &mut Making<'_>,
     ) -> Result<Option<Self>, Refusal> {
+        let root = Root::of(setup, making);
+        let warnings = &mut making.warnings;
         let (plan, index, stage) = (setup.plan(), setup.index(), setup.stage());
         let at_end = plan.pipeline().taken_at_end(index);
         if stage.output().is_none() && !setup.is_taken() && at_end.is_none() {
@@ -469,10 +474,15 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             _ => None,
         };
         let is_of_points = matches!(makes, Makes::Metrics(..) | Makes::Surface(_));
+        let nothing = is_of_points.then(|| Nothing::new(setup));
+        making
+            .seen
+            .extend(nothing.iter().map(|nothing| (index, nothing.seen())));
         Ok(Some(Self {
             plan,
             index,
-            nothing: is_of_points.then(|| Nothing::new(setup)),
+            nothing,
+            root,
             makes,
             enough,
             says_unsure: says.then(|| setup.name().to_string()),
@@ -1492,7 +1502,9 @@ impl Execute for Rasterize<'_, '_> {
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         let width = self.plan.chunks().buffer().width();
-        let says = self.says_unsure.as_ref();
+        // Without a point in the whole run no buffer finds one (D455).
+        let has_points = !self.root.as_ref().is_some_and(Root::has_no_point);
+        let says = self.says_unsure.as_ref().filter(|_| has_points);
         let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.enough));
         if let Some(warning) = warning {
             run.warn(warning);
@@ -1802,7 +1814,9 @@ pub(super) mod tests {
         for (queries, buffer, columns) in [(&two, 5.0, 2), (&two, 0.0, 1), (&one, 5.0, 1)] {
             planned_by(queries, buffer, &raster("max", &output), |plan| {
                 let setup = Setup::of(plan, 1);
-                let stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let stage = Rasterize::new(&setup, &mut Making::default())
+                    .unwrap()
+                    .unwrap();
                 let merged = stage.merged.as_ref().unwrap();
                 let layout =
                     Layout::new(*merged.layout.grid(), [("max", crate::raster::Merge::Max)]);
@@ -1828,7 +1842,9 @@ pub(super) mod tests {
             let mut found = [0; 2];
             planned(&stages, |plan| {
                 let setup = Setup::of(plan, 1);
-                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let mut stage = Rasterize::new(&setup, &mut Making::default())
+                    .unwrap()
+                    .unwrap();
                 stage.told(run);
                 let outlook = crate::engine::Outlook::new(plan, run, 4).unwrap();
                 found = [stage.needs(4).run, outlook.chunk_memory];
@@ -1853,7 +1869,9 @@ pub(super) mod tests {
             let output = std::env::temp_dir().join(name);
             planned(&raster("max", &output), |plan| {
                 let setup = Setup::of(plan, 1);
-                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                let mut stage = Rasterize::new(&setup, &mut Making::default())
+                    .unwrap()
+                    .unwrap();
                 stage.told(RunKind {
                     budget: 1 << 30,
                     keep_going: false,
@@ -1969,7 +1987,7 @@ pub(super) mod tests {
             planned(&raster(method, &directory.0.join("a.tif")), |plan| {
                 let gathered = std::sync::atomic::AtomicBool::new(false);
                 let engine = Engine::with(plan, |setup| {
-                    let stage = Rasterize::new(setup, &mut Vec::new()).ok()??;
+                    let stage = Rasterize::new(setup, &mut Making::default()).ok()??;
                     Some(Own::new(Watched(stage, &gathered)))
                 });
                 let pool = Pool::separate(std::num::NonZeroUsize::new(2).unwrap()).unwrap();

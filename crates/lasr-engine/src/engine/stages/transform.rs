@@ -17,7 +17,8 @@ use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_core::{AttributeId, PointCloud, ValuesMut};
 use rayon::prelude::*;
 
-use super::words::{helps, wider};
+use super::Making;
+use super::words::{Root, helps, wider};
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Operation, Operator};
 use crate::plan;
@@ -121,6 +122,8 @@ impl Values for Lookup<'_> {
 pub(super) struct Transform<'p, 'c> {
     plan: &'p ReadPlan<'c>,
     stage: usize,
+    /// What the values were made of.
+    root: Option<Root>,
     source: Box<dyn Source>,
     operator: Operator,
     /// The attribute that takes the values, Z without another.
@@ -129,17 +132,21 @@ pub(super) struct Transform<'p, 'c> {
 
 impl<'p, 'c: 'p> Transform<'p, 'c> {
     /// `None` for a stage that is none.
-    pub(super) fn with_raster(setup: &Setup<'p, 'c>) -> Option<Self> {
-        Self::with(setup, |bilinear| Box::new(OfRaster { bilinear }))
+    pub(super) fn with_raster(setup: &Setup<'p, 'c>, making: &Making<'_>) -> Option<Self> {
+        Self::with(setup, making, |bilinear| Box::new(OfRaster { bilinear }))
     }
 
     /// `None` for a stage that is none.
-    pub(super) fn with_triangulation(setup: &Setup<'p, 'c>) -> Option<Self> {
-        Self::with(setup, |_| Box::new(triangulation::OfTriangulation))
+    pub(super) fn with_triangulation(setup: &Setup<'p, 'c>, making: &Making<'_>) -> Option<Self> {
+        Self::with(setup, making, |_| Box::new(triangulation::OfTriangulation))
     }
 
     /// With the source that `source` makes, given `bilinear`.
-    fn with(setup: &Setup<'p, 'c>, source: impl Fn(bool) -> Box<dyn Source>) -> Option<Self> {
+    fn with(
+        setup: &Setup<'p, 'c>,
+        making: &Making<'_>,
+        source: impl Fn(bool) -> Box<dyn Source>,
+    ) -> Option<Self> {
         let Operation::TransformWith {
             operator,
             bilinear,
@@ -151,6 +158,7 @@ impl<'p, 'c: 'p> Transform<'p, 'c> {
         Some(Self {
             plan: setup.plan(),
             stage: setup.index(),
+            root: Root::of(setup, making),
             source: source(*bilinear),
             operator: *operator,
             store_in: store_in.as_deref().unwrap_or(canonical::Z),
@@ -442,7 +450,9 @@ impl Execute for Transform<'_, '_> {
                 Points(sum.changed),
             ));
         }
-        if sum.unsure > 0 {
+        // Without a point in the whole run no buffer finds one (D455).
+        let has_points = !self.root.as_ref().is_some_and(Root::has_no_point);
+        if sum.unsure > 0 && has_points {
             let gaps = self.source.gaps();
             let helps = match self.plan.pipeline().catalog().independent_files {
                 true => format!("without `independent_files`, {}", helps(gaps)),

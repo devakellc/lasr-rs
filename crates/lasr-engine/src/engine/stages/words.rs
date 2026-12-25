@@ -1,13 +1,15 @@
 //! What several stages say of a run in the same words: what helps against points that a
 //! chunk did not read (ST-11), and that a stage got nothing at all (D455).
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use lasr_core::PointCloud;
 
+use super::Making;
 use super::triangulate::Triangulation;
 use crate::engine::{Setup, StageRun};
-use crate::pipeline::{Operation, Operator, Pipeline, ProductKind, Stage};
+use crate::pipeline::{ConnectKey, Operation, Operator, Pipeline, ProductKind, Stage};
 
 /// What helps where points that a chunk did not read could change something, after a
 /// semicolon. The circle around a triangle that is in doubt has no point in it, so that a
@@ -36,11 +38,9 @@ fn quoted(texts: &[String]) -> String {
     quoted.collect::<Vec<_>>().join(" and ")
 }
 
-/// Tells when a stage makes nothing in the whole run for the stages that take it.
-#[derive(Debug)]
-pub(super) struct Nothing<'p> {
-    pipeline: &'p Pipeline,
-    index: usize,
+/// What the chunks of a run had of the points that a stage makes something of.
+#[derive(Debug, Default)]
+pub(super) struct Seen {
     /// Whether a point met the filter, whether a chunk had triangles, of which `max_edge`
     /// may have left out all, whether one had points on a line alone, which give a value to
     /// those at their places, and whether what the stage makes was there.
@@ -54,56 +54,98 @@ pub(super) struct Nothing<'p> {
     has_failed: AtomicBool,
 }
 
+/// What a stage takes, when it was made of points and the chunks of the run read all of
+/// them: no query and no file is left out, and no chunk stops before.
+#[derive(Debug)]
+pub(super) struct Root(Arc<Seen>);
+
+impl Root {
+    pub(super) fn of(setup: &Setup<'_, '_>, making: &Making<'_>) -> Option<Self> {
+        let (plan, pipeline) = (setup.plan(), setup.plan().pipeline());
+        let from = setup.connection(ConnectKey::Connect)?.stage;
+        // The raster of points or of triangles that filters began with.
+        let first = pipeline.maker(from);
+        let first = pipeline
+            .connection(first, ConnectKey::Connect)
+            .unwrap_or(first);
+        let is_whole = !plan.chunks().by_query() && pipeline.catalog().noprocess.is_none();
+        let mut chunks = plan.chunks().iter();
+        let is_whole = is_whole && chunks.all(|chunk| plan.gets_to(chunk.place(), first));
+        making
+            .seen
+            .get(&first)
+            .filter(|_| is_whole)
+            .cloned()
+            .map(Self)
+    }
+
+    /// Whether there was no point at all, so that none that a chunk did not read can
+    /// change anything.
+    pub(super) fn has_no_point(&self) -> bool {
+        let is = |of: &AtomicBool| of.load(Relaxed);
+        is(&self.0.has_ended) && !is(&self.0.has_failed) && !is(&self.0.has_points)
+    }
+}
+
+/// Tells when a stage makes nothing in the whole run for the stages that take it.
+#[derive(Debug)]
+pub(super) struct Nothing<'p> {
+    pipeline: &'p Pipeline,
+    index: usize,
+    seen: Arc<Seen>,
+}
+
 impl<'p> Nothing<'p> {
     pub(super) fn new(setup: &Setup<'p, '_>) -> Self {
-        let no = || AtomicBool::new(false);
         Self {
             pipeline: setup.plan().pipeline(),
             index: setup.index(),
-            has_points: no(),
-            has_triangles: no(),
-            has_lines: no(),
-            has_made: no(),
-            has_ended: no(),
-            has_failed: no(),
+            seen: Arc::default(),
         }
+    }
+
+    pub(super) fn seen(&self) -> Arc<Seen> {
+        Arc::clone(&self.seen)
     }
 
     /// Notes the points of a chunk, for a stage that makes a raster of them, with whether
     /// each gives a value. They are looked at until one meets the filter.
     pub(super) fn points(&self, stage: &Stage, points: &PointCloud, is_value: bool) {
-        if self.has_points.load(Relaxed) || points.is_empty() {
+        if self.seen.has_points.load(Relaxed) || points.is_empty() {
             return;
         }
         let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
         if filter.is_none_or(|filter| filter.evaluate(points).count() > 0) {
-            self.has_points.store(true, Relaxed);
-            self.has_made.fetch_or(is_value, Relaxed);
+            self.seen.has_points.store(true, Relaxed);
+            self.seen.has_made.fetch_or(is_value, Relaxed);
         }
     }
 
     /// Notes that a cell has a value.
     pub(super) fn has_value(&self) {
-        self.has_made.store(true, Relaxed);
+        self.seen.has_made.store(true, Relaxed);
     }
 
     /// Notes the triangles of a chunk. They are looked at until one counts.
     pub(super) fn triangles(&self, of: &Triangulation) {
-        self.has_points.fetch_or(!of.is_empty(), Relaxed);
-        self.has_triangles.fetch_or(of.has_triangles(), Relaxed);
-        self.has_lines
+        self.seen.has_points.fetch_or(!of.is_empty(), Relaxed);
+        self.seen
+            .has_triangles
+            .fetch_or(of.has_triangles(), Relaxed);
+        self.seen
+            .has_lines
             .fetch_or(!of.is_empty() && !of.has_triangles(), Relaxed);
-        if !self.has_made.load(Relaxed) && of.keeps_any() {
-            self.has_made.store(true, Relaxed);
+        if !self.seen.has_made.load(Relaxed) && of.keeps_any() {
+            self.seen.has_made.store(true, Relaxed);
         }
     }
 
     /// Notes that a chunk ended, well or not.
     pub(super) fn ended(&self, is_well: bool) {
         let of = if is_well {
-            &self.has_ended
+            &self.seen.has_ended
         } else {
-            &self.has_failed
+            &self.seen.has_failed
         };
         of.store(true, Relaxed);
     }
@@ -112,7 +154,7 @@ impl<'p> Nothing<'p> {
     /// say so itself.
     pub(super) fn warn(&self, run: &StageRun<'_>) {
         let is = |of: &AtomicBool| of.load(Relaxed);
-        if is(&self.has_made) || is(&self.has_failed) || !is(&self.has_ended) {
+        if is(&self.seen.has_made) || is(&self.seen.has_failed) || !is(&self.seen.has_ended) {
             return;
         }
         let stages = self.pipeline.stages();
@@ -120,7 +162,7 @@ impl<'p> Nothing<'p> {
         let is_silent = |&taker: &usize| match stages[taker].operation() {
             // It says which points it deletes, and takes the value of one point too.
             Operation::TransformWith { operator, .. } => {
-                *operator == Operator::Set && !is(&self.has_lines)
+                *operator == Operator::Set && !is(&self.seen.has_lines)
             }
             _ => true,
         };
@@ -158,13 +200,13 @@ impl<'p> Nothing<'p> {
             false => format!(" and meet its `filter`, {quoted}"),
         };
         let why = match stage.operation() {
-            _ if !is(&self.has_points) && texts.is_empty() => {
+            _ if !is(&self.seen.has_points) && texts.is_empty() => {
                 format!("no point came to it{of_reader}")
             }
-            _ if !is(&self.has_points) => {
+            _ if !is(&self.seen.has_points) => {
                 format!("no point meets its `filter`, {quoted}{of_reader}")
             }
-            Operation::Triangulate { max_edge, .. } if is(&self.has_triangles) => {
+            Operation::Triangulate { max_edge, .. } if is(&self.seen.has_triangles) => {
                 format!("its `max_edge` of {max_edge} leaves out every triangle")
             }
             Operation::Triangulate { .. } => {
@@ -177,7 +219,7 @@ impl<'p> Nothing<'p> {
         let is_of_class =
             |text: &String| text.contains("Classification") || text.contains("_class");
         let is_of_class = all.clone().any(is_of_class);
-        let look = match is_of_class && !is(&self.has_points) {
+        let look = match is_of_class && !is(&self.seen.has_points) {
             true => "; `npoints_per_class` of `summarise` says which classes the points have",
             false => "",
         };

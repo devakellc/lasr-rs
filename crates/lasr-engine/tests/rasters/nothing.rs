@@ -190,6 +190,46 @@ fn the_reason_is_told() {
     );
 }
 
+/// Where no point is in the whole run, no warning advises a buffer; where a query may have
+/// left some out, one can.
+#[test]
+fn no_buffer_is_advised_where_there_is_no_point() {
+    let focal = |dir: &Dir| {
+        json!({"algoname": "focal", "uid": "f", "connect": "r", "size": 6, "fun": "mean",
+            "output": dir.text("f.tif")})
+    };
+    let dir = Dir::new();
+    // Wider than what a chunk reads around it.
+    let mut r = Rng(5);
+    let tiles = [[0.0, 0.0, 60.0, 60.0], [60.0, 0.0, 120.0, 60.0]];
+    let files = written(&dir, &tiles.map(|at| tile(&mut r, at, 100)));
+    let advised = |stages: &dyn Fn(&Dir) -> Value, reader: Value| {
+        let dir = Dir::new();
+        let mut all = vec![json!({"algoname": "build_catalog", "files": files}), reader];
+        all.extend(stages(&dir).as_array().unwrap().iter().cloned());
+        let text = json!({"pipeline": all}).to_string();
+        let warnings = made(&text, &dir, WAYS[1], &|| false).well().warnings;
+        assert!(!warnings.is_empty());
+        warnings.iter().any(|w| w.contains("`buffer`"))
+    };
+    let all = || json!({"algoname": "reader"});
+    let query = || json!({"algoname": "reader", "xcenter": [10], "ycenter": [10], "radius": [5]});
+    let nobody = |dir: &Dir| json!([triangles(NOBODY), heights(dir)]);
+    assert!(!advised(&nobody, all()));
+    assert!(advised(&nobody, query()));
+    let filtered = |dir: &Dir| json!([triangles(NOBODY), heights(dir), focal(dir)]);
+    assert!(!advised(&filtered, all()));
+    for operator in ["=", "-"] {
+        let of = |_: &Dir| json!([triangles(NOBODY), with("g", operator)]);
+        assert!(!advised(&of, all()));
+        let of = |dir: &Dir| json!([triangles(NOBODY), heights(dir), with("r", operator)]);
+        assert!(!advised(&of, all()));
+    }
+    // Two points in one chunk: others could make triangles with them.
+    let few = |dir: &Dir| json!([triangles("X < 0.05"), heights(dir)]);
+    assert!(advised(&few, all()));
+}
+
 /// The filter of the reader leaves out points of every stage, and is named with the class
 /// that it asks for, also as a flag.
 #[test]
