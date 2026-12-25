@@ -3337,20 +3337,43 @@ compared.
   The result is the same.
 - A thread that waits spins for some 50 µs and then sleeps until the one
   before it is 512 columns ahead. Before, it gave its turn away again and
-  again, up to two million times a cloth, which took more processor time
-  than the cloth. Medians of 3 runs in turns, at a load of 220 to 310 on the
-  36 CPUs, 2026-12-25, wall and processor time in seconds:
+  again, up to six million times a cloth. A sign only, from the 36 CPUs while
+  other builds kept them busy, 2026-12-25: medians of 5 pairs in turns, wall
+  and processor time in seconds, in how many pairs the clock was slower now,
+  and the load average of each pair. The builds ran at a lower priority.
 
-  | Points, `cloth_resolution` | | 1 thread | 2 | 4 | 8 | 16 |
-  |---|---|---|---|---|---|---|
-  | 2 million of the tile, 0.2 m | before | 2.9, 2.6 | 2.3, 3.0 | 4.5, 5.5 | 5.6, 9.0 | 8.1, 9.4 |
-  | | now | 3.0, 2.7 | 2.8, 2.9 | 3.6, 3.5 | 4.4, 3.5 | 4.7, 3.6 |
-  | 8 million of the tile, 0.5 m | before | 3.1, 2.7 | 3.2, 3.0 | 4.3, 5.8 | 5.8, 7.5 | 7.5, 9.6 |
-  | | now | 2.9, 2.8 | 2.9, 3.0 | 3.9, 3.8 | 4.3, 3.7 | 4.3, 3.8 |
+  | Cloth, `cloth_resolution` | Threads | Before | Now | Slower now | Load |
+  |---|---|---|---|---|---|
+  | 2500 by 200 m, 0.5 m | 2 | 8.5, 6.7 | 9.7, 6.7 | 4 of 5 | 137, 230, 247, 338, 203 |
+  | 2500 by 200 m, 0.5 m | 4 | 9.6, 7.1 | 8.2, 6.9 | 2 of 5 | 138, 173, 186, 209, 202 |
+  | 2500 by 200 m, 0.5 m | 8 | 7.6, 8.3 | 6.5, 7.1 | 0 of 5 | 157, 202, 275, 237, 157 |
+  | 2500 by 200 m, 0.5 m | 16 | 7.3, 9.2 | 5.3, 7.6 | 1 of 5 | 139, 163, 152, 177, 167 |
+  | 184 by 184 m, 0.2 m | 2 | 5.3, 3.2 | 3.7, 3.0 | 2 of 5 | 140, 227, 220, 302, 209 |
+  | 184 by 184 m, 0.2 m | 4 | 6.8, 5.2 | 4.2, 3.5 | 0 of 5 | 140, 178, 199, 192, 221 |
+  | 184 by 184 m, 0.2 m | 8 | 8.9, 8.3 | 4.5, 3.6 | 0 of 5 | 159, 194, 243, 221, 167 |
+  | 184 by 184 m, 0.2 m | 16 | 7.9, 9.9 | 4.5, 3.6 | 0 of 5 | 133, 155, 176, 167, 165 |
+  | 1 by 1 km, 0.5 m | 2 | 19.1, 17.8 | 16.9, 17.3 | 3 of 5 | 135, 223, 197, 274, 194 |
+  | 1 by 1 km, 0.5 m | 4 | 30.0, 26.8 | 18.5, 18.9 | 1 of 5 | 152, 181, 195, 180, 199 |
+  | 1 by 1 km, 0.5 m | 8 | 28.7, 42.8 | 19.5, 19.7 | 0 of 5 | 154, 177, 211, 206, 172 |
+  | 1 by 1 km, 0.5 m | 16 | 32.2, 65.5 | 19.3, 20.4 | 1 of 5 | 126, 153, 224, 153, 158 |
+  | 1 by 1 km, 0.25 m | 2 | 28.7, 29.6 | 30.5, 28.8 | 2 of 5 | 136, 199, 194, 228, 159 |
+  | 1 by 1 km, 0.25 m | 4 | 31.0, 37.0 | 28.6, 30.2 | 3 of 4 | 148, 201, 227, 251, 163 |
+  | 1 by 1 km, 0.25 m | 8 | 28.3, 62.6 | 24.8, 31.4 | 2 of 5 | 147, 161, 197, 222, 163 |
+  | 1 by 1 km, 0.25 m | 16 | 44.4, 93.3 | 26.3, 32.6 | 1 of 5 | 134, 133, 248, 171, 145 |
 
-  On a machine as busy as this more threads still gain nothing by the clock:
-  when one is off its processor, all behind it wait. How the sleep does on an
-  idle machine is not measured.
+  The iterations are cut to 100, 500, 150 and 40 from top to bottom. The
+  square kilometre is the tile mirrored, 6.6 million points. A run was stopped
+  after 120 s: three before and one now, which count as slower than all others
+  by the clock and are left out, with their pairs, of the processor time. The
+  classes are the same.
+
+  With 8 and 16 threads a square cloth takes a third to a half of the processor
+  time. One of few rows gains little, since its threads seldom wait for each
+  other, and so does any with 2 threads. In no setting does the median of the
+  processor time rise. By the clock the spread is wide, and with 2 threads
+  nothing is gained. Of the quietest pairs, at a load of 123 to 160, some with 8
+  and 16 threads were slower now, the worst 23.1 s for 18.0. A machine with idle
+  CPUs is not measured.
 
 ```sh
 cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16
