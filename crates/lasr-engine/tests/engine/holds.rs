@@ -270,6 +270,8 @@ impl Commit<Vec<u8>> for Lists {
     }
 }
 
+const BUDGET: u64 = 64 << 20;
+
 /// A stage that writes its chunks through an ordered output of its own.
 struct Through {
     chunks: Arc<Mutex<Vec<usize>>>,
@@ -319,6 +321,17 @@ impl Execute for Through {
         Ok(())
     }
 
+    /// EN-23: the end of the run has what the chunks had, the budget of [`BUDGET`] less
+    /// what was set aside.
+    fn finish(&self, run: &StageRun<'_>, (): &mut ()) -> Result<(), Error> {
+        assert!(
+            (BUDGET / 2..=BUDGET).contains(&run.spare()),
+            "{}",
+            run.spare()
+        );
+        Ok(())
+    }
+
     fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
         Ok(None)
     }
@@ -339,7 +352,7 @@ fn the_output_of_a_stage_is_in_the_order_of_the_chunks() {
             })
         };
         let engine = Engine::with(&plan, |setup| (setup.index() == 1).then(own)).unwrap();
-        let ended = run(engine, &pool(threads), &no_files(), |_| {});
+        let ended = run(engine, &pool(threads), &no_files(), |s| s.budget = BUDGET);
         assert!(ended.error.is_none(), "{:?}", ended.message);
         let all: Vec<usize> = (0..plan.chunks().len()).collect();
         assert_eq!(*chunks.lock().unwrap(), all);

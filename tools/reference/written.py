@@ -24,7 +24,8 @@ that test alone shows that the writer still writes these files. For each it writ
 - `pdal`: the count, the bounds and the attributes of the points and the
   fields of the header as inputs.py reads them, which tells PDAL the types of
   the extra bytes of a file below LAS 1.4; `extra_dimensions`, the extra
-  bytes PDAL shows without being told; and `epsg` and `vertical_epsg`, the
+  bytes PDAL shows without being told; of a COPC file no digest of the
+  points in their order, which changes from run to run; and `epsg` and `vertical_epsg`, the
   codes of the CRS it gives;
 - `lasr`: `points`, the digests of the points of a file that lasR wrote
   from its reading of this one (`reader`, `write_las`), and the `epsg` of its
@@ -93,6 +94,12 @@ def by_pdal(path: Path, tmp: Path) -> dict:
     entry["extra_dimensions"] = sorted(names - inputs.NAMES.keys())
     entry["epsg"] = codes.get("horizontal_epsg")
     entry["vertical_epsg"] = codes.get("vertical_epsg")
+    if path.name.endswith(".copc.laz"):
+        # Its reader decodes the nodes on several threads and gives them as
+        # they are done: the digests of the values in order change from one
+        # run to the next.
+        for attribute in entry["attributes"].values():
+            del attribute["sha256"]
     return entry
 
 

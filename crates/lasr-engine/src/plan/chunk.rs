@@ -89,6 +89,18 @@ pub struct Piece {
     pub whole: BoundingBox,
 }
 
+/// See [`Chunk::share`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Share(Cell);
+
+impl Share {
+    /// Whether a point is in it.
+    #[inline]
+    pub(crate) fn holds(&self, x: f64, y: f64) -> bool {
+        self.0.owns_of([x, y, x, y])
+    }
+}
+
 /// A chunk of a run, or a piece of one that was split.
 #[derive(Clone, Debug)]
 pub struct Chunk {
@@ -105,7 +117,7 @@ pub struct Chunk {
     /// The query it is, or was cut from.
     query: Option<Query>,
     /// The square, or the piece.
-    cell: Cell,
+    pub(super) cell: Cell,
     /// The core region grown by the buffer (DM-23).
     kept: Option<Region>,
     reach: f64,
@@ -147,9 +159,22 @@ impl Chunk {
         self.core.bounds().unwrap_or(self.frame)
     }
 
+    /// The core region grown by the buffer (DM-23): beyond it no point is there but those
+    /// of the only source of a chunk by file. `None` for a chunk without a core region.
+    pub fn kept(&self) -> Option<Region> {
+        self.kept
+    }
+
     /// What it was cut from, when it is a piece.
     pub fn piece(&self) -> Option<Piece> {
         self.piece
+    }
+
+    /// Which of the points that the pieces of a query read are those of this piece and of
+    /// no other: its own, and beyond the query those beyond its outer sides. `None` for a
+    /// chunk that is whole, which has all that it reads.
+    pub(crate) fn share(&self) -> Option<Share> {
+        self.piece.map(|_| Share(self.cell))
     }
 
     /// Its query, as the reader has it, neither cut nor clipped: the whole one
@@ -175,12 +200,6 @@ impl Chunk {
     /// see [`box_to_read`].
     pub fn region(&self, source: usize) -> Option<Region> {
         self.region_within(source, self.reach)
-    }
-
-    /// Where every point of the run is that the chunk read: its core region grown by the
-    /// buffer (DM-23). `None` when there is no such region.
-    pub(crate) fn kept(&self) -> Option<Region> {
-        self.kept
     }
 
     /// Where the points lie that the chunk owns of one of its sources: what

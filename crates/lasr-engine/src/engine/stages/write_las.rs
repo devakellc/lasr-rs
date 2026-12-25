@@ -7,7 +7,7 @@ use lasr_core::PointCloud;
 use lasr_io::MAX_WARNINGS_PER_KIND;
 
 use super::Refused;
-use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
+use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputFiles, OutputPath};
 use crate::plan;
 use crate::reads::{ReadError, ReadPlan};
@@ -15,8 +15,8 @@ use crate::result::StageResult;
 use crate::run;
 use crate::runner::{Error, Ordered, OrderedSink, SPILL_BYTES, Spill, WAITING_MEMORY};
 use crate::write_las::{
-    ChunkWriter, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas, ReadyFile, WriteError,
-    WriteWarning,
+    ChunkWriter, CopcMemory, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas, ReadyFile,
+    WriteError, WriteWarning,
 };
 
 /// The files of all `write_las` stages of a run, decided when the first is made.
@@ -55,6 +55,7 @@ pub(super) struct WriteLas<'p, 'c> {
     outputs: Arc<LasOutputs<'c>>,
     /// The file of the run and what writes it, once prepared.
     merged: Option<(MergedLas, OrderedSink<'static, LasPiece>)>,
+    run: RunKind,
 }
 
 impl<'p, 'c> WriteLas<'p, 'c> {
@@ -68,6 +69,10 @@ impl<'p, 'c> WriteLas<'p, 'c> {
             index: setup.index(),
             outputs: planned.get(setup, warnings)?,
             merged: None,
+            run: RunKind {
+                budget: 0,
+                keep_going: false,
+            },
         })
     }
 
@@ -88,7 +93,8 @@ impl<'p, 'c> WriteLas<'p, 'c> {
                 file.map_err(of_chunk)?
             }
         };
-        Ok(file.map(ChunkWriter::new))
+        let memory = CopcMemory::of(self.run.budget, false);
+        Ok(file.map(|file| ChunkWriter::within(file, memory)))
     }
 }
 
@@ -133,8 +139,12 @@ impl<'c> Execute for WriteLas<'_, 'c> {
     type Output = Written;
     type Sum = Sum;
 
+    fn told(&mut self, run: RunKind) {
+        self.run = run;
+    }
+
     fn needs(&self, threads: usize) -> Needs {
-        let memory = self.outputs.memory(self.index, threads);
+        let memory = self.outputs.memory(self.index, threads, self.run.budget);
         Needs {
             run: memory.run,
             chunk: memory.chunk,
@@ -149,7 +159,9 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         };
         let spill = files.scratch(file.path());
         let spill = spill.map_err(|error| Error::Run(Box::new(error)))?;
-        let merged = MergedLas::create(file, files)?;
+        let RunKind { budget, keep_going } = self.run;
+        let memory = CopcMemory::of(budget, true);
+        let merged = MergedLas::create_within(file, files, memory, keep_going)?;
         let sink = OrderedSink::owning(
             Box::new(merged.clone()),
             WAITING_MEMORY,
@@ -196,6 +208,8 @@ impl<'c> Execute for WriteLas<'_, 'c> {
             return Ok(Written::default());
         };
         let end = writer.end(chunk.runner(), self.to(chunk), chunk.tile_times())?;
+        let warning = end.file.as_ref().and_then(ReadyFile::warning);
+        warning.into_iter().for_each(|w| chunk.warn(w));
         Ok(Written {
             points: end.points,
             file: end.file,
@@ -237,8 +251,11 @@ impl<'c> Execute for WriteLas<'_, 'c> {
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         if let Some((merged, _)) = &self.merged {
-            match merged.finish(sum.points)? {
-                MergedEnd::Ready(file) => sum.ready = Some(file),
+            match merged.finish(sum.points, run.pool(), &|| run.check())? {
+                MergedEnd::Ready(file) => {
+                    file.warning().into_iter().for_each(|w| run.warn(w));
+                    sum.ready = Some(file);
+                }
                 MergedEnd::NotWritten(warning) => run.warn(warning),
             }
         }

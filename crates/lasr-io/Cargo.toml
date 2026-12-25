@@ -59,6 +59,10 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # that ureq already brings, with the crypto provider ureq uses; as a
 # development dependency it is built for the tests even without `remote`.
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
+# QR-12, IO-65: the other reader that must give back every point of a COPC file
+# that is written (MIT OR Apache-2.0, no native code). It brings `las` and an
+# older `laz`; none of them is in a binary.
+copc-reader = "0.10.0"
 
 # The facade that `ureq` logs through, to show that its log holds no key, token
 # or signature (src/s3/tests.rs). `ureq` brings it already.

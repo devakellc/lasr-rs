@@ -608,6 +608,40 @@ fn the_places_of_the_sources_are_in_the_estimate() {
     assert_eq!(of_units as f64, both.reads.largest_points as f64 * places);
 }
 
+/// Who owns a point, a byte, is found as its unit is decoded, before the stages that lead,
+/// and stays with it until the chunk ends (D407).
+#[test]
+fn the_owners_of_the_points_are_in_the_estimate() {
+    let directory = directory();
+    let path = file(&directory, &grid(40), [0.0, 0.0, 99.9, 3.9], false);
+    let hulls = directory.0.join("hulls.geojson");
+    let of = |more: Option<serde_json::Value>| {
+        let mut stages = vec![
+            json!({"algoname": "filter", "filter": ["Z > 1"]}),
+            json!({"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"}),
+        ];
+        stages.extend(more);
+        let files = [path.clone()];
+        let reader = json!({});
+        let input = Input::of(pipeline(
+            &files,
+            &json!({"chunk": 50}),
+            &reader,
+            &stages.into(),
+        ));
+        let plan = input.plan();
+        assert_eq!((plan.mode(), plan.in_batches().len()), (Mode::Loaded, 1));
+        plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate
+    };
+    let without = of(None);
+    let with = of(Some(
+        json!({"algoname": "hulls", "connect": "t", "output": hulls}),
+    ));
+    assert_eq!(with.reads, without.reads);
+    assert_eq!(with.decoding - without.decoding, with.reads.largest_points);
+    assert!(with.per_point >= without.per_point + 1.0);
+}
+
 /// Runs a plan after `then`, with as many chunks that fail: the first file of the
 /// catalog is closed at the end.
 fn is_closed_after(input: &Input, then: impl FnOnce(), fails: usize) {

@@ -21,6 +21,7 @@ listed here names its origin and license in a comment at its top as well.
 | `crates/lasr-algo/src/ptd/like_cpp.rs` | The steps of `std::sort`, `std::uniform_real_distribution` and `std::uniform_int_distribution`, written anew so that they give the same results | libstdc++ of GCC, `bits/stl_algo.h`, `bits/stl_heap.h`, `bits/random.tcc` and `bits/uniform_int_dist.h` | 13.3.0 | GPL-3.0 with the GCC Runtime Library Exception 3.1, and the notices of Hewlett-Packard and Silicon Graphics below |
 | `crates/lasr-algo/src/attributes.rs` | Which names a stage that adds, edits, keeps or removes attributes accepts, and the value an edit stores (spec ST-4 to ST-7) | lasR, `src/LASRstages/addattribute.cpp`, `edit.cpp` and `addrgb.h`, `src/LASRcore/PointCloud.cpp`, `src/LASRreaders/PointSchema.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/focal.rs` | The window of `focal`, its order and its functions (spec ST-21): `Raster::focal`, `LASRfocal` | lasR, `src/LASRcore/Raster.cpp` and `src/LASRstages/focal.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
+| `crates/lasr-algo/src/crowns.rs` | The growth of crowns (spec FX-33), the order of the regions, of their cells and of the neighbours, and the arithmetic of the limits: `LASRregiongrowing::process`, `Grid::get_adjacent_cells` | lasR, `src/LASRstages/regiongrowing.cpp`, `src/LASRcore/Grid.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/lookup.rs` | The value of a raster at a point (spec ST-13): that of its cell, between four centres, or of the nearest cell with one: `Raster::get_value_bilinear`, `Grid::four_local_neighbours`, `LASRtransformwith::process`. The search for the nearest cell is not ported | lasR, `src/LASRcore/Raster.cpp`, `Grid.cpp` and `src/LASRstages/transformwith.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/pit_fill.rs` | The filling of cavities and spikes (spec ST-22): `chm_prep` and its functions, by Benoît St-Onge, Geophoton inc. | [chm_prep](https://github.com/Geophoton-inc/chm_prep), version of 2 October 2023, with the changes of lasR, `src/vendor/geophoton/chm_prep.cpp` and `src/LASRstages/pitfill.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/sampling.rs`, `sampling/poisson.rs`, `isolated.rs`, `sorting.rs` | Which points the stages on voxels and cells keep, classify and in which order they put them (spec FX-17 to FX-22): `LASRsamplingvoxels`, `LASRsamplingpixels`, `LASRsamplingpoisson`, `LASRfiltergrid`, `LASRivf` and `LASRsort`, but not their registries of voxels nor their random numbers | lasR, `src/LASRstages/sampling.cpp`, `filter.cpp`, `ivf.cpp` and `sort.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
@@ -34,6 +35,7 @@ listed here names its origin and license in a comment at its top as well.
 | `crates/lasr-io/src/las/lax.rs`, `lax/quadtree.rs` | The reading of a `.lax` file and the intervals of records of a region (spec IO-48): `LASindex::read`, `intersect_rectangle`, `intersect_circle` and `merge_intervals`; `LASquadtree::read`, `manage_cell`, the cell indexes and the descent into the cells a region touches; `LASinterval::read`, `merge`; `FileExtSet`. Not ported: the writing of an index and `intersect_tile`, which lasR does not call. The differences are V85 to V87 of the specification | LASzip, `src/vendor/LASzip/lasindex.cpp`, `lasquadtree.cpp`, `lasinterval.cpp` and `mydefs.cpp` of lasR | `c16f7aa9` (`v0.23`) | Apache-2.0 |
 | `crates/lasr-io/src/las/writer/mod.rs` | The choice of the point format and the version from the attributes, and which pairs are legal (`LASio::init`, `guess_point_data_format`; `write_las` in `api.cpp`) | lasR, `src/LASRreaders/LASio.cpp` and `src/LASRapi/api.cpp` | `c16f7aa9` (`v0.23`) | GPL-3 |
 | `crates/lasr-io/src/las/writer/records.rs` | The records of a source that are dropped (`LASreaderLAS::open`) and the extra-bytes descriptor of a typed attribute (`LASattribute`) | LASlib and LASzip, `src/vendor/LASlib/lasreader_las.cpp` and `src/vendor/LASzip/lasattributer.hpp` of lasR | `c16f7aa9` (`v0.23`) | LGPL-2.1; Apache-2.0 |
+| `crates/lasr-io/src/geotiff/overview.rs`, `cog.rs`, `directory.rs` | The overviews of a Cloud Optimized GeoTIFF, their sizes and the lines that describe the order of the file (spec IO-60): `GDALRegenerateOverviewsMultiBand` and its functions for each method, the kernels of `GWKGetFilterFunc`, `GDALCOGCreator` | [GDAL](https://github.com/OSGeo/gdal), `gcore/overview.cpp`, `alg/gdalwarpkernel.cpp`, `frmts/gtiff/cogdriver.cpp` | `v3.8.4` | MIT |
 | `crates/lasr-engine/src/pipeline/` | The rules of a pipeline document: which stages, keys, defaults and orders are accepted (`Engine::parse`, `api::execute`, `get_vector` and the `set_parameters` of the stages of phase 2), and the arguments and checks of the constructors | lasR, `src/LASRcore/parser.cpp`, `src/LASRcore/Stage.h`, `src/LASRapi/execute.cpp`, `api.h` and `api.cpp`, `src/LASRstages/` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-engine/src/result.rs` | The shape of the result JSON (`Engine::to_json`, `LASRsummary::to_json`, `StageWriter::to_json`) | lasR, `src/LASRcore/Engine.cpp`, `src/LASRcore/Stage.cpp`, `src/LASRstages/summary.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-engine/src/output/`, `crates/lasr-engine/src/progress.rs` | The tags of output names and their rounding (`StageWriter::make_output_name`, `clean_copc_ext`), the percentage of the progress file, the head of the log and the columns of the timings | lasR, `src/LASRcore/Stage.cpp`, `src/LASRcore/Profiler.cpp`, `src/LASRapi/execute.cpp`, `src/LASRstages/writelas.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
@@ -124,4 +126,32 @@ that both that copyright notice and this permission notice appear
 in supporting documentation.  Silicon Graphics makes no
 representations about the suitability of this software for any
 purpose.  It is provided "as is" without express or implied warranty.
+```
+
+## Notice of GDAL
+
+```text
+MIT License
+
+Copyright (c) 2000, Frank Warmerdam
+Copyright (c) 2003, Frank Warmerdam <warmerdam@pobox.com>
+Copyright (c) 2007-2010, 2008-2014, 2019, Even Rouault <even dot rouault at spatialys.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```

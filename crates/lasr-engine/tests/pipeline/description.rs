@@ -4,12 +4,13 @@
 use lasr_core::attribute::canonical;
 use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
-    BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe_with,
+    BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe,
+    describe_with,
 };
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
 
-use super::specification::{OF_PHASE_3, least, rows, specification, ticks, with};
+use super::specification::{OF_LATER, least, rows, specification, ticks, with};
 use super::{cases, load, read};
 
 /// The description of a stage of a document, the last one.
@@ -99,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 41] = [
+    let table: [(&str, Value, bool); 48] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("stop_if", json!({}), true),
@@ -133,6 +134,8 @@ fn which_stages_lead_in_a_loaded_run() {
         ("focal", json!({}), false),
         ("pit_fill", json!({}), false),
         ("spikefree", json!({"res": 1}), false),
+        // It has the chunk, though it waits for its end alone.
+        ("write_cog", json!({}), false),
         ("triangulate", json!({}), false),
         ("classify_with_csf", json!({}), false),
         ("classify_with_ptd", json!({}), false),
@@ -142,6 +145,14 @@ fn which_stages_lead_in_a_loaded_run() {
         ("sampling_pixel", json!({}), false),
         ("sampling_poisson", json!({}), false),
         ("sort", json!({}), false),
+        ("svd", json!({"features": "s"}), false),
+        // It adds nothing.
+        ("svd", json!({}), true),
+        ("local_maximum", json!({}), false),
+        ("region_growing", json!({}), false),
+        ("neighborhood_metrics", json!({}), false),
+        // It reads no point: the box of a chunk is known.
+        ("hulls", json!({}), true),
         // No stage after it.
         ("reader", json!({}), true),
         ("reader", json!({"filter": ["head 5"]}), false),
@@ -149,7 +160,7 @@ fn which_stages_lead_in_a_loaded_run() {
     let text = specification();
     let rows = rows(&text, "### 8.1 Phase 2 stages in detail", "- **ST-1.**");
     let of_phase_2 = rows.iter().flat_map(|row| ticks(row[0]));
-    for name in of_phase_2.chain(OF_PHASE_3) {
+    for name in of_phase_2.chain(OF_LATER) {
         let name = name.trim_end_matches("(s)");
         assert!(table.iter().any(|(of, ..)| *of == name), "{name}");
     }
@@ -157,6 +168,26 @@ fn which_stages_lead_in_a_loaded_run() {
         let found = form(name, more.clone());
         assert_eq!(found.can_lead(), leads, "{name} {more}");
         assert!(found.streams() || !leads, "{name} {more}");
+    }
+    // One that takes a triangulation or a raster waits for it, and gets the chunk.
+    for maker in ["triangulate", "rasterize", "load_raster", "spikefree"] {
+        for operator in ["-", "+", "="] {
+            let mut first = least(maker);
+            first["uid"] = "m".into();
+            if maker == "spikefree" {
+                first["res"] = 1.into();
+            }
+            let mut taker = json!({"algoname": "transform_with", "connect": "m"});
+            taker["operator"] = operator.into();
+            if operator == "=" {
+                taker["store_in_attribute"] = "Intensity".into();
+            }
+            let document = json!({"pipeline": [{"algoname": "build_catalog", "files": ["a.las"]},
+                {"algoname": "reader"}, first, taker]});
+            let read = read(&document).unwrap_or_else(|e| panic!("{e}: {document}"));
+            let all = describe_with(&read.pipeline, |_| Some([1.0; 2]));
+            assert!(!all.last().unwrap().can_lead(), "{maker} {operator}");
+        }
     }
     // What is kept for each point goes by the points that come together (EN-24).
     let mut keeps = form("info", json!({}));
@@ -391,8 +422,13 @@ fn a_surface_loads_the_points_of_20_metres_around() {
     assert_eq!(found.result_key, Some("spikefree"));
     // With a byte that says whether a cell is in the region of a chunk (D357).
     assert_eq!((found.memory.per_area, found.keeps_chunks), (2.25, None));
-    // What the kernel says, a coordinate of each axis and the filter.
-    assert_eq!(found.memory.per_point, 285.0 + 12.0 + 0.125);
+    // A coordinate of each axis and the filter. The kernel says what the surface takes.
+    assert_eq!(found.memory.per_point, 12.0 + 0.125);
+    let of_surface = found.memory.surface.unwrap();
+    assert_eq!(
+        (of_surface.freeze_distance, of_surface.height_buffer),
+        (0.5, 0.5)
+    );
     let file = of(json!({"res": 2, "output": "a_*.tif"}));
     assert_eq!(file.keeps_chunks, Some(KeepsChunks::FilePerChunk));
     assert_eq!(file.memory.per_area, 3.25);
@@ -558,6 +594,134 @@ fn stages_that_classify_noise() {
     }
 }
 
+/// ST-35: what a stage that finds the shape of neighbours reads, writes and needs.
+#[test]
+fn stages_that_find_shapes() {
+    let ten = BufferNeed::of_metres(10.0);
+    let radius = |r: f64| BufferNeed {
+        cell: r,
+        ..BufferNeed::of(r)
+    };
+    for (more, need, needs_order) in [
+        (json!({"k": 8}), ten, true),
+        (json!({"k": 0, "r": 2.5}), radius(2.5), false),
+        (json!({"k": 8, "r": 2.5}), radius(2.5), true),
+    ] {
+        let mut more = more;
+        more["features"] = json!("ns");
+        let all = form("svd", more.clone());
+        assert_eq!(all.loads, Some(Loads::Neighbours));
+        assert_eq!((all.buffer, all.needs_order), (Some(need), needs_order));
+        assert_eq!((all.one_per_chunk, all.keeps_chunks), (None, None));
+        let given = ["normalX", "normalY", "normalZ", "sphericity"];
+        assert!(all.attributes.writes.iter().eq(given));
+        assert_eq!(all.attributes.adds.len(), 4);
+        assert_eq!(all.attributes.reads, names(&["X", "Y", "Z"]));
+        // The others keep what an earlier stage or the source gave them.
+        more["filter"] = json!(["UserData > 1"]);
+        let mut read = vec!["X", "Y", "Z", "UserData"];
+        read.extend(given);
+        assert_eq!(form("svd", more).attributes.reads, names(&read));
+    }
+    // Without features nothing is done.
+    let none = form("svd", json!({"k": 8}));
+    assert!(none.streams() && none.buffer.is_none());
+}
+
+/// ST-36: the metrics of the points around trees.
+#[test]
+fn a_stage_that_measures_around_trees() {
+    let of = |more: Value| {
+        let mut stage = json!({"algoname": "neighborhood_metrics", "connect": "t",
+            "metrics": ["z_mean", "i_max", "count"]});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        let pipeline = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": "a.las"},
+            {"algoname": "reader"},
+            {"algoname": "local_maximum", "ws": 5, "uid": "t"},
+            stage,
+        ]});
+        describe(&read(&pipeline).unwrap().pipeline).pop().unwrap()
+    };
+    let radius = BufferNeed {
+        cell: 2.5,
+        ..BufferNeed::of(2.5)
+    };
+    for (more, need) in [
+        (json!({"k": 8}), BufferNeed::of_metres(10.0)),
+        (json!({"r": 2.5}), radius),
+        (json!({"k": 8, "r": 2.5}), radius),
+    ] {
+        let mut more = more;
+        let found = of(more.clone());
+        assert_eq!((found.buffer, found.needs_order), (Some(need), true));
+        assert_eq!(found.loads, Some(Loads::Neighbours));
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+        assert_eq!(found.attributes.reads, names(&["X", "Y", "Z", "Intensity"]));
+        assert!(found.attributes.writes.is_empty() && found.attributes.adds.is_empty());
+        assert!((17.0..19.0).contains(&found.memory.per_point));
+        more["filter"] = json!(["UserData > 1"]);
+        more["output"] = json!("*_a.geojson");
+        let found = of(more);
+        let reads = names(&["X", "Y", "Z", "Intensity", "UserData"]);
+        assert_eq!(found.attributes.reads, reads);
+        assert_eq!(found.result_key, Some("neighborhood_metrics"));
+        assert!(found.keeps_chunks.is_some());
+    }
+}
+
+/// ST-31: what `local_maximum` reads, writes and needs, among points and among cells.
+#[test]
+fn the_tops_of_trees() {
+    let table = json!({"ws_lut": [2, 9, 5], "filter": ["UserData > 1"],
+        "use_attribute": "Amplitude", "store_in_attribute": "top"});
+    let found = form("local_maximum", table);
+    // Half of the largest window, wherever it is in the table.
+    let need = BufferNeed {
+        cell: 4.5,
+        ..BufferNeed::of(4.5)
+    };
+    assert_eq!(found.buffer, Some(need));
+    assert_eq!(found.loads, Some(Loads::Neighbours));
+    let expected = names(&["X", "Y", "Z", "Amplitude", "UserData"]);
+    assert_eq!(found.attributes.reads, expected);
+    assert!(found.attributes.writes.iter().eq(["top"]));
+    assert_eq!((found.product, found.result_key), (Product::Trees, None));
+    assert!(found.memory.per_point > 0.0);
+    let more = json!({"record_attributes": true, "output": "a.geojson"});
+    let found = form("local_maximum", more);
+    let expected = [
+        "X",
+        "Y",
+        "Z",
+        "Intensity",
+        "gpstime",
+        "ReturnNumber",
+        "Classification",
+        "ScanAngle",
+    ];
+    assert_eq!(found.attributes.reads, names(&expected));
+    assert_eq!(found.result_key, Some("local_maximum"));
+
+    let pipeline = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": "a.las"},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "res": 2, "method": "max", "uid": "r"},
+        {"algoname": "local_maximum", "ws": 7, "connect": "r"},
+    ]});
+    let found = describe(&read(&pipeline).unwrap().pipeline).pop().unwrap();
+    assert_eq!(found.loads, Some(Loads::Connection));
+    // A cell more, for those that the window touches.
+    let need = BufferNeed {
+        cell: 2.0,
+        ..BufferNeed::of(5.5)
+    };
+    assert_eq!(found.buffer, Some(need));
+    assert!(!found.needs_order && found.attributes.reads == names(&[]));
+    assert!(found.memory.per_area > 0.0 && found.memory.per_point == 0.0);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -588,6 +752,7 @@ fn what_depends_on_the_order_of_the_points() {
         ("classify_with_csf", json!({}), true),
         ("classify_with_sor", json!({}), true),
         ("classify_with_ipf", json!({}), false),
+        ("local_maximum", json!({}), true),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -646,7 +811,31 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
-    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
+    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.5);
+    // The tree and the values of the vertices, with these as they are sorted, and later the
+    // new values; a point without a value goes, but not with `=`.
+    for (more, compacts) in [
+        (json!({}), true),
+        (json!({"operator": "=", "store_in_attribute": "Z"}), false),
+    ] {
+        let mut taker = json!({"algoname": "transform_with", "connect": "t"});
+        taker
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": ["a.las"]},
+            {"algoname": "reader"},
+            {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
+            taker,
+        ]});
+        let found = describe_with(&read(&text).unwrap().pipeline, |_| None).remove(2);
+        assert_eq!(
+            (found.memory.per_point, found.memory.compacts),
+            (38.0, compacts)
+        );
+        assert_eq!((found.buffer, found.loads), (None, Some(Loads::Connection)));
+    }
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),
@@ -656,6 +845,18 @@ fn the_memory_grows_with_what_a_stage_holds() {
         assert!((least..most).contains(&found), "{name} {found}");
         let filtered = memory(name, filter.clone()).per_point;
         assert_eq!(filtered, found + 0.125, "{name}");
+    }
+    // FX-35: the values of a point while all are found, in 1, 2, 4 .. 32 places, in the
+    // pieces of the threads and together, and those that it gets.
+    let shapes = |features| memory("svd", json!({"k": 8, "features": features})).per_point;
+    let one = shapes("s");
+    assert!((29.9..30.1).contains(&one), "{one}");
+    for (features, places, given) in [("sl", 2.0, 2.0), ("Es", 4.0, 4.0), ("*", 32.0, 23.0)] {
+        let (more, expected) = (
+            shapes(features) - one,
+            8.0 * (places - 1.0) + 4.0 * (given - 1.0),
+        );
+        assert!((more - expected).abs() < 0.001, "{features}: {more}");
     }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
@@ -695,7 +896,7 @@ fn the_stages_of_the_corpus_are_described() {
         for (index, (stage, description)) in all.enumerate() {
             stages += 1;
             // What a connection adds is tested in `connect`.
-            if pipeline.connection(index).is_none() && !pipeline.is_taken(index) {
+            if pipeline.connections(index).is_empty() && !pipeline.is_taken(index) {
                 assert_eq!(description, &Description::of(stage), "{name}");
             }
             assert_eq!(description.uid.as_deref(), stage.uid());
