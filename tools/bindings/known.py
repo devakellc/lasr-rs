@@ -83,8 +83,11 @@ def steady(text):
 def results(runs):
     """The class of each test and what it gives, and the runs that broke."""
     ran, told, broken, turned = {}, collections.defaultdict(list), [], set()
-    for line in open(runs / "calls.jsonl", encoding="utf-8"):
-        test, stages, status, error, as_geojson = json.loads(line)
+    for number, line in enumerate(open(runs / "calls.jsonl", encoding="utf-8"), 1):
+        try:
+            test, stages, status, error, as_geojson = json.loads(line)
+        except ValueError as why:
+            sys.exit(f"calls.jsonl, line {number} is no record of a run ({why}): {line.rstrip()[:400]}")
         if as_geojson:
             turned.add(test)
         if stages != "lasR":

@@ -145,7 +145,9 @@ area of its triangles.
 `cog/` has the digests of files that are not kept: a test of `lasr-io`
 ([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
 compares the digests, what GDAL read with what was written, and that no cell of
-an overview is `unequal` to that of GDAL.
+an overview is `unequal` to that of GDAL. A test of `lasr-engine`
+([cog.rs](../../crates/lasr-engine/tests/rasters/cog.rs)) does so with the files
+`run_*`, which the stage `write_cog` writes in runs: the exit of phase 5.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

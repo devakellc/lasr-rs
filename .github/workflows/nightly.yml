@@ -155,15 +155,17 @@ jobs:
       - run: tools/reference/run.sh geotiff --check
       # Whether GDAL finds the outlines of triangles valid (FX-34).
       - run: tools/reference/run.sh outline --check
+      # GDAL's validation of the Cloud Optimized GeoTIFF files of the writer and
+      # of runs of `write_cog` (IO-60, the exit of phase 5), which are not kept.
+      # Only `reference` has the container, so that they are written here.
+      - run: cargo test -p lasr-io --test geotiff -- --ignored write_the_cog_files
+      - run: cargo test -p lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs
+      - run: tools/reference/run.sh cog --check
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
       # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
       - run: tools/reference/run.sh geojson --check
       - run: tools/reference/run.sh flatgeobuf --check
-      # GDAL's validation of the Cloud Optimized GeoTIFF files of lasr-rs, which
-      # are not kept and so are written first (IO-60).
-      - run: cargo test -p lasr-io --test geotiff -- --ignored write_the_cog_files
-      - run: tools/reference/run.sh cog --check
       # lasR's own tests of R and Python with `lasr run` in the place of its engine
       # (P6c-1), against the list of what each of them gives.
       - name: lasR's own tests through lasr-rs
