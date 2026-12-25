@@ -1,0 +1,46 @@
+[
+  {
+    "summary": {
+      "area": 7.9375,
+      "crs": {
+        "epsg": 0,
+        "wkt": ""
+      },
+      "density": 1.1338582677165354,
+      "i_histogram": [
+        {
+          "bin": 10,
+          "count": 9
+        }
+      ],
+      "npoints": 9,
+      "npoints_per_class": [
+        [
+          2,
+          9
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          9
+        ]
+      ],
+      "nsingle": 9,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 1.1338582677165354,
+      "z_histogram": [
+        {
+          "bin": 7,
+          "count": 9
+        }
+      ]
+    }
+  },
+  {
+    "write_las": [
+      "@OUT@/points.las"
+    ]
+  }
+]

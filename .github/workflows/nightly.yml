@@ -108,6 +108,8 @@ jobs:
       - run: tools/reference/run.sh heights --check
       # Two tiles of it, for the pipelines of users (user_* of the corpus).
       - run: tools/reference/run.sh terrain --check
+      # Small clouds with the spatial indexes of lasR (write_lax*, lax_of_lasr*).
+      - run: tools/reference/run.sh indexes --check
       - run: tools/reference/run.sh run
       - run: tools/reference/run.sh cells --check
       - run: tools/reference/run.sh golden --check

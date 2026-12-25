@@ -469,6 +469,7 @@ with evidence; the step is named.
 | D439 | A limit on processor time | `SIGXCPU`, which the system sends when the soft limit on processor time is passed (`ulimit -S -t`), cancels the run as `SIGTERM` does (D216, EN-45), with the exit status 152, a message that names the limit, and no temporary file left. The system sends it again for every second of processor time: the later ones change nothing. One that was ignored when the program started stays ignored, and the library takes no signal. A plain `ulimit -t` sets the soft and the hard limit alike, and Linux then ends the program with `SIGKILL`, without a message and with the temporary file left: for a clean end the soft limit has to be lower, and `lasr` does not lower it by itself | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D440 | The region of a `noprocess` source in the raster of a triangulation or a `spikefree` that later stages take | It counts as a region, as D383 has it for the filters: such a source gives its points to the others, and the raster has values there from them. It still has no cells in an output: nothing is written in its region. Before, the raster had no data there, and what stood along the edge changed without a warning: `transform_with` took the nearest cell, and `focal`, `pit_fill`, `local_maximum` and `region_growing` saw an edge. The gaps between files stay without data (D354, D357) | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D442 | The raster that later stages of a file take with `independent_files` | That on the grid of the file itself, as in a run over it alone: a point on an edge of the file that lies on a line between cells is in the last row or column, whichever files are in the run beside it. So every file gives exactly what it gives alone: `focal`, `pit_fill`, tops, crowns and what `transform_with` takes from the raster. lasR does so too (the case `independent_files_filters`). The merged raster of `rasterize`, a triangulation or a `spikefree`, made from the points, stays as it is (DM-30, V21). That of `focal`, `pit_fill` and `region_growing` holds what the files give alone, and nothing in the row or column beyond a file: the point on the line counts in the last one of its file there, so that nothing is lost. In a cell that several files have, DM-32 decides as before | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
+| D444 | A file named `.lax` that is no index, for `write_lax` without `overwrite` | It stays, whatever it is: another file, an empty one, a directory, or a link, also to nothing. The warning of IO-48 names it and `overwrite`, once, in `lasr plan` too; the file of points gets no index, and the run goes on and reads without one. With `embedded` the same holds for a LAZ file: what lies beside it would be read before an index inside, so that none is put there. Before, a file that does not begin as an index does was replaced without a word | Main session, 2026-12-25, on the owner's delegation of 2026-12-23 |
 | D450 | The name of the project | `lasr-rs`, of the project and of its release. The owner: "lasr-rs it is lasRs rewrite in rust". The program stays `lasr` and the crates keep their names. Nothing is published on crates.io in version 1: the owner was not asked about that, and nothing needs it. Answers OQ-1 | The name: User, 2026-12-25; the rest: main session, 2026-12-25 |
 | D451 | The relationship with the lasR project | lasr-rs is a rewrite of lasR in Rust, by the same words of the owner as D450, and says so. The repository is public since 2026-12-24. A shared issue tracker or shared test data was not proposed to the lasR project, and nothing goes to that project without the owner. Answers OQ-2 | The rewrite: User, 2026-12-25; the rest: main session, 2026-12-25 |
 
@@ -5149,12 +5150,14 @@ pub trait Execute: Sync {
   (EN-45). Each list names 1,000 entries at most, of skipped units 1,000 pages
   and 1,000 tiles, the first in the order of the chunks or of the catalog, and
   counts the others. Of warnings and of failed chunks no more than these are
-  printed either. The time of a stage that gets batches (EN-26, EN-27) is the
-  sum over them, several of which run at once. The points of a stage are those
-  of the chunks that did not fail. A value that is not known is `null`: the
-  bytes read when a source is local (OQ-213), and what a chunk took in truth.
-  The report is the same for any number of threads, but for times, memory and
-  what depends on time by its nature, such as the counters of IO-13.
+  printed either, those before the run counted with those during it, and `lasr
+  plan` prints no more; a last line says how many were not. The time of a stage
+  that gets batches (EN-26, EN-27) is the sum over them, several of which run at
+  once. The points of a stage are those of the chunks that did not fail. A value
+  that is not known is `null`: the bytes read when a source is local (OQ-213),
+  and what a chunk took in truth. The report is the same for any number of
+  threads, but for times, memory and what depends on time by its nature, such as
+  the counters of IO-13.
 
 ## 7. Filters, metrics and spatial indexes
 
@@ -6252,7 +6255,10 @@ needs are in their own requirements, and where the table names another.
   the same run reads with what it made.
   - A file with an index, beside or inside, is passed over. When that index
     cannot be used a warning says so and names `overwrite`, with which every index
-    is made anew. A file without points gets none.
+    is made anew. What has the name of the `.lax` file and is no index, a directory
+    or a link to nothing too, stays in the same way: the file gets no index, with
+    `embedded` neither, and is read without one (D444). A file without points gets
+    none.
   - The index is the `.lax` file beside the file, by the name that the source was
     given with. With `embedded` that of a LAZ file goes into it, and that of an
     uncompressed file beside it, as in lasR.
@@ -10484,6 +10490,8 @@ P5b-2, `write_lax` (2026-12-24):
   passed over before, and the error of an index that the points show to be wrong
   (D191) names the stage. EN-8 has one message less.
 - New: V465 to V469, OQ-415 to OQ-419.
+- A file named `.lax` that is no index stays without `overwrite` (2026-12-25). New:
+  D444.
 
 The name, and the relationship with lasR (2026-12-25, documents only):
 

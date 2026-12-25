@@ -8,14 +8,14 @@ mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 #[cfg(unix)]
 use running::Running;
@@ -23,7 +23,7 @@ use serde_json::Value;
 
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (166, 39);
+const LEAST: (usize, usize) = (178, 49);
 const LEAST_LARGE: (usize, usize) = (173, 30);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
@@ -37,6 +37,221 @@ const REFUSED: [&str; 8] = [
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
+
+/// Copies the files of `tests/data` that a case names under `@COPY@`, with the `.lax`
+/// beside each, for a case that changes its inputs.
+fn copies_of(text: &str, to: &Path) {
+    for name in text.split("\"@COPY@/").skip(1) {
+        let name = name.split('"').next().unwrap();
+        let from = data(name);
+        let path = to.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, fs::read(&from).unwrap()).unwrap();
+        if let Ok(index) = fs::read(from.with_extension("lax")) {
+            fs::write(path.with_extension("lax"), index).unwrap();
+        }
+    }
+}
+
+/// The files of points that a pipeline indexes, none without `write_lax`. An error when
+/// one of them, its `.lax` or an output does not lie in `scratch`, links followed: the
+/// program would change what is not the case's own. Its paths are looked at and nothing
+/// is run, a directory with all below it, and a VPC with the files that it names.
+fn changed_by(text: &str, scratch: &Path) -> Result<Vec<PathBuf>, String> {
+    let scratch = scratch.canonicalize().unwrap();
+    let inside = |path: &Path| {
+        // What is not there yet is made in the directory above it.
+        let there = path.ancestors().find(|p| p.symlink_metadata().is_ok());
+        let there = there.and_then(|p| p.canonicalize().ok());
+        let goes_up = path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir);
+        if there.is_some_and(|p| p.starts_with(&scratch)) && !goes_up {
+            return Ok(());
+        }
+        Err(format!("{} is not the case's own", path.display()))
+    };
+    let pipeline: Value = serde_json::from_str(text).unwrap();
+    let stages = pipeline["pipeline"].as_array().unwrap();
+    let logs = ["log_file", "progress_file", "profile_file"];
+    let logs = logs.map(|key| &pipeline["processing"][key]);
+    let outputs = stages.iter().map(|stage| &stage["output"]).chain(logs);
+    for output in outputs.filter_map(Value::as_str).filter(|o| !o.is_empty()) {
+        inside(Path::new(output))?;
+    }
+    if stages.iter().all(|stage| stage["algoname"] != "write_lax") {
+        return Ok(Vec::new());
+    }
+    let mut waiting: Vec<PathBuf> = Vec::new();
+    for stage in stages {
+        let files = match &stage["files"] {
+            Value::Array(files) => &files[..],
+            file => std::slice::from_ref(file),
+        };
+        waiting.extend(files.iter().filter_map(Value::as_str).map(PathBuf::from));
+    }
+    let mut clouds = Vec::new();
+    while let Some(path) = waiting.pop() {
+        inside(&path)?;
+        if path.is_dir() {
+            let below = fs::read_dir(&path).unwrap();
+            waiting.extend(below.map(|entry| entry.unwrap().path()));
+        } else if path.extension().is_some_and(|e| e == "vpc") {
+            let features = json(&path)["features"].as_array().unwrap().clone();
+            let assets = features.iter().map(|f| f["assets"].as_object().unwrap());
+            let names = assets.flat_map(|a| a.values().map(|a| a["href"].as_str().unwrap()));
+            // As the program finds them; one with `..` is refused though it may lead back.
+            let folder = path.parent().unwrap();
+            waiting.extend(names.map(|name| folder.join(name.trim_start_matches("./"))));
+        } else if path.extension().is_some_and(|e| e == "las" || e == "laz") {
+            inside(&path.with_extension("lax"))?;
+            clouds.push(path);
+        } else if path.extension().is_none_or(|e| e != "lax") {
+            // A pattern too, which no case has.
+            return Err(format!("{} is no file of points", path.display()));
+        }
+    }
+    Ok(clouds)
+}
+
+/// A case that would change a file that is not its own is refused before the program
+/// starts, and the file is as it was: named itself, by its directory, a pattern, a link
+/// or a VPC, alone or beside a copy, and as an output.
+#[test]
+fn a_case_that_changes_a_fixture_is_refused() {
+    // A place of its own for the fixtures, should the case run after all.
+    let (fixtures, own) = (Scratch::new(), Scratch::new());
+    let copy = |to: &Path| fs::copy(data("indexes/plain/sparse.las"), to).unwrap();
+    let cloud = fixtures.0.join("t.las");
+    let mine = own.0.join("t.las");
+    copy(&cloud);
+    copy(&mine);
+    let vpc = |at: &Scratch, name: &str| {
+        let path = at.0.join(name.replace(['/', '\\', ':'], "_") + ".vpc");
+        let asset = serde_json::json!({"features": [{"assets": {"data": {"href": name}}}]});
+        fs::write(&path, asset.to_string()).unwrap();
+        path
+    };
+    let up = format!("../{}/t.las", fixtures.0.file_name().unwrap().display());
+    let mut others = vec![
+        cloud.clone(),
+        fixtures.0.clone(),
+        fixtures.0.join("*.las"),
+        own.0.join(&up),
+        vpc(&fixtures, "./t.las"),
+        vpc(&own, cloud.to_str().unwrap()),
+        vpc(&own, &up),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&cloud, own.0.join("link.las")).unwrap();
+        symlink(&fixtures.0, own.0.join("folder")).unwrap();
+        copy(&own.0.join("beside.las"));
+        symlink(fixtures.0.join("t.lax"), own.0.join("beside.lax")).unwrap();
+        others.extend(["link.las", "folder", "folder/t.las", "beside.las"].map(|n| own.0.join(n)));
+    }
+    let text = |files: &[&Path], stage: &str, output: &Path| {
+        serde_json::json!({"pipeline": [
+            {"algoname": "build_catalog", "files": files},
+            {"algoname": "reader"},
+            {"algoname": stage, "output": output},
+        ]})
+        .to_string()
+    };
+    let none = Path::new("");
+    let _fixtures = Untouched::new(&fixtures.0);
+    let index = serde_json::json!({"expect": {"outcome": "ok"}});
+    for other in &others {
+        for files in [vec![&**other], vec![&*mine, &**other]] {
+            let case = text(&files, "write_lax", none);
+            let found = changed_by(&case, &own.0);
+            assert!(found.is_err(), "{}: {found:?}", other.display());
+            // The other stages may read them.
+            assert_eq!(
+                changed_by(&text(&files, "summarise", none), &own.0),
+                Ok(vec![])
+            );
+            let case = std::panic::catch_unwind(|| {
+                let of = Case {
+                    id: "one that is refused",
+                    of: &index,
+                    deviations: &[],
+                };
+                of.runs(&case)
+            });
+            let told = case.unwrap_err().downcast::<String>().unwrap();
+            assert!(told.starts_with("one that is refused: "), "{told}");
+        }
+    }
+    let output = text(&[&mine], "write_las", &fixtures.0.join("new.las"));
+    assert!(changed_by(&output, &own.0).is_err());
+    let output = text(&[&mine], "write_las", &own.0.join("new/a.las"));
+    assert_eq!(changed_by(&output, &own.0), Ok(vec![]));
+    let own_files = text(&[&mine, &vpc(&own, "./t.las")], "write_lax", none);
+    assert_eq!(changed_by(&own_files, &own.0).unwrap().len(), 2);
+}
+
+/// Whether an index lies beside a file or in it.
+fn has_index(file: &Path) -> bool {
+    let holds = |bytes: &[u8]| bytes.windows(4).any(|four| four == b"LASX");
+    file.with_extension("lax").is_file() || holds(&fs::read(file).unwrap())
+}
+
+/// The files below a directory with their lengths and times: a run of the corpus
+/// changes none of the fixtures, also when a case fails (IO-51).
+struct Untouched(PathBuf, BTreeMap<PathBuf, (u64, SystemTime)>);
+
+impl Untouched {
+    fn new(dir: &Path) -> Self {
+        Self(dir.to_owned(), files_below(dir))
+    }
+}
+
+impl Drop for Untouched {
+    fn drop(&mut self) {
+        let after = files_below(&self.0);
+        let of = |file: &PathBuf| after.get(file) != self.1.get(file);
+        let changed: Vec<_> = after
+            .keys()
+            .chain(self.1.keys())
+            .filter(|f| of(f))
+            .collect();
+        if !changed.is_empty() {
+            println!("the corpus changed {changed:?}");
+        }
+        // A second panic would hide the first.
+        assert!(changed.is_empty() || std::thread::panicking());
+    }
+}
+
+#[test]
+fn a_changed_fixture_is_seen() {
+    let scratch = Scratch::new();
+    fs::write(scratch.at("t.las"), "points").unwrap();
+    drop(Untouched::new(&scratch.0));
+    let change = |name: &str| {
+        let _fixtures = Untouched::new(&scratch.0);
+        fs::write(scratch.at(name), "an index").unwrap();
+    };
+    for name in ["t.lax", "t.las"] {
+        let changed = std::panic::AssertUnwindSafe(|| change(name));
+        assert!(std::panic::catch_unwind(changed).is_err(), "{name}");
+    }
+}
+
+fn files_below(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap().map(Result::unwrap) {
+        let of = entry.metadata().unwrap();
+        if of.is_dir() {
+            found.extend(files_below(&entry.path()));
+        } else {
+            found.insert(entry.path(), (of.len(), of.modified().unwrap()));
+        }
+    }
+    found
+}
 
 /// The cases whose files agree with lasR's within a tolerance and not to the byte, which
 /// the tests of the engine compare (`points::shape`).
@@ -312,11 +527,15 @@ impl Case<'_> {
         fs::create_dir(&out).unwrap();
         // As JSON writes a path of Windows.
         let within = |path: &Path| in_json(path).trim_matches('"').to_owned();
+        let copies = scratch.0.join("copy");
+        copies_of(text, &copies);
         let text = text
+            .replace("@COPY@", &within(&copies))
             .replace("@TESTDATA@", &within(&data("")))
             .replace("@OUT@", &within(&out));
+        let copied = changed_by(&text, &scratch.0).unwrap_or_else(|e| panic!("{id}: {e}"));
         let pipeline = scratch.at("p.json");
-        fs::write(&pipeline, text).unwrap();
+        fs::write(&pipeline, &text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
@@ -359,6 +578,9 @@ impl Case<'_> {
             let last = error.lines().last().unwrap_or_default();
             assert!(last.starts_with("error: "), "{id}: {error}");
         }
+        for file in copied {
+            assert!(has_index(&file), "{id}: {}", file.display());
+        }
         let left = fs::read_dir(&out).unwrap();
         let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
         let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
@@ -375,6 +597,8 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
     let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let _fixtures = Untouched::new(&data(""));
+    let _large = large.map(|dir| Untouched::new(&dir.join("lasr")));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let name = |of: &Value| of["id"].as_str().unwrap().to_owned();
     cases::each(cases, threads, name, |of| {
@@ -417,6 +641,99 @@ fn large_fixtures_the_corpus_gives_what_lasr_gives() {
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
     );
+}
+
+/// The directories of `tests/data/indexes` with what lasr-rs writes, and whether the
+/// index is inside the LAZ file.
+const OWN: [(&str, bool); 2] = [("own_beside", false), ("own_inside", true)];
+
+/// Indexes the plain files of `tests/data/indexes`, and gives every file with its name.
+fn indexed(embedded: bool) -> BTreeMap<String, Vec<u8>> {
+    let scratch = Scratch::new();
+    let dir = scratch.0.join("files");
+    fs::create_dir(&dir).unwrap();
+    let files = ["dense.laz", "sparse.las"].map(|name| {
+        let file = dir.join(name);
+        fs::write(
+            &file,
+            fs::read(data(&format!("indexes/plain/{name}"))).unwrap(),
+        )
+        .unwrap();
+        file
+    });
+    let stage = format!(r#", {{"algoname": "write_lax", "embedded": {embedded}}}"#);
+    let pipeline = scratch.pipeline(&[&files[0], &files[1]], &stage);
+    let (status, _, error) = run(&["run", &pipeline]);
+    assert_eq!(status, Some(0), "{error}");
+    files_in(&dir)
+}
+
+fn files_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+    let files = files_below(dir).into_keys();
+    files.map(|f| (name(&f), fs::read(&f).unwrap())).collect()
+}
+
+/// The files that lasR reads in the cases `lax_of_lasr_rs` and
+/// `lax_of_lasr_rs_embedded` are what the program writes.
+#[test]
+fn the_indexes_that_lasr_read_are_those_of_the_program() {
+    for (name, embedded) in OWN {
+        let found = indexed(embedded);
+        let kept = files_in(&data(&format!("indexes/{name}")));
+        assert!(found.keys().eq(kept.keys()), "{name}: {:?}", found.keys());
+        for (file, bytes) in &found {
+            assert!(*bytes == kept[file], "{name}/{file}");
+        }
+    }
+}
+
+/// `cargo test -p lasr-cli --test run -- --ignored write_the_indexes`, then
+/// `tools/reference/run.sh run` and `golden`.
+#[test]
+#[ignore = "writes tests/data/indexes"]
+fn write_the_indexes() {
+    for (name, embedded) in OWN {
+        let dir = data(&format!("indexes/{name}"));
+        fs::create_dir_all(&dir).unwrap();
+        for (file, bytes) in indexed(embedded) {
+            fs::write(dir.join(file), bytes).unwrap();
+        }
+    }
+}
+
+/// A wrong index costs a warning and no point: the results are those of the case that
+/// makes the indexes anew, where lasR loses points (V86).
+#[test]
+fn a_wrong_index_loses_no_point() {
+    for case in ["write_lax_wrong", "write_lax_wrong_embedded"] {
+        let scratch = Scratch::new();
+        let file = repository().join(format!("tests/corpus/{case}.json"));
+        let text = fs::read_to_string(file).unwrap();
+        let within = |path: &Path| in_json(path).trim_matches('"').to_owned();
+        let copies = scratch.0.join("copy");
+        copies_of(&text, &copies);
+        let text = text.replace("@COPY@", &within(&copies));
+        let pipeline = scratch.at("p.json");
+        fs::write(&pipeline, text.replace("@OUT@", &within(&scratch.0))).unwrap();
+        let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
+        assert_eq!(status, Some(0), "{case}: {error}");
+        assert_eq!(error.matches("`overwrite`").count(), 2, "{case}: {error}");
+        let golden = repository().join("tests/golden/write_lax_overwrite");
+        let found: Value = serde_json::from_str(&printed).unwrap();
+        let count = |of: &Value| of[0]["summary"]["npoints"].as_u64().unwrap();
+        assert_eq!(
+            count(&found),
+            count(&json(&golden.join("result.json"))),
+            "{case}"
+        );
+        let of = Case {
+            id: "write_lax_overwrite",
+            of: &Value::Null,
+            deviations: &[],
+        };
+        assert!(of.compare_points(&scratch.0.join("points.las")), "{case}");
+    }
 }
 
 /// The texts of `info` go to standard error, in the order of the chunks, and an
@@ -732,6 +1049,97 @@ fn every_warning_is_told_once() {
         assert_eq!(held.count(), 1, "{text}: {report}");
     }
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
+}
+
+/// So is one of an index that `write_lax` leaves, which the plan finds and the read of
+/// the file again: for each of two files, beside another warning of the file, and also
+/// without the stage, when only the read finds it (ST-37, IO-48).
+#[test]
+fn a_warning_of_an_index_is_told_once() {
+    let scratch = Scratch::new();
+    // One that is damaged, and one that is none (D444).
+    let files = [("a", "LASX, cut short"), ("b", "nothing")].map(|(folder, index)| {
+        let dir = scratch.0.join(folder);
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("t.las");
+        let source = data("synthetic/defects/count_smaller_than_file.las");
+        fs::write(&file, fs::read(source).unwrap()).unwrap();
+        fs::write(dir.join("t.lax"), index).unwrap();
+        file
+    });
+    for stages in [
+        SUMMARISE.to_owned(),
+        format!(r#"{SUMMARISE}, {{"algoname": "write_lax"}}"#),
+    ] {
+        let pipeline = scratch.pipeline(&[&files[0], &files[1]], &stages);
+        let report = scratch.at("report.json");
+        let (status, _, error) = run(&["run", &pipeline, "--no-progress", "--report", &report]);
+        assert_eq!(status, Some(0), "{error}");
+        let report = json(Path::new(&report));
+        let listed = report["warnings"]["listed"].as_array().unwrap();
+        let listed: Vec<&str> = listed.iter().map(|w| w.as_str().unwrap()).collect();
+        let lines: Vec<&str> = error.lines().collect();
+        for file in &files {
+            for text in ["is not used", "its header counts 60"] {
+                let of = |all: &[&str]| {
+                    let all = all.iter().filter(|w| w.contains(text));
+                    all.filter(|w| w.contains(file.to_str().unwrap())).count()
+                };
+                assert_eq!((of(&lines), of(&listed)), (1, 1), "{text}: {error}{report}");
+            }
+        }
+        assert_eq!((lines.len(), listed.len()), (4, 4), "{error}{report}");
+    }
+    let (status, _, error) = run(&["plan", &scratch.at("p.json")]);
+    assert_eq!(status, Some(0), "{error}");
+    for (file, index) in files.iter().zip(["LASX, cut short", "nothing"]) {
+        let lax = file.with_extension("lax");
+        let warning = format!("{} is not used", lax.display());
+        assert_eq!(error.matches(&warning).count(), 1, "{error}");
+        assert_eq!(fs::read_to_string(lax).unwrap(), index);
+    }
+}
+
+/// Of many warnings `run` and `plan` print the first 1,000, those before the run counted
+/// with those during it, and then how many more there are (EN-49), also when the run
+/// does not begin.
+#[test]
+fn many_warnings_are_counted() {
+    let scratch = Scratch::new();
+    let points = fs::read(data("indexes/plain/sparse.las")).unwrap();
+    for n in 0..1003 {
+        fs::write(scratch.0.join(format!("{n}.las")), &points).unwrap();
+        fs::write(scratch.0.join(format!("{n}.lax")), "nothing").unwrap();
+    }
+    // A warning of the catalog, before those of the plan.
+    let defect = data("synthetic/defects/count_smaller_than_file.las");
+    fs::copy(defect, scratch.0.join("t.las")).unwrap();
+    let pipeline = scratch.pipeline(&[&scratch.0], r#", {"algoname": "write_lax"}"#);
+    let report = scratch.at("report.json");
+    let ran = run(&["run", &pipeline, "--no-progress", "--report", &report]);
+    for (status, _, error) in [ran, run(&["plan", &pipeline])] {
+        assert_eq!(status, Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(lines.len(), 1001);
+        let unused = lines[..1000].iter().filter(|l| l.contains("is not used"));
+        assert_eq!(unused.count(), 999);
+        let last = "warning: 4 more warnings are not printed";
+        assert!(lines[1000].ends_with(last), "{}", lines[1000]);
+    }
+    let warnings = &json(Path::new(&report))["warnings"];
+    assert_eq!(warnings["listed"].as_array().unwrap().len(), 1000);
+    assert_eq!(warnings["others"], 4);
+    // A log that cannot be begun.
+    if cfg!(target_os = "linux") {
+        let text = fs::read_to_string(&pipeline).unwrap();
+        let mut text: Value = serde_json::from_str(&text).unwrap();
+        text["processing"]["log_file"] = "/dev/full".into();
+        fs::write(&pipeline, text.to_string()).unwrap();
+        let (status, _, error) = run(&["run", &pipeline, "--no-progress"]);
+        let end: Vec<&str> = error.lines().skip(1000).collect();
+        assert_eq!((status, end.len()), (Some(1), 2), "{end:?}");
+        assert!(end[0].ends_with("warning: 4 more warnings are not printed"));
+    }
 }
 
 /// `plan` names the buffer of the stages that find noise and `run` gives the points their

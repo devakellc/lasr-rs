@@ -61,6 +61,13 @@ pub(super) fn is_of_index(warning: &ReadWarning) -> bool {
     )
 }
 
+/// The warnings of the sources that the plan has not given: `write_lax` warns of an
+/// index that stays before the file is read.
+pub(super) fn not_told(late: Vec<(usize, ReadWarning)>, told: &[ReadWarning]) -> Vec<ReadWarning> {
+    let late = late.into_iter().map(|(_, warning)| warning);
+    late.filter(|warning| !told.contains(warning)).collect()
+}
+
 /// The indexes to make, each file claimed. Warns of those that stay and cannot be used.
 pub(super) fn planned(
     plan: &ReadPlan<'_>,
@@ -113,9 +120,22 @@ pub(super) fn planned(
             let reason = format!("{location} is remote, and an index is written to a disk alone");
             return Err(refused(reason));
         };
-        if source.index() == Some(SpatialIndex::Lax) && !overwrite {
+        // What has the name of an index stays, an index or not (D444).
+        let is_there = lax.symlink_metadata().is_ok();
+        if !overwrite && (is_there || source.index() == Some(SpatialIndex::Lax)) {
             let file = plan.catalog.open(index, plan.sources)?;
-            let unused = file.lax_index().1.map(ReadWarning::Source);
+            let unused = match file.lax_index() {
+                // A reader takes a link to nothing for no file.
+                (None, None) => Some(Warning {
+                    location: location.clone(),
+                    kind: WarningKind::IndexNotUsed {
+                        index: Location::Local(lax.clone()),
+                        reason: "it is a link to nothing".into(),
+                    },
+                }),
+                (_, unused) => unused,
+            };
+            let unused = unused.map(ReadWarning::Source);
             // Reading the file says it too.
             let unused =
                 unused.filter(|new| !super::lock(&plan.late).iter().any(|(_, w)| w == new));
@@ -128,7 +148,7 @@ pub(super) fn planned(
         }
         let is_embedded = embedded && source.kind() == Some(SourceKind::Laz);
         let output = if is_embedded {
-            if lax.symlink_metadata().is_ok() {
+            if is_there {
                 let reason = format!(
                     "{} lies beside {location}, and would be read instead of an index inside the \
                      file: delete it, or leave `embedded` out",
@@ -167,4 +187,28 @@ pub(crate) fn pieces_of(
     file: &lasr_io::las::LasFile,
 ) -> Result<std::sync::Arc<[FilePiece]>, lasr_io::Error> {
     pieces::pieces(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One that the plan gave hides neither that of another file nor another of the same.
+    #[test]
+    fn a_warning_hides_itself_alone() {
+        let of = |file: &str, reason: &str| {
+            ReadWarning::Source(Warning {
+                location: Location::parse(file).unwrap(),
+                kind: WarningKind::IndexNotUsed {
+                    index: Location::parse("a.lax").unwrap(),
+                    reason: reason.into(),
+                },
+            })
+        };
+        let (told, file, reason) = (of("a.las", "old"), of("b.las", "old"), of("a.las", "cut"));
+        let another = ReadWarning::HierarchyNotUsed("a.las".into());
+        let late = [&told, &file, &reason, &another].map(|warning| (0, warning.clone()));
+        let left = not_told(late.to_vec(), std::slice::from_ref(&told));
+        assert_eq!(left, [file, reason, another]);
+    }
 }

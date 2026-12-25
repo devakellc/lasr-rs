@@ -2092,7 +2092,7 @@ LAStools read the same indexes.
 | Key | Default | Meaning |
 |---|---|---|
 | `embedded` | `false` | `true` puts the index into each LAZ file; an uncompressed file gets it beside, all the same |
-| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over |
+| `overwrite` | `false` | `true` makes every index anew; otherwise a file that has one is passed over, and so is one with something else of that name beside it, with a warning |
 
 It takes neither `filter` nor `output`, and may stand before the reader, which
 every pipeline has. Wherever it stands, the indexes are made first, of all files,

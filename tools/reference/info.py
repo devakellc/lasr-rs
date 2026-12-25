@@ -18,7 +18,8 @@ the union of their bounds and the CRS of the first. PDAL prints 10 significant
 digits, 1 mm for a Y of 5,000,000 m: two numbers are equal when they are within
 half a unit of the 10th. The bounds are compared to the bit with the header,
 which this script reads itself. The spatial index must be `copc` for a COPC
-file, else `lax` when a .lax file lies beside the file.
+file, else `lax` when a .lax file lies beside the file or its LASzip record names
+an index inside it.
 
 PDAL does not list the records of the user `copc`, which are passed over. Where
 it gives another CRS than the specification, CRS_DIFFERS says why. The factor of
@@ -98,6 +99,22 @@ def header_bounds(path: Path) -> list:
     with path.open("rb") as f:
         xmax, xmin, ymax, ymin, zmax, zmin = struct.unpack_from("<6d", f.read(227), 179)
     return [xmin, ymin, zmin, xmax, ymax, zmax]
+
+
+def index_inside(path: Path) -> bool:
+    """Whether the LASzip record of a LAZ file names an extended record that holds an
+    index, as `LASindex::append` of LASlib writes it."""
+    data = path.read_bytes()
+    if path.suffix != ".laz" or data[:4] != b"LASF":
+        return False
+    at, records = struct.unpack_from("<H4xI", data, 94)
+    for _ in range(records):
+        length, = struct.unpack_from("<H", data, at + 20)
+        if data[at + 2:at + 18].rstrip(b"\0") == b"laszip encoded":
+            count, place = struct.unpack_from("<2q", data, at + 54 + 16)
+            return count == 1 and data[place + 2:place + 18].rstrip(b"\0") == b"LAStools"
+        at += 54 + length
+    return False
 
 
 def code_of(wkt: str):
@@ -296,7 +313,8 @@ def main() -> int:
                                           f"not {entry['records']}")
                         continue
                     elif field == "index":
-                        beside = (root / location).with_suffix(".lax").is_file()
+                        beside = ((root / location).with_suffix(".lax").is_file()
+                                  or index_inside(root / location))
                         expected = ("copc" if entry["kind"] == "copc"
                                     else "lax" if beside else "none")
                     else:
