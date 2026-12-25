@@ -2,12 +2,8 @@
 //! it says of neighbours that a chunk does not see, and against what lasR wrote. The
 //! shapes themselves are tested in `lasr-algo`.
 
-use std::sync::Mutex;
-use std::time::Instant;
-
 use lasr_core::PointCloud;
 use lasr_core::flags::BUFFERED;
-use lasr_engine::platform::Signal;
 use serde_json::{Value, json};
 
 use super::cases::SHAPES;
@@ -197,25 +193,6 @@ fn normals_look_up_when_asked_to() {
             assert_eq!(*a, sign * b, "{axis} {point}");
         }
     }
-}
-
-/// EN-45: neighbours are not looked for to the end when the run is told to stop. It has
-/// looked at a few of the points by then.
-#[test]
-fn a_run_is_stopped_among_the_points() {
-    let nothing = json!({"algoname": "nothing", "loop": true});
-    let all = around(&files(&FILE, ONE), &[nothing, svd(100, 0.0, "s")]);
-    let began = Mutex::new(None);
-    let begin = || *began.lock().unwrap() = Some(Instant::now());
-    let taken = || began.lock().unwrap().unwrap().elapsed();
-    assert!(try_run(&all, 1, &begin, &|| None).is_ok());
-    let whole = taken();
-    *began.lock().unwrap() = None;
-    let interrupted = || began.lock().unwrap().map(|_| Signal::Interrupt);
-    assert!(try_run(&all, 1, &begin, &interrupted).is_err());
-    let stopped = taken();
-    assert!(stopped * 2 < whole, "{stopped:?} of {whole:?}");
-    println!("{stopped:?} of {whole:?}");
 }
 
 /// The points that the filter leaves out have 0, or what they had before; they are no

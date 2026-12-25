@@ -1135,6 +1135,14 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
 
+Where files are read alone with `independent_files`, or queries overlap, a cell
+of a raster in one file takes the value of any chunk that has one before the
+`default_value` of another. This does not hold for two other outputs. In a `.vrt`
+the default in the file of one chunk can hide the value in that of another. And
+`focal` and `pit_fill` take a default as a value in each chunk, so that their
+raster can keep what an earlier chunk made of a default where the raster before
+them has a value.
+
 Where queries meet, a point counts once, for the first query that has it. When the
 chunk of that one fails under `--keep-going`, or its reader leaves the point out
 with `head`, no other query counts it. Without a buffer `max`, `min` and `count`

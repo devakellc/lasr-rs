@@ -155,8 +155,9 @@ jobs:
       - run: tools/reference/run.sh outline --check
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
-      # What GDAL reads from the vectors that lasr-rs wrote (IO-62).
+      # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
       - run: tools/reference/run.sh geojson --check
+      - run: tools/reference/run.sh flatgeobuf --check
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

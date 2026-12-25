@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
 use super::*;
 use crate::mask::Mask;
 use lasr_core::Scaling;
@@ -453,6 +455,30 @@ fn a_radius_and_a_stop() {
     assert_eq!(stopped, Ok(None));
     let counts = shapes(&points, near, |around| around.count);
     assert_eq!(counts, Ok(vec![4; 4]));
+}
+
+/// EN-45: no thread takes another point once it is told to stop.
+#[test]
+fn no_point_is_looked_at_after_a_stop() {
+    const THREADS: usize = 3;
+    let column: Vec<i32> = (0..10_000).collect();
+    let columns = [&column[..]; 3];
+    let points = Points::new(columns, [Scaling::IDENTITY; 3], None).unwrap();
+    let near = Near::Nearest(NonZeroUsize::new(4).unwrap());
+    let (stops, seen) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(THREADS);
+    let found = pool.build().unwrap().install(|| {
+        let go_on = || !stops.load(SeqCst);
+        shapes_while(&points, near, go_on, |_| {
+            if seen.fetch_add(1, SeqCst) + 1 >= 100 {
+                stops.store(true, SeqCst);
+            }
+        })
+    });
+    assert_eq!(found, Ok(None));
+    let seen = seen.into_inner();
+    // Each other thread may have begun with one.
+    assert!((100..100 + THREADS).contains(&seen), "{seen}");
 }
 
 /// The digest is that of one machine: every other has the same bits.

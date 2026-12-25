@@ -492,6 +492,12 @@ pub enum WarningKind {
         /// The bytes of the WKT.
         length: u64,
     },
+    /// Features of a written FlatGeobuf file that take more than 10 MiB (IO-70):
+    /// GDAL reads them, and other readers refuse them.
+    FeaturesAboveTenMiB {
+        /// Their number.
+        count: u64,
+    },
     /// Features of a written GeoJSON file that are larger than GDAL reads
     /// (IO-62): it does not open the file.
     LargeFeatures {
@@ -665,6 +671,7 @@ impl WarningKind {
             Self::CrsNotRead { .. } => "CrsNotRead",
             Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
             Self::LongWkt { .. } => "LongWkt",
+            Self::FeaturesAboveTenMiB { .. } => "FeaturesAboveTenMiB",
             Self::LargeFeatures { .. } => "LargeFeatures",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
@@ -1260,6 +1267,12 @@ impl fmt::Display for Warning {
                 f,
                 "it holds extra-bytes attributes in LAS 1.{version}, which some programs, PDAL \
                  among them, show only in LAS 1.4"
+            ),
+            WarningKind::FeaturesAboveTenMiB { count } => write!(
+                f,
+                "{count} of its features take more than 10 MiB: GDAL reads them, and programs that \
+                 use the Rust library of FlatGeobuf refuse the file: smaller chunks make smaller \
+                 features"
             ),
             WarningKind::LargeFeatures { count } => write!(
                 f,

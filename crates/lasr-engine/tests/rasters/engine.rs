@@ -243,7 +243,7 @@ pub fn of_file(
     raster: &Raster,
 ) -> Option<Store> {
     let cells = FileCells::new(buffer, raster.res, raster.window);
-    let cells = cells.of(chunk).unwrap()?;
+    let cells = cells.of(chunk, &[]).unwrap()?;
     let store = Store::in_memory(raster.layout(*cells.grid()));
     give(&store, &cells, &read(chunk, sources), raster, 0);
     Some(store)
