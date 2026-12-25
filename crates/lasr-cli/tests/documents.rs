@@ -13,6 +13,27 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 
+/// The commands of the documents that name a server, each with the one that runs in its
+/// place, on files of this machine. Such a command is never run: a new one fails the test
+/// until it stands here.
+const OF_SERVERS: [(&str, &str); 1] = [("lasr info s3://bucket/tiles.vpc", "lasr info tiles.vpc")];
+
+/// `lasr` in an environment from which it reaches no server, whatever it is asked for: every
+/// request goes to a proxy that is not there, and nothing looks for credentials.
+fn offline() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    // Before the others are set, since Windows does not tell the cases apart.
+    for name in ["no_proxy", "NO_PROXY", "http_proxy", "https_proxy"] {
+        command.env_remove(name);
+    }
+    for name in ["HTTP_PROXY", "HTTPS_PROXY"] {
+        command.env(name, "http://127.0.0.1:1");
+    }
+    command.env("AWS_NO_SIGN_REQUEST", "YES");
+    command.env("AWS_EC2_METADATA_DISABLED", "true");
+    command
+}
+
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -75,7 +96,14 @@ impl Files {
 
     /// The status, standard output and standard error of `lasr` in the directory.
     fn lasr(&self, arguments: &[&str]) -> (Option<i32>, String, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        for argument in arguments {
+            assert!(!argument.contains("://"), "{arguments:?} names a server");
+            if ["p.json", "pipeline.json"].contains(argument) {
+                let text = fs::read_to_string(self.0.join(argument)).unwrap();
+                assert!(!text.contains("://"), "a pipeline names a server: {text}");
+            }
+        }
+        let mut command = offline();
         command.args(arguments).current_dir(&self.0);
         command.stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -135,13 +163,20 @@ impl Files {
         }
     }
 
-    /// Runs the lines of a block of commands that start `lasr`.
+    /// Runs the lines of a block of commands that start `lasr`, but for [`OF_SERVERS`].
     fn commands(&self, block: &str) -> usize {
         let mut count = 0;
         for line in block.lines() {
-            let command = line.split(['#', '>']).next().unwrap();
+            let mut command = line.split(['#', '>']).next().unwrap().trim();
+            if command.starts_with("lasr ") && command.contains("://") {
+                let decided = OF_SERVERS.iter().find(|(named, _)| *named == command);
+                let decided = decided.unwrap_or_else(|| {
+                    panic!("`{command}` names a server and is not in `OF_SERVERS`")
+                });
+                command = decided.1;
+            }
             let words: Vec<&str> = command.split_whitespace().collect();
-            if words.first() != Some(&"lasr") || line.contains("://") {
+            if words.first() != Some(&"lasr") {
                 continue;
             }
             let (status, out, error) = self.lasr(&words[1..]);
@@ -241,8 +276,23 @@ fn every_example_runs() {
     }
 }
 
-/// The commands of the README, on the pipeline that it shows, but for those that need
-/// a server.
+/// What the documents make `lasr` do asks no server, also where a file has an address in it.
+#[test]
+fn no_run_reaches_a_server() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/tiles.vpc", server.local_addr().unwrap());
+    let mut command = offline();
+    command.args(["info", &url]).stdin(Stdio::null());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let output = running::output(&mut command);
+    assert_ne!(output.status.code(), Some(0));
+    let asked = server.accept().unwrap_err();
+    assert_eq!(asked.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+/// The commands of the README, on the pipeline that it shows; for one that needs a server
+/// another runs.
 #[test]
 fn every_command_of_the_readme_runs() {
     let files = Files::new();
