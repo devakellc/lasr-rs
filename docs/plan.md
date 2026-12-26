@@ -1125,8 +1125,8 @@ another crate is named.
 
 Each line of the exit has its tests. Of the packages the measurement of record of
 P2a-4h was made on 2026-12-25 (`docs/benchmarks.md`, "The long comparison on the
-9950X3D"): QR-1 and QR-7 hold through the engine. QR-2 holds streaming; the case
-for loading reads more than QR-2 names and is to be changed (OQ-462). What `docs/benchmarks.md` still calls "to be measured" no exit
+9950X3D"): QR-1 and QR-7 hold through the engine. QR-2 holds too, loaded and
+streaming, since its case for loading reads what QR-2 names (2026-12-26, D474). What `docs/benchmarks.md` still calls "to be measured" no exit
 asks for.
 
 What P2a-2 leaves to the packages that build on it. Its code is in `lasr-algo`,
@@ -1293,7 +1293,7 @@ State on 2026-12-26: not met. The numbers are there; the release is not.
 | Conformance | Held by the corpus: `run.rs` and `rasters.rs` of `lasr-cli`, and `rasters/corpus.rs`, `rasters/runs.rs`, `points/cases.rs` and `write_las/corpus.rs` of `lasr-engine`, with their large fixtures |
 | QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`, which needs the recording and is run by hand, in no nightly job; `docs/benchmarks.md`, "QR-4 through the engine" |
 | QR-3, QR-5, QR-6, QR-7 | Met on 2026-12-25 on the raster and the remote query: `docs/benchmarks.md`, "The long comparison on the 9950X3D". Two rows of cells beside an edge between tiles differ from lasR's as V21 says |
-| Version 0.1.0 | Waits for the owner: OQ-461, the case of QR-2 that OQ-462 is to change, and the publishing. The defaults of the I/O scheduler are confirmed (OQ-6, D470). The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
+| Version 0.1.0 | Waits for the owner: the publishing. The memory of tree tops and QR-2 when loading are settled (D473, D474). The defaults of the I/O scheduler are confirmed (OQ-6, D470). The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
 
 ## 8. Phase 3: terrain
 
@@ -1630,8 +1630,8 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
 - That pipeline and `local_maximum` alone take no more wall time than lasR on a
   benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
-State on 2026-12-25: every line is met. The memory of the tops of points is above
-lasR's, which no target names (OQ-461). The files
+State on 2026-12-25: every line is met. The memory of the tops of points was above
+lasR's, which no target names, and is 0.39 of it since 2026-12-26 (D473). The files
 are those of the tests of `lasr-engine`, unless another crate is named; the tests
 whose names begin with `large_fixtures` run nightly.
 
@@ -1642,7 +1642,7 @@ whose names begin with `large_fixtures` run nightly.
 | Chunks | On both clouds, in chunks of 50 and 100 m against one chunk. Tops, with their coordinates and recorded attributes: `large_fixtures_tops_of_chunks_are_those_of_one` in `engine/tops.rs`, of points with `ws` 3 and 5 and of the raster, with 1, 3 and 8 threads; and there `a_higher_tree_just_within_the_window_is_seen_across_the_line`, on a made raster, on each side of the lines between chunks. Tops and crowns both found in chunks, by place: `large_fixtures_trees_and_crowns_of_chunks_are_those_of_one` in `rasters/crowns.rs`, with 1, 2, 3 and 8 threads. Crowns from lasR's tops: `large_fixtures_crowns_of_chunks_are_those_of_one`, there too. On made woods: `engine/tops.rs`, also in chunks of 37 m, and `rasters/woods.rs` |
 | `svd` | `large_fixtures_have_the_shapes_of_lasr` in `shape_golden.rs` of `lasr-algo`, on a part of the points; `large_fixtures_the_shapes_are_those_of_lasr` in `points/shape.rs`, on the rectangles of the corpus. The 16 points of 37,657 are a count of P4-0, which no test repeats |
 | From the remote benchmark to tree tops | Recorded in `docs/benchmarks.md`, one run on a busy machine, from the recording on the local test server: `replay_of_the_remote_benchmark_query_up_to_the_tops_of_trees` in `tops_remote.rs` of `lasr-cli`, which is run by hand and in no nightly job. What always runs is `the_tops_of_a_circle_in_a_remote_file` there, on a small COPC file |
-| Time | `docs/benchmarks.md`, "The long comparison on the 9950X3D": the pipeline 1.79 and 2.14 times as fast as lasR on 1 and 8 threads, `local_maximum` alone 5.70 and 4.93. For the pipeline the script says "not judged", since 6 of 11,970 tops are not lasR's; they were judged by hand |
+| Time | `docs/benchmarks.md`, "The long comparison on the 9950X3D": the pipeline 1.79 and 2.14 times as fast as lasR on 1 and 8 threads, `local_maximum` alone 5.70 and 4.93, and 6.37 and 6.24 since D473. For the pipeline the script says "not judged", since 6 of 11,970 tops are not lasR's; they were judged by hand |
 
 ## 10. Phase 5: cloud outputs
 
