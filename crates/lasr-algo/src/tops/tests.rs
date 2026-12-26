@@ -648,6 +648,54 @@ fn what_cannot_exclude_a_point_that_is_left_is_dropped() {
     }
 }
 
+/// The same whatever points are left, so that also those count that the cells of the
+/// tops would have excluded: values on both sides of 0 and the two zeros, windows of
+/// several sizes, and axes with other scales. The cells are as narrow as they may be,
+/// since thousands of points lie at one place.
+#[test]
+fn all_that_can_exclude_any_point_is_kept() {
+    let mut r = Random(13);
+    let scales = [[1.0, 1.0], [0.01, 0.1], [0.1, 0.01], [0.5, 1.0]];
+    for round in 0..240 {
+        let sizes = scales[round % 4];
+        let mut points: Vec<_> = (0..60)
+            .map(|_| {
+                let [x, y] = sizes.map(|size| r.below((120.0 / size) as u64) as i32);
+                let value = [-0.0, 0.0, r.below(9) as f64 - 4.0][r.below(3) as usize];
+                (x, y, value)
+            })
+            .collect();
+        points.extend([(0, 0, -5000.0); 6000]);
+        let cloud = Cloud::new(&points);
+        let windows = match round % 3 {
+            0 => Windows::fixed(40.0).unwrap(),
+            1 => Windows::fixed(23.0).unwrap(),
+            _ => Windows::table(-4.0, 4.0, vec![10.0, 50.0]).unwrap(),
+        };
+        let search = Search {
+            columns: [&cloud.x, &cloud.y],
+            sizes,
+            value: |p: usize| cloud.values[p],
+            windows: &windows,
+            go_on: || true,
+            stopped: AtomicBool::new(false),
+        };
+        let of = 1 + round % 5;
+        let left = Mask::from_fn(cloud.len(), |p| p < of);
+        let mut high = Mask::all(cloud.len());
+        search.near(&left, &mut high);
+        assert!(high.count() <= 60, "round {round}: the low points are kept");
+        for (p, q) in (0..of).flat_map(|p| (0..60).map(move |q| (p, q))) {
+            let limit = (windows.at(cloud.values[p]) / 2.0).powi(2);
+            let x = f64::from(cloud.x[p] - cloud.x[q]) * sizes[0];
+            let y = f64::from(cloud.y[p] - cloud.y[q]) * sizes[1];
+            if x * x + y * y < limit && cloud.values[q] >= cloud.values[p] {
+                assert!(high.contains(q), "round {round}: {q} can exclude {p}");
+            }
+        }
+    }
+}
+
 #[test]
 fn few_points_wait_for_the_search_of_a_dense_cloud() {
     let cloud = random(&mut Random(12), 5000, 200, 1, 100_000);

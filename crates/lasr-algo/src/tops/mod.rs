@@ -218,8 +218,9 @@ impl Tops {
 
 /// The memory that the tops of a cloud of `cloud` points take at most, in bytes, when
 /// `points` of them count: some 45 for each. Among trees it is a small part of that, as
-/// the partition has only the points that can still exclude one. Those of a raster take 8 more for each
-/// cell, and all cells may count.
+/// the partition has only the points that can still exclude one, unless a few points lie
+/// so far from the others that the cells which find these are very wide. Those of a
+/// raster take 8 more for each cell, and all cells may count.
 pub const fn bytes(cloud: usize, points: usize) -> u64 {
     // The highest of the cells are gone when the partition is built.
     3 * (cloud as u64).div_ceil(64) * 8 + Partition::bytes_to_build(points)
@@ -404,14 +405,20 @@ impl<V: Fn(usize) -> f64 + Sync, G: Fn() -> bool + Sync> Search<'_, V, G> {
         };
         let least: Vec<_> = (0..cols * rows).map(|_| AtomicU64::new(u64::MAX)).collect();
         blocks(left.len()).for_each(|(start, len)| {
+            if !self.goes_on() {
+                return;
+            }
             for point in left.iter_block(start, len) {
                 let point = (start + point) as u32;
                 let value = ordered(self.value(point));
                 let [col, row] = grid.cell(self.at(point));
                 for row in row.saturating_sub(1)..=(row + 1).min(rows - 1) {
                     for col in col.saturating_sub(1)..=(col + 1).min(cols - 1) {
-                        let cell = grid.number([col, row]) as usize;
-                        least[cell].fetch_min(value, Ordering::Relaxed);
+                        let least = &least[grid.number([col, row]) as usize];
+                        // Many threads may ask for one cell, and a write holds them up.
+                        if value < least.load(Ordering::Relaxed) {
+                            least.fetch_min(value, Ordering::Relaxed);
+                        }
                     }
                 }
             }
