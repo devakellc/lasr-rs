@@ -8,13 +8,13 @@ runs a pipeline of stages over them: find noise and the ground, make terrain and
 canopy models, find trees and their crowns, thin, cut and write points. The
 [guide](docs/pipelines.md) says how to get what you want, and lists the stages.
 
-There is no release yet: until then build it [from source](#from-source). The
-[changelog](CHANGELOG.md) says what the first one has.
+The [changelog](CHANGELOG.md) says what each release has, and what differs from
+lasR.
 
 ## Installing
 
-A release will have one archive for each platform: Linux on x86-64 and arm64,
-macOS on arm64 and Windows on x86-64. Take it from the
+A release has one archive for each platform: Linux on x86-64 and arm64, macOS on
+arm64 and Windows on x86-64. Take it from the
 [releases](https://github.com/devakellc/lasr-rs/releases), with the file
 `SHA256SUMS`, unpack it, and put `lasr` where your shell finds it. It is one
 file that needs nothing else installed; on Linux it needs glibc 2.35 or later

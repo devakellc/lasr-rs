@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "lasr-algo"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lasr-core",
  "rayon",
@@ -124,14 +124,14 @@ dependencies = [
 
 [[package]]
 name = "lasr-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "crs-definitions",
 ]
 
 [[package]]
 name = "lasr-engine"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lasr-algo",
  "lasr-core",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "lasr-io"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lasr-core",
  "laz",

@@ -43,7 +43,7 @@ MANIFEST = Path(__file__).resolve().with_name("manifest.json")
 CHUNK = 1 << 20
 USER_AGENT = "lasr-rs-fetch/1"
 AT_ONCE = 4  # files of a set fetched at a time
-RETRIES = 4  # attempts per download; waits of 5, 20 and 60 seconds between
+WAITS = [5, 20, 60, 120, 240]  # seconds between the attempts of a download
 
 
 def data_dir():
@@ -79,8 +79,7 @@ def copy_stream(source, dest):
 def download(entry, part):
     """Download the URL of `entry` into `part`, retrying on the errors a busy
     server gives (HTTP 429 and 5xx, timeouts)."""
-    waits = [5, 20, 60]
-    for attempt in range(RETRIES):
+    for attempt in range(len(WAITS) + 1):
         request = urllib.request.Request(entry["url"],
                                          headers={"User-Agent": USER_AGENT})
         try:
@@ -92,9 +91,9 @@ def download(entry, part):
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             retry = True
             error = str(getattr(e, "reason", e))
-        if not retry or attempt == RETRIES - 1:
+        if not retry or attempt == len(WAITS):
             raise RuntimeError(f"{error} from {entry['url']}")
-        wait = waits[min(attempt, len(waits) - 1)]
+        wait = WAITS[attempt]
         print(f"  {error}, retrying in {wait} s", flush=True)
         time.sleep(wait)
     raise AssertionError("unreachable")

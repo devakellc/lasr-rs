@@ -4,7 +4,7 @@ What each version of lasr-rs has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
 when something that worked changes.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-26)
 
 The first version of lasr-rs, a rewrite of lasR in Rust: pipelines of lasR, run
 by one program that needs nothing else installed, on Linux (x86-64 and arm64),
@@ -57,6 +57,21 @@ macOS (arm64) and Windows (x86-64).
   holes, a run report, a progress file, a log and timings.
 - The result and the report as an interface for programs, [described key by
   key](docs/results.md), with a JSON Schema of each; the report has a `format`.
+
+### How fast it is
+
+Beside lasR 0.23 on one PC with 16 cores, on tiles of airborne lidar on its disk,
+with as many threads for both:
+
+- It loads a tile about 1.3 times as fast, on 1 to 16 threads.
+- A raster of the highest points of four tiles takes less than half the time, on 1
+  and on 16 threads, and at most half the memory; so does a terrain model of a
+  tile on one thread, with a third of the memory.
+- The tops of trees among the points of a tile are found about 6 times as fast,
+  with 0.4 of the memory.
+
+The [benchmarks](docs/benchmarks.md) have the figures, the machine, the data and the
+commands. Other data and machines give others.
 
 ### What differs from lasR
 

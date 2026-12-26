@@ -349,7 +349,7 @@ the disk:
 ```json
 {
   "format": 1,
-  "lasr_rs": "0.0.0",
+  "lasr_rs": "0.1.0",
   "outcome": "completed",
   "error": null,
   "signal": null,
