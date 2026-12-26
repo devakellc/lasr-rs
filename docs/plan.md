@@ -844,7 +844,7 @@ seven parts need only what phase 1 left.
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24, pull request 59 | P2a-4c |
 | P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24, pull request 63 |
-| P2a-4h | The measurements of the whole engine against lasR, by one command (`tools/bench/engine.py`), QR-1, QR-2, QR-4 and QR-7 through the engine, and its numbers tuned: units shared by file (IO-50), a look at X and Y before a piece is decoded in vain (IO-49), several units at once of a chunk beyond the budget (EN-26). Built 2026-12-24; the measurement of record is to be made on a quiet machine (`tools/bench/engine.sh`) | P2a-4f |
+| P2a-4h | The measurements of the whole engine against lasR, by one command (`tools/bench/engine.py`), QR-1, QR-2, QR-4 and QR-7 through the engine, and its numbers tuned: units shared by file (IO-50), a look at X and Y before a piece is decoded in vain (IO-49), several units at once of a chunk beyond the budget (EN-26). Built 2026-12-24; measured on 2026-12-25 on the 9950X3D (`tools/bench/engine.sh`) | P2a-4f |
 | P2a-4i | Chunks that keep points wait until the first units of their source are decoded and compared with its declared box, so that a wrong box does not take a run beyond its budget (D240, EN-13). Merged 2026-12-24, pull request 68 | P2a-4h |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3). Done 2026-12-24, pull request 64 | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names (VF-3). Done 2026-12-24, pull request 66 | P2a-5b |
@@ -1122,8 +1122,10 @@ another crate is named.
 | Conformance of `write_las` | `write_las/corpus.rs`, with `write_las_copc_query`, `write_las_ept_query` and `write_las_ept_whole`; `every_kind_of_source_and_region`, against the points of the source. LAZ with LAX, against the file without its index and against its points: `a_laz_file_with_an_index_gives_what_it_gives_without` in `write_las/exit.rs`, on a made file, which also shows that the index is used; and nightly `large_fixtures_a_laz_file_with_an_index_of_laslib_gives_what_it_gives_without`, on `MixedConifer` with an index of LASlib, which shows it too |
 
 Each line of the exit has its tests. Of the packages the measurement of record of
-P2a-4h is left: QR-1, QR-2 and QR-7 through the engine wait for the comparison
-with lasR. What `docs/benchmarks.md` calls "to be measured" was not measured.
+P2a-4h was made on 2026-12-25 (`docs/benchmarks.md`, "The long comparison on the
+9950X3D"): QR-1 and QR-7 hold through the engine. QR-2 holds streaming; the case
+for loading reads more than QR-2 names and is to be changed (OQ-462). What `docs/benchmarks.md` still calls "to be measured" no exit
+asks for.
 
 What P2a-2 leaves to the packages that build on it. Its code is in `lasr-algo`,
 since filters and metrics are functions of text, a schema and columns (AR-2)
@@ -1282,14 +1284,14 @@ What P2b-1b leaves to the parts that build on it:
 **Exit.** Every phase 2 stage passes conformance. QR-3 to QR-7 pass, or each
 miss has a recorded decision. Version 0.1.0 exists.
 
-State on 2026-12-25: not met.
+State on 2026-12-26: not met. The numbers are there; the release is not.
 
 | Line | State |
 |---|---|
 | Conformance | Held by the corpus: `run.rs` and `rasters.rs` of `lasr-cli`, and `rasters/corpus.rs`, `rasters/runs.rs`, `points/cases.rs` and `write_las/corpus.rs` of `lasr-engine`, with their large fixtures |
 | QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`, which needs the recording and is run by hand, in no nightly job; `docs/benchmarks.md`, "QR-4 through the engine" |
-| QR-3, QR-5, QR-6, QR-7 | To be measured: they wait for the comparison with lasR, which runs on the owner's PC once the work has moved there (User, 2026-12-25), and not before the owner says so (User, 2026-12-24) |
-| Version 0.1.0 | Waits for these numbers, and for the owner: the second host of OQ-6 and the publishing. The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
+| QR-3, QR-5, QR-6, QR-7 | Met on 2026-12-25 on the raster and the remote query: `docs/benchmarks.md`, "The long comparison on the 9950X3D". Two rows of cells beside an edge between tiles differ from lasR's as V21 says |
+| Version 0.1.0 | Waits for the owner: OQ-461, the case of QR-2 that OQ-462 is to change, the second host of OQ-6 and the publishing. The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
 
 ## 8. Phase 3: terrain
 
@@ -1442,9 +1444,9 @@ higher than the lines below: there each cell is judged by its cause (D418).
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.
 
-State on 2026-12-25: every line but the last is met, by the tests of the table
-below and by the numbers in `docs/benchmarks.md`, P3-2. The last, the time of the
-DTM, is to be measured and waits for the comparison with lasR.
+State on 2026-12-25: every line is met, by the tests of the table below and by the
+numbers in `docs/benchmarks.md`, P3-2 and, for the time of the DTM, "The long
+comparison on the 9950X3D": 2.06 times as fast as lasR on one thread, 2.17 on 8.
 
 What holds each line, prepared on 2026-12-24 and gone through again that day
 with every stage of the phase in. `tools/bench/terrain.sh` measures every line
@@ -1466,7 +1468,7 @@ with its large fixtures.
 | CHM of first returns | `chm_tin_first` in `rasters/dtm.rs`, 0.5 m on 60 by 60 m of `MixedConifer.las` against the range of ten runs, before and after `pit_fill`: it decides (D413) | The three clouds whole, as evidence: the script |
 | `classify_with_csf` | `golden_files_of_lasr` and its large fixtures in `csf/tests.rs` of `lasr-algo`, the kernel; `large_fixtures_the_classes_are_those_of_lasr` in `points/cloth.rs`, the stage | The square: the script |
 | `classify_with_ptd` | `the_classes_are_those_of_lasr_where_no_point_lies_on_a_side` in `ptd_golden.rs`, the kernel; `points/densify.rs`, the stage | The square: the script |
-| Time of the DTM (QR-3, QR-6) | None, being a time | The piece `dtm` of `night.sh`, which has not run |
+| Time of the DTM (QR-3, QR-6) | None, being a time | The piece `dtm` of `night.sh`: "The long comparison on the 9950X3D" in `docs/benchmarks.md` |
 
 Of VF-4, for the stages of this phase that run:
 
@@ -1493,8 +1495,8 @@ The gaps:
 
 - `night.sh` measures `dtm` over one tile in one chunk. No piece has a terrain
   pipeline over the four tiles, whose chunks read a buffer of their neighbours,
-  nor one that writes normalised points, and the peak memory of `dtm` has no
-  verdict, though QR-3 asks for one.
+  nor one that writes normalised points. The peak memory of `dtm` is 0.33 and 0.53
+  of lasR's.
 - QR-1 and QR-2 have nothing of their own in this phase; the piece `engine`
   measures them.
 
@@ -1622,11 +1624,12 @@ with `ws` 5 (`docs/benchmarks.md`, P4-0).
   recording is of an EPT dataset. The tests are in
   `lasr-cli/tests/tops_remote.rs`: a circle in a small COPC file in every
   round, and the recording by hand, with `--ignored`, and in no nightly job.
-  The time beside lasR stays open until the long comparison.
+  From the recording it took 8.0 s on the 9950X3D; lasR was not run beside it.
 - That pipeline and `local_maximum` alone take no more wall time than lasR on a
   benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
-State on 2026-12-25: the last line, the time beside lasR, is not met. The files
+State on 2026-12-25: every line is met. The memory of the tops of points is above
+lasR's, which no target names (OQ-461). The files
 are those of the tests of `lasr-engine`, unless another crate is named; the tests
 whose names begin with `large_fixtures` run nightly.
 
@@ -1637,7 +1640,7 @@ whose names begin with `large_fixtures` run nightly.
 | Chunks | On both clouds, in chunks of 50 and 100 m against one chunk. Tops, with their coordinates and recorded attributes: `large_fixtures_tops_of_chunks_are_those_of_one` in `engine/tops.rs`, of points with `ws` 3 and 5 and of the raster, with 1, 3 and 8 threads; and there `a_higher_tree_just_within_the_window_is_seen_across_the_line`, on a made raster, on each side of the lines between chunks. Tops and crowns both found in chunks, by place: `large_fixtures_trees_and_crowns_of_chunks_are_those_of_one` in `rasters/crowns.rs`, with 1, 2, 3 and 8 threads. Crowns from lasR's tops: `large_fixtures_crowns_of_chunks_are_those_of_one`, there too. On made woods: `engine/tops.rs`, also in chunks of 37 m, and `rasters/woods.rs` |
 | `svd` | `large_fixtures_have_the_shapes_of_lasr` in `shape_golden.rs` of `lasr-algo`, on a part of the points; `large_fixtures_the_shapes_are_those_of_lasr` in `points/shape.rs`, on the rectangles of the corpus. The 16 points of 37,657 are a count of P4-0, which no test repeats |
 | From the remote benchmark to tree tops | Recorded in `docs/benchmarks.md`, one run on a busy machine, from the recording on the local test server: `replay_of_the_remote_benchmark_query_up_to_the_tops_of_trees` in `tops_remote.rs` of `lasr-cli`, which is run by hand and in no nightly job. What always runs is `the_tops_of_a_circle_in_a_remote_file` there, on a small COPC file |
-| Time | To be measured: it waits for the comparison with lasR. The seconds in `docs/benchmarks.md`, P4a-2, are of a busy machine |
+| Time | `docs/benchmarks.md`, "The long comparison on the 9950X3D": the pipeline 1.79 and 2.14 times as fast as lasR on 1 and 8 threads, `local_maximum` alone 5.70 and 4.93. For the pipeline the script says "not judged", since 6 of 11,970 tops are not lasR's; they were judged by hand |
 
 ## 10. Phase 5: cloud outputs
 
@@ -1684,8 +1687,8 @@ GDAL's validation script.
 
 State on 2026-12-25: all three lines are met. What the COPC writer gave on the
 benchmark tile is in `docs/benchmarks.md`, "P5a-1: a COPC file of a whole tile,
-checked". The series beside lasR (D370) is still to be run, when the
-owner says so.
+checked". The series beside lasR (D370) ran that day, and its condition
+holds: "The long comparison on the 9950X3D".
 
 | Line | State |
 |---|---|

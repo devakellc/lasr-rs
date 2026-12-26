@@ -1,0 +1,14 @@
+AMD Ryzen 9 9950X3D 16-Core Processor, 16 cores, 32 logical CPUs, 62 GiB of memory, Linux 7.0.0-44-generic, virtualization: none, governor: powersave; CPUs by the cache that they share: 0-7,16-23: 96 MiB, 8-15,24-31: 32 MiB
+    Finished `release` profile [optimized] target(s) in 0.02s
+     Running tests/tops_remote.rs (target/release/build/lasr-cli/66906d9c1e11113b/out/tops_remote-66906d9c1e11113b)
+
+running 2 tests
+test replay_of_a_circle_up_to_the_tops_of_trees ... 249 requests, 62605699 bytes, peak 282 of 8192 MiB, 1 chunks, 1.1 s
+3825 tops; {"buffer":24.5,"buffer_of_pieces":null,"chunks":1,"estimated":{"bytes":158804249,"chunk_memory":768232721,"points_decoded":9105883,"points_kept":5692798},"measured":{"bytes":62579682,"chunk_memory":null,"points_decoded":9105883,"points_kept":5697308},"squares":null,"streaming":false}
+ok
+test replay_of_the_remote_benchmark_query_up_to_the_tops_of_trees ... 1602 requests, 390949569 bytes, peak 2501 of 8192 MiB, 22 chunks, 8.0 s
+108531 tops; {"buffer":24.5,"buffer_of_pieces":null,"chunks":22,"estimated":{"bytes":1859773893,"chunk_memory":1060311354,"points_decoded":106639984,"points_kept":67219798},"measured":{"bytes":390893192,"chunk_memory":null,"points_decoded":61437980,"points_kept":67040929},"squares":null,"streaming":false}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 10.54s
+

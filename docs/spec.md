@@ -410,7 +410,7 @@ with evidence; the step is named.
 | D367 | The need of `svd` and `neighborhood_metrics` when `k` alone is given | 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond (ST-35). Answers OQ-357 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D368 | `svd` where there is no direction | Not a number for the normal, the inclination and `coeff`, and for the ratios as in lasR (FX-35). Answers OQ-358 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D369 | The `density` of the COPC writer when the key is absent | 128, which has the meaning of the writer whose rule is kept (IO-63); lasR's default writer has 256. Answers OQ-21 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D370 | How the COPC writer keeps to its memory | The points wait for the end of the input, in memory and beyond a share of the budget in a scratch file, and are then sampled with the rule of lasR's writer. The nodes depend on the points alone, not on their order, the budget or the threads. When the headers foretell the octree, the first depths are sampled as the points come, so that a point goes to the disk once; a wrong forecast costs time and changes nothing. The condition: on the benchmark tile of 45 million points, as it is, shuffled and sorted by GPS time, with a budget of about 600 MB, it takes no more wall time than lasR beside it on the same machine; otherwise closing octants, as lasR does, is looked at again. Run once beside lasR, on the tile as it is with one thread each, at a busy machine: 125 s against 172 s; the series with the three orders waits for the owner's word. Answers OQ-380 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D370 | How the COPC writer keeps to its memory | The points wait for the end of the input, in memory and beyond a share of the budget in a scratch file, and are then sampled with the rule of lasR's writer. The nodes depend on the points alone, not on their order, the budget or the threads. When the headers foretell the octree, the first depths are sampled as the points come, so that a point goes to the disk once; a wrong forecast costs time and changes nothing. The condition: on the benchmark tile of 45 million points, as it is, shuffled and sorted by GPS time, with a budget of about 600 MB, it takes no more wall time than lasR beside it on the same machine; otherwise closing octants, as lasR does, is looked at again. Run once beside lasR, on the tile as it is with one thread each, at a busy machine: 125 s against 172 s; the series with the three orders holds the condition (2026-12-25, `docs/benchmarks.md`). Answers OQ-380 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D371 | `version` and `pdrf` of a COPC file | `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields; a `version` other than 4 is refused with the pipeline. Answers OQ-381 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D372 | Values of the keys of COPC that make no octree | −1 is an absent value for `max_depth`, `max_extra_depth` and `max_points_per_chunk` with the meaning it has in lasR; any other value outside 0 to 16, 0 to 16 and 100 to 2,147,483,647, and a `density` other than 64, 128, 256 and 512, is refused with the pipeline. Answers OQ-382 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D373 | The order of the nodes in a COPC file | The subtrees of depth 3 one after the other, by X, Y and Z, and the depths 0 to 2 after them by depth, X, Y and Z. Each subtree is ordered in the same way: the subtrees three depths below its root, then the depths above those; where the octree ends earlier, its deepest nodes stand for them. The budget, which decides how much of a subtree is sampled at once, therefore does not show in the file. Answers OQ-383 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -7084,7 +7084,8 @@ v0.23 did not change how lasR reads EPT tiles.
   times at 1 to 16 threads, no round below 1.67.
 - **QR-3.** Rasters: a 1 m `max` raster over the four benchmark tiles takes no
   more wall time and no more peak memory than lasR's best strategy.
-  Baseline: not measured in phase 0; P2b-4b records it.
+  Baseline: not measured in phase 0. Met on 2026-12-25: 2.34 and 2.44 times as fast
+  on 1 and 16 threads, with 0.28 and 0.50 of the memory (`docs/benchmarks.md`).
 - **QR-4.** Remote: for a bounded query on a remote EPT dataset, every tile is
   fetched once per run, whatever the number of chunks, while the bytes kept
   stay below the limit of IO-12; beyond the limit, the tiles fetched again
@@ -7120,13 +7121,15 @@ v0.23 did not change how lasR reads EPT tiles.
   threads, at least 70 % of the speed-up that a purely computational loop
   reaches on the same 16 threads of the same machine. Baseline: not measured
   as such in phase 0; `laz` decoding by chunk ran 9.0 times faster on 16
-  threads than on 1 (on 7 performance cores with two threads each).
+  threads than on 1 (on 7 performance cores with two threads each). Met on
+  2026-12-25: 93 % (`docs/benchmarks.md`).
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %. Baseline: not measured in
   phase 0; points held as columns of scaled `i32` take 32 bytes each with
   every attribute of point format 6, against 44 with `f64` coordinates. With
   this budget glibc is told nothing up to 20 threads, and beyond them to share 20
-  arenas (EN-22, D436).
+  arenas (EN-22, D436). Met on 2026-12-25: 2,141 MiB at most
+  (`docs/benchmarks.md`).
 
 ### 10.2 Robustness and portability
 
@@ -8121,6 +8124,8 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-445 | A `stop_if` that stops a query between two stages that write triangles, `triangulate` with an `output` or `hulls`, where queries share points. D424 asks for each stage which queries are stopped before it, and a point keeps one owner for all of them. Options: (a) an error at plan time that names the three stages; (b) an owner for each such stage, a byte more for each point and stage; (c) the owner of the first stage for all, by which triangles are missing from the file of the last. Built: (a). Recommendation: (a), as the pipeline is rare, two runs do the same, and nothing is lost in silence; undone by (b), which refuses nothing. Answered on 2026-12-24 (D437): (a) | Answered; built |
 | OQ-446 | The numbers of the trees of a file that `independent_files` runs alone and that was split (EN-12) can be others than in a plain run over it, cut alike (D452); the trees are the same, and the outputs of one run agree. In 10 of 60 random cases of a review they were. The cause is the rank of a cell, `ChunkCells::rank` in `raster/cells.rs`: where a cut lies on a line between cells, a plain run gives the tree to the earlier piece, and `independent_files`, which ranks the cells of a closed edge (DM-29) below those of the core, to the later one. Options: (a) as it is; (b) pieces of one file rank their cells as in a plain run. The rank also decides between files (DM-32), so that (b) must keep it there, and needs a review of its own. Built: (a). Recommendation: (b), after version 1, as nothing but numbers changes | Open |
 | OQ-460 | What a run of `load_raster` holds on one thread while its chunks run, beyond their estimates. With 6,000 by 6,000 cells of noise, `write_cog` and a budget of 100 MiB on one thread the plan gives the chunks 69 MiB, the largest of 9 needs 33, and the process held 115 and 146 MiB before the COG was begun, in the two runs that were followed. With a threshold of mmap at 128 KiB one whole run held 72 MiB beside its files, so that most of it is memory that was freed and that glibc keeps. Not known: which blocks they are, whether the estimate misses a part, and whether other rasters do the same. Options: (a) nothing, and the documents say it (D460); (b) find the blocks and use them again from chunk to chunk; (c) count them in the estimate. Recommendation: (b), when such small budgets matter to somebody. Until then (a) | Open |
+| OQ-461 | The memory of `local_maximum` on the points of a file in one chunk. On a benchmark tile of 45 million points `lasr` holds 2,221 to 2,237 MiB and lasR 1,720 to 1,763, 1.27 to 1.29 times as much, while it takes a fifth of the time (`docs/benchmarks.md`, "The long comparison on the 9950X3D"). QR-3 speaks of a `max` raster, and D370 of COPC files, so neither names this. Not known: what holds the difference. Options: (a) as it is, and the documents say it; (b) find what holds it, then decide. Recommendation: (b) | Open |
+| OQ-462 | QR-2 through the engine when it loads. The benchmark gives 1.20 to 1.25 where 1.5 is asked, but its case, `load-zc`, is a `summarise`, which also reads the intensity, the return numbers and two flags. A `triangulate` with the same filter reads X, Y, Z and the classification alone: on one thread 5.96 to 5.98 s against 9.55 to 9.66 with every attribute, 1.61, in three runs by hand (`docs/benchmarks.md`, "The long comparison on the 9950X3D"). Options: (a) change the case and measure it with 1 to 16 threads; (b) leave it. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -10872,3 +10877,7 @@ The number of a tree as an attribute (2026-12-25):
 
 - New: D456 and V475. IO-62: a feature with a number has it as the attribute `id`
   too, as in a FlatGeobuf file.
+
+The long comparison with lasR (2026-12-26):
+
+- New: OQ-461, the memory of tree tops, and OQ-462, QR-2 when the engine loads.
