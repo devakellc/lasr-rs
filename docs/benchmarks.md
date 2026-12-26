@@ -5430,7 +5430,7 @@ Measured on 2026-12-25: "The long comparison on the 9950X3D".
 - QR-1, loaded: met, 1.27 to 1.38 times as fast. The readers alone were 1.27 to 1.82 times as
   fast as lasR (P1-11).
 - QR-2, X, Y, Z and the classification against all attributes: 1.56 to 1.59
-  streaming, and missed when loading, 1.20 to 1.25 (OQ-462).
+  streaming. The case for loading, 1.20 to 1.25, reads more than QR-2 names (OQ-462).
 - The engine against the readers alone is not measured. In a trial the joining
   of the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16
   threads.
@@ -6020,7 +6020,7 @@ tiles of both datasets. Each run ends after 600 MB, or after its time:
 ## The long comparison on the 9950X3D (2026-12-25)
 
 What the exits of phases 2a to 4 and D370 ask for, on commit 456427c5 beside lasR.
-That is v0.23, but for two rows that name a branch of it, in no release:
+That is v0.23, but for D370 and QR-5, which have a branch of it, in no release:
 `copc-stack` at 4c33c16a for D370, and `parallel-ept-acquisition` at 67b1cb14 for QR-5.
 By steps 4 to 6 and 8 of "The long comparison: what to run, and in which
 order". AMD Ryzen 9 9950X3D, 16 cores, 64 GB at 4,800 MT/s, Linux 7.0.0-44, governor

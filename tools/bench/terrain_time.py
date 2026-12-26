@@ -141,7 +141,8 @@ DECLARED = {
 }
 DECLARED["dtm-tiles"] = DECLARED["dtm"]
 DECLARED["tops"] = "tops of equal height in one window: V380, V383"
-# Its cells hold the ground too, and the points on the edges of the tile.
+# Its cells hold the ground too, and the points on the edges of the tile. Heights one step
+# apart, whose cause is not known, also move a top.
 DECLARED["canopy-tops"] = DECLARED["tops"] + "; the canopy: V21, V296, V329"
 # The part of lasR's tops that may be missing.
 MISSING = 1 / 100
