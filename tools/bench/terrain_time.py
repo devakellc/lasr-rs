@@ -140,7 +140,9 @@ DECLARED = {
     "ipf": "a neighbour exactly at the radius: D290",
 }
 DECLARED["dtm-tiles"] = DECLARED["dtm"]
-DECLARED["tops"] = DECLARED["canopy-tops"] = "tops of equal height in one window: V380, V383"
+DECLARED["tops"] = "tops of equal height in one window: V380, V383"
+# Its cells hold the ground too, and the points on the edges of the tile.
+DECLARED["canopy-tops"] = DECLARED["tops"] + "; the canopy: V21, V296, V329"
 # The part of lasR's tops that may be missing.
 MISSING = 1 / 100
 PARTS = ("dtm", "trees", "surfaces", "ground", "noise", "tiles")
