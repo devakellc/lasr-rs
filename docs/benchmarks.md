@@ -4463,7 +4463,7 @@ Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
 each, and builds and test programs of other work ran beside both on the 36
 processors, more of them beside ours. More threads and the tiles with their
 points in another order were not compared with lasR; the series that D370 asks
-for is still to be run, by the pieces `copc` and `copc-orders`.
+for was run on 2026-12-25 ("The long comparison on the 9950X3D"): D370 holds.
 
 ## P5a-1c: the input of the octree
 
@@ -5388,9 +5388,9 @@ target/release/examples/delaunay points.xy
 ## The engine beside lasR (P2a-4h)
 
 The whole engine (`lasr_engine::run`), with a stage that counts the points,
-against lasR's `nothing`, on the four benchmark tiles. **The measurement of
-record is still to be made**: every place marked "to be measured" waits for it,
-and the figures under "Trials" were taken on a machine that a dozen other jobs
+against lasR's `nothing`, on the four benchmark tiles. One tile and the memory
+were measured on 2026-12-25 ("The long comparison on the 9950X3D"). **What is marked
+"to be measured" still is**, and the figures under "Trials" were taken on a machine that a dozen other jobs
 used. They compare variants by units decoded and CPU time, not by wall time.
 
 ### How to make it
@@ -5425,11 +5425,12 @@ the files, and the script expects those and no other.
 
 ### One tile: QR-1 and QR-2
 
-Commit, date, machine: to be measured. Table: to be measured (`tile`).
+Measured on 2026-12-25: "The long comparison on the 9950X3D".
 
-- QR-1, loaded: to be measured. The readers alone were 1.27 to 1.82 times as
+- QR-1, loaded: met, 1.27 to 1.38 times as fast. The readers alone were 1.27 to 1.82 times as
   fast as lasR (P1-11).
-- QR-2, X, Y, Z and the classification against all attributes: to be measured.
+- QR-2, X, Y, Z and the classification against all attributes: 1.56 to 1.59
+  streaming. The case for loading, 1.20 to 1.25, reads more than QR-2 names (OQ-462).
 - The engine against the readers alone is not measured. In a trial the joining
   of the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16
   threads.
@@ -5443,7 +5444,7 @@ its best over several files is the faster of the two.
 
 ### The memory: QR-7
 
-Table: to be measured (`memory`). The highest peak in the trials, with a budget
+Met, with 2,141 MiB at most ("The long comparison on the 9950X3D"). The highest peak in the trials, with a budget
 of 4,096 MiB, was 3,928 MiB: by file, loaded, with a buffer of 20 m and 4
 threads, where 3,037 were estimated for the chunks and 256 reserved.
 
@@ -5564,7 +5565,7 @@ runs, and of seven as built.
 ## The long comparison: what to run, and in which order
 
 For who runs it, on a machine of their own. **Nothing here starts by itself**:
-each step is a command given by hand. All figures of record so far were taken on
+each step is a command given by hand. All figures of record before 2026-12-25 were taken on
 the server of P1-11, or in phase 0 on a desktop. Figures of two machines do not
 mix: every table names its machine, and what a table of 0.1.0 needs is measured
 anew.
@@ -5650,7 +5651,7 @@ be read, but does not count for the next run. The lengths say what that costs.
 |---|---|---|
 | 1 | The tiles, 1 GB, the recording of the remote query, 391 MB, and three images, once. `lasr-copc` is lasR's branch `copc-stack` at 4c33c16a, for step 8, and takes 4 min of them | the download, and 15 min. After a stop only what was not finished |
 | 2 | `check`: names all that is missing, measures nothing. It also begins and ends each script without its measurements, and looks into the images | 4 min at most, a guess |
-| 3 | **The trial on cut tiles, first of all.** `night.sh` never ran from end to end, nor did its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". For COPC the column "The points of the tile" says "yes", but for lasR v0.23, where "no" may be right (V29). **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess; anew after a stop, with another name than `cut`, `trial-check` and `trial` or without these directories |
+| 3 | **The trial on cut tiles, first of all.** Before 2026-12-25 `night.sh` had not run from end to end, nor had its pieces of steps 5, 6 and 8. Look at `$RUNS/trial/*/tables.md`: every part has its rows, and every verdict says "not judged". For COPC the column "The points of the tile" says "yes", but for lasR v0.23, where "no" may be right (V29). **If anything is red, FAILED, GIVEN UP, missing or otherwise, stop here and send the whole output and `$RUNS/trial`** | 10 min of builds, and some 20, a guess; anew after a stop, with another name than `cut`, `trial-check` and `trial` or without these directories |
 | 4 | The comparison of the points, for steps 5 and 7. It holds as long as the code is the same: a commit of logs or documents does not void it, any other does | 45 min, anew after a stop |
 | 5 | **All that the exits of the phases 2a to 4 ask for**: QR-1, QR-2, QR-3, QR-5, QR-6, QR-7, the DTM, the tree tops; and, by the last command, the time from the remote query to tree tops | 2 h 30 min, **all of it anew after a stop**; and some minutes for the last command alone |
 | 6 | The readers alone, as in P1-11 | 1 h 25 min, anew after a stop |
@@ -5709,9 +5710,9 @@ What of phase 1 a table of 0.1.0 needs, and where it is measured anew:
 
 | Figure | Taken on | Measured anew by | Length |
 |---|---|---|---|
-| QR-1, QR-2 of the whole engine | nowhere yet | step 5 | in its 2 h 30 min |
-| QR-1, QR-2 of the readers alone (P1-11) | the server | step 6 | 1 h 25 min |
-| lasR's best time of the remote query, 154.7 s (P0-6) | the desktop of phase 0 | step 5, in turn with `lasr` | in its 2 h 30 min |
+| QR-1, QR-2 of the whole engine | the 9950X3D | step 5 | in its 2 h 30 min |
+| QR-1, QR-2 of the readers alone (P1-11) | the 9950X3D | step 6 | 1 h 25 min |
+| lasR's best time of the remote query, 157.5 s; 154.7 on the desktop of phase 0 (P0-6) | the 9950X3D | step 5, in turn with `lasr` | in its 2 h 30 min |
 | QR-4 (P2a-4e) | the server | no need: it counts requests and bytes, and no time | none |
 | The size of a batch (P1-11), the decoder of phase 0 | the server | no table of 0.1.0 needs them; `PARTS="setup batches"` and `PARTS="setup decoder"` of `readers.sh` | 5 and 20 min |
 | The limit of requests in flight and the headers of catalogs (P1-5c, P1-9) | the server, on its network | `hosts` | 1 h 40 min |
@@ -5719,8 +5720,9 @@ What of phase 1 a table of 0.1.0 needs, and where it is measured anew:
 ## The night of the measurements (P2a-4h, P2b-4 and P3-2)
 
 What is still to be measured on a quiet machine, now that the stages of phases
-3 and 4 are there, so that lasR runs once for all. **Nothing here is measured
-yet**: the scripts ran on tiles cut to a million points each, on a machine that
+3 and 4 are there, so that lasR runs once for all. `exits`, `readers`, `copc` and
+`copc-orders` were measured on 2026-12-25 ("The long comparison on the 9950X3D"),
+the other pieces not. Before that the scripts ran on tiles cut to a million points each, on a machine that
 others used, and with a remote query of 2 MB.
 
 The commands, in their order, are in the section before this one.
@@ -5729,7 +5731,7 @@ Without `PIECES` it runs `exits` alone, which has all that the exits of the
 phases 2a to 4 ask for. Each piece can run alone, when the machine is free for
 so long.
 
-**No case has run on a whole tile yet**, but for lasR's check of the points. On
+**Before 2026-12-25 no case had run on a whole tile**, but for lasR's check of the points. On
 cut tiles, on CPUs that others used, each has run once but `normalize`,
 `heights-tiles`, `tops` and `canopy-tops`, whose stages came later. No
 log of such a run can have a verdict, so "yes" and "no" were seen on made logs
@@ -6014,6 +6016,101 @@ tiles of both datasets. Each run ends after 600 MB, or after its time:
 - The IGN of France, whose server is not S3, was left out: its terms ban an
   address for five minutes after more than 5 downloads in 5 s, and do not say
   whether a range request is one.
+
+## The long comparison on the 9950X3D (2026-12-25)
+
+What the exits of phases 2a to 4 and D370 ask for, on commit 456427c5 beside lasR.
+That is v0.23, but for D370 and QR-5, which have a branch of it, in no release:
+`copc-stack` at 4c33c16a for D370, and `parallel-ept-acquisition` at 67b1cb14 for QR-5.
+By steps 4 to 6 and 8 of "The long comparison: what to run, and in which
+order". AMD Ryzen 9 9950X3D, 16 cores, 64 GB at 4,800 MT/s, Linux 7.0.0-44, governor
+`powersave`. Figures of another machine do not belong beside these.
+
+- Medians, and the range where it is told. Of the 10 to 115 processes of each part one was
+  disturbed, a DTM, and its round is left out. Of `lasr` the whole process is timed, of
+  lasR `exec()` alone. lasR's peaks include R.
+- lasR has the faster of its runs on as many CPUs as threads and on one more, and of
+  its strategies the fastest.
+- The points of both are the same in every case that `tools/bench/engine.py` compares,
+  but for 953 on edges that lasR gives to two chunks (V13).
+- The logs are `tools/bench/results/9950x3d-*.log`, with `$RUNS` for the directory of
+  the runs.
+
+| Target | What | Threads | Faster than lasR by | Peak over lasR's | Met |
+|---|---|---|---|---|---|
+| QR-1 | a tile through the engine, loaded | 1, 4, 8, 16 | 1.38, 1.27, 1.30, 1.35 | - | yes |
+| QR-1 | the readers alone | 1, 4, 8, 16 | 1.37, 1.37, 1.53, 1.85 | - | yes |
+| QR-3 | `max` raster of 1 m, four tiles | 1 | 2.34 | 0.28 | yes |
+| QR-3 | the same | 16 | 2.44 | 0.50 | yes |
+| QR-3, phase 3 | DTM of a tile | 1 | 2.06 | 0.33 | yes |
+| QR-3, phase 3 | the same, both in chunks | 8 | 2.17 | 0.53 | yes |
+| phase 4 | tree tops of the points | 1 | 5.70 | 1.29 | yes; more memory, see below |
+| phase 4 | the same | 8 | 4.93 | 1.27 | yes; more memory, see below |
+| phase 4 | from the ground to tree tops | 1 | 1.79 | 0.37 | yes, judged by hand, see below |
+| phase 4 | the same | 8 | 2.14 | 0.37 | yes, judged by hand |
+| D370 | COPC file of a tile, as it is, beside `copc-stack` | 1, 8, 16 | 2.09, 11.97, 10.76 | 0.58, 0.66, 0.56 | yes |
+| D370 | shuffled | 1, 8 | 2.05, 13.01 | 0.51, 0.62 | yes |
+| D370 | by GPS time | 1, 8 | 2.05, 11.77 | 0.52, 0.60 | yes |
+
+The readers have no run of lasR on one CPU more at 16 threads.
+
+- **QR-2**, X, Y, Z and the classification against all attributes, asks for 1.5. The
+  readers alone give 1.60 to 1.61 at 1 to 16 threads, and the engine streaming 1.56 to
+  1.59. The case of the engine loading gives 1.20 to 1.25, but it is the wrong case: its
+  `summarise` also reads the intensity, the return numbers and two flags. A
+  `triangulate` with the same filter, which reads the four alone, was run by hand three
+  times on one thread, without a log: 5.96 to 5.98 s against 9.55 to 9.66 with every
+  attribute, 1.61 (OQ-462).
+- **QR-5**: five of five complete, one retry in 8,011 requests, none throttled, 14.0 to
+  15.5 s. lasR's best, of `parallel-ept-acquisition`, was 157.5 s.
+- **QR-6**: the raster runs 14.54 times as fast on 16 threads as on one, the loop that
+  only computes 15.51 times: 0.93 of it, where 0.7 is asked.
+- **QR-7**: with a budget of 4,096 MiB the highest peaks were 149 MiB for the raster,
+  428 with the points written too, and 2,141 for the engine loading the four tiles with
+  a buffer. 4,710 are allowed.
+- With 8 threads and the tile in one chunk the DTM takes 1.08 times as long as lasR in
+  chunks, its fastest way. In chunks `lasr` is the faster.
+- From the recording of the remote query to tree tops: 8.0 s, 1,602 requests,
+  390,949,569 bytes, a peak of 2,501 MiB of 8 GiB, 108,531 tops.
+- AHN5, two COPC tiles of 1 km² beside each other (Waterschapshuis, on an object store
+  that is not Amazon's), one run: 49,691,362 points, 368 MB in 47 requests
+  for points and 4 for metadata, 8.2 s, no
+  retry, none throttled. lasR was not run.
+
+**The memory of the tree tops.** On the points of the tile `local_maximum` holds 1.27 to
+1.29 times as much as lasR, 2.2 GiB against 1.7. The script says "no" to that column.
+The exit of phase 4 asks for the time alone, and QR-3 speaks of the `max` raster, so no
+target is missed; OQ-461 asks what to do.
+
+**The cells of the raster.** 72 of 4,000,097 differ by more than 1 mm, by up to 1.80 m.
+All lie in the two rows beside the edge between the upper and the lower tiles, at
+Y = 4,379,000, on which 1,525 points lie exactly. lasR puts those of the upper tiles
+into the last row of their own file (V21), on one thread as on 16. By hand, with scripts
+that are not in the repository, both rows were computed from the points: `lasr` has the
+highest point in every cell, and lasR what V21 gives. `not_by_v21` alone would not show
+that, since it goes by place and sign and not by size. The log of the times has no count of
+this, so `9950x3d-cells.log` compares the same two rasters again, and `not_by_v21` is 0:
+
+```sh
+python3 tools/bench/whole.py tables tools/bench/results/9950x3d-program.log \
+    --cells tools/bench/results/9950x3d-cells.log
+```
+
+**The tops of the canopy.** `lasr` finds 11,970, lasR 12,002, and 11,964 are the same.
+The script gives no verdict, since six are not lasR's. They were looked at one by one, by
+hand, against a second pair of runs with the same counts; neither the scripts nor those
+runs are in the repository:
+
+- 38 are lasR's alone. Each has a cell of equal height in its window (V380).
+- 5 of the six of `lasr` lie in the last row or column of the tile, where the canopies
+  differ because lasR moves or loses the points on its south and east edge (V21).
+- For the sixth, at (503080.5, 4378202.5), a height in the window is one step of 1 cm
+  apart, which gives lasR two equal cells. Why was not followed.
+- The canopies differ by more than 1 mm in 1,579 cells, by up to 2.80 m. 1,521 of them
+  are away from the south and the east edge, and all but 4 of these are one step apart,
+  up or down. Two runs of lasR differ in 27.
+
+Not run: steps 7 and 9, which no exit asks for.
 
 ## How the stages grow (the survey of 2026-12-25)
 

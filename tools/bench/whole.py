@@ -192,8 +192,8 @@ def cells(bench: Whole) -> None:
         bench.raster(threads, *options, part="check")
     shutil.copy(bench.work / "ours" / "max.tif", kept)
     theirs = bench.raster_of_lasr(most, "time", part="check")
-    command = bench.in_image(IMAGE, "none", [ROOT / "tools/bench", bench.work],
-                             ["python3", ROOT / "tools/bench/cells.py", kept, theirs])
+    command = bench.in_image(IMAGE, "none", [ROOT / "tools/bench", bench.work, bench.data],
+                             ["python3", ROOT / "tools/bench/cells.py", kept, theirs, *bench.tiles])
     found = bench.process(command, 1, who="cells", case="raster", part="cells")["fields"]
     print(f"cells: {found}", file=sys.stderr)
     bench.raster(most, written=True, part="check")
@@ -323,8 +323,10 @@ class Log(engine.Log):
     def apart(self, of: str) -> str:
         if not self.cells:
             return "the cells were not compared with lasR's"
-        same = self.cells["same_place"] == "yes" and all(int(self.cells[k]) == 0 for k in ("alone", "differ"))
-        if not same:
+        # Cells that differ as V21 says are declared: lasR's are the wrong ones. A log from
+        # before that was looked at has no such field, and there none may differ.
+        off = self.cells.get("not_by_v21", self.cells["differ"])
+        if self.cells["same_place"] != "yes" or int(self.cells["alone"]) or int(off):
             return "the cells are not lasR's"
         if not int(self.cells["ours"]):
             return "the rasters have no cells"
@@ -333,6 +335,24 @@ class Log(engine.Log):
         if not self.written:
             return "the points that were written were not compared"
         return "" if self.written["same_points"] == "yes" else "the points that were written are not those of the tiles"
+
+
+def compared_later(log: Log, path: str) -> None:
+    """Takes the comparison of the cells from another log, of the part `cells` alone: of the
+    same program and of the same two rasters. Nothing is timed for it."""
+    other = Log(path, every=False, cut=False)
+    one, two = log.setup, other.setup
+    programs = ["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+    if one["changes"] or two["changes"] or subprocess.run(
+            ["git", "-C", ROOT, "diff", "--quiet", one["commit"], two["commit"], "--", *programs],
+            stderr=subprocess.DEVNULL, check=False).returncode:
+        sys.exit(f"{path} compared the cells of another program")
+    if not (log.cells and other.cells):
+        sys.exit("one of the logs has no comparison of the cells")
+    for name in ("commit", "same_place", "ours", "lasr", "alone", "differ", "beyond_1_mm", "most", "bytes"):
+        if log.cells[name] != other.cells[name]:
+            sys.exit(f"{path} compared other rasters: {name} is {other.cells[name]}, and was {log.cells[name]}")
+    log.cells = log.cells | {name: v for name, v in other.cells.items() if name not in log.cells}
 
 
 def tell_cells(log: Log) -> None:
@@ -506,6 +526,7 @@ def main() -> None:
     two.add_argument("tables", nargs="*", metavar="TABLE", help=", ".join(TABLES))
     two.add_argument("--all-rounds", action="store_true", help="for a trial: no round is left out")
     two.add_argument("--cut", action="store_true", help="a log whose script was stopped")
+    two.add_argument("--cells", metavar="LOG", help="a later log of the part `cells` alone, which looked at V21")
     arguments = parser.parse_args()
     if arguments.command == "run":
         run(arguments)
@@ -513,6 +534,8 @@ def main() -> None:
     if unknown := set(arguments.tables) - set(TABLES):
         parser.error(f"no such table: {', '.join(sorted(unknown))}")
     log = Log(arguments.log, arguments.all_rounds, arguments.cut)
+    if arguments.cells:
+        compared_later(log, arguments.cells)
     engine.tell(log)
     parts = {key[0] for key in log.runs}
     needs = {"scaling": "raster"}

@@ -25,6 +25,7 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+from importlib.util import find_spec
 
 import copc
 import engine
@@ -37,6 +38,7 @@ MACHINE = {"cpu": "one", "cores": 18, "logical": 36, "groups": ["0-35: 24 MiB"],
 SETUP = {"part": "setup", "commit": "0" * 40, "changes": 0, "at": "now", "machine": MACHINE,
          "on": "own", "rounds": 7, "unchecked": False, "query": whole.QUERY}
 DONE = {"part": "done", "at": "now"}
+HAS_GDAL = bool(find_spec("numpy") and find_spec("osgeo"))
 QUIET = {"steal_pct": 0.0, "foreign_cpus": 0.0}
 BUSY = {"steal_pct": 9.0, "foreign_cpus": 20.0}
 CELLS = {"part": "cells", "fields": {"same_place": "yes", "ours": "85253", "lasr": "85253",
@@ -278,6 +280,54 @@ class Tables(unittest.TestCase):
             entries[1]["fields"][field] = value
             for verdict in (*self.raster(entries), self.scaling(entries), self.memory(entries)):
                 self.assertEqual(verdict, "not judged: the cells are not lasR's")
+
+    def test_cells_that_differ_as_v21_says(self):
+        for off, verdict in (("0", "yes"), ("1", "not judged: the cells are not lasR's")):
+            entries = copy(of_whole())
+            entries[1]["fields"] |= {"differ": "63", "beyond_1_mm": "72", "most": "1.8", "not_by_v21": off}
+            self.assertEqual((self.raster(entries)[0], self.scaling(entries)), (verdict, verdict))
+        # A cell with a value in one raster alone is not of V21, nor is another place.
+        for field, value in (("alone", "1"), ("same_place", "no")):
+            entries = copy(of_whole())
+            entries[1]["fields"] |= {"not_by_v21": "0", field: value}
+            self.assertEqual(self.scaling(entries), "not judged: the cells are not lasR's")
+
+    def test_cells_compared_later(self):
+        first, later = {"commit": "c", **CELLS["fields"], "differ": "63", "bytes": "9,8"}, {"not_by_v21": "0"}
+
+        def told(change=None, setup=None, same=0):
+            with tempfile.TemporaryDirectory() as at:
+                logs = [[SETUP, {"part": "cells", "fields": first}, DONE],
+                        [SETUP | (setup or {}), {"part": "cells", "fields": first | later | (change or {})}, DONE]]
+                paths = [Path(at, name) for name in "ab"]
+                for path, entries in zip(paths, logs):
+                    path.write_text("\n".join(map(json.dumps, entries)), "utf-8")
+                log = whole.Log(str(paths[0]), False, False)
+                with mock.patch.object(whole.subprocess, "run", return_value=types.SimpleNamespace(returncode=same)):
+                    whole.compared_later(log, str(paths[1]))
+                return log.apart("raster")
+        self.assertEqual(told(), "")
+        self.assertEqual(told({"not_by_v21": "3"}), "the cells are not lasR's")
+        for wrong in ({"change": {"differ": "64"}}, {"change": {"most": "2.0"}}, {"change": {"bytes": "9,7"}},
+                      {"setup": {"changes": 1}}, {"same": 1}):
+            with self.assertRaises(SystemExit):
+                told(**wrong)
+
+    @unittest.skipUnless(HAS_GDAL, "needs numpy and GDAL, as the image of tools/reference has them")
+    def test_what_v21_explains(self):
+        import numpy
+        import cells
+        # Two files, one above the other, that meet at y = 100: rows 9 and 10 of a raster
+        # from (0, 110), and a third beside them from x = 10 on.
+        at, boxes = (0.0, 1.0, 0.0, 110.0, 0.0, -1.0), [(0, 10, 100, 110), (0, 9.99, 90, 99.99), (10, 20, 90, 110)]
+        for row, column, less, may in (
+                (9, 3, -1, True), (9, 3, 1, False), (10, 3, 1, True), (10, 3, -1, False),
+                (8, 3, -1, False), (11, 3, 1, False), (5, 9, -1, True), (5, 9, 1, False),
+                (5, 10, 1, True), (5, 10, -1, False), (15, 9, -1, False), (9, 15, -1, False)):
+            apart = numpy.zeros((21, 21))
+            apart[row, column] = less
+            found = cells.by_v21(apart, at, boxes)
+            self.assertEqual((bool(found[row, column]), int(found.sum())), (may, int(may)), (row, column, less))
 
     def test_cells_that_were_given_up(self):
         entries = [e for e in of_whole() if e["part"] != "cells"]
