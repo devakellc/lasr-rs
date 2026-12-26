@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "lasr-algo"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lasr-core",
  "peak_alloc",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "lasr-capi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cc",
  "lasr-engine",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "lasr-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lasr-engine",
  "lexopt",
@@ -346,14 +346,14 @@ dependencies = [
 
 [[package]]
 name = "lasr-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "crs-definitions",
 ]
 
 [[package]]
 name = "lasr-engine"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lasr-algo",
  "lasr-core",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "lasr-io"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "copc-reader",
  "lasr-core",
