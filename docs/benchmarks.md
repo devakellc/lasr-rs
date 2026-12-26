@@ -5389,7 +5389,8 @@ target/release/examples/delaunay points.xy
 
 The whole engine (`lasr_engine::run`), with a stage that counts the points,
 against lasR's `nothing`, on the four benchmark tiles. One tile and the memory
-were measured on 2026-12-25 ("The long comparison on the 9950X3D"). **What is marked
+were measured on 2026-12-25 ("The long comparison on the 9950X3D"), and the numbers
+of D214 and OQ-7 on 2026-12-26. **What is marked
 "to be measured" still is**, and the figures under "Trials" were taken on a machine that a dozen other jobs
 used. They compare variants by units decoded and CPU time, not by wall time.
 
@@ -5450,16 +5451,75 @@ threads, where 3,037 were estimated for the chunks and 256 reserved.
 
 ### The numbers of D214 and D242
 
-Table: to be measured (`most`). Until then they stay (OQ-219).
+Measured on 2026-12-26 on the 9950X3D, commit 456427c5, three rounds, no process
+disturbed; the log is `9950x3d-numbers.log` in `tools/bench/results`. The four
+tiles by a grid of 250 m with a budget of 4 GiB: medians, with the range of the
+rounds, and the highest peak.
+
+| Mode | Threads | Chunks for each thread | Memory for points that wait, MiB | Seconds | CPU seconds | Units decoded | Peak, MiB |
+|---|---|---|---|---|---|---|---|
+| loaded | 4 | **2** | **256** | 16.84 (16.83 to 16.89) | 66.6 | 4,790 | 1,819 |
+| loaded | 4 | 4 | 256 | 17.00 (16.97 to 17.01) | 67.1 | 5,167 | 2,093 |
+| loaded | 4 | 8 | 256 | 17.05 (17.03 to 17.06) | 67.3 | 5,172 | 2,251 |
+| loaded | 4 | 4 | 64 | 17.02 (16.66 to 17.05) | 67.5 | 4,707 | 2,108 |
+| loaded | 4 | 4 | 1,024 | 15.63 (15.62 to 15.69) | 61.5 | 4,963 | 2,761 |
+| loaded | 16 | **2** | **256** | 4.80 (4.79 to 4.83) | 68.7 | 4,617 | 2,160 |
+| loaded | 16 | 4 | 256 | 4.78 (4.73 to 4.78) | 69.3 | 4,633 | 2,136 |
+| loaded | 16 | 8 | 256 | 4.80 (4.79 to 4.82) | 68.9 | 4,615 | 2,279 |
+| loaded | 16 | 4 | 64 | 5.06 (5.01 to 5.14) | 73.8 | 4,939 | 1,941 |
+| loaded | 16 | 4 | 1,024 | 5.06 (5.00 to 5.08) | 71.1 | 5,649 | 2,768 |
+| streaming | 4 | **2** | **256** | 16.31 (16.27 to 16.35) | 65.1 | 4,678 | 346 |
+| streaming | 4 | 4 | 256 | 16.79 (16.77 to 16.81) | 67.0 | 5,284 | 372 |
+| streaming | 4 | 8 | 256 | 14.95 (14.93 to 14.97) | 59.6 | 4,594 | 398 |
+| streaming | 4 | 4 | 64 | 18.29 (18.27 to 18.34) | 73.0 | 5,086 | 184 |
+| streaming | 4 | 4 | 1,024 | 14.99 (14.79 to 15.06) | 59.8 | 4,861 | 1,138 |
+| streaming | 16 | **2** | **256** | 4.00 (3.99 to 4.03) | 62.3 | 4,559 | 570 |
+| streaming | 16 | 4 | 256 | 3.95 (3.93 to 3.96) | 61.7 | 4,548 | 569 |
+| streaming | 16 | 8 | 256 | 3.95 (3.95 to 3.98) | 61.4 | 4,541 | 567 |
+| streaming | 16 | 4 | 64 | 4.50 (4.45 to 4.58) | 70.0 | 4,536 | 357 |
+| streaming | 16 | 4 | 1,024 | 3.83 (3.80 to 3.85) | 60.1 | 4,236 | 1,273 |
+
+In bold what is built. Both numbers stay (D468), by the rule that OQ-219 had set
+before:
+
+- Four chunks for each thread are slower than two on 4 threads, by 1 % loaded and
+  3 % streaming. On 16 they gain 1 % at most.
+- 1,024 MiB beside 256, with four chunks for each thread: streaming it is 11 % faster
+  on 4 threads and 3 % on 16, with 2.2 to 3.1 times the peak. Loaded it is 8 %
+  faster on 4 threads and 6 % slower on 16.
+- Eight chunks for each thread gain 8 % streaming on 4 threads, and 1 % at most elsewhere.
+- 1,024 MiB is a quarter of this budget. The eighth of option (c), 512 MiB, was
+  not run, nor 1,024 MiB with two chunks for each thread.
 
 ### The most points of a piece: OQ-7
 
-Table: to be measured (`split`). The four tiles as one COPC file, by file, so
+Measured on 2026-12-26 in the same run. The four tiles as one COPC file, by file, so
 that its one chunk is cut into pieces of at most 2, 8 (as built) or 32 million
 points, on 4 and 16 threads with a budget of 4 GiB: a DTM, which has one
 triangulation for each piece, and the noise of `classify_with_sor` with a raster
 of the rest. The stages run, by the example `split` of `lasr-engine`: no option
-of `lasr` sets the number. PDAL makes the file, which holds each point once.
+of `lasr` sets the number. PDAL makes the file, which holds each point once,
+195,851,148 in all.
+
+| Stage | Threads | Most points, millions | Pieces | Seconds | CPU seconds | Peak, MiB |
+|---|---|---|---|---|---|---|
+| DTM | 4 | 2 | 253 | 18.09 (18.07 to 18.32) | 69.3 | 981 |
+| DTM | 4 | **8** | 64 | 18.11 (17.81 to 18.93) | 64.5 | 1,724 |
+| DTM | 4 | 32 | 16 | 21.01 (20.99 to 21.34) | 63.4 | 1,729 |
+| DTM | 16 | 2 | 253 | 7.73 (7.23 to 8.18) | 76.7 | 1,546 |
+| DTM | 16 | **8** | 64 | 8.50 (7.85 to 9.35) | 70.3 | 2,050 |
+| DTM | 16 | 32 | 16 | 15.93 (14.71 to 16.38) | 67.9 | 1,733 |
+| noise | 4 | 2 | 253 | 52.46 (52.42 to 52.54) | 199.6 | 854 |
+| noise | 4 | **8** | 64 | 46.24 (46.20 to 46.57) | 180.4 | 1,641 |
+| noise | 4 | 32 | 16 | 43.88 (43.76 to 44.45) | 173.3 | 2,958 |
+| noise | 16 | 2 | 253 | 17.93 (17.92 to 18.05) | 213.0 | 1,624 |
+| noise | 16 | **8** | 64 | 15.45 (15.43 to 16.17) | 193.9 | 2,205 |
+| noise | 16 | 32 | 16 | 14.51 (14.13 to 14.69) | 188.3 | 2,658 |
+
+8 million stays (D467). With 32 the noise takes 5 to 6 % less time, but the DTM 16 % more
+on 4 threads and 87 % more on 16, and the peak of the noise rises by up to 80 %. With 2
+the noise takes 13 to 16 % more, and the ranges of the DTM overlap those of 8 million.
+Every peak is below the budget.
 
 A trial on four squares of a million points each, which lie 800 m apart, cannot
 stand for it. In one piece their DTM took 110 s of CPU, and 2.2 s without the
@@ -5657,7 +5717,7 @@ be read, but does not count for the next run. The lengths say what that costs.
 | 6 | The readers alone, as in P1-11 | 1 h 25 min, anew after a stop |
 | 7 | What no exit asks for, each on any other day: `PIECES=` `tiles` 35 min (with `CHECKED`), `raster` 1 h 40 min, `surfaces` 35 min, `terrain` 1 h 10 min, `rest` 35 min, `second` 5 min, `hosts` 1 h 40 min | 6 h 20 min in all; each piece anew after a stop, those that had ended not |
 | 8 | COPC files beside lasR (D370): `PIECES="copc copc-orders"` | 1 h 40 min and 1 h 30 min, each anew after a stop |
-| 9 | `numbers`, with the octree file: see below | 10 min, and 1 h 20 min, each anew after a stop |
+| 9 | `numbers`, with the octree file: see below. Run on the 9950X3D on 2026-12-26 | 10 min, and 1 h 20 min, each anew after a stop; on the 9950X3D 1 min and 25 min |
 | 10 | Optional, and nothing that 0.1.0 needs: the threads of `classify_with_csf` that sleep while they wait. Only on the branch `csf-threads`: see below | 10 min, a guess, anew after a stop |
 
 The lengths are for the server of P1-11 and were computed, not measured, but for
@@ -6110,7 +6170,8 @@ runs are in the repository:
   are away from the south and the east edge, and all but 4 of these are one step apart,
   up or down. Two runs of lasR differ in 27.
 
-Not run: steps 7 and 9, which no exit asks for.
+Not run: step 7, which no exit asks for. Step 9 was run on 2026-12-26: "The numbers of
+D214 and D242" and "The most points of a piece: OQ-7".
 
 ## How the stages grow (the survey of 2026-12-25)
 
