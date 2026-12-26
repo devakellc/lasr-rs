@@ -15,7 +15,9 @@ With the tiles of a `max` raster made file by file it also says how many of the 
 that differ, by either measure, V21 of the specification does not explain. lasR moves a
 point on the south or the east edge of a file, when that is a line of the grid, into the
 last row or column of the file. So beside such an edge, and nowhere else, lasR's value
-may be the higher one before the line and the lower one behind it.
+may be the higher one before the line and the lower one behind it. This goes by place and
+by sign, not by size: a fault of lasr-rs there with the same sign would pass, so that the
+rows beside an edge are to be held against the points themselves.
 """
 
 import os

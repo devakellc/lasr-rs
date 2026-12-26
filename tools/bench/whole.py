@@ -349,7 +349,7 @@ def compared_later(log: Log, path: str) -> None:
         sys.exit(f"{path} compared the cells of another program")
     if not (log.cells and other.cells):
         sys.exit("one of the logs has no comparison of the cells")
-    for name in ("commit", "same_place", "ours", "lasr", "alone", "differ", "beyond_1_mm", "most"):
+    for name in ("commit", "same_place", "ours", "lasr", "alone", "differ", "beyond_1_mm", "most", "bytes"):
         if log.cells[name] != other.cells[name]:
             sys.exit(f"{path} compared other rasters: {name} is {other.cells[name]}, and was {log.cells[name]}")
     log.cells = log.cells | {name: v for name, v in other.cells.items() if name not in log.cells}

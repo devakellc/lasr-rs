@@ -293,7 +293,7 @@ class Tables(unittest.TestCase):
             self.assertEqual(self.scaling(entries), "not judged: the cells are not lasR's")
 
     def test_cells_compared_later(self):
-        first, later = {"commit": "c", **CELLS["fields"], "differ": "63"}, {"not_by_v21": "0"}
+        first, later = {"commit": "c", **CELLS["fields"], "differ": "63", "bytes": "9,8"}, {"not_by_v21": "0"}
 
         def told(change=None, setup=None, same=0):
             with tempfile.TemporaryDirectory() as at:
@@ -308,7 +308,8 @@ class Tables(unittest.TestCase):
                 return log.apart("raster")
         self.assertEqual(told(), "")
         self.assertEqual(told({"not_by_v21": "3"}), "the cells are not lasR's")
-        for wrong in ({"change": {"differ": "64"}}, {"change": {"most": "2.0"}}, {"setup": {"changes": 1}}, {"same": 1}):
+        for wrong in ({"change": {"differ": "64"}}, {"change": {"most": "2.0"}}, {"change": {"bytes": "9,7"}},
+                      {"setup": {"changes": 1}}, {"same": 1}):
             with self.assertRaises(SystemExit):
                 told(**wrong)
 
