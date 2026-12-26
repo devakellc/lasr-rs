@@ -6038,7 +6038,8 @@ Two COPC tiles of the AHN5, 49,691,362 points, by `lasr` on 16 threads:
 | 64 | 24 | 11.9 | 51 | 0 | 368.3 |
 
 - The read has too few requests to fill 32 or 64 places: the most that this host
-  saw were 26 connections. What it does with 64 is not known.
+  saw were 26 connections. What it does with 64 is not known, which the owner
+  accepts for 0.1.0 (D471).
 
 `python3 tools/bench/hosts.py tables tools/bench/results/9950x3d-hosts.log`, by
 the scheduler:

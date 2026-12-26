@@ -503,6 +503,7 @@ with evidence; the step is named.
 | D465 | What waits until after 0.1.0 | The numbers of trees of a file that was split (OQ-446), points with the number of their tree in one run of several chunks (OQ-361), very small budgets with `load_raster` (OQ-460), the footprints of `write_vpc` (OQ-12), an unreadable WKT beside a valid code in a VPC, where the WKT stands with a warning (OQ-50 (d)), and the place of front ends (OQ-409). Each stays as built until then, and stays open | User, 2026-12-26 |
 | D466 | `credential_process` in an AWS profile | Not in 0.1.0: D51 stays, and lasr-rs starts no program that a profile names. The owner was told that it would cover single sign-on and roles and renew the keys of long runs, and that until then `aws configure export-credentials` should give temporary keys, which was not tried. Leaves out option (b) of OQ-11, which can be taken up after 0.1.0 | User, 2026-12-26 |
 | D470 | The defaults of the I/O scheduler after the runs on real hosts (OQ-6) | They stay, by the condition of D464: neither S3 nor the host of the AHN refused one of some 125,000 requests. Not shown: what the host of the AHN does with more than 26 connections, which the read never opened, and whether one failure in twenty (D80) is the right share, since nothing was refused. Seen: a single failure at the start of a burst halves the limit, and it is back within some 11 s; the third refinement of the plan's note on P2b-4b would cure it, and is not built. Answers OQ-6 (`docs/benchmarks.md`, "What the hosts gave") | By the condition of D464, 2026-12-26 |
+| D471 | More than 26 connections to the host of the AHN | Not measured before 0.1.0: the gap of D470 is accepted. The owner was told that the AHN never saw more than 26 connections, and that reading the headers of a few thousand of its tiles, up to 150 MB, would close it; the recommendation was to accept it | User, 2026-12-26 |
 
 ## 2. Terms
 
@@ -10896,4 +10897,5 @@ The owner's answers on the open questions (2026-12-26, documents only):
 
 The runs on real hosts (2026-12-26, documents and logs only):
 
-- New: D470. OQ-6 is answered: the defaults of the I/O scheduler stay.
+- New: D470 and D471. OQ-6 is answered: the defaults of the I/O scheduler stay,
+  and what the host of the AHN does with more connections is left open.
