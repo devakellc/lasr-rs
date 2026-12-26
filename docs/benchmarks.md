@@ -2519,7 +2519,9 @@ cargo test --manifest-path spikes/Cargo.toml --release
 
 Gone through on 2026-12-24 for OQ-6; nothing was measured for it. "Real" is a
 public server, one host and one dataset (P0-6); "local" the test server;
-"simulated" the model of P1-5c.
+"simulated" the model of P1-5c. The runs of the last column that are named for the
+first five rows were made on 2026-12-26, but for `--connections` on the two S3
+datasets: "What the hosts gave". The defaults stay (D470).
 
 | Setting | Default | Behind it | What would settle it |
 |---|---|---|---|
@@ -5988,8 +5990,10 @@ not S3 at Amazon, which the plan wants too (P2b-4b, OQ-6): the AHN, the height
 model of the Netherlands, as COPC tiles on Hetzner Object Storage. It speaks
 S3's interface, but it has another operator, another network and another
 program, and that is what a second host is for. Three requests on 2026-12-25
-were answered with ranges. The licence of the point clouds was not found. No
-part runs it.
+were answered with ranges. The AHN calls its point clouds open data
+(<https://www.ahn.nl/dataroom>) and names CC BY 4.0 for the AHN6; for the AHN5,
+which is read here, no licence was found that is named (looked up on
+2026-12-26). No part runs it.
 
 Part 7 runs the square five times at default settings, by `lasr` alone. Part 8
 is runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the
@@ -6016,6 +6020,56 @@ tiles of both datasets. Each run ends after 600 MB, or after its time:
 - The IGN of France, whose server is not S3, was left out: its terms ban an
   address for five minutes after more than 5 downloads in 5 s, and do not say
   whether a range request is one.
+
+#### What the hosts gave (2026-12-26)
+
+The runs of D464 on the 9950X3D, commit 456427c5: `9950x3d-ahn-connections.log`
+and `9950x3d-hosts.log` in `tools/bench/results`. Others built on the PC
+meanwhile, and there is one run of each, so the times are rough. No host refused
+a request: no 429 and no 503 in some 125,000 requests.
+
+Two COPC tiles of the AHN5, 49,691,362 points, by `lasr` on 16 threads:
+
+| In flight at most | Connections opened | Seconds | Requests | Retries | MB |
+|---|---|---|---|---|---|
+| 8 | 8 | 7.9 | 51 | 0 | 368.3 |
+| 16 | 16 | 10.2 | 51 | 0 | 368.3 |
+| 32 | 26 | 9.8 | 51 | 0 | 368.3 |
+| 64 | 24 | 11.9 | 51 | 0 | 368.3 |
+
+- The read has too few requests to fill 32 or 64 places: the most that this host
+  saw were 26 connections. What it does with 64 is not known.
+
+`python3 tools/bench/hosts.py tables tools/bench/results/9950x3d-hosts.log`, by
+the scheduler:
+
+| Run | Host | Limit | Seconds | Reads | Failed | Retries | MB | Falls of the limit |
+|---|---|---|---|---|---|---|---|---|
+| `headers` | USGS | the product's | 12.6 | 1,586 | 0 | 0 | 26.0 | 0 |
+| `headers` | USGS | 32, 64 | 14.8, 7.6 | 1,586 | 0 | 0 | 26.0 | 0 |
+| `headers` | NOAA | the product's | 16.4 | 3,000 | 0 | 0 | 49.2 | 0 |
+| `headers` | NOAA | 32, 64 | 20.6, 10.4 | 3,000 | 0 | 0 | 49.2 | 0 |
+| `slow` | USGS | the product's | 46.3 | 180 | 0 | 1 | 11.3 | 9 |
+| `slow` | NOAA | the product's | 94.4 | 180 | 0 | 3 | 23.9 | 20 |
+| `stops` | USGS | the product's | 28.9 | 300 | 0 | 0 | 22.3 | 0 |
+| `stops` | NOAA | the product's | 36.9 | 300 | 0 | 1 | 41.3 | 3 |
+| `absent` | USGS | the product's | 10.4 | 1,000 | 200, as asked | 0 | 6.6 | 0 |
+| `absent` | NOAA | the product's | 8.9 | 1,000 | 200, as asked | 1 | 6.6 | 0 |
+| `long` | USGS | the product's | 3,595 | 54,000 | 0 | 12 | 442.4 | 12 |
+| `long` | NOAA | the product's | 3,595 | 54,000 | 0 | 10 | 442.4 | 10 |
+
+- No read was lost that could be had, also on the slow link and the one that stops.
+- The limit goes from 8 to 64 in 6 s. Thousands of headers take less time than at
+  a fixed 32 and 1.6 times that at a fixed 64.
+- In `long` the limit came back after every fall, within 11 s, but for once on the
+  USGS, when three failures in three bursts took it to 8 and it needed 41 s. It
+  stood at 64 for 96 % of the hour.
+- Every fall there but two was from 64 to 32, and there are as many falls as
+  retries, each in the first second of a burst. A single failure halves the limit
+  when few answers came before it (D80), and a burst begins so. What failed is not
+  in the log. That S3 had closed a connection which was idle for some 10 s would
+  explain it, and is a guess. It costs a retry and some 11 s at half the limit.
+- Objects that are not there do not move the limit.
 
 ## The long comparison on the 9950X3D (2026-12-25)
 

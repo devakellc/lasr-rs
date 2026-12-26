@@ -683,7 +683,9 @@ What P1-5 part 2 leaves to the packages that build on it:
   before the limit is halved or a raise taken back. In a small run a single
   refusal among fewer than 20 answers halves it: 300 tiles with 8 refusals took
   24.8 s, measured, about 4 s at a fixed 64. It helped in some small runs in the
-  simulation, and is not built.
+  simulation, and is not built. On real hosts (2026-12-26, D470) a single failure
+  at the start of a burst halved the limit 22 times in two hours of `long`, each
+  time for some 11 s.
 - P2b-4b, on the same hosts: how long requests of metadata that nobody waits for
   any more stay in flight, and whether a read waits for their places (D169). A
   server that never answers holds one for 30 to 80 s with the defaults. How many
@@ -1291,7 +1293,7 @@ State on 2026-12-26: not met. The numbers are there; the release is not.
 | Conformance | Held by the corpus: `run.rs` and `rasters.rs` of `lasr-cli`, and `rasters/corpus.rs`, `rasters/runs.rs`, `points/cases.rs` and `write_las/corpus.rs` of `lasr-engine`, with their large fixtures |
 | QR-4 | Met: `replay_of_the_remote_benchmark_query` in `runs/remote.rs` of `lasr-engine`, which needs the recording and is run by hand, in no nightly job; `docs/benchmarks.md`, "QR-4 through the engine" |
 | QR-3, QR-5, QR-6, QR-7 | Met on 2026-12-25 on the raster and the remote query: `docs/benchmarks.md`, "The long comparison on the 9950X3D". Two rows of cells beside an edge between tiles differ from lasR's as V21 says |
-| Version 0.1.0 | Waits for the owner: OQ-461, the case of QR-2 that OQ-462 is to change, the second host of OQ-6 and the publishing. The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
+| Version 0.1.0 | Waits for the owner: OQ-461, the case of QR-2 that OQ-462 is to change, and the publishing. The defaults of the I/O scheduler are confirmed (OQ-6, D470). The name and the relationship with lasR are settled (D450, D451). P2b-4a is done; the version is 0.0.0, the changelog has no date and there is no tag |
 
 ## 8. Phase 3: terrain
 
