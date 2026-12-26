@@ -5983,7 +5983,7 @@ desired", asks to be named where they are used or passed on unaltered, and
 allows no hint of an endorsement. It names no limit of requests. The requests
 are anonymous.
 
-Beside D337's, a proposal that the owner has not answered, for the host that is
+Beside D337's, the owner allowed on 2026-12-26 (D464) the host that is
 not S3 at Amazon, which the plan wants too (P2b-4b, OQ-6): the AHN, the height
 model of the Netherlands, as COPC tiles on Hetzner Object Storage. It speaks
 S3's interface, but it has another operator, another network and another
