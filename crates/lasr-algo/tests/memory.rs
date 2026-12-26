@@ -99,10 +99,13 @@ fn the_work_takes_the_memory_that_it_says() {
             let height = move |p: usize| if p < points { p as f64 } else { -1.0 };
             tops.of_points([&c[0], &c[1]], [Scaling::IDENTITY; 2], None, height)
         };
-        for (points, window) in [(POINTS, 100.0), (POINTS, 1e6), (1500, 100.0)] {
+        for (points, window) in [(POINTS, 100.0), (1500, 100.0)] {
             let said = tops::bytes(POINTS, points);
             check("tops", said, || highest(points, window).unwrap());
         }
+        // Where few points are left few others are kept for them: a tenth is far more.
+        let said = tops::bytes(POINTS, POINTS) / 10;
+        check_from("tops, few left", 0, said, || highest(POINTS, 1e6).unwrap());
 
         // The outline of a triangulation, for borders of every kind.
         let columns = [&c[0][..], &c[1], &c[2]];

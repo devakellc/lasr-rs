@@ -137,7 +137,8 @@ GROUND = {"filter": "Classification == 2"}
 STAGES = {
     "load": [ALL, LOADS],
     "stream": [ALL],
-    "load-zc": [LOADS | GROUND],
+    # Not `LOADS`, which also reads the intensity, the returns and two flags.
+    "load-zc": [{"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z"} | GROUND],
     "stream-zc": [{"algoname": "rasterize", "res": 1, "window": 1, "method": ["max"],
                    "output": "/nowhere/*_max.tif"} | GROUND],
 }

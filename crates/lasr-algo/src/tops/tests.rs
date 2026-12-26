@@ -591,6 +591,106 @@ fn it_stops_when_it_is_told() {
     }
 }
 
+/// Of the points that wait for the search none is dropped that can exclude one of the
+/// points that are left.
+#[test]
+fn what_cannot_exclude_a_point_that_is_left_is_dropped() {
+    let mut r = Random(11);
+    for round in 0..24 {
+        let n = [3000, 700, 5000][round % 3];
+        let spread = [100, 900, 20_000, 200][round % 4];
+        let mut cloud = random(
+            &mut r,
+            n,
+            spread,
+            [1, 7][round % 2],
+            [1000, 3, 100_000][round % 3],
+        );
+        if round % 6 == 5 {
+            // As far away as can be, so that the cells are wide.
+            cloud.x[..4].copy_from_slice(&[i32::MIN, i32::MAX, i32::MIN, i32::MAX]);
+            cloud.y[..4].copy_from_slice(&[i32::MIN, i32::MAX, i32::MAX, i32::MIN]);
+        }
+        let windows = match round % 5 {
+            0 => Windows::table(0.0, 50.0, vec![4.0, 30.0, 11.0]).unwrap(),
+            i => Windows::fixed([3.0, 12.0, 60.0, 1e12][i - 1]).unwrap(),
+        };
+        let search = Search {
+            columns: [&cloud.x, &cloud.y],
+            sizes: [1.0; 2],
+            value: |p: usize| cloud.values[p],
+            windows: &windows,
+            go_on: || true,
+            stopped: AtomicBool::new(false),
+        };
+        let all = Mask::from_fn(n, |p| cloud.values[p] >= 0.0);
+        let mut left = all.clone();
+        search.thin(&all, &mut left);
+        let mut high = all.clone();
+        search.near(&left, &mut high);
+        for p in left.iter() {
+            assert!(high.contains(p), "round {round}: {p} is left");
+            let value = cloud.values[p];
+            let limit = (windows.at(value) / 2.0).powi(2);
+            for q in all.iter().filter(|&q| !high.contains(q)) {
+                let along = [&cloud.x, &cloud.y].map(|c| f64::from(c[p]) - f64::from(c[q]));
+                let is_near = along[0] * along[0] + along[1] * along[1] < limit;
+                let excludes = search.excludes(q as u32, p as u32, value);
+                assert!(!(is_near && excludes), "round {round}: {q} excludes {p}");
+            }
+        }
+        let tops = Tops {
+            min_height: 0.0,
+            windows: windows.clone(),
+        };
+        let expected = cloud.all_pairs(0.0, None, |v| windows.at(v));
+        assert_eq!(cloud.tops(&tops, ONE, None), expected, "round {round}");
+    }
+}
+
+#[test]
+fn few_points_wait_for_the_search_of_a_dense_cloud() {
+    let cloud = random(&mut Random(12), 5000, 200, 1, 100_000);
+    let windows = Windows::fixed(40.0).unwrap();
+    let search = Search {
+        columns: [&cloud.x, &cloud.y],
+        sizes: [1.0; 2],
+        value: |p: usize| cloud.values[p],
+        windows: &windows,
+        go_on: || true,
+        stopped: AtomicBool::new(false),
+    };
+    let mut high = Mask::from_fn(cloud.len(), |p| cloud.values[p] >= 0.0);
+    let (all, mut left) = (high.count(), high.clone());
+    search.thin(&high, &mut left);
+    search.near(&left, &mut high);
+    assert!(high.count() < all / 5, "{} of {all}", high.count());
+}
+
+/// A point beside the box of those that are left can still exclude one of them. Here
+/// the second does so with the third. It is itself in the window of the first, the highest
+/// of its cell, which is too far from the third.
+#[test]
+fn a_point_beside_all_that_are_left_still_counts() {
+    let points = [(1, 2, 12.0), (0, 0, 11.0), (3, -3, 10.0)];
+    // On each side, and with the lines between the cells at every place.
+    for turn in 0..8 {
+        for (along, up) in (0..324).map(|i| (i % 18, i / 18)) {
+            let turned = points.map(|(x, y, value)| {
+                let (x, y) = if turn & 1 == 0 { (x, y) } else { (y, x) };
+                let of = |v: i32, bit: i32| if turn & bit == 0 { v } else { -v };
+                (of(x, 2), of(y, 4), value)
+            });
+            // Low, and as far from the others as the one cell of so few is wide, about 80.
+            let low = [(-63 - along, -63 - up, 0.0)];
+            let cloud = Cloud::new(&[&turned[..], &low].concat());
+            let tops = cloud.tops(&fixed(10.0, 0.0), ONE, None);
+            assert_eq!(tops, [0, 3], "turn {turn}, {along}, {up}");
+        }
+    }
+    assert_eq!(Cloud::new(&points).tops(&fixed(10.0, 0.0), ONE, None), [0]);
+}
+
 const NODATA: f32 = -99_999.0;
 
 fn of_cells(tops: &Tops, values: &[f32], ncols: usize, resolution: f64) -> Vec<usize> {
