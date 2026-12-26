@@ -5432,8 +5432,8 @@ Measured on 2026-12-25: "The long comparison on the 9950X3D".
 
 - QR-1, loaded: met, 1.27 to 1.38 times as fast. The readers alone were 1.27 to 1.82 times as
   fast as lasR (P1-11).
-- QR-2, X, Y, Z and the classification against all attributes: 1.56 to 1.59
-  streaming. The case for loading, 1.20 to 1.25, reads more than QR-2 names (OQ-462).
+- QR-2, X, Y, Z and the classification against all attributes: met, 1.59 to 1.60 loaded
+  and 1.54 to 1.59 streaming, on 2026-12-26 (D474): "The tops and the loading again".
 - The engine against the readers alone is not measured. In a trial the joining
   of the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16
   threads.
@@ -6177,7 +6177,8 @@ The readers have no run of lasR on one CPU more at 16 threads.
   `summarise` also reads the intensity, the return numbers and two flags. A
   `triangulate` with the same filter, which reads the four alone, was run by hand three
   times on one thread, without a log: 5.96 to 5.98 s against 9.55 to 9.66 with every
-  attribute, 1.61 (OQ-462).
+  attribute, 1.61 (OQ-462). With that case QR-2 is met on 1 to 16 threads: "The tops and
+  the loading again".
 - **QR-5**: five of five complete, one retry in 8,011 requests, none throttled, 14.0 to
   15.5 s. lasR's best, of `parallel-ept-acquisition`, was 157.5 s.
 - **QR-6**: the raster runs 14.54 times as fast on 16 threads as on one, the loop that
@@ -6197,7 +6198,8 @@ The readers have no run of lasR on one CPU more at 16 threads.
 **The memory of the tree tops.** On the points of the tile `local_maximum` holds 1.27 to
 1.29 times as much as lasR, 2.2 GiB against 1.7. The script says "no" to that column.
 The exit of phase 4 asks for the time alone, and QR-3 speaks of the `max` raster, so no
-target is missed; OQ-461 asks what to do.
+target is missed. Since D473 it holds 0.39 times as much as lasR: "The tops and the loading
+again".
 
 **The cells of the raster.** 72 of 4,000,097 differ by more than 1 mm, by up to 1.80 m.
 All lie in the two rows beside the edge between the upper and the lower tiles, at
@@ -6229,6 +6231,38 @@ runs are in the repository:
 
 Not run: step 7, which no exit asks for. Step 9 was run on 2026-12-26: "The numbers of
 D214 and D242" and "The most points of a piece: OQ-7".
+
+### The tops and the loading again (2026-12-26)
+
+Commit 90c98cb6, on the same machine and beside the same lasR, by the parts `trees` of
+`tools/bench/terrain_time.sh` and `tile` of `tools/bench/engine.sh`: five rounds each,
+none of the 200 processes disturbed. The logs are `9950x3d-tops-memory.log` and
+`9950x3d-loading.log`. Two things differ from commit 456427c5: `local_maximum` indexes only
+the points that can still exclude a top (D473), and the case for loading X, Y, Z and the
+classification is a `triangulate` and no `summarise` (D474).
+
+Tree tops of the points of the tile:
+
+| Threads | lasR, s | `lasr`, s | Before, s | Faster than lasR by | Peak of lasR, MiB | Peak of `lasr` | Before |
+|---|---|---|---|---|---|---|---|
+| 1 | 44.87 | 7.03 (7.02 to 7.06) | 7.86 | 6.37 | 1,720 | 671 | 2,221 |
+| 8 | 6.82 | 1.08 (1.05 to 1.11) | 1.37 | 6.24, with lasR on one CPU more | 1,760 | 689 | 2,237 |
+
+- The tops are the same in number as before: 13,786, each of them one of lasR's 13,854.
+- "Before" is of the evening before, and not of the same rounds. lasR's times of both
+  days are within 0.3 % of each other.
+- From the ground to tree tops nothing changed: 1.77 and 2.15 times as fast as lasR on 1
+  and 8 threads, with 0.37 of its memory.
+
+X, Y, Z and the classification against all attributes, for QR-2, which asks for 1.5:
+
+| Mode | 1 thread | 4 | 8 | 16 |
+|---|---|---|---|---|
+| loaded | 1.60 (1.60 to 1.61) | 1.60 (1.57 to 1.66) | 1.59 (1.56 to 1.66) | 1.60 (1.58 to 1.67) |
+| streaming | 1.59 (1.58 to 1.59) | 1.58 (1.57 to 1.59) | 1.54 (1.51 to 1.58) | 1.55 (1.50 to 1.58) |
+
+QR-1, loaded, was measured in the same rounds: 1.38, 1.27, 1.32 and 1.35 times as fast as
+lasR on 1, 4, 8 and 16 threads, as before.
 
 ## How the stages grow (the survey of 2026-12-25)
 

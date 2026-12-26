@@ -12,7 +12,9 @@
 //! cell remembers its highest point. That one excludes all others of its cell and most
 //! of those of the cells around. Windows of several sizes have cells of several sizes,
 //! each twice as wide as the one before. For what is left the points of the window are
-//! gone over, in a [`Partition`], until one excludes it. The cells only save time: a
+//! gone over, in a [`Partition`], until one excludes it. It has only the points near what
+//! is left that are as high as the lowest of it there: among trees these are few, and the
+//! partition takes far more memory for each than the cloud. The cells only save time: a
 //! point is excluded by another that is in its window, and never by a cell.
 //!
 //! As one point of a cell is left at most, and the window is some cells wide, a point is
@@ -23,7 +25,7 @@ mod windows;
 
 use std::fmt;
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use lasr_core::Scaling;
 use rayon::prelude::*;
@@ -150,6 +152,10 @@ impl Tops {
             return Ok(None);
         }
         if left.count() > 0 {
+            search.near(&left, &mut high);
+            if !search.goes_on() {
+                return Ok(None);
+            }
             let partition = Partition::new(&Points::new(columns, scalings, Some(&high))?);
             search.retain(&mut left, SEARCHED, |point| {
                 search.goes_on() && search.is_top(&partition, point as u32)
@@ -211,8 +217,10 @@ impl Tops {
 }
 
 /// The memory that the tops of a cloud of `cloud` points take at most, in bytes, when
-/// `points` of them count: some 45 for each. Those of a raster take 8 more for each
-/// cell, and all cells may count.
+/// `points` of them count: some 45 for each. Among trees it is a small part of that, as
+/// the partition has only the points that can still exclude one, unless a few points lie
+/// so far from the others that the cells which find these are very wide. Those of a
+/// raster take 8 more for each cell, and all cells may count.
 pub const fn bytes(cloud: usize, points: usize) -> u64 {
     // The highest of the cells are gone when the partition is built.
     3 * (cloud as u64).div_ceil(64) * 8 + Partition::bytes_to_build(points)
@@ -355,6 +363,82 @@ impl<V: Fn(usize) -> f64 + Sync, G: Fn() -> bool + Sync> Search<'_, V, G> {
             });
             highest = Some(of);
         }
+    }
+
+    /// Drops those of `high` that cannot exclude one of `left`: the points of cells that no
+    /// window of these touches, and those lower than all whose windows touch their cell.
+    ///
+    /// The cells only save memory. A point that stays is held against the window itself.
+    fn near(&self, left: &Mask, high: &mut Mask) {
+        let Some(bounds) = self.bounds(left) else {
+            return;
+        };
+        let count = high.count() as u64;
+        // As wide as half of the largest window, or wider, so that there is a cell for
+        // eight points at most.
+        let mut side = self.windows.largest() / 2.0;
+        let grid = loop {
+            // The conversion saturates.
+            let sides = self
+                .sizes
+                .map(|size| ((side / size).ceil() as u64).clamp(1, 1 << 33));
+            let shape = [0, 1].map(|axis| {
+                let [min, max] = bounds[axis];
+                u64::from(max.abs_diff(min)) / sides[axis] + 1
+            });
+            let min = bounds.map(|[min, _]| min);
+            let grid = Grid { min, sides, shape };
+            if shape[0].saturating_mul(shape[1]) <= (count / 8).max(1) {
+                break grid;
+            }
+            side = (side * 2.0).max(self.sizes[0].min(self.sizes[1]));
+        };
+        let [cols, rows] = grid.shape;
+        // The bits of the least value of `left` around a cell, which order as the values do.
+        let ordered = |value: f64| {
+            let bits = (value + 0.0).to_bits();
+            if bits >> 63 == 0 {
+                bits | 1 << 63
+            } else {
+                !bits
+            }
+        };
+        let least: Vec<_> = (0..cols * rows).map(|_| AtomicU64::new(u64::MAX)).collect();
+        blocks(left.len()).for_each(|(start, len)| {
+            if !self.goes_on() {
+                return;
+            }
+            for point in left.iter_block(start, len) {
+                let point = (start + point) as u32;
+                let value = ordered(self.value(point));
+                let [col, row] = grid.cell(self.at(point));
+                for row in row.saturating_sub(1)..=(row + 1).min(rows - 1) {
+                    for col in col.saturating_sub(1)..=(col + 1).min(cols - 1) {
+                        let least = &least[grid.number([col, row]) as usize];
+                        // Many threads may ask for one cell, and a write holds them up.
+                        if value < least.load(Ordering::Relaxed) {
+                            least.fetch_min(value, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+        });
+        self.retain(high, BLOCK, |point| {
+            let at = self.at(point as u32);
+            let mut cell = [0; 2];
+            for axis in [0, 1] {
+                // Beside the box of `left` a window reaches one cell at most.
+                let from = i64::from(at[axis]) - i64::from(grid.min[axis]);
+                let side = grid.sides[axis] as i64;
+                let place = from.div_euclid(side);
+                if place < -1 || place > grid.shape[axis] as i64 {
+                    return false;
+                }
+                cell[axis] = place.clamp(0, grid.shape[axis] as i64 - 1) as u64;
+            }
+            let least = least[grid.number(cell) as usize].load(Ordering::Relaxed);
+            ordered(self.value(point as u32)) >= least
+        });
     }
 
     /// Whether no point of the partition that is in the window of a point excludes it.
