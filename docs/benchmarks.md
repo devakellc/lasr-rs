@@ -6069,7 +6069,9 @@ the scheduler:
   retries, each in the first second of a burst. A single failure halves the limit
   when few answers came before it (D80), and a burst begins so. What failed is not
   in the log. That S3 had closed a connection which was idle for some 10 s would
-  explain it, and is a guess. It costs a retry and some 11 s at half the limit.
+  explain it, and is a guess. It costs a retry and the rest of the burst at half the
+  limit: the 11 s hold the pause until the next burst, since the limit rises only
+  while reads wait. How long it takes under steady load was not measured.
 - Objects that are not there do not move the limit.
 
 ## The long comparison on the 9950X3D (2026-12-25)

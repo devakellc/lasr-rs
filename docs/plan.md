@@ -684,8 +684,8 @@ What P1-5 part 2 leaves to the packages that build on it:
   refusal among fewer than 20 answers halves it: 300 tiles with 8 refusals took
   24.8 s, measured, about 4 s at a fixed 64. It helped in some small runs in the
   simulation, and is not built. On real hosts (2026-12-26, D470) a single failure
-  at the start of a burst halved the limit 22 times in two hours of `long`, each
-  time for some 11 s.
+  at the start of a burst halved the limit 22 times in two hours of `long`, as a
+  rule until the next burst, 10 s later.
 - P2b-4b, on the same hosts: how long requests of metadata that nobody waits for
   any more stay in flight, and whether a read waits for their places (D169). A
   server that never answers holds one for 30 to 80 s with the defaults. How many
