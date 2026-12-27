@@ -4,7 +4,7 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Add;
 
-use lasr_algo::Matrix;
+use lasr_algo::Motion;
 use lasr_core::{Cell, Grid, NODATA};
 use rayon::prelude::*;
 
@@ -322,18 +322,15 @@ pub(super) struct Writes<'a> {
     of: &'a Writer,
     others: &'a [Writer],
     /// The way back, and from the centre of a cell to its corners.
-    back: Option<(Matrix, f64)>,
+    back: Option<(Motion, f64)>,
 }
 
 impl<'a> Writes<'a> {
-    pub(super) fn new(of: &'a Writer, others: &'a [Writer], moved: Option<&Matrix>) -> Self {
-        let back = moved.filter(|moved| moved.keeps_distances());
+    pub(super) fn new(of: &'a Writer, others: &'a [Writer], moved: Option<&Motion>) -> Self {
         let half = of.cells.grid().resolution() * FRAC_1_SQRT_2;
-        Self {
-            of,
-            others,
-            back: back.and_then(Matrix::inverse).map(|back| (back, half)),
-        }
+        // As far as that is where the region lies.
+        let back = moved.and_then(|moved| Some((moved.inverse()?, half * moved.longest_back()?)));
+        Self { of, others, back }
     }
 
     /// Behind a matrix, whether the region touches a cell; else every one counts.
@@ -342,8 +339,8 @@ impl<'a> Writes<'a> {
             return true;
         };
         let [x, y] = self.of.cells.grid().centre(cell);
-        let [x, y, _] = back.point([x, y, 0.0]);
-        self.of.away([x, y]) <= *half
+        let at = back.point([x, y, 0.0]);
+        at.is_some_and(|[x, y, _]| self.of.away([x, y]) <= *half)
     }
 
     pub(super) fn share(&self, cell: Cell) -> Share {

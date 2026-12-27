@@ -313,6 +313,7 @@ fn may_go_on(plan: &ReadPlan<'_>) -> Result<(), String> {
             | Operation::AddRgb
             | Operation::RemoveRgb
             | Operation::SetCrs { .. }
+            | Operation::TransformCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
             | Operation::Rasterize { .. }

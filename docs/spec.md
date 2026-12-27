@@ -44,9 +44,9 @@ are not used.
 
 - R and Python bindings (section 13 keeps the door open).
 - GeoPackage and any other SQLite-based format.
-- Reprojection and datum transformations. One consequence: `write_vpc` is
-  deferred, because a virtual point cloud file must give the footprint of
-  every file in WGS 84 (OQ-12). Reading such files is in scope.
+- Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
+  has come after 0.1.0 without them (D482). `write_vpc` waits for the footprint
+  of every file in WGS 84 (OQ-12); reading such files is in scope.
 - Stages that run user code (`callback`, `aggregate`), the in-memory readers
   (R data frame, external pointer) and the Drawflow JSON dialect.
 - PCD files, Google Cloud Storage and Azure Blob Storage (deferred, not
@@ -69,7 +69,7 @@ with evidence; the step is named.
 | D1 | Scope | Rust engine and command line; no bindings in version 1 | User |
 | D2 | License | GPL-3, as a port of lasR. Code may be translated directly from lasR and its vendored sources | User |
 | D3 | First usable result | Rasters first: a surface or canopy model from tiles or a remote area; then terrain, trees, COPC writing | User |
-| D4 | CRS | Metadata only in version 1 | User |
+| D4 | CRS | Metadata only in version 1. Since then `transform_crs`, and no other stage, transforms coordinates (D482) | User |
 | D5 | Native code | Allowed only for the TLS crypto provider | User |
 | D6 | GeoPackage | Not supported | User |
 | D7 | Documents | Markdown in this repository | User |
@@ -514,6 +514,8 @@ with evidence; the step is named.
 | D479 | Several EPT datasets in one run, and EPT datasets with files | Read, as in the fork `devakellc/lasR`: each is a source like a file, with the rules of DM-9, DM-14 and DM-16 for what they share. An `ept.json` in a VPC stays refused (D152), since the fork refuses it as well | Proposed, 2026-12-27 |
 | D480 | How a run goes on after a stop (EN-51) | By one file that the user names, `checkpoint`, with a line for each chunk that is done, and `resume` to go on with it. The fork `devakellc/lasR` has a directory with a file for each chunk, and refuses remote sources, EPT datasets, stages that draw at random and rasters read from files; here these go on, since a draw depends on the chunk alone and what the servers say of a source is compared | Proposed, 2026-12-27 |
 | D481 | What shows that a file is as it was, for EN-51 | Its size and the time of its last change. The fork reads every source and output again for a checksum, which for a large catalog takes about as long as the reading of the run; a file that changed and kept both is not noticed | Proposed, 2026-12-27 |
+| D482 | How coordinates go to another CRS | By code of lasr-rs alone, for the 14 methods of 5,187 of the 5,202 projected codes in the EPSG table, without PROJ, its database or grids: a native library is against D5, and a grid is a download. What has no exact way is told or refused, never guessed: datums that PROJ too takes for the same, and those with parameters, with a warning; those without, and every change of heights, as an error. It supersedes D4 for `transform_crs` | Proposed, 2026-12-27 |
+| D483 | What may follow a `transform_crs` | What may follow a matrix that does not keep distances (D251): stages of points in any run, those with a buffer or a raster in a run of one chunk. The fork makes them in chunks. Whether lasr-rs should is OQ-463 | Proposed, 2026-12-27 |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -1234,7 +1236,8 @@ ymax' = round((ymax − r/2) / r) × r + r
 
 ### 4.7 CRS metadata
 
-Version 1 carries the CRS and never transforms coordinates (D4).
+Every stage but `transform_crs` (ST-42) carries the CRS and leaves the
+coordinates as they are (D4).
 
 - **DM-35.** The CRS of a LAS source is read from its WKT record (user
   `LASF_Projection`, record 2112), else from its GeoTIFF key records. When
@@ -1384,8 +1387,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   GeoTIFF keys or EPT `srs` (ST-3, IO-26, DM-38), and the kind of a code
   written as GeoTIFF keys (IO-26, IO-56). A CRS known by a
   horizontal and a vertical code has no WKT: the table has no vertical CRS,
-  and no compound code is looked for. The table gives text only: no
-  coordinate is ever transformed (D4).
+  and no compound code is looked for. The table gives text only, and
+  `transform_crs` reads the parameters of a CRS from it (FX-39).
 
 ## 5. Input and output
 
@@ -5813,6 +5816,26 @@ are ported from its commit `8c038488`, and "the fork" is always that one.
   - With `report` `zrep` the height of a tree is where the column ends that goes
     up from it without a gap of more than 1.5.
   - These lengths are in the unit of the coordinates, as in the fork.
+- **FX-39.** *From one CRS to another.* The horizontal part of a WKT 1 (of OGC,
+  GDAL and ESRI) or a WKT 2 gives the ellipsoid, the prime meridian, the unit,
+  the method and its parameters. The first coordinate is always the easting or
+  the longitude, whatever the CRS says of the order.
+  - The methods: transverse Mercator (Krüger, to the sixth order), Lambert conformal
+    conic with one or two standard parallels and that of Belgium, Albers equal
+    area, polar stereographic, Mercator and that of web maps, oblique and double
+    stereographic, Lambert azimuthal equal area, oblique Mercator (Hotine, both
+    variants), Cassini-Soldner, Krovak, and cylindrical equal area. Any other is
+    an error that names it.
+  - Two CRS on one datum need no more. Datums that are taken for WGS 84 when their
+    CRS gives no parameters (WGS 84, ETRS89, NAD83 and its later realisations) are
+    taken for each other. Others go through geocentric coordinates by the three
+    or seven parameters of `TOWGS84` or of a `BOUNDCRS`, those of the EPSG table
+    for a code that has them, at height 0. Without parameters it is an error.
+  - A place whose latitude is beyond a pole, or for which a method has no value,
+    has no coordinates.
+  - Results are those of PROJ 9.4.0 within 1 mm, over the projected codes of the
+    EPSG table and over pairs of datums. For EPSG:31300 PROJ leaves out the turn
+    of the method; the result is that of the example of EPSG.
 
 ## 8. Stage catalogue
 
@@ -5862,6 +5885,7 @@ this document says otherwise.
 | `keep_latest` | `keep_latest` of the fork (D475) | 7 | Built |
 | `random_walker` | `random_walker` of the fork | 7 | Built |
 | `multichm` | `multichm` of the fork | 7 | Built |
+| `transform_crs` | `transform_crs` of the fork | 7 | Built; no grids, heights stay (D482) |
 | `write_vpc` | `write_vpc` | Deferred | Needs footprints in WGS 84 (OQ-12) |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
 | `aggregate`, `callback`, `xptr`, data-frame reader | same | Not planned | They run R or Python code |
@@ -5884,6 +5908,7 @@ is an execution detail and does not change results.
 | `edit_attribute` | yes | yes | 0 | none |
 | `add_attribute`, `remove_attribute(s)`, `add_rgb`, `remove_rgb` | yes | yes | 0 | none |
 | `set_crs` | yes | no | 0 | none |
+| `transform_crs` | yes | yes | 0 | none |
 | `stop_if` | yes | no | 0 | none |
 | `nothing` | when `stream` is set and `loop` is not | when `read`, `stream` or `loop` is set | 0 | none |
 | `rasterize` | under FX-13 | yes | FX-15 when it cannot stream | `rasterize` |
@@ -7027,6 +7052,34 @@ The kernels are those of 7.8. None of these stages can stream.
     and the shape of the neighbourhood know, goes by the area grown by the
     buffer. The area of `summarise` is that of the polygons within the core
     region (V486).
+- **ST-42.** `transform_crs`, of the fork. `epsg` and `wkt` are those of `set_crs`
+  (DM-37). It takes X and Y of every point, those of the buffer too, from the CRS
+  that the points have at its place to the new one by FX-39, and leaves Z. A
+  point stays with the chunk that owned it, as behind a matrix. When both CRS
+  have the same coordinates nothing is done.
+  - *Steps.* Between two projected CRS the scales stay. Angles have a scale of
+    10⁻⁸, or 10⁻⁷ when the box of the run is wider than 20 there; projected
+    coordinates from angles have 0.001, or 0.01 when it is wider than 2,000,000.
+    The offsets are the middle of that box, rounded to 1 for angles and to 1000
+    otherwise. All go by the box of the catalog, so that they are the same for all
+    chunks (V492). Coordinates are rounded.
+  - *Points without a place.* One for which FX-39 has no coordinates, or whose
+    coordinates do not fit `i32`, is deleted. Two warnings count those of the
+    core at the end of the run.
+  - *Heights.* A target without a vertical part takes that of the points: by a
+    compound WKT when both have a WKT of one version, else by the two codes. When
+    neither can be, the CRS has none, and a warning says so. A target with a
+    vertical part must have that of the points, or it is an error at plan time.
+    The unit of heights (D342) stays that of the points.
+  - *Errors at plan time.* Points without a known CRS, a CRS that FX-39 cannot use,
+    datums without a way, and sources of several CRS when no `set_crs` stands
+    before it (V494). A change of datum is a warning that names both.
+  - *What may follow* is D483. The grid of a raster is that over the box around
+    the moved bounds of the run, along whose sides and inside 17 by 17 places are
+    taken, with a margin for how much its sides are bent between them. A buffer is
+    as wide in the coordinates that are read as the need of the stage is at most
+    there. The area of `summarise` is that of the chunk times the change of area
+    in its middle.
 
 ## 9. Command line
 
@@ -7866,6 +7919,10 @@ The following are deviations from the fork (D475), by its code:
 | V488 | An `aoi` without rectangles in the reader ends in an error when a merged raster is written: "Access window out of range in RasterIO()" | The boxes of the polygons are the queries (ST-41) | The raster has the extent of the area |
 | V489 | Of several EPT datasets, or datasets and files, the fork loses or repeats points at the edges of chunks: 146,792 of 146,806 for two datasets side by side, one chunk for each, and 146,836 in squares of 90 m; 147,105 and 146,845 for a file and a dataset (run with the fork) | Each point has one owner (DM-16, DM-21) | Each point once |
 | V490 | A chunk with sources of both kinds takes the attributes that all share with one type, scale and offset, in the scale of a file among them (`multireader.cpp`, `readmixed.cpp` of the fork, read, not run) | The rules for several files: the first source with points of the chunk decides (DM-9, DM-14) | One rule for all sources; what is lost is told |
+| V491 | `transform_crs` of the fork uses PROJ, with the grids that are installed, and takes heights to another vertical CRS. NAD83(CSRS) to WGS 84 moves `Topography.las` by up to a metre | No grids: datums like WGS 84 are taken for it, with a warning, and heights stay (D482). The four other sample files agree within the rounding | No native library, no download |
+| V492 | It takes the offsets of each chunk from the points of the chunk, a scale of 10⁻⁷ for degrees and of 0.01 from degrees to metres | One offset for the run, 10⁻⁸ and 0.001 where the data allow it (ST-42) | The coordinates do not depend on the chunks, and 10⁻⁷ degrees are a centimetre |
+| V493 | Rasters and stages with a buffer follow it in runs of several chunks | In a run of one chunk (D483, OQ-463) | As behind a matrix |
+| V494 | Files of several CRS are each taken from their own | An error that asks for a run for each CRS, or for a `set_crs` | A run has one CRS (DM-39), and points in a wrong one would be lost among the others |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8333,6 +8390,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-460 | What a run of `load_raster` holds on one thread while its chunks run, beyond their estimates. With 6,000 by 6,000 cells of noise, `write_cog` and a budget of 100 MiB on one thread the plan gives the chunks 69 MiB, the largest of 9 needs 33, and the process held 115 and 146 MiB before the COG was begun, in the two runs that were followed. With a threshold of mmap at 128 KiB one whole run held 72 MiB beside its files, so that most of it is memory that was freed and that glibc keeps. Not known: which blocks they are, whether the estimate misses a part, and whether other rasters do the same. Options: (a) nothing, and the documents say it (D460); (b) find the blocks and use them again from chunk to chunk; (c) count them in the estimate. Recommendation: (b), when such small budgets matter to somebody. Until then (a) | Open; after 0.1.0 (D465) |
 | OQ-461 | The memory of `local_maximum` on the points of a file in one chunk. On a benchmark tile of 45 million points `lasr` holds 2,221 to 2,237 MiB and lasR 1,720 to 1,763, 1.27 to 1.29 times as much, while it takes a fifth of the time (`docs/benchmarks.md`, "The long comparison on the 9950X3D"). QR-3 speaks of a `max` raster, and D370 of COPC files, so neither names this. Not known: what holds the difference. Options: (a) as it is, and the documents say it; (b) find what holds it, then decide. Recommendation: (b) | Answered on 2026-12-26 (D473): found, and mended |
 | OQ-462 | QR-2 through the engine when it loads. The benchmark gives 1.20 to 1.25 where 1.5 is asked, but its case, `load-zc`, is a `summarise`, which also reads the intensity, the return numbers and two flags. A `triangulate` with the same filter reads X, Y, Z and the classification alone: on one thread 5.96 to 5.98 s against 9.55 to 9.66 with every attribute, 1.61, in three runs by hand (`docs/benchmarks.md`, "The long comparison on the 9950X3D"). Options: (a) change the case and measure it with 1 to 16 threads; (b) leave it. Recommendation: (a) | Answered on 2026-12-26 (D474): (a) |
+| OQ-463 | Whether rasters and stages with a buffer should follow a `transform_crs` in runs of several chunks, and files of several CRS be read together, as in the fork (V493, V494). Two runs do it now: one that writes the points, and one over these files. Options: (a) as built; (b) core regions and buffers that are not along the axes, for this stage and for matrices | Open; (a) until somebody asks |
 
 ## 15. References
 
@@ -8427,6 +8485,7 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `sampling_poisson` | `distance`, `shuffle_size` |
 | `keep_latest` | `res`, [`window`, `use_attribute`] |
 | `set_crs` | `epsg`, `wkt`. lasR's builders write both; `epsg` 0 and `wkt` `""` mean absent |
+| `transform_crs` | `epsg`, `wkt`: the new CRS. Of the fork (ST-42) |
 | `sort` | `spatial` |
 | `spikefree` | `res`, `freeze_distance`, `height_buffer` |
 | `stop_if` | `condition`: `outside_bbox` with `xmin`, `xmax`, `ymin`, `ymax`, or `chunk_id_below` with `index` |
@@ -11132,3 +11191,9 @@ Runs that go on after a stop (2026-12-27):
 
 - New: EN-51, D480 and D481. EN-6, section 9 and appendix B have `checkpoint` and
   `resume`.
+
+Points in another CRS (2026-12-27):
+
+- New: FX-39, ST-42, D482 and D483, V491 to V494, OQ-463. Section 1.2, D4, section
+  4.7 and DM-40 say that one stage transforms coordinates. Appendix B has
+  `transform_crs`.

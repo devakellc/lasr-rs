@@ -17,6 +17,9 @@ when something that worked changes.
 - A run that was stopped goes on where it was: `--checkpoint FILE` notes which
   chunks are done, and `--resume` leaves them out. It is for pipelines that write
   files for each chunk.
+- `transform_crs`, a stage of the same fork, takes points to another CRS, for the
+  codes of the EPSG table and for WKT. It needs no other library, uses no grids
+  and leaves heights as they are. Rasters after it need a run of one chunk.
 
 ## 0.1.0 (2026-12-26)
 

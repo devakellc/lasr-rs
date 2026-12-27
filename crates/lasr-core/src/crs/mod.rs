@@ -1,5 +1,5 @@
-//! CRS metadata (4.7). Version 1 carries the CRS and never transforms
-//! coordinates (D4).
+//! CRS metadata (4.7), and the way of coordinates from one CRS to another
+//! ([`Transform`], D482), which `transform_crs` alone takes.
 //!
 //! A [`Crs`] keeps what was read unchanged (DM-35), in one of three forms
 //! ([`CrsSource`]): a WKT string, the GeoTIFF key records of a LAS file, or
@@ -14,9 +14,13 @@ use std::fmt;
 use crate::Error;
 use crate::record::{Record, until_nul};
 
+mod definition;
 pub mod epsg;
 mod geokeys;
 mod given;
+mod heights;
+mod projection;
+mod transform;
 pub mod vertical;
 mod wkt;
 
@@ -27,6 +31,8 @@ pub use geokeys::{
 };
 
 pub use given::{CodeDisagreement, Given};
+pub use heights::NoHeights;
+pub use transform::{Change, NoTransform, Transform};
 
 /// The user ID of the records of a LAS file that hold its CRS.
 pub const LASF_PROJECTION: &str = "LASF_Projection";

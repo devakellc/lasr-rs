@@ -142,6 +142,7 @@ why it ended.
 | Lines, planes and other shapes | [`svd`](#svd) |
 | Change a class or another attribute | [`edit_attribute`](#edit_attribute), [`add_attribute`](#add_attribute), [`keep_attributes`](#keep_attributes) |
 | Move or turn the points | [`load_matrix`](#load_matrix) and [`transform_with`](#transform_with) |
+| Take the points to another CRS | [`transform_crs`](#transform_crs) |
 | Smooth a raster | [`focal`](#focal) |
 | A raster for a web map | [`write_cog`](#write_cog) |
 | The outline of the data, or an index of the tiles | [`hulls`](#hulls): [the recipe](#an-index-of-the-tiles) |
@@ -532,8 +533,9 @@ run. A proxy must allow a tunnel (`CONNECT`) also for `http://…`, to port 80;
 where it does not, use the `https://…` form of the URL.
 
 A source that is missing or damaged ends the run before it starts. The CRS of
-the run is that of the first source; a warning names one that differs, and
-nothing is reprojected.
+the run is that of the first source; a warning names one that differs.
+Coordinates stay as they are, unless a [`transform_crs`](#transform_crs) takes
+them to another CRS.
 
 ```json
 {
@@ -2017,7 +2019,9 @@ as lasR, but not the same ones, unless `shuffle_size` is 0.
 
 ### `set_crs`
 
-Replaces the CRS that the stages after it see. The coordinates stay as they are.
+Replaces the CRS that the stages after it see. The coordinates stay as they are:
+it is for points whose files name a wrong CRS or none.
+[`transform_crs`](#transform_crs) takes points to another one.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -2278,6 +2282,60 @@ Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
 square root, as a warning says for any `r` but 1; points at the edge of a chunk
 have their neighbours, and a point without a shape does not get the normal of a
 wall.
+
+### `transform_crs`
+
+Takes the points to another CRS: X and Y become those of the new one, and what
+later stages write is in it. Z stays as it is. It is a stage of
+[a fork of lasR](https://github.com/devakellc/lasR).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `epsg` | 0 | The EPSG code of the new CRS; 0 for none |
+| `wkt` | `""` | Its WKT; empty for none |
+
+It takes one of the two, or both, and then the WKT counts. The points must have
+a CRS: give it with a [`set_crs`](#set_crs) before the stage when the files do
+not name theirs, or name a wrong one. All files must have the same.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "set_crs", "epsg": 26917},
+    {"algoname": "transform_crs", "epsg": 3161},
+    {"algoname": "write_las", "output": "out/*.laz"}
+  ]
+}
+```
+
+**What can follow.** Stages that look at each point by itself, such as filters,
+`write_las` and `summarise`, follow in any run. Those that look at neighbours,
+and those that make or read a raster, need a run of one chunk after it. For
+larger data write the points first, as above, and make the rasters in a second
+run over these files. Lengths such as `res` are in the units of the new CRS.
+
+**The coordinates** are computed by `lasr` itself and agree with PROJ within a
+millimetre. Between projected CRS the points keep their step, such as 0.01. In
+degrees it is 0.00000001, about a millimetre, or ten times that for data wider
+than 20 degrees; from degrees to metres it is 0.001, or 0.01 for data wider than
+2,000 km. A point that has no place in the new CRS is deleted, and a warning
+counts them.
+
+**Datums.** `lasr` has no grids. NAD83, ETRS89 and others like them are taken
+for the same as WGS 84, from which they lie up to a metre or two apart, and other
+datums go by the parameters of the CRS, right to some metres; a warning names
+both. Two datums without parameters, such as NAD27 to NAD83, are an error. So is
+a CRS with a projection that is not here, such as the polyconic one.
+
+**Heights** are never changed. A new CRS without a vertical part gets that of the
+points; one with another vertical part than that of the points is an error.
+
+Unlike the fork: it uses PROJ, with grids where they are installed, changes
+heights too, runs stages with rasters in several chunks, and takes files of
+several CRS together. Its steps are 0.0000001 degrees, and 0.01 from degrees to
+metres.
 
 ### `transform_with`
 
@@ -2891,6 +2949,10 @@ number and the name of the stage that they are about, counted from 1 with
 | `chunks that were done and run again` | With `--resume`: files that an earlier run wrote for these chunks have changed or are gone, and are written again | Nothing, unless you changed them on purpose |
 | `the process held up to` | The run took more memory than its budget. The files are right | Fewer `--threads`, or a larger `--memory` if the machine has it |
 | `begin anew each week` | The files of a [`keep_latest`](#keep_latest) have times that start at 0 each week, so that the later flight can have the earlier times | Files with standard GPS time, or an attribute that numbers the flights in `use_attribute` |
+| `are taken for the same, as PROJ does` | A [`transform_crs`](#transform_crs) goes from a datum such as NAD83 to one such as WGS 84, and the points can be off by a metre or two | A CRS on the datum of the points, such as EPSG:26917 rather than 32617 |
+| `go by the parameters of the CRS` | The same between other datums, right to some metres | The same, or a program with grids for a place to the centimetre |
+| `outside the area of one of the two CRS` | A `transform_crs` deleted points for which the new CRS has no place: most often the files name a wrong CRS | A [`set_crs`](#set_crs) with the right one before it |
+| `does not say what they are` | After a `transform_crs` the files do not name what the heights are above. The heights are as they were | Nothing, or a `wkt` with a vertical part |
 | `nothing is converted` | A raster and the points have different CRS | Bring one to that of the other with another program |
 | `are read and unpacked again` | A compressed raster of `load_raster` does not fit in its part of the memory. The result is right, but takes longer | The `--memory` that the warning names |
 | `it seems to be cut short, as by a broken download` | The LAZ file is damaged | Fetch it again |

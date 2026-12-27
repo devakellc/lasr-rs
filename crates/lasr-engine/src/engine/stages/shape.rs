@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use lasr_algo::index::Points as Neighbours;
 use lasr_algo::shape::{Around, Features, Near, bytes_of_thread, shapes_while};
-use lasr_algo::{Coordinates, Descriptors, Matrix};
+use lasr_algo::{Coordinates, Descriptors, Motion};
 use lasr_core::flags::BUFFERED;
 use lasr_core::{AttributeId, BoundingBox, PointCloud, ValuesMut};
 use lasr_io::las::Region;
@@ -68,7 +68,7 @@ pub(super) struct Beyond {
     /// Whether each file is run alone, beyond which there is no point for its pieces.
     is_alone: bool,
     /// The matrix from the coordinates of the chunks to those of the points.
-    moved: Option<Matrix>,
+    moved: Option<Motion>,
     /// How far from the edge of what a chunk read the points can be wrong, in the
     /// coordinates that were read (D344).
     judged: f64,
@@ -88,7 +88,7 @@ impl Beyond {
         Self {
             all: is_open.then(|| plan.chunks().bounds()),
             is_alone: plan.pipeline().catalog().independent_files,
-            moved: setup.moved(),
+            moved: setup.moved().cloned(),
             judged: plan.judged(setup.index()),
             step: (plan.catalog().sources().iter())
                 .filter_map(|source| source.scaling())
@@ -135,7 +135,7 @@ impl Beyond {
         let back = match &self.moved {
             None => None,
             // One without a way back leaves nothing to say.
-            Some(matrix) => Some(matrix.inverse()?),
+            Some(motion) => Some((motion.inverse()?, motion.longest_back())),
         };
         Some(Known {
             region: chunk.kept()?,
@@ -175,8 +175,9 @@ pub(super) struct Known {
     clip: Option<Clip>,
     /// Where there are points at all.
     all: BoundingBox,
-    /// The matrix from the coordinates of the points to those of both.
-    back: Option<Matrix>,
+    /// The way from the coordinates of the points to those of both, and how long at most what
+    /// is 1 long was, when no matrix made it so.
+    back: Option<(Motion, Option<f64>)>,
     /// How wide the strip along the edge of the region is where earlier stages may have
     /// left or removed other points than in one chunk, in the coordinates of both.
     judged: f64,
@@ -188,28 +189,35 @@ impl Known {
     /// Whether every point within `distance` of a place is known. A corner of the square
     /// around it can be unknown where the disc is not: only beside a round region.
     pub(super) fn holds(&self, place: [f64; 3], distance: f64) -> bool {
-        let [x, y, _] = match &self.back {
-            None => place,
-            Some(back) if back.keeps_distances() || distance == f64::INFINITY => back.point(place),
-            Some(back) => {
+        let (place, distance) = match &self.back {
+            None => (Some(place), distance),
+            Some((back, _)) if distance == f64::INFINITY => (back.point(place), distance),
+            Some((back, Some(longest))) => (back.point(place), longest * distance),
+            Some((back, None)) => {
                 // The box of what the ball becomes.
                 let [low, high] = [-distance, distance].map(|d| place.map(|v| v + d));
                 let [low, high] = back.bounds(low, high);
                 return self.holds_box([low[0], low[1], high[0], high[1]]);
             }
         };
-        self.holds_box([x - distance, y - distance, x + distance, y + distance])
+        place.is_some_and(|[x, y, _]| {
+            self.holds_box([x - distance, y - distance, x + distance, y + distance])
+        })
     }
 
     /// The buffer with which every point within `distance` of a place of the chunk is known.
     fn needs(&self, place: [f64; 3], distance: f64) -> f64 {
         // A place that was moved can lie beyond the core by its rounding.
-        let distance = distance + self.back.map_or(0.0, |_| self.step);
+        let distance = distance + self.back.as_ref().map_or(0.0, |_| self.step);
         let distance = match &self.back {
             // Of a run of one query, whose one chunk has an edge too.
-            Some(back) if !back.keeps_distances() && distance.is_finite() => {
+            Some((_, Some(longest))) => longest * distance,
+            Some((back, None)) if distance.is_finite() => {
                 let [low, high] = [-distance, distance].map(|d| place.map(|v| v + d));
-                let ([low, high], at) = (back.bounds(low, high), back.point(place));
+                let Some(at) = back.point(place) else {
+                    return f64::INFINITY;
+                };
+                let [low, high] = back.bounds(low, high);
                 let axis = |k: usize| (at[k] - low[k]).max(high[k] - at[k]);
                 axis(0).max(axis(1))
             }
@@ -383,6 +391,8 @@ impl Execute for Shapes<'_> {
 
 #[cfg(test)]
 mod tests {
+    use lasr_algo::Matrix;
+
     use std::sync::atomic::AtomicBool;
 
     use super::*;
@@ -445,7 +455,7 @@ mod tests {
         ];
         for (matrix, times) in [(turned, 1.0), (grown, 10.0)] {
             let matrix = Matrix::new(matrix).unwrap();
-            let of = known(west, matrix.inverse());
+            let of = known(west, matrix.inverse().map(|back| (back.into(), None)));
             let place = matrix.point([5.0, 45.0, 9.0]);
             assert!(of.holds(place, 24.9 * times));
             assert!(!of.holds(place, 25.1 * times));

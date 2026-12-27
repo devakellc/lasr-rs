@@ -102,7 +102,7 @@ fn table_parts(root: &Node<'_>, info: &CrsInfo) -> Option<(u32, u32)> {
 }
 
 /// The parts of a compound CRS node: its children that are CRS.
-fn crs_parts<'n>(node: &'n Node<'_>) -> impl Iterator<Item = &'n Node<'n>> {
+pub(super) fn crs_parts<'n>(node: &'n Node<'_>) -> impl Iterator<Item = &'n Node<'n>> {
     node.nodes()
         .filter(|n| kind(n).is_some() || n.is(&["BOUNDCRS"]))
 }
@@ -284,25 +284,47 @@ impl<'a> Parser<'a> {
 }
 
 impl Node<'_> {
-    fn is(&self, keywords: &[&str]) -> bool {
+    /// Writes the node as text, without space between its parts.
+    pub(super) fn write(&self, to: &mut Vec<u8>) {
+        to.extend(self.keyword);
+        for (index, child) in self.children.iter().enumerate() {
+            to.push(if index == 0 { b'[' } else { b',' });
+            match child {
+                Child::Node(node) => node.write(to),
+                Child::Value(value) => to.extend(*value),
+                Child::Text(text) => {
+                    to.push(b'"');
+                    for &byte in text.iter() {
+                        to.extend(std::iter::repeat_n(byte, 1 + usize::from(byte == b'"')));
+                    }
+                    to.push(b'"');
+                }
+            }
+        }
+        if !self.children.is_empty() {
+            to.push(b']');
+        }
+    }
+
+    pub(super) fn is(&self, keywords: &[&str]) -> bool {
         keywords
             .iter()
             .any(|k| self.keyword.eq_ignore_ascii_case(k.as_bytes()))
     }
 
-    fn nodes(&self) -> impl Iterator<Item = &Node<'_>> {
+    pub(super) fn nodes(&self) -> impl Iterator<Item = &Node<'_>> {
         self.children.iter().filter_map(|c| match c {
             Child::Node(n) => Some(n),
             _ => None,
         })
     }
 
-    fn child_node(&self, keywords: &[&str]) -> Option<&Node<'_>> {
+    pub(super) fn child_node(&self, keywords: &[&str]) -> Option<&Node<'_>> {
         self.nodes().find(|n| n.is(keywords))
     }
 
     /// The text or value of the child at `index`.
-    fn scalar(&self, index: usize) -> Option<&[u8]> {
+    pub(super) fn scalar(&self, index: usize) -> Option<&[u8]> {
         match self.children.get(index)? {
             Child::Text(t) => Some(t),
             Child::Value(v) => Some(v),
@@ -326,7 +348,7 @@ impl Node<'_> {
     /// `AUTHORITY["EPSG","code"]` of WKT 1 or `ID["EPSG",code]` of WKT 2,
     /// when the code is a whole number from 1. Another authority gives no
     /// code.
-    fn epsg(&self) -> Option<u32> {
+    pub(super) fn epsg(&self) -> Option<u32> {
         self.nodes()
             .filter(|n| n.is(&["AUTHORITY", "ID"]))
             .find(|n| n.scalar(0).is_some_and(|a| a.eq_ignore_ascii_case(b"EPSG")))
@@ -338,7 +360,7 @@ impl Node<'_> {
     /// The linear unit of a CRS node: its `UNIT` or `LENGTHUNIT` child, else
     /// the unit of its first axis that has one (WKT 2 puts units there). A
     /// factor that is not a finite number above 0 gives no unit.
-    fn linear_unit(&self) -> Option<LinearUnit> {
+    pub(super) fn linear_unit(&self) -> Option<LinearUnit> {
         const UNITS: &[&str] = &["UNIT", "LENGTHUNIT"];
         let unit = self.child_node(UNITS).or_else(|| {
             self.nodes()
@@ -357,7 +379,7 @@ impl Node<'_> {
 
 /// The kind of a CRS node, or `None` for a node that is not a CRS.
 /// `BOUNDCRS` is handled apart.
-fn kind(node: &Node<'_>) -> Option<CrsKind> {
+pub(super) fn kind(node: &Node<'_>) -> Option<CrsKind> {
     if node.is(&["PROJCS", "PROJCRS", "PROJECTEDCRS"]) {
         Some(CrsKind::Projected)
     } else if node.is(&["GEOGCS", "GEOGCRS", "GEOGRAPHICCRS"]) {

@@ -247,44 +247,39 @@ impl<'c> LasOutputs<'c> {
 
     /// The `write_las` stages, with what the stages before each do.
     fn writers(&self, reads: &ReadPlan<'_>) -> Result<Vec<Writer<'c>>, WriteError> {
-        let mut crs = self.catalog.crs().cloned();
+        // The first source may not have been open for the plan of what is read.
+        let all_crs = crate::reads::crs_of_stages(self.pipeline, self.catalog.crs());
         let mut all_set = false;
         let mut changed: Vec<String> = Vec::new();
         let mut found = Vec::new();
         for (index, stage) in self.pipeline.stages().iter().enumerate() {
             let description = &reads.descriptions()[index];
-            match stage.operation() {
-                Operation::SetCrs { epsg, wkt } => {
-                    let given = Crs::given(*epsg, wkt.as_deref()).map_err(WriteError::Crs)?;
-                    crs = given.map(|given| given.crs);
-                }
-                Operation::WriteLas {
-                    keep_buffer,
-                    version,
-                    pdrf,
-                    gps_time_type,
-                    copc,
-                } => {
-                    let output = crate::output::OutputName::of_las(
-                        self.name(index),
-                        stage.output().unwrap_or_default(),
-                    );
-                    found.push(Writer {
-                        stage: index,
-                        name: self.name(index),
-                        keep_buffer: *keep_buffer,
-                        version: *version,
-                        pdrf: *pdrf,
-                        copc: copc.as_deref(),
-                        stated: *gps_time_type,
-                        filter: stage.filter().of_stage().filter(|f| !f.is_empty()),
-                        crs: crs.clone(),
-                        changed: changed.clone(),
-                        all_set,
-                        is_merged: output.is_ok_and(|name| !name.is_per_chunk()),
-                    });
-                }
-                _ => {}
+            if let Operation::WriteLas {
+                keep_buffer,
+                version,
+                pdrf,
+                gps_time_type,
+                copc,
+            } = stage.operation()
+            {
+                let output = crate::output::OutputName::of_las(
+                    self.name(index),
+                    stage.output().unwrap_or_default(),
+                );
+                found.push(Writer {
+                    stage: index,
+                    name: self.name(index),
+                    keep_buffer: *keep_buffer,
+                    version: *version,
+                    pdrf: *pdrf,
+                    copc: copc.as_deref(),
+                    stated: *gps_time_type,
+                    filter: stage.filter().of_stage().filter(|f| !f.is_empty()),
+                    crs: all_crs[index].clone(),
+                    changed: changed.clone(),
+                    all_set,
+                    is_merged: output.is_ok_and(|name| !name.is_per_chunk()),
+                });
             }
             let attributes = &description.attributes;
             for name in &attributes.writes {
@@ -563,7 +558,7 @@ impl<'c> LasOutputs<'c> {
         writer: &Writer<'_>,
         chunk: &Chunk,
     ) -> Option<Expected> {
-        if (0..writer.stage).any(|stage| self.pipeline.moves_by(stage).is_some()) {
+        if self.pipeline.may_be_moved(writer.stage) {
             return None;
         }
         let mut from = BTreeSet::new();
@@ -625,9 +620,7 @@ impl<'c> LasOutputs<'c> {
             if let Ok(change) = reads::change(self.pipeline, index, &schema, Descriptors::AllRead) {
                 let _ = change.apply_to_schema(&mut schema);
             }
-            if let Some(matrix) = self.pipeline.moves_by(index) {
-                let _ = matrix.schema(&mut schema);
-            }
+            let _ = reads.moves().apply(index, &mut schema);
         }
         let times = Times::new(kind.encoding, writer.stated, writer.all_set);
         let mut timed = Vec::new();

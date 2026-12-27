@@ -4,13 +4,13 @@ use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use lasr_algo::Matrix;
+use lasr_algo::Motion;
 use lasr_algo::sampling::Order;
 use lasr_core::{Crs, PointCloud, RasterView, ReadTiles, Schema};
 
 use crate::describe::Description;
 use crate::output::{OutputFiles, OutputPath};
-use crate::pipeline::{self, ConnectKey, Operation, Pipeline, ProductKind, StageName};
+use crate::pipeline::{self, ConnectKey, Pipeline, ProductKind, StageName};
 use crate::plan;
 use crate::platform::Signal;
 use crate::reads::{Outputs, ReadPlan};
@@ -575,12 +575,12 @@ impl<'p, 'c> Setup<'p, 'c> {
         self.plan.pipeline().is_taken(self.index)
     }
 
-    /// The matrix from the coordinates that are read, in which the plan has the chunks,
+    /// The way from the coordinates that are read, in which the plan has the chunks,
     /// their core regions and the box of the catalog, to those that the stage gets;
     /// `None` when they are the same. Whoever compares a place with a region takes it
-    /// back first, by [`Matrix::inverse`] (ST-11).
-    pub fn moved(&self) -> Option<Matrix> {
-        self.plan.pipeline().moved_before(self.index)
+    /// back first, by [`Motion::inverse`] (ST-11).
+    pub fn moved(&self) -> Option<&'p Motion> {
+        self.plan.moves().before(self.index)
     }
 
     /// What it says of itself.
@@ -599,26 +599,19 @@ impl<'p, 'c> Setup<'p, 'c> {
     ///
     /// None in a pipeline that was planned.
     pub fn crs(&self) -> Result<Option<Crs>, lasr_core::Error> {
-        crs_at(self.plan.pipeline(), self.index, self.plan.catalog().crs())
+        Ok(crs_at(
+            self.plan.pipeline(),
+            self.index,
+            self.plan.catalog().crs(),
+        ))
     }
 }
 
 /// The CRS of the points where a stage is, of which `first` is that of the first
-/// source: that of the last `set_crs` before it, when there is one.
-fn crs_at(
-    pipeline: &Pipeline,
-    stage: usize,
-    first: Option<&Crs>,
-) -> Result<Option<Crs>, lasr_core::Error> {
-    let before = pipeline.stages().iter().take(stage);
-    let set = before.rev().find_map(|stage| match stage.operation() {
-        Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
-        _ => None,
-    });
-    match set {
-        Some(given) => Ok(given?.map(|given| given.crs)),
-        None => Ok(first.cloned()),
-    }
+/// source.
+fn crs_at(pipeline: &Pipeline, stage: usize, first: Option<&Crs>) -> Option<Crs> {
+    let mut all = crate::reads::crs_of_stages(pipeline, first);
+    all.swap_remove(stage)
 }
 
 pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
@@ -978,13 +971,13 @@ impl<'r> StageRun<'r> {
     }
 
     /// The CRS of the points where the stage is: that of the first source (DM-39),
-    /// or that of the last `set_crs` before it.
+    /// or that of the last `set_crs` or `transform_crs` before it.
     ///
     /// # Errors
     ///
     /// None in a pipeline that was planned.
     pub fn crs(&self) -> Result<Option<Crs>, Error> {
-        crs_at(self.pipeline, self.stage, self.crs).map_err(|error| Error::Run(Box::new(error)))
+        Ok(crs_at(self.pipeline, self.stage, self.crs))
     }
 
     /// Prints a text on standard error now, such as that of `info`.

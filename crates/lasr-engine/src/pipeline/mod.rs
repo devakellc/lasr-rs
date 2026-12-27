@@ -380,6 +380,13 @@ pub enum Operation {
         /// The WKT.
         wkt: Option<String>,
     },
+    /// `transform_crs` (ST-42): the points go to the CRS of a code or of a WKT.
+    TransformCrs {
+        /// The EPSG code, which is not looked up here.
+        epsg: Option<u32>,
+        /// The WKT.
+        wkt: Option<String>,
+    },
     /// `stop_if` (EN-47).
     StopIf(StopCondition),
     /// `nothing`, for tests.
@@ -731,6 +738,7 @@ impl Operation {
             Self::AddRgb => "add_rgb",
             Self::RemoveRgb => "remove_rgb",
             Self::SetCrs { .. } => "set_crs",
+            Self::TransformCrs { .. } => "transform_crs",
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
@@ -893,7 +901,7 @@ impl Operation {
             Self::RemoveAttributes(names) if names.iter().any(|name| is_coordinate(name)) => {
                 Err("removing the coordinates of points is not allowed".into())
             }
-            Self::SetCrs { epsg, wkt } => {
+            Self::SetCrs { epsg, wkt } | Self::TransformCrs { epsg, wkt } => {
                 if epsg.is_none_or(|code| code == 0) && wkt.as_ref().is_none_or(String::is_empty) {
                     Err(
                         "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`"
@@ -1414,10 +1422,23 @@ impl Pipeline {
         }
     }
 
-    /// The matrix from the coordinates that are read to those that the points have where
-    /// the stage at a place gets them: that of all the stages before it that move them,
-    /// one after the other. `None` when none does.
-    pub fn moved_before(&self, index: usize) -> Option<Matrix> {
+    /// Whether the stage at a place may move the points: by a matrix, or to another CRS.
+    pub(crate) fn may_move(&self, index: usize) -> bool {
+        let to_a_crs = matches!(
+            self.stages[index].operation(),
+            Operation::TransformCrs { .. }
+        );
+        to_a_crs || self.moves_by(index).is_some()
+    }
+
+    /// Whether a stage before that at a place may move the points.
+    pub(crate) fn may_be_moved(&self, index: usize) -> bool {
+        (0..index).any(|before| self.may_move(before))
+    }
+
+    /// The matrix of all the stages before that at a place that move the points by one,
+    /// one after the other, whatever takes them to another CRS between. `None` when none does.
+    pub(crate) fn matrix_before(&self, index: usize) -> Option<Matrix> {
         let all = (0..index)
             .filter_map(|before| self.moves_by(before))
             .copied();

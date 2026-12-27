@@ -562,7 +562,7 @@ mod tests {
                 ..Cutting::default()
             };
             let chunks = cut(&boxes[..files], &cutting);
-            let cells = MergedCells::behind(&chunks, Some(moved), 1.0, 1.0, false).unwrap();
+            let cells = MergedCells::behind(&chunks, Some(moved.clone()), 1.0, 1.0, false).unwrap();
             let chunk = chunks.get(0).unwrap();
             let found = cells.complete(&chunks, &chunk, 0.0).unwrap();
             let all = cells.around(&chunk).unwrap();

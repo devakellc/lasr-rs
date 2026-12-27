@@ -19,6 +19,7 @@ use lasr_io::{Catalog, CatalogSource, ChunkWarnings, Location, describe_crs};
 use super::error::{GpsSources, NAMES_TOLD, ReadError, ReadWarning};
 use super::far::Fit;
 use super::indexes::{self, Indexes};
+use super::moves::Moves;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
@@ -153,11 +154,16 @@ fn too_fine(
         Some([bounds.ymin(), bounds.ymax()]),
         source.z(),
     ];
-    // Behind a `transform_with` the points are not in that box any more.
+    // Behind a `transform_with` or a `transform_crs` the points are not in that box any more.
     let before = plan.pipeline.stages().iter().enumerate();
     let before = before
         .take(stopped.unwrap_or(usize::MAX))
-        .take_while(|(_, stage)| !matches!(stage.operation(), Operation::TransformWith { .. }));
+        .take_while(|(_, stage)| {
+            !matches!(
+                stage.operation(),
+                Operation::TransformWith { .. } | Operation::TransformCrs { .. }
+            )
+        });
     for (index, stage) in before {
         let sizes = cells(stage.operation()).into_iter().flatten().zip(ends);
         for (size, ends) in sizes.filter_map(|(size, ends)| size.zip(ends)) {
@@ -233,7 +239,7 @@ pub(crate) fn change(
 
 /// The schemas of the points before each stage, given that of the points read,
 /// which every stage can work on.
-pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+pub(crate) fn schemas(pipeline: &Pipeline, moves: &Moves, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
     for index in 0..pipeline.stages().len() {
@@ -241,9 +247,7 @@ pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
         if let Ok(change) = change(pipeline, index, &schema, Descriptors::AllRead) {
             let _ = change.apply_to_schema(&mut schema);
         }
-        if let Some(matrix) = pipeline.moves_by(index) {
-            let _ = matrix.schema(&mut schema);
-        }
+        let _ = moves.apply(index, &mut schema);
     }
     all
 }
@@ -253,7 +257,9 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     let chunks = plan.chunks.len();
     let mut all = 0..plan.descriptions.len();
     let found = all.find_map(|index| {
-        let reason = needs_one_chunk(plan.pipeline, &plan.descriptions, index)?;
+        let reason = needs_one_chunk(plan.pipeline, &plan.descriptions, index, |at| {
+            plan.moves.by(at).is_some()
+        })?;
         Some((index, reason))
     });
     match found {
@@ -414,8 +420,7 @@ pub(super) fn rasters(
                     reason,
                 });
             }
-            let of_points = crs_at(plan, taker);
-            let of_points = of_points.as_ref().map(Crs::info);
+            let of_points = plan.moves.crs()[taker].as_ref().map(Crs::info);
             if let (Some(a), Some(b)) = (file.crs(), of_points)
                 && differ(a, b)
             {
@@ -434,27 +439,35 @@ pub(super) fn rasters(
     Ok(())
 }
 
-/// The CRS of the points where a stage is: that of the last `set_crs` before it, else of
-/// the first source (DM-39).
-fn crs_at(plan: &ReadPlan<'_>, stage: usize) -> Option<Crs> {
-    let before = plan.pipeline.stages()[..stage].iter().rev();
-    let set = before
-        .map(Stage::operation)
-        .find_map(|operation| match operation {
-            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
-            _ => None,
-        });
-    match set {
-        // One that cannot be read was refused.
-        Some(given) => given.ok().flatten().map(|given| given.crs),
-        None => plan.catalog.crs().cloned(),
+/// That the sources have one CRS where a `transform_crs` takes that of the first for all
+/// (ST-42): the points of another would come to a wrong place.
+pub(super) fn one_crs(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let mut stages = plan.pipeline.stages().iter().map(Stage::operation);
+    let first =
+        stages.position(|o| matches!(o, Operation::SetCrs { .. } | Operation::TransformCrs { .. }));
+    let Some(index) = first else { return Ok(()) };
+    let is_set = matches!(
+        plan.pipeline.stages()[index].operation(),
+        Operation::SetCrs { .. }
+    );
+    match plan.catalog.mixed_crs().filter(|_| !is_set) {
+        Some(mixed) => Err(ReadError::Transform {
+            stage: name(plan.pipeline, index),
+            reason: format!(
+                "it takes the points of all sources from one CRS, and they have several: \
+                 {mixed}. Run it over the sources of each CRS by themselves"
+            ),
+        }),
+        None => Ok(()),
     }
 }
 
-/// Checks each `set_crs` (DM-37).
+/// Checks each `set_crs` (DM-37) and the target of each `transform_crs`.
 pub(super) fn crs(pipeline: &Pipeline, warnings: &mut Vec<ReadWarning>) -> Result<(), ReadError> {
     for (index, stage) in pipeline.stages().iter().enumerate() {
-        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+        if let Operation::SetCrs { epsg, wkt } | Operation::TransformCrs { epsg, wkt } =
+            stage.operation()
+        {
             let stage = || name(pipeline, index);
             let given = Crs::given(*epsg, wkt.as_deref()).map_err(|error| ReadError::Stage {
                 stage: stage(),
@@ -929,10 +942,7 @@ fn stages(
         warnings.extend(new.map(ReadWarning::Unread));
         let change = change(plan.pipeline, index, &schema, descriptors).map_err(refused)?;
         let moved = change.apply_to_schema(&mut schema);
-        let moved = moved.and_then(|()| match plan.pipeline.moves_by(index) {
-            Some(matrix) => matrix.schema(&mut schema),
-            None => Ok(()),
-        });
+        let moved = moved.and_then(|()| plan.moves.apply(index, &mut schema));
         moved.map_err(|error| ReadError::Stage {
             stage: name(plan.pipeline, index),
             error,

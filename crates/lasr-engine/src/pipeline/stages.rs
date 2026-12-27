@@ -383,6 +383,28 @@ pub fn set_crs_wkt(wkt: &str) -> Result {
     })
 }
 
+/// Takes the points to the CRS of an EPSG code (ST-42).
+///
+/// # Errors
+///
+/// The code 0. A code that the EPSG table lacks is found with the run.
+pub fn transform_crs_epsg(epsg: u32) -> Result {
+    let epsg = Some(epsg).filter(|&code| code != 0);
+    plain(Operation::TransformCrs { epsg, wkt: None })
+}
+
+/// Takes the points to the CRS of a WKT (ST-42).
+///
+/// # Errors
+///
+/// An empty WKT.
+pub fn transform_crs_wkt(wkt: &str) -> Result {
+    plain(Operation::TransformCrs {
+        epsg: None,
+        wkt: Some(wkt.to_owned()),
+    })
+}
+
 /// Skips the later stages for the chunks outside a box (EN-47).
 ///
 /// # Errors

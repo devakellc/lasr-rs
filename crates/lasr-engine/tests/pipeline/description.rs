@@ -92,7 +92,7 @@ fn the_traits_are_those_of_the_specification() {
             }
         }
     }
-    assert_eq!(seen, 16);
+    assert_eq!(seen, 17);
 }
 
 /// EN-26: every stage of the table of 8.1, in the forms that matter. A new one has to
@@ -100,9 +100,10 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 52] = [
+    let table: [(&str, Value, bool); 53] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
+        ("transform_crs", json!({"epsg": 4326}), true),
         ("stop_if", json!({}), true),
         ("filter", some.clone(), true),
         ("edit_attribute", some.clone(), true),
@@ -811,6 +812,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("info", json!({}), 0.0, false),
         ("nothing", json!({"read": true}), 0.0, false),
         ("set_crs", json!({}), 0.0, false),
+        ("transform_crs", json!({"epsg": 4326}), 0.0, true),
         ("stop_if", json!({}), 0.0, false),
         ("edit_attribute", json!({}), 0.0, false),
         ("edit_attribute", filter.clone(), 0.125, false),

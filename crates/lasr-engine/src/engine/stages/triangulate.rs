@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use lasr_algo::delaunay::{self, Delaunay, HullSides, Locator};
 use lasr_algo::plane::{Plane, Site};
-use lasr_algo::{Mask, Matrix};
+use lasr_algo::{Mask, Matrix, Motion};
 use lasr_core::attribute::canonical;
 use lasr_core::vector::GeometryType;
 use lasr_core::{AttributeId, Owner, PointCloud, RasterView, Scaling, Whose};
@@ -644,6 +644,8 @@ pub(super) struct Triangulate<'p> {
     /// The matrix from what was read to the points here, and those that it is made of.
     moved: Option<Matrix>,
     matrices: Vec<Matrix>,
+    /// Whether they went to another CRS, behind which no triangle is as it was.
+    is_reprojected: bool,
     /// How far from the edge of what a chunk reads the points can be wrong.
     judged: f64,
     nothing: Nothing<'p>,
@@ -667,7 +669,8 @@ impl<'p> Triangulate<'p> {
             max_edge,
             chunks: setup.plan().chunks(),
             is_independent: pipeline.catalog().independent_files,
-            moved: setup.moved(),
+            moved: setup.moved().and_then(Motion::matrix).copied(),
+            is_reprojected: setup.moved().is_some_and(|moved| moved.matrix().is_none()),
             matrices: before
                 .filter_map(|at| pipeline.moves_by(at).copied())
                 .collect(),
@@ -710,6 +713,7 @@ impl<'p> Triangulate<'p> {
         let of = (self.chunks, chunk.plan());
         match self.is_independent && of.1.piece().is_none() {
             true => Known::everything(),
+            false if self.is_reprojected => Known::reprojected(of.0, of.1, self.judged),
             false => {
                 let moved = (self.moved, &self.matrices[..]);
                 Known::new(of.0, of.1, moved, step, highest, self.judged)

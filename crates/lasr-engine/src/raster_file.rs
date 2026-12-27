@@ -11,7 +11,9 @@ use lasr_core::{Cell, NODATA, PointCloud, RasterView};
 use lasr_io::geotiff::{GeoTiff, Placement};
 use lasr_io::{ByteSources, Error, Location, Warning};
 
-use crate::pipeline::{Matrix, ProductKind};
+use lasr_algo::Motion;
+
+use crate::pipeline::ProductKind;
 
 /// A part of the plane: the lowest x and y, then the highest. It may have no end.
 pub(crate) type Area = [f64; 4];
@@ -28,22 +30,23 @@ const EVERYWHERE: Area = [
 /// on.
 pub(crate) const PART: u64 = 4 << 20;
 
-/// The points that a matrix moves out of an area and these heights, `None` when they are
+/// The points that stages move out of an area and these heights, `None` when they are
 /// not known.
 pub(crate) fn moved(
     area: Area,
     heights: Option<[f64; 2]>,
-    matrix: &Matrix,
+    motion: &Motion,
 ) -> (Area, Option<[f64; 2]>) {
-    let rows = matrix.rows();
-    let lifts = rows[0][2] != 0.0 || rows[1][2] != 0.0;
-    if area.iter().any(|edge| !edge.is_finite()) || (lifts && heights.is_none()) {
+    if area.iter().any(|edge| !edge.is_finite()) || (motion.tilts() && heights.is_none()) {
         return (EVERYWHERE, None);
     }
     let [x0, y0, x1, y1] = area;
     let [z0, z1] = heights.unwrap_or_default();
-    let [low, high] = matrix.bounds([x0, y0, z0], [x1, y1, z1]);
+    let [low, high] = motion.bounds([x0, y0, z0], [x1, y1, z1]);
     let area = [low[0], low[1], high[0], high[1]];
+    if area.iter().any(|edge| !edge.is_finite()) {
+        return (EVERYWHERE, None);
+    }
     (area, heights.map(|_| [low[2], high[2]]))
 }
 
@@ -941,7 +944,7 @@ mod tests {
             all[..8].copy_from_slice(&numbers);
             all[10] = 1.0;
             all[15] = 1.0;
-            Matrix::new(all).unwrap()
+            crate::pipeline::Matrix::new(all).unwrap().into()
         };
         let quarter = of([0.0, -1.0, 0.0, 100.0, 1.0, 0.0, 0.0, 0.0]);
         let (area, heights) = moved([1.0, 2.0, 3.0, 5.0], None, &quarter);

@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-pub(super) const OF_LATER: [&str; 28] = [
+pub(super) const OF_LATER: [&str; 29] = [
     "write_cog",
     "hulls",
     "local_maximum",
@@ -61,6 +61,7 @@ pub(super) const OF_LATER: [&str; 28] = [
     "keep_latest",
     "random_walker",
     "multichm",
+    "transform_crs",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -72,7 +73,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "remove_attribute" => json!({"name": "Intensity"}),
         "remove_attributes" => json!({"names": ["Intensity"]}),
         "keep_attributes" => json!({"keep": ["Intensity"]}),
-        "set_crs" => json!({"epsg": 26917}),
+        "set_crs" | "transform_crs" => json!({"epsg": 26917}),
         "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
         "rasterize" => json!({"res": 1, "method": "max"}),
         "write_las" => json!({"output": "a.las"}),
@@ -202,8 +203,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 47,
-        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5 and three of phase 7"
+        supported, 48,
+        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5 and four of phase 7"
     );
     assert_eq!(refused.len(), 5, "{refused:?}");
 

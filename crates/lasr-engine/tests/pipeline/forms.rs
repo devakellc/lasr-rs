@@ -711,6 +711,14 @@ fn values_that_are_refused() {
             json!({"algoname": "set_crs", "epsg": 0, "wkt": ""}),
             "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`",
         ),
+        (
+            json!({"algoname": "transform_crs"}),
+            "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`",
+        ),
+        (
+            json!({"algoname": "transform_crs", "epsg": -5}),
+            "`epsg` is not an EPSG code",
+        ),
         // Beyond the 32 bits with a sign in which lasR reads it.
         (
             json!({"algoname": "set_crs", "epsg": 3000000000u32}),
@@ -1135,6 +1143,10 @@ fn filters_and_outputs_without_effect() {
     let refused = "it takes no `filter`, and would change every point";
     let message = refusal(&after_reader(stage));
     assert_eq!(message, format!("stage 2, 'add_rgb': {refused}"));
+    let message = refusal(&after_reader(
+        json!({"algoname": "transform_crs", "epsg": 1, "filter": "Z > 1"}),
+    ));
+    assert_eq!(message, format!("stage 2, 'transform_crs': {refused}"));
     let changing = refused;
     let refused = "it takes no `filter`";
     for name in ["info", "set_crs", "nothing", "stop_if"] {

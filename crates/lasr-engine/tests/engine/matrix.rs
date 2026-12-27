@@ -135,8 +135,8 @@ fn what_may_follow_a_matrix() {
         );
         plan.map(drop).map_err(|error| error.to_string())
     };
-    let of_raster = "stage 5, 'rasterize': stage 4, 'transform_with' moves the points by a \
-                     matrix, after which a stage that makes or reads a raster runs over one chunk \
+    let of_raster = "stage 5, 'rasterize': stage 4, 'transform_with' moves the points, \
+                     after which a stage that makes or reads a raster runs over one chunk \
                      alone, and this run has 2";
     // Stages of points, and a raster of the points before they are moved.
     for matrix in [turn, stretched] {

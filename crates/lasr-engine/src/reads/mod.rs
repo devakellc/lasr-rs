@@ -26,6 +26,7 @@ mod depths;
 mod error;
 mod far;
 pub(crate) mod indexes;
+mod moves;
 mod pieces;
 mod reuse;
 mod share;
@@ -47,7 +48,9 @@ use lasr_core::{BoundingBox, Crs, CrsKind, Owner, Schema, SourcePlaces};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
-use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
+use lasr_io::{
+    ByteSources, Catalog, CatalogSource, ChunkSchema, ChunkSource, Location, SourceKind,
+};
 
 use crate::checkpoint::Done;
 use crate::describe::{
@@ -55,8 +58,7 @@ use crate::describe::{
 };
 use crate::output::Claims;
 use crate::pipeline::{
-    ConnectKey, Matrix, Operation, Pipeline, ProductKind, Queries, Query, Stage, StageName,
-    StopCondition,
+    ConnectKey, Operation, Pipeline, ProductKind, Queries, Query, Stage, StageName, StopCondition,
 };
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Owners, Source, Split, add_up};
 use crate::raster::MergedCells;
@@ -71,6 +73,7 @@ pub(crate) use checks::{change, rounded_up, schemas};
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use far::{FarSource, ReadWith};
+pub(crate) use moves::{Moves, crs_of_stages};
 pub use pieces::{FilePiece, MAX_PIECES};
 pub(crate) use share::Edges;
 pub(crate) use units::Extent;
@@ -254,6 +257,8 @@ pub struct ReadPlan<'c> {
     units: Vec<f64>,
     /// The metres in one unit of the heights where each stage is.
     units_of_heights: Vec<f64>,
+    /// What the stages do to the coordinates.
+    moves: Moves,
     mode: Mode,
     decoded: Decoded,
     chunks: Chunks,
@@ -338,18 +343,18 @@ fn queries(pipeline: &Pipeline) -> Option<&Queries> {
 /// the earlier ones that change points by what is around them: these leave the others
 /// right only where they had all that they need (EN-15, ST-10). And how far from the edge
 /// of what a chunk reads the points can be wrong for that that each stage gets (D344).
-/// `latitude` is that farthest from the equator, should the coordinates be angles.
 fn needs(
     pipeline: &Pipeline,
-    crs: Option<&Crs>,
-    latitude: f64,
+    moves: &Moves,
     descriptions: &[Description],
 ) -> (Vec<Need>, Vec<f64>) {
     let by_area = !has_queries(pipeline);
-    let all = crs_of_stages(pipeline, crs).into_iter().zip(descriptions);
+    let all = moves.crs().iter().zip(descriptions);
     let mut own = Vec::with_capacity(descriptions.len());
     for (index, (crs, description)) in all.enumerate() {
-        let factor = metres_of_unit(crs.as_ref(), latitude);
+        let factor = metres_of_unit(crs.as_ref(), moves.latitude(index));
+        // The buffer lies in the coordinates that are read, another CRS or not.
+        let reach = moves.reach(index);
         own.push(description.buffer.map(|need| {
             let distance = match by_area {
                 true => need.by_area,
@@ -361,15 +366,18 @@ fn needs(
             // diagonal, which is what they need around a query already.
             let is_turned = need.cell > 0.0
                 && description.loads != Some(Loads::Neighbours)
-                && pipeline.moved_before(index).is_some_and(is_turned);
+                && (matches!(moves.before(index), Some(motion) if motion.matrix().is_none())
+                    || pipeline
+                        .matrix_before(index)
+                        .is_some_and(|matrix| !matrix.keeps_squares()));
             let grown = if is_turned { SQRT_2 } else { 1.0 };
             let distance = match description.loads {
                 Some(Loads::Cells) if is_turned => need.by_query,
                 _ => grown * distance,
             };
             Need {
-                distance: distance + need.metres / factor,
-                cell: grown * need.cell,
+                distance: reach * (distance + need.metres / factor),
+                cell: reach * grown * need.cell,
             }
         }));
     }
@@ -391,7 +399,10 @@ pub(crate) fn buffer_before(pipeline: &Pipeline, descriptions: &[Description]) -
     if options.independent_files {
         return 0.0;
     }
-    let (needs, _) = needs(pipeline, None, 0.0, descriptions);
+    let Ok(moves) = Moves::new(pipeline, None, 0.0, None, &mut Vec::new()) else {
+        return options.buffer;
+    };
+    let (needs, _) = needs(pipeline, &moves, descriptions);
     // One that is no number is refused with the plan.
     Buffer::new(options.buffer, needs).map_or(options.buffer, |buffer| buffer.width())
 }
@@ -431,7 +442,7 @@ fn cells_beyond(
             || description.product == Product::Raster(Files::Merged)
             || pipeline.taken_at_end(index).is_some();
         // Behind a matrix a run has one chunk (D251).
-        let is_moved = pipeline.moved_before(index).is_some();
+        let is_moved = pipeline.may_be_moved(index);
         let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, cells[index]) else {
             all.push(0);
             continue;
@@ -460,28 +471,6 @@ fn cells_beyond(
     Ok(all)
 }
 
-/// Whether squares along x and y come from what are none where the points are read.
-fn is_turned(matrix: Matrix) -> bool {
-    !matrix.keeps_squares()
-}
-
-/// The CRS of the points where each stage is: that of the first source (DM-39) or of a
-/// `set_crs`.
-fn crs_of_stages(pipeline: &Pipeline, crs: Option<&Crs>) -> Vec<Option<Crs>> {
-    let mut crs = crs.cloned();
-    let stages = pipeline.stages().iter();
-    stages
-        .map(|stage| {
-            if let Operation::SetCrs { epsg, wkt } = stage.operation() {
-                // One that cannot be read was refused.
-                let given = Crs::given(*epsg, wkt.as_deref());
-                crs = given.ok().flatten().map(|given| given.crs);
-            }
-            crs.clone()
-        })
-        .collect()
-}
-
 /// The metres in one unit of the coordinates: of a geographic CRS those of a degree of
 /// longitude at this latitude, which are fewer than those of one of latitude (D309). A
 /// CRS without a known unit counts as metres (D253).
@@ -500,6 +489,34 @@ fn metres_of_height(crs: Option<&Crs>) -> f64 {
     let info = crs.map(Crs::info);
     let unit = info.and_then(|info| info.vertical_unit.as_ref().or(info.linear_unit.as_ref()));
     unit.map_or(1.0, |unit| unit.factor)
+}
+
+/// The [metres in one unit of the heights](metres_of_height) where each stage is. A
+/// `transform_crs` leaves the heights as they are: where its CRS says nothing of them their
+/// unit is the one before, not that of the new coordinates.
+fn units_of_heights(pipeline: &Pipeline, crs: &[Option<Crs>]) -> Vec<f64> {
+    let mut unit = metres_of_height(crs.first().and_then(Option::as_ref));
+    let mut all = Vec::with_capacity(pipeline.stages().len());
+    for (stage, after) in pipeline.stages().iter().zip(crs.iter().skip(1)) {
+        all.push(unit);
+        let info = after.as_ref().map(Crs::info);
+        match stage.operation() {
+            Operation::TransformCrs { .. } => {
+                let of_heights = info.and_then(|info| info.vertical_unit.as_ref());
+                unit = of_heights.map_or(unit, |unit| unit.factor);
+            }
+            Operation::SetCrs { .. } => unit = metres_of_height(after.as_ref()),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// The lowest and the highest Z that the sources declare, 0 where none does.
+fn heights_of(catalog: &Catalog) -> [f64; 2] {
+    let all = catalog.sources().iter().filter_map(CatalogSource::z);
+    all.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+        .unwrap_or_default()
 }
 
 /// The Y farthest from 0 in the box of a run: of the sources, or of the queries where
@@ -522,7 +539,11 @@ fn goes_by_the_crs(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
     let all = pipeline.stages().iter().zip(descriptions);
     let mut before =
         all.take_while(|(stage, _)| !matches!(stage.operation(), Operation::SetCrs { .. }));
-    before.any(|(_, d)| d.measures_space || d.buffer.is_some_and(|need| need.metres > 0.0))
+    before.any(|(stage, d)| {
+        matches!(stage.operation(), Operation::TransformCrs { .. })
+            || d.measures_space
+            || d.buffer.is_some_and(|need| need.metres > 0.0)
+    })
 }
 
 /// The depth limit of the reader (IO-35).
@@ -631,17 +652,24 @@ impl<'c> ReadPlan<'c> {
         if goes_by_the_crs(pipeline, &descriptions) {
             catalog.fill_those(sources, |index| index == 0)?;
         }
-        let crs = crs_of_stages(pipeline, catalog.crs());
-        checks::measures_space(pipeline, &descriptions, &crs)?;
+        checks::measures_space(
+            pipeline,
+            &descriptions,
+            &crs_of_stages(pipeline, catalog.crs()),
+        )?;
         warnings.extend(checks::units_of_heights(pipeline, &descriptions, catalog));
         let boxes = catalog.sources().iter().map(|source| source.bounds());
         let latitude = farthest_y(boxes, queries);
-        let units: Vec<f64> = (crs.iter())
-            .map(|crs| metres_of_unit(crs.as_ref(), latitude))
+        let of_run = (catalog.bounds(), heights_of(catalog));
+        // Without points nothing is moved.
+        let of_run = (mode != Mode::NoPoints).then_some(of_run);
+        let moves = Moves::new(pipeline, catalog.crs(), latitude, of_run, &mut warnings)?;
+        let units: Vec<f64> = (0..descriptions.len())
+            .map(|stage| metres_of_unit(moves.crs()[stage].as_ref(), moves.latitude(stage)))
             .collect();
         let mut beyond = vec![0; descriptions.len()];
         let (buffer, judged) = {
-            let (mut needs, judged) = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            let (mut needs, judged) = needs(pipeline, &moves, &descriptions);
             // A file alone has no gap between files.
             if queries.is_empty() && !options.independent_files {
                 let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
@@ -690,10 +718,8 @@ impl<'c> ReadPlan<'c> {
             sources,
             settings,
             units,
-            units_of_heights: crs
-                .iter()
-                .map(|crs| metres_of_height(crs.as_ref()))
-                .collect(),
+            units_of_heights: units_of_heights(pipeline, moves.crs()),
+            moves,
             descriptions,
             judged,
             mode,
@@ -715,6 +741,7 @@ impl<'c> ReadPlan<'c> {
                 let first = plan.chunks.iter().find(|chunk| plan.reads(chunk));
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
+            checks::one_crs(&plan)?;
             checks::after_matrix(&plan)?;
             checks::crowns(&plan)?;
             checks::triangles(&plan)?;
@@ -889,12 +916,14 @@ impl<'c> ReadPlan<'c> {
     /// replaces it. `load_raster` compares it.
     fn uses_crs(&self) -> bool {
         let operations = self.pipeline.stages().iter().map(Stage::operation);
+        // A `transform_crs` takes the points from it.
         let mut before = operations.take_while(|o| !matches!(o, Operation::SetCrs { .. }));
         before.any(|operation| match operation {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
             | Operation::RasterizeTriangulation { .. }
+            | Operation::TransformCrs { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
             | Operation::Hulls
@@ -969,8 +998,8 @@ impl<'c> ReadPlan<'c> {
         let all = self.pipeline.takers(stage).chain(alone);
         all.filter_map(move |at| {
             let mut place = (core?, heights);
-            for matrix in (0..at).filter_map(|before| self.pipeline.moves_by(before)) {
-                place = moved(place.0, place.1, matrix);
+            if let Some(motion) = self.moves.before(at) {
+                place = moved(place.0, place.1, motion);
             }
             Some(place.0)
         })
@@ -1176,10 +1205,7 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the chunks take what their cells do, and an option `chunk` would change it.
     fn cells_decide(&self) -> bool {
-        let is_moved = self
-            .pipeline
-            .moved_before(self.descriptions.len())
-            .is_some();
+        let is_moved = self.pipeline.may_be_moved(self.descriptions.len());
         self.mode == Mode::NoPoints
             && !is_moved
             && !self.pipeline.catalog().independent_files
@@ -1719,6 +1745,11 @@ impl<'c> ReadPlan<'c> {
         })
     }
 
+    /// What the stages do to the coordinates of the points, and the CRS where each is.
+    pub(crate) fn moves(&self) -> &Moves {
+        &self.moves
+    }
+
     /// The metres in one unit of the coordinates where a stage is: 1 without a CRS
     /// that says it (D253, D309).
     pub fn metres_of_unit(&self, stage: usize) -> f64 {
@@ -1739,7 +1770,7 @@ impl<'c> ReadPlan<'c> {
         if memory.densification.is_none() && memory.surface.is_none() {
             return 0;
         }
-        let moved = self.pipeline.moved_before(stage);
+        let moved = self.moves.before(stage);
         let moved = moved.and_then(|_| self.box_at(stage, chunk, 0.0));
         let core = moved.unwrap_or(chunk.frame());
         let reach = self.chunks.buffer_of(chunk).reach();
@@ -1789,7 +1820,7 @@ impl<'c> ReadPlan<'c> {
     /// The area of the cells that the stage at a place has for a chunk: that of the core
     /// region, or, where a matrix has moved the points, of the box that holds it then.
     pub(crate) fn area_at(&self, stage: usize, chunk: &Chunk) -> f64 {
-        if self.pipeline.moved_before(stage).is_none() {
+        if self.moves.before(stage).is_none() {
             return chunk.core().area();
         }
         let moved = self.box_at(stage, chunk, 0.0);
@@ -1818,7 +1849,7 @@ impl<'c> ReadPlan<'c> {
             core.ymax() + by,
         );
         let core = core.ok()?;
-        let Some(matrix) = self.pipeline.moved_before(stage) else {
+        let Some(motion) = self.moves.before(stage) else {
             return Some(core);
         };
         // Heights that no header has told count as 0: they matter to a tilt alone.
@@ -1831,7 +1862,7 @@ impl<'c> ReadPlan<'c> {
         if heights[0] > heights[1] {
             heights = [0.0; 2];
         }
-        let [low, high] = matrix.bounds(
+        let [low, high] = motion.bounds(
             [core.xmin(), core.ymin(), heights[0]],
             [core.xmax(), core.ymax(), heights[1]],
         );
@@ -1998,7 +2029,7 @@ impl<'c> ReadPlan<'c> {
         };
         let beside = places + owners;
         let schema = of_chunk.schema;
-        let schemas = checks::schemas(self.pipeline, schema.schema());
+        let schemas = checks::schemas(self.pipeline, &self.moves, schema.schema());
         let stopped = self.runs_to(chunk).unwrap_or(usize::MAX);
         let stages = schemas.iter().zip(&self.descriptions).take(stopped);
         let with_stage =
@@ -2078,8 +2109,8 @@ mod tests {
     use std::f64::consts::SQRT_2;
 
     use super::{
-        RasterFile, ReadPlan, ReadSettings, farthest_y, metres_of_height, needs, open_rasters,
-        rounded_up, whole_number,
+        Moves, RasterFile, ReadPlan, ReadSettings, farthest_y, metres_of_height, needs,
+        open_rasters, rounded_up, whole_number,
     };
     use crate::describe::{BufferNeed, Description, describe};
     use crate::pipeline::{self, Pipeline, Query};
@@ -2159,7 +2190,11 @@ mod tests {
             (Some(2229), 60.0, feet),
         ] {
             let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
-            let (needs, judged) = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            let (needs, judged) = needs(
+                &pipeline,
+                &moves(&pipeline, crs.as_ref(), latitude),
+                &descriptions,
+            );
             assert!(judged.iter().all(|&distance| distance == 0.0));
             assert!(
                 (needs[1].distance - first - 1.0).abs() < 1e-9,
@@ -2171,7 +2206,7 @@ mod tests {
         // When the first of them changes points, those that come later are wrong as far
         // from the edge as it needs (D344).
         descriptions[1].product = crate::describe::Product::None;
-        let (needs, judged) = super::needs(&pipeline, None, 0.0, &descriptions);
+        let (needs, judged) = super::needs(&pipeline, &moves(&pipeline, None, 0.0), &descriptions);
         assert_eq!(judged[..2], [0.0; 2]);
         // With the tolerance of a cell, if it has one.
         assert_eq!(judged[2..], [needs[1].reach(); 2]);
@@ -2262,6 +2297,11 @@ mod tests {
         (pipeline, descriptions)
     }
 
+    /// What is known before the sources are.
+    fn moves(pipeline: &Pipeline, crs: Option<&Crs>, latitude: f64) -> Moves {
+        Moves::new(pipeline, crs, latitude, None, &mut Vec::new()).unwrap()
+    }
+
     /// Of a pipeline without a `load_raster`.
     fn no_rasters(pipeline: &Pipeline) -> Vec<Option<RasterFile>> {
         pipeline.stages().iter().map(|_| None).collect()
@@ -2274,7 +2314,7 @@ mod tests {
         let both = [(0.0, 3.0), (90.0, 1.0)];
         let (pipeline, _) = behind(&["a.las".into()], &both, BufferNeed::default());
         let moved = |stage: usize| {
-            let matrix = pipeline.moved_before(stage)?;
+            let matrix = pipeline.matrix_before(stage)?;
             Some(matrix.point([1.0, 2.0, 7.0]).map(f64::round))
         };
         // To x 3 + 5 and y 2 + 9; and that turned to -11 + 5 and 8 + 9.
@@ -2411,7 +2451,10 @@ mod tests {
         };
         let of = |matrices: &[(f64, f64)], need| {
             let (pipeline, descriptions) = behind(&["a.las".into()], matrices, need);
-            *needs(&pipeline, None, 0.0, &descriptions).0.last().unwrap()
+            *needs(&pipeline, &moves(&pipeline, None, 0.0), &descriptions)
+                .0
+                .last()
+                .unwrap()
         };
         let both = BufferNeed {
             metres: 2.0,
@@ -2436,7 +2479,7 @@ mod tests {
         // The corners of the cell of each point on the edge of a core region of 100 m.
         for degrees in [10.0, 45.0, 100.0, 200.0] {
             let (pipeline, _) = behind(&["a.las".into()], &[(degrees, 1.0)], cells);
-            let there = pipeline.moved_before(4).unwrap();
+            let there = pipeline.matrix_before(4).unwrap();
             let back = there.inverse().unwrap();
             let mut farthest = 0.0_f64;
             for step in 0..4000 {

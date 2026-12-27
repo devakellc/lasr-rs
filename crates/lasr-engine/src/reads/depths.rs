@@ -71,7 +71,7 @@ impl ReadPlan<'_> {
 
     /// The schema that the points of a source of this one have where a stage is.
     pub(crate) fn schema_at(&self, stage: usize, source: &Schema) -> Schema {
-        let mut all = checks::schemas(self.pipeline, source);
+        let mut all = checks::schemas(self.pipeline, &self.moves, source);
         all.swap_remove(stage)
     }
 }
