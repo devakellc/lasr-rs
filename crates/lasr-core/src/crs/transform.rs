@@ -4,7 +4,7 @@ use std::fmt;
 
 use super::definition::{Horizontal, Plane, ToWgs84, horizontal};
 use super::projection::Ellipsoid;
-use super::{Crs, CrsSource};
+use super::{Crs, CrsSource, epsg};
 
 /// How the datum changes on the way.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,8 +69,11 @@ pub struct Transform {
     is_same: bool,
 }
 
+/// The horizontal part of a CRS. One known by two codes has no WKT of both, but the table has
+/// that of the horizontal one.
 fn definition(crs: &Crs) -> Result<Horizontal, String> {
-    match crs.wkt() {
+    let of_table = || crs.info().horizontal.and_then(epsg::wkt_of);
+    match crs.wkt().or_else(|| of_table().map(str::as_bytes)) {
         Some(wkt) => horizontal(wkt),
         None => Err(match crs.source() {
             CrsSource::GeoKeys(_) => "its GeoTIFF keys have no EPSG code of the table".into(),

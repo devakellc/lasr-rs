@@ -115,6 +115,18 @@ fn belgium_is_that_of_epsg() {
     assert!((x - 251_763.20).hypot(y - 153_034.13) < 0.02, "{x} {y}");
 }
 
+/// GeoTIFF keys often name a horizontal and a vertical CRS, each by its code.
+#[test]
+fn two_codes_go_by_the_horizontal_one() {
+    let both = Crs::from_codes(Some(26917), Some(5703));
+    let there = |from: &Crs| Transform::new(from, &of_code(26918)).unwrap();
+    let place = (500_000.0, 4_400_000.0);
+    let found = there(&both).at(place.0, place.1);
+    assert!(found.is_some());
+    assert_eq!(found, there(&of_code(26917)).at(place.0, place.1));
+    assert!(there(&both).reversed().at(place.0, place.1).is_some());
+}
+
 /// The heights stay what they are: the target takes the vertical CRS of the points, and one
 /// that has another is refused.
 #[test]
