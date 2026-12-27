@@ -3,7 +3,7 @@
 #
 #   tools/reference/run.sh corpus [--check]   regenerate tests/corpus/*.json
 #   tools/reference/run.sh run [case ...]     run the corpus through lasR
-#   tools/reference/run.sh cells [--check]    list the cells lasr-rs changes
+#   tools/reference/run.sh cells [--check]    list the cells lasrust changes
 #   tools/reference/run.sh golden [--check]   regenerate tests/golden from a run
 #   tools/reference/run.sh grid [--check]     tests/golden/grid from lasR's Grid
 #   tools/reference/run.sh crowns [--check]   tests/golden/crowns: the crowns of
@@ -38,10 +38,10 @@
 #                                             what lasR and PDAL read from
 #                                             them under queries
 #   tools/reference/run.sh info [--check]     compare tests/golden/info, what
-#                                             lasr info prints, with pdal info
+#                                             lasrust info prints, with pdal info
 #   tools/reference/run.sh written [--check]  tests/golden/written: what lasR,
 #                                             PDAL and LAStools read from the
-#                                             files that lasr-rs wrote
+#                                             files that lasrust wrote
 #   tools/reference/run.sh voxels [--check]   tests/golden/voxels: what lasR's
 #                                             stages on voxels and cells keep
 #   tools/reference/run.sh cog [--check]      tests/golden/cog: what GDAL finds
@@ -50,19 +50,19 @@
 #                                             target/cog
 #   tools/reference/run.sh geotiff [--check]  tests/golden/geotiff: what GDAL
 #                                             reads from the rasters that
-#                                             lasr-rs wrote
+#                                             lasrust wrote
 #   tools/reference/run.sh geotiff_read [--check]
 #                                             tests/golden/geotiff_read: GeoTIFF
 #                                             files of GDAL and what it reads
 #                                             from them
 #   tools/reference/run.sh geojson [--check]  tests/golden/geojson: what GDAL
 #                                             reads from the vectors that
-#                                             lasr-rs wrote
+#                                             lasrust wrote
 #   tools/reference/run.sh flatgeobuf [--check]  tests/golden/flatgeobuf: the
 #                                             same of the FlatGeobuf files
 #   tools/reference/run.sh outline [--check]  tests/golden/outline: what GDAL
 #                                             finds of outlines of triangles
-#                                             that lasr-rs made
+#                                             that lasrust made
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -87,19 +87,19 @@
 # tests/golden/outline for outline,
 # tests/data for fixtures, which replaces tests/data/synthetic, and for indexes);
 # the data
-# directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
-# the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
+# directory (LASRUST_DATA, default data/ in the repository) read-only at /data;
+# the directory of runs (LASRUST_RUNS, default <data directory>/reference/runs)
 # at /runs. The
 # container runs as the calling user, so that the files it writes are theirs,
 # and is removed when it exits.
-# LASR_RS_CPUS, when set, is passed to --cpuset-cpus (for example 0 to pin
+# LASRUST_CPUS, when set, is passed to --cpuset-cpus (for example 0 to pin
 # the run to one CPU).
 set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-image=${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:c16f7aa9}
-data=${LASR_RS_DATA:-$repo/data}
-runs=${LASR_RS_RUNS:-$data/reference/runs}
+image=${LASRUST_REFERENCE_IMAGE:-lasr-rs-reference:c16f7aa9}
+data=${LASRUST_DATA:-$repo/data}
+runs=${LASRUST_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
     sed -n '2,/^# Mounts/{/^# Mounts/!p}' "$0" >&2
@@ -154,8 +154,8 @@ set -- -v "$repo:/work:ro"
 if [ -n "$writable" ]; then
     set -- "$@" -v "$repo/$writable:/work/$writable"
 fi
-if [ -n "${LASR_RS_CPUS:-}" ]; then
-    set -- "$@" --cpuset-cpus "$LASR_RS_CPUS"
+if [ -n "${LASRUST_CPUS:-}" ]; then
+    set -- "$@" --cpuset-cpus "$LASRUST_CPUS"
 fi
 if [ -t 0 ] && [ -t 1 ]; then
     set -- "$@" -it
@@ -163,11 +163,11 @@ fi
 
 # shellcheck disable=SC2086 # $cmd and $args are split on purpose
 exec docker run --rm --platform linux/amd64 "$@" \
-    --name "lasr-rs-reference-$step-$$" \
+    --name "lasrust-reference-$step-$$" \
     --user "$(id -u):$(id -g)" \
     -e HOME=/tmp \
-    -e LASR_RS_REFERENCE_IMAGE="$image" \
-    -e LASR_RS_REFERENCE_IMAGE_ID="$image_id" \
+    -e LASRUST_REFERENCE_IMAGE="$image" \
+    -e LASRUST_REFERENCE_IMAGE_ID="$image_id" \
     -v "$data:/data:ro" \
     -v "$runs:/runs" \
     -w /work \

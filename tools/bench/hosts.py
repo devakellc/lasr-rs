@@ -6,7 +6,7 @@
         [--seconds 3600] [--tiles NAME=FILE]
     python3 tools/bench/hosts.py tables LOG
 
-The runs are those of crates/lasr-io/src/scheduler/hosts.rs, with the defaults of the
+The runs are those of crates/lasrust-io/src/scheduler/hosts.rs, with the defaults of the
 product, against tiles of the datasets of the remote benchmark, as a public server
 gives them to anybody:
 
@@ -48,7 +48,7 @@ from readers import table
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ("headers", "slow", "stops", "absent", "long")
 NOAA = "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid12b/10418"
-AGENT = "lasr-rs-fetch/1"
+AGENT = "lasrust-fetch/1"
 # So many tiles and pages at most; and the least points of a tile, which has 16 KiB then.
 TILES, PAGES, POINTS = 3000, 12, 20_000
 
@@ -102,7 +102,7 @@ def ended(begun: list):
 def run(arguments) -> None:
     os.chdir(ROOT)
     given = dict(pair.split("=", 1) for pair in arguments.tiles)
-    build = ["cargo", "test", "--release", "-p", "lasr-io", "--lib"]
+    build = ["cargo", "test", "--release", "-p", "lasrust-io", "--lib"]
     subprocess.run([*build, "--no-run"], check=True)
     failed, begun = False, []
     with ended(begun), tempfile.TemporaryDirectory() as work, open(arguments.log, "x", encoding="utf-8") as log:

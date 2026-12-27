@@ -63,7 +63,7 @@ judged all
 export JUDGED_BY=night
 mkdir "$1"
 OUT=$(cd "$1" && pwd)
-TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
+TILES=${2:-${LASRUST_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 [ -z "${CHECKED:-}" ] || CHECKED=$(realpath "$CHECKED")
 [ -z "${OCTREE:-}" ] || OCTREE=$(realpath "$OCTREE")
@@ -89,7 +89,7 @@ fi
 # What the machine lacks, all of it at once. A trial, on CPUs that are given, may run beside others.
 python3 tools/bench/machine.py check "${pieces[@]}" --data "$TILES" --out "$OUT" \
     ${OCTREE:+--octree "$OCTREE"} ${OFFLINE:+--offline} ${CPUS:+--busy} || missing "the lines above say what is missing"
-[ -d "${LASR_RS_DATA:-}/replay" ] || echo "without the replay (QR-4): no \$LASR_RS_DATA/replay" >&2
+[ -d "${LASRUST_DATA:-}/replay" ] || echo "without the replay (QR-4): no \$LASRUST_DATA/replay" >&2
 
 # After Ctrl-C the piece that ran has ended, and no other begins.
 left=("${pieces[@]}")
@@ -105,9 +105,9 @@ stopped() {
 trap stopped INT
 
 # Nothing is begun before this line, and nothing is measured before the builds are done.
-cargo build --release -p lasr-cli -p lasr-engine -p lasr-io --examples --bins
-cargo test --release -p lasr-engine --test runs --no-run
-cargo test --release -p lasr-io --lib --no-run
+cargo build --release -p lasrust-cli -p lasrust-engine -p lasrust-io --examples --bins
+cargo test --release -p lasrust-engine --test runs --no-run
+cargo test --release -p lasrust-io --lib --no-run
 
 status=0
 ends=()
@@ -135,7 +135,7 @@ measure() {
 # The readers of phase 1 take a file and not a directory, and print their log.
 readers() {
     local name=readers
-    work=$(mktemp -d "${WORK_IN:-/dev/shm}/lasr-rs-readers-XXXXXX")
+    work=$(mktemp -d "${WORK_IN:-/dev/shm}/lasrust-readers-XXXXXX")
     mkdir "$OUT/$name"
     if cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz" "$work" &&
         LASR_IMAGE=${LASR_IMAGE:-lasr-rs-reference:c16f7aa9} PARTS="setup selftest checks series paired" \

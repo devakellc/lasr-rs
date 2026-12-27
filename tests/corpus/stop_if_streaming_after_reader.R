@@ -10,7 +10,7 @@
 # or the coverage box given at parse time before any; bcts_1 counts whole in
 # that coverage box, bcts_3 and bcts_4 fall outside the box of bcts_2 and
 # count as buffer (V18)
-# Deviations: V18: the summary, 1,355,607 points in lasR, 823,945 in lasr-rs
+# Deviations: V18: the summary, 1,355,607 points in lasR, 823,945 in lasrust
 # [/0/summary/npoints, /0/summary/nsingle, /0/summary/nwithheld,
 # /0/summary/nsynthetic, /0/summary/npoints_per_return,
 # /0/summary/npoints_per_class, /0/summary/z_histogram,

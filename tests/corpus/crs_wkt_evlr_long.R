@@ -8,7 +8,7 @@
 # the first 34,466 bytes of it into an ordinary record (V53)
 # Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [wkt_evlr_long.las#header:guid, wkt_evlr_long.las#header:file_source_id];
-# V53: the record of 34,466 bytes that lasR writes, where lasr-rs writes the
+# V53: the record of 34,466 bytes that lasR writes, where lasrust writes the
 # whole WKT into an extended record, which makes the file LAS 1.4, and with it
 # the header size, the number of variable-length records and the offset to the
 # point data [wkt_evlr_long.las#records,

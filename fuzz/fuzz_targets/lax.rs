@@ -9,5 +9,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::lax::index(data, lasr_fuzz::meter::peak);
+    lasrust_fuzz::lax::index(data, lasrust_fuzz::meter::peak);
 });

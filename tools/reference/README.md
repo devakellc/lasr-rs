@@ -13,7 +13,7 @@ without any tool (spec VF-1, VF-2).
 | [lasr_run.py](lasr_run.py) | The driver: runs one JSON pipeline, writes the result JSON |
 | [corpus.R](corpus.R), [corpus.py](corpus.py) | Write the JSON of the corpus with lasR's own functions |
 | [run_corpus.py](run_corpus.py) | Runs the corpus through lasR, with a manifest |
-| [deviation_cells.py](deviation_cells.py) | Lists the raster cells in which lasr-rs is expected to differ from lasR, into `tests/corpus/cells` |
+| [deviation_cells.py](deviation_cells.py) | Lists the raster cells in which lasrust is expected to differ from lasR, into `tests/corpus/cells` |
 | [golden.py](golden.py) | Converts the outputs of a run into `tests/golden`, with the deviations of each case |
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [raster_filter_cases.cpp](raster_filter_cases.cpp), [raster_filter_cases.py](raster_filter_cases.py) | Filter rasters with lasR's own `focal` and `pit_fill`, into `tests/golden/raster_filters` |
@@ -32,16 +32,16 @@ without any tool (spec VF-1, VF-2).
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
-| [info.py](info.py) | Compares the golden files of `lasr info --json`, `tests/golden/info`, with `pdal info` |
+| [info.py](info.py) | Compares the golden files of `lasrust info --json`, `tests/golden/info`, with `pdal info` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
-| [cog.py](cog.py) | Validates Cloud Optimized GeoTIFF files that lasr-rs wrote, and compares their overviews with those that GDAL makes, into `tests/golden/cog` |
-| [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
-| [outline.py](outline.py) | Records what GDAL finds of outlines of triangles that lasr-rs made, into `tests/golden/outline` |
-| [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
-| [geojson.py](geojson.py) | Records what GDAL reads from GeoJSON files that lasr-rs wrote, what it takes for their CRS and how large a feature it reads, into `tests/golden/geojson` |
-| [flatgeobuf.py](flatgeobuf.py) | Records what GDAL reads from FlatGeobuf files that lasr-rs wrote, and what it finds in them through their index, into `tests/golden/flatgeobuf` |
-| [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
+| [cog.py](cog.py) | Validates Cloud Optimized GeoTIFF files that lasrust wrote, and compares their overviews with those that GDAL makes, into `tests/golden/cog` |
+| [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasrust wrote, into `tests/golden/geotiff` |
+| [outline.py](outline.py) | Records what GDAL finds of outlines of triangles that lasrust made, into `tests/golden/outline` |
+| [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasrust reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
+| [geojson.py](geojson.py) | Records what GDAL reads from GeoJSON files that lasrust wrote, what it takes for their CRS and how large a feature it reads, into `tests/golden/geojson` |
+| [flatgeobuf.py](flatgeobuf.py) | Records what GDAL reads from FlatGeobuf files that lasrust wrote, and what it finds in them through their index, into `tests/golden/flatgeobuf` |
+| [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasrust wrote, into `tests/golden/written` |
 | [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
@@ -90,11 +90,11 @@ corpus results, golden files, cells, grid and inputs. BuildKit warns that
 The reference moved from `devel` at `d106d8a4` to `v0.23` on 2026-12-21
 (plan 2.2, work package P1-0). The image of the old commit,
 `lasr-rs-reference:d106d8a4` (1,453,797,078 bytes), is kept on the
-development machine, with its run in `$LASR_RS_DATA/reference/runs`; the run
-of the new image is in `$LASR_RS_DATA/reference/runs-v0.23`. To move the
+development machine, with its run in `$LASRUST_DATA/reference/runs`; the run
+of the new image is in `$LASRUST_DATA/reference/runs-v0.23`. To move the
 reference again: change `LASR_COMMIT` in the `Dockerfile` and the default
 tag of `build.sh`, `run.sh` and the nightly workflow, build, run the corpus
-into a new `LASR_RS_RUNS`, compare the two manifests case by case, and
+into a new `LASRUST_RUNS`, compare the two manifests case by case, and
 explain every case whose outcome, result, outputs or cells changed.
 
 ### The driver
@@ -119,9 +119,9 @@ The R package is still needed: its functions build the pipelines.
 
 From the root of the repository, with the data directory of
 [tests/data/README.md](../../tests/data/README.md) filled
-(`python3 tools/data/fetch.py --group lasr`). `LASR_RS_DATA` points to it
-(default `data/`); the runs go to `LASR_RS_RUNS` (default
-`$LASR_RS_DATA/reference/runs`).
+(`python3 tools/data/fetch.py --group lasr`). `LASRUST_DATA` points to it
+(default `data/`); the runs go to `LASRUST_RUNS` (default
+`$LASRUST_DATA/reference/runs`).
 
 ```sh
 tools/reference/build.sh                 # build the image (5 minutes)
@@ -164,7 +164,7 @@ tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
 tools/reference/run.sh laz --check       # fail if it would change
 tools/reference/run.sh copc              # tests/golden/copc from lasR and PDAL
 tools/reference/run.sh copc --check      # fail if it would change
-tools/reference/run.sh info              # compare lasr info with pdal info
+tools/reference/run.sh info              # compare lasrust info with pdal info
 tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
@@ -192,12 +192,12 @@ tools/reference/run.sh flatgeobuf        # the same of FlatGeobuf files
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
-LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
+LASRUST_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
 ```
 
 `build.sh` takes `JOBS` (parallel compile jobs, default 8) and
-`LASR_RS_REFERENCE_IMAGE` (the tag); `run.sh` takes the same tag, and
-`LASR_RS_CPUS`, passed to `docker run --cpuset-cpus`. Nothing is pushed to a
+`LASRUST_REFERENCE_IMAGE` (the tag); `run.sh` takes the same tag, and
+`LASRUST_CPUS`, passed to `docker run --cpuset-cpus`. Nothing is pushed to a
 registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
@@ -224,8 +224,8 @@ To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
 takes about a minute.
 
 `golden --check` regenerates the golden files into
-`$LASR_RS_RUNS/golden-check/golden` and lists the files that differ in
-`$LASR_RS_RUNS/golden-check/differences.txt`. It compares the numbers of
+`$LASRUST_RUNS/golden-check/golden` and lists the files that differ in
+`$LASRUST_RUNS/golden-check/differences.txt`. It compares the numbers of
 `result.json` exactly but for `area`, `density` and `pulse_density`, within a
 relative 1e-12, because lasR merges the areas of chunks in the order threads
 finish or files are listed; every other file is compared byte for byte,
@@ -266,7 +266,7 @@ thread, and has the class `LASRregiongrowing` grow the crowns again from these
 heights and seeds, and from ones that the script makes (spec FX-33). It needs no
 run of the corpus and takes some 20 seconds. With `time` as its argument the
 program prints how long lasR takes for a raster that
-`crates/lasr-algo/examples/crowns.rs` writes.
+`crates/lasrust-algo/examples/crowns.rs` writes.
 
 `csf` compiles `csf_cases.cpp` with the same compiler and flags, links it with
 the `lasR.so` of the R package of the image, and has the class `CSF` of
@@ -307,7 +307,7 @@ takes a few seconds.
 vendors, in the container, and asks them for the intervals of 71 regions of
 each file that has an index (spec IO-48; the format is in
 [tests/golden/README.md](../../tests/golden/README.md)). lasR writes the
-indexes of the benchmark tiles, which have none, in `$LASR_RS_RUNS/lax`,
+indexes of the benchmark tiles, which have none, in `$LASRUST_RUNS/lax`,
 beside links to the tiles. The step then runs lasR on 16 indexes that are
 damaged or do not fit their file; one of them hangs lasR and is stopped after
 10 s. It needs no run of the corpus and takes about a minute, 20 s of it for
@@ -340,8 +340,8 @@ its file is kept from one run to the next, unless `--remake` is given. A
 damaged file on which PDAL does not end is given 20 seconds. It needs no run
 of the corpus and takes half a minute.
 
-`info` changes no golden file of `lasr info --json`: `tests/golden/info` holds
-what lasr-rs prints, written by a test of `lasr-cli`. The step reads with `pdal
+`info` changes no golden file of `lasrust info --json`: `tests/golden/info` holds
+what lasrust prints, written by a test of `lasrust-cli`. The step reads with `pdal
 info --metadata` every source those files list, and fails when the kind,
 version, point format, count, a scale, an offset, a record, an EPSG code or the
 name of the linear unit is another, or an edge of the bounds beyond the 10
@@ -357,57 +357,57 @@ values in `tests/golden/info/pdal.json`, for which it needs the data directory;
 corpus and takes some seconds.
 
 `written` has lasR, PDAL, `laszip` and `lasinfo` read the files of
-`tests/golden/written`, which the writer of lasr-rs wrote (spec IO-31), and
+`tests/golden/written`, which the writer of lasrust wrote (spec IO-31), and
 records what they find. It neither makes those files nor checks that the
 writer still makes them, since the image has no Rust: with `--check` it reads
 the committed files again, and the guard on the writer is the test
-`other_programs_read_what_the_writer_wrote` of `lasr-io`, which compares its
-bytes with theirs. `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
+`other_programs_read_what_the_writer_wrote` of `lasrust-io`, which compares its
+bytes with theirs. `cargo test -p lasrust-io --test las -- --ignored write_the_written_files`
 writes them again. The COPC files among them (`copc_*.copc.laz`, IO-65) are
 those of the test of that name in `--test copc`, which writes them again with
 the same command. It needs no run of the corpus and takes about 20 seconds.
 
 `geotiff` has GDAL read the files of `tests/golden/geotiff`, which tests of
-`lasr-io` wrote (spec IO-55, IO-56, IO-58), with `GTIFF_REPORT_COMPD_CS=YES`,
+`lasrust-io` wrote (spec IO-55, IO-56, IO-58), with `GTIFF_REPORT_COMPD_CS=YES`,
 and records the cells, the names, the CRS and every message of GDAL in
 `gdal.json`. As with `written`, the image cannot check that the writer still
-makes those files: tests of `lasr-io` compare its bytes with them, and what
-GDAL read with what was written. `cargo test -p lasr-io --lib --test geotiff --
+makes those files: tests of `lasrust-io` compare its bytes with them, and what
+GDAL read with what was written. `cargo test -p lasrust-io --lib --test geotiff --
 --ignored write_the_geotiff_files` writes them again. It needs no run of the
 corpus and takes about 20 seconds.
 
 It records as well which codes of EPSG are vertical CRS for GDAL, and which
-codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
+codes of GeoTIFF 1.0 it reads as others: a test of `lasrust-io` holds the tables of
 the writer against them.
 
-`cog` needs files that are not kept: `cargo test -p lasr-io --test geotiff --
+`cog` needs files that are not kept: `cargo test -p lasrust-io --test geotiff --
 --ignored write_the_cog_files` writes them into `target/cog`, and `cargo test -p
-lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs` those that
+lasrust-engine --test rasters -- --ignored write_the_cog_files_of_runs` those that
 the stage `write_cog` writes in runs. It needs both. It runs the script
 of GDAL that validates Cloud Optimized GeoTIFF files on each, has the COG driver
 of GDAL make one of the same raster with the options of lasR and the same
 resampling method, and counts the cells of the overviews that differ, bit for
 bit (spec IO-60). The digests of the files are in `gdal.json`, against which a
-test of `lasr-io` holds what the writer writes.
+test of `lasrust-io` holds what the writer writes.
 
 `outline` has GDAL check the polygons of `tests/golden/outline/outlines.txt`,
-which a test of `lasr-algo` wrote (spec FX-34), and records whether each is valid,
-its parts, holes and area. `cargo test -p lasr-algo --test outline_golden --
+which a test of `lasrust-algo` wrote (spec FX-34), and records whether each is valid,
+its parts, holes and area. `cargo test -p lasrust-algo --test outline_golden --
 --ignored` writes them again. It takes a second.
 
 `geotiff_read` has GDAL write small rasters with each layout, compression,
 predictor, byte order and sample type of IO-59, and some that are refused, and
 records the size, the place, the EPSG code and the SHA-256 of the cells of each
-band as `f32`, with -9999 where GDAL's mask says no data. Tests of `lasr-io` read
+band as `f32`, with -9999 where GDAL's mask says no data. Tests of `lasrust-io` read
 the files and compare; the files are seeds of the fuzz target `geotiff_read`.
 
 `geojson` has GDAL read the files of `tests/golden/geojson`, which a test of
-`lasr-io` wrote (spec IO-62): the geometries with their numbers, whether GEOS
+`lasrust-io` wrote (spec IO-62): the geometries with their numbers, whether GEOS
 finds them valid, the attributes, the CRS and every message. It records as well
 what GDAL takes for the CRS with each member `crs` and without one, and the
 largest feature with which it opens a file. As with `geotiff`, tests of
-`lasr-io` compare the writer with the files, and what GDAL read with what was
-written. `cargo test -p lasr-io --test geojson -- --ignored
+`lasrust-io` compare the writer with the files, and what GDAL read with what was
+written. `cargo test -p lasrust-io --test geojson -- --ignored
 write_the_geojson_files` writes them again. It needs no run of the corpus and
 takes about 10 seconds.
 
@@ -429,13 +429,13 @@ shape is not in the specification; the nightly job runs it so.
 
 ## What a run leaves
 
-`$LASR_RS_RUNS/manifest.json` records the lasR commit, the image tag and
+`$LASRUST_RUNS/manifest.json` records the lasR commit, the image tag and
 identifier, the versions of the tools, the CPUs the run could use, the
 SHA-256 and size of every input (with its placeholder), and per case: the
 exit status, its outcome (`ok`, `error` or `crash`), the outcome its header
 expects (`Expect:`, with a part of the error message or the signal) and
 whether they match, the time, lasR's error message, the files written and
-the files lasR wrote beside its inputs. `$LASR_RS_RUNS/<id>/` holds the
+the files lasR wrote beside its inputs. `$LASRUST_RUNS/<id>/` holds the
 pipeline as run, `result.json`, `error.txt`, `stdout.txt`, `stderr.txt` and
 `out/`.
 

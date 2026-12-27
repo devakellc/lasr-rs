@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/noise: the points that lasR's `classify_with_sor` and
-`classify_with_ipf` classify, for the tests of the kernels of lasr-algo (spec
+`classify_with_ipf` classify, for the tests of the kernels of lasrust-algo (spec
 FX-23, FX-24).
 
 Run inside the reference image, through run.sh:

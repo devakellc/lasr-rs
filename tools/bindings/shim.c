@@ -1,8 +1,8 @@
-/* What a package of R needs in C to run a pipeline of lasr-rs through its C interface:
+/* What a package of R needs in C to run a pipeline of lasrust through its C interface:
    run.sh compiles it with `R CMD SHLIB`, and shim.R calls it. The rules are in
    docs/c-interface.md. */
 
-#include "lasr.h"
+#include "lasrust.h"
 
 #include <R.h>
 #include <Rinternals.h>
@@ -10,7 +10,7 @@
 /* R calls this when a jump left the function below before its end: an error of R, or
    memory that it does not have. */
 static void forget(SEXP handle) {
-    lasr_run_free(R_ExternalPtrAddr(handle));
+    lasrust_run_free(R_ExternalPtrAddr(handle));
     R_ClearExternalPtr(handle);
 }
 
@@ -33,7 +33,7 @@ static void check(SEXP text, const char *what) {
 /* Runs the pipeline of a file, calls `show` with the JSON of each event, and gives the
    kind, the result, the error, and whether the user interrupted it. When `show` gives
    FALSE it is stopped too, and that is no interrupt. */
-SEXP lasr_shim_run(SEXP file, SEXP options, SEXP show) {
+SEXP lasrust_shim_run(SEXP file, SEXP options, SEXP show) {
     check(file, "the name of the pipeline");
     if (!isNull(options))
         check(options, "the JSON of the options");
@@ -43,16 +43,16 @@ SEXP lasr_shim_run(SEXP file, SEXP options, SEXP show) {
     SEXP list = PROTECT(allocVector(VECSXP, 4));
     R_RegisterCFinalizerEx(handle, forget, TRUE);
 
-    lasr_pipeline *pipeline = lasr_pipeline_from_file(path);
-    lasr_run *run = lasr_run_start(pipeline, given);
-    lasr_pipeline_free(pipeline);
+    lasrust_pipeline *pipeline = lasrust_pipeline_from_file(path);
+    lasrust_run *run = lasrust_run_start(pipeline, given);
+    lasrust_pipeline_free(pipeline);
     R_SetExternalPtrAddr(handle, run);
 
     int32_t next;
     const char *event;
     int stopped = 0, interrupted = 0;
-    while ((next = lasr_run_next(run, 100, &event)) != LASR_ENDED) {
-        if (next == LASR_EVENT && !stopped) {
+    while ((next = lasrust_run_next(run, 100, &event)) != LASRUST_ENDED) {
+        if (next == LASRUST_EVENT && !stopped) {
             /* Whether an interrupt left `show` by a jump; its errors stay in shim.R. */
             int jumped = 0;
             SEXP text = PROTECT(ScalarString(mkCharCE(event, CE_UTF8)));
@@ -65,12 +65,12 @@ SEXP lasr_shim_run(SEXP file, SEXP options, SEXP show) {
         if (!stopped && !R_ToplevelExec(look, NULL))
             stopped = interrupted = 1;
         if (stopped)
-            lasr_run_stop(run);
+            lasrust_run_stop(run);
     }
 
-    SET_VECTOR_ELT(list, 0, ScalarInteger(lasr_run_kind(run)));
-    keep(list, 1, lasr_run_result(run));
-    keep(list, 2, lasr_run_error(run));
+    SET_VECTOR_ELT(list, 0, ScalarInteger(lasrust_run_kind(run)));
+    keep(list, 1, lasrust_run_result(run));
+    keep(list, 2, lasrust_run_error(run));
     SET_VECTOR_ELT(list, 3, ScalarLogical(interrupted));
     forget(handle);
     UNPROTECT(2);

@@ -1,5 +1,5 @@
 """Runs a pipeline through the C interface by `ctypes`, as a module of Python could
-(P6c-2). $LASR is the shared library. The rules are in docs/c-interface.md."""
+(P6c-2). $LASRUST is the shared library. The rules are in docs/c-interface.md."""
 import json
 import os
 import sys
@@ -18,30 +18,30 @@ class Run(c_void_p):
         """Stops it if it goes on, waits for its end and frees it. A second call does
         nothing."""
         run, self.value = self.value, None
-        library.lasr_run_free(run)
+        library.lasrust_run_free(run)
 
     __del__ = close
 
 
 # CDLL lets go of the lock of the interpreter while a function runs.
-library = CDLL(os.environ["LASR"])
+library = CDLL(os.environ["LASRUST"])
 for name, gives, *takes in (
-    ("lasr_pipeline_from_file", c_void_p, c_char_p),
-    ("lasr_pipeline_free", None, c_void_p),
-    ("lasr_run_start", Run, c_void_p, c_char_p),
-    ("lasr_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
-    ("lasr_run_stop", None, c_void_p),
-    ("lasr_run_kind", c_int32, c_void_p),
-    ("lasr_run_result", c_char_p, c_void_p),
-    ("lasr_run_error", c_char_p, c_void_p),
-    ("lasr_run_free", None, c_void_p),
+    ("lasrust_pipeline_from_file", c_void_p, c_char_p),
+    ("lasrust_pipeline_free", None, c_void_p),
+    ("lasrust_run_start", Run, c_void_p, c_char_p),
+    ("lasrust_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
+    ("lasrust_run_stop", None, c_void_p),
+    ("lasrust_run_kind", c_int32, c_void_p),
+    ("lasrust_run_result", c_char_p, c_void_p),
+    ("lasrust_run_error", c_char_p, c_void_p),
+    ("lasrust_run_free", None, c_void_p),
 ):
     function = getattr(library, name)
     function.restype, function.argtypes = gives, takes
 
 
 def told(event):
-    """What `lasr run` prints of an event that is no progress."""
+    """What `lasrust run` prints of an event that is no progress."""
     return event["text"] if event["kind"] == "text" else f"{event['kind']}: {event['text']}"
 
 
@@ -65,15 +65,15 @@ def run_pipeline(path, options=None, show=show_event):
     options = json.dumps(options or {}).encode()
     run = None  # an empty Run would lose a Ctrl-C that comes while it goes
     try:
-        pipeline = library.lasr_pipeline_from_file(name)
-        run = library.lasr_run_start(pipeline, options)
-        library.lasr_pipeline_free(pipeline)
+        pipeline = library.lasrust_pipeline_from_file(name)
+        run = library.lasrust_run_start(pipeline, options)
+        library.lasrust_pipeline_free(pipeline)
         event = c_char_p()
-        while (came := library.lasr_run_next(run, 100, byref(event))) != ENDED:
+        while (came := library.lasrust_run_next(run, 100, byref(event))) != ENDED:
             if came == EVENT:
                 show(json.loads(event.value))
-        result, error = library.lasr_run_result(run), library.lasr_run_error(run)
-        return Ran(library.lasr_run_kind(run), result and result.decode(), error and error.decode())
+        result, error = library.lasrust_run_result(run), library.lasrust_run_error(run)
+        return Ran(library.lasrust_run_kind(run), result and result.decode(), error and error.decode())
     finally:
         if run:
             run.close()

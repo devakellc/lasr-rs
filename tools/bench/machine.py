@@ -42,6 +42,7 @@ if sys.version_info < (3, 11):
     sys.exit(f"Python 3.11 or later is needed, and this is {sys.version.split()[0]}")
 
 ROOT = Path(__file__).resolve().parents[2]
+# lasr-rs is the name that lasrust had: of these images, and in the logs (D484).
 IMAGE = os.environ.get("LASR_IMAGE", "lasr-rs-reference:c16f7aa9")
 EPT_IMAGE = os.environ.get("LASR_EPT_IMAGE", "lasr-rs-ept:67b1cb14")
 COPC_IMAGE = os.environ.get("LASR_COPC_IMAGE", "lasr-rs-copc:4c33c16a")
@@ -106,7 +107,7 @@ def container(command: list):
     end it. Any other command stays as it is."""
     command, name = list(command), None
     if "docker" in command and command[command.index("docker") + 1] == "run":
-        name = f"lasr-rs-{os.getpid()}-{next(STARTED)}"
+        name = f"lasrust-{os.getpid()}-{next(STARTED)}"
         at = command.index("docker") + 2
         command[at:at] = ["--name", name]
     try:
@@ -306,7 +307,7 @@ def docker(images: dict, cpu: int) -> list:
         return lacks
     # The two ways in which a docker of another kind, as that of a desktop, would spoil a
     # measurement: it does not see the files, or its containers do not count their time.
-    with tempfile.TemporaryDirectory(prefix="lasr-rs-check-", dir=WORK_IN) as work:
+    with tempfile.TemporaryDirectory(prefix="lasrust-check-", dir=WORK_IN) as work:
         Path(work, "seen").write_text("seen", "utf-8")
         done = run("run", "--rm", "--network", "none", "--mount", f"type=bind,src={work},dst={work},readonly", IMAGE,
                    "taskset", "-c", str(cpu), "sh", "-c",
@@ -330,7 +331,7 @@ def begun(pieces: list) -> list:
     files that are no tiles: nothing is built or measured."""
     lacks = []
     for name, parts in dict.fromkeys(one for piece in pieces for one in SCRIPTS.get(piece, ())):
-        with tempfile.TemporaryDirectory(prefix="lasr-rs-check-", dir=WORK_IN, ignore_cleanup_errors=True) as work:
+        with tempfile.TemporaryDirectory(prefix="lasrust-check-", dir=WORK_IN, ignore_cleanup_errors=True) as work:
             for entry in json.loads((ROOT / "tools/data/manifest.json").read_text("utf-8"))["files"]:
                 if entry["group"] == "benchmark":
                     Path(work, Path(entry["path"]).name).write_bytes(b"no tile")
@@ -386,7 +387,7 @@ def check(arguments) -> int:
         if not shutil.which(program):
             lacks.append(f"no program {program}")
     if not shutil.which((os.environ.get("CC") or "cc").split()[0]):
-        lacks.append("no C compiler, cc, which a build of lasr-rs needs")
+        lacks.append("no C compiler, cc, which a build of lasrust needs")
     if not importlib.util.find_spec("resource"):
         lacks.append("Python's module resource")
     allowed = os.sched_getaffinity(0)
@@ -442,7 +443,7 @@ def main() -> None:
     one.add_argument("threads", type=int)
     two = commands.add_parser("check")
     two.add_argument("pieces", nargs="*", metavar="PIECE", help=", ".join(NEEDS))
-    two.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', ROOT / 'data')}/benchmark")
+    two.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', ROOT / 'data')}/benchmark")
     two.add_argument("--out", default=".")
     two.add_argument("--octree")
     two.add_argument("--offline", action="store_true")

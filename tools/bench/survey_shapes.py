@@ -1,4 +1,4 @@
-"""Points in the shapes of surveys, for the example `delaunay` of lasr-algo.
+"""Points in the shapes of surveys, for the example `delaunay` of lasrust-algo.
 
     survey_shapes.py SHAPE N OUT [--ordered]
 

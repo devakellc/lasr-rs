@@ -1,4 +1,4 @@
-# Runs one file of lasR's own R tests, through lasR or through lasr-rs:
+# Runs one file of lasR's own R tests, through lasR or through lasrust:
 #   Rscript tests.R lasr|ours test-x.R
 # Appends to $RESULTS a line for each test: file, name, status (pass, fail, skip, or
 # text when it fails by the words of errors alone), why.

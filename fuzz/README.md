@@ -1,6 +1,6 @@
 # Fuzz targets
 
-The fuzz targets of lasr-rs (QR-8), a package outside the workspace. The job
+The fuzz targets of lasrust (QR-8), a package outside the workspace. The job
 `fuzz` of [nightly.yml](../.github/workflows/nightly.yml) runs each of them
 with [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) and libFuzzer on a
 nightly toolchain, both pinned there.

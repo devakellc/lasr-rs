@@ -14,11 +14,11 @@ engine.sh is the measurement of record: it builds, runs every part and prints th
 tables. The rest is for trials and for a part of it.
 
 `run` adds a line of JSON for each process to LOG. It needs the release builds of
-the examples `run` of lasr-engine and `readers` of lasr-io, the four benchmark
+the examples `run` of lasrust-engine and `readers` of lasrust-io, the four benchmark
 tiles in DIRECTORY, on a memory file system for a measurement of record, and docker
 with the image of tools/reference for lasR (tools/bench/engine.R):
 
-    cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
+    cargo build --release -p lasrust-engine --example run --example split -p lasrust-io --example readers
     sg docker -c 'python3 tools/bench/engine.py run NAME.log --data /dev/shm/tiles'
 
 Before anything is timed it checks that both give the same points: the number of
@@ -46,7 +46,7 @@ that what is compared ran at nearly the same time:
 - split: the four tiles as one COPC file, whose chunk is cut into pieces of 2, 8 and 32
   million points at most (EN-12, OQ-7), with 4 and 16 threads: a DTM, and the noise of
   `classify_with_sor` with a raster of what is left. The stages run here, by the example
-  `split` of lasr-engine, since no option of `lasr` sets the target. FILE is made
+  `split` of lasrust-engine, since no option of `lasrust` sets the target. FILE is made
   beforehand, at any hour, by `octree`, in some ten minutes, with 25 GB of memory;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
   beside what was estimated, with 16 threads, in five runs (QR-7);
@@ -1009,12 +1009,12 @@ def tell_rounds(log) -> None:
 
 def tell_codecs(cells, cpu) -> None:
     """How rasters are written, and what part of the CPU time of a run that is."""
-    print("`lasr` writes rasters as Deflate, level 6, and lasR as ZSTD, level 9; neither can write as "
+    print("`lasrust` writes rasters as Deflate, level 6, and lasR as ZSTD, level 9; neither can write as "
           "the other.")
     if cells and "zstd_cpu_s" in cells:
         times = [float(cells[f"{name}_cpu_s"]) for name in ("deflate", "zstd")]
         part = "" if not cpu else f", {100 * times[0] / cpu:.2f} and {100 * times[1] / cpu:.2f} % of the " \
-                                  f"{cpu:.1f} s of a run of `lasr` on the fewest threads"
+                                  f"{cpu:.1f} s of a run of `lasrust` on the fewest threads"
         print(f"GDAL took {times[0]:.3f} and {times[1]:.3f} s of CPU to write the same cells so{part}.")
     print()
 
@@ -1110,7 +1110,7 @@ def main() -> None:
     one.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
     one.add_argument("--rounds", type=int, default=7)
     one.add_argument("--threads", nargs="+", type=int)
-    one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    one.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
     one.add_argument("--lean", action="store_true", help="only what a target asks for")
     one.add_argument("--checked", metavar="LOG", help="an earlier run that compared the points")
@@ -1118,10 +1118,10 @@ def main() -> None:
     one.add_argument("--octree", metavar="FILE", help="the four tiles as one COPC file, for the part split")
     four = commands.add_parser("octree", help="make that file")
     four.add_argument("file")
-    four.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    four.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', 'data')}/benchmark")
     five = commands.add_parser("cut", help="make the tiles for a trial, a million points of each")
     five.add_argument("directory")
-    five.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    five.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', 'data')}/benchmark")
     three = commands.add_parser("checked", help="whether a log can be given to --checked")
     three.add_argument("log")
     three.add_argument("--data", required=True)

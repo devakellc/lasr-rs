@@ -3,7 +3,7 @@
 #
 #   sg docker -c 'tools/bench/engine.sh OUT [TILES]'
 #
-# TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It takes
+# TILES holds the four benchmark tiles, $LASRUST_DATA/benchmark by default. It takes
 # three and a quarter hours, by an estimate from trials, on the machine of docs/benchmarks.md,
 # and needs that machine alone; docker with the image of tools/reference; 5 GB in
 # /dev/shm, or the directory WORK_IN, where the tiles are copied, and 15 GB of memory.
@@ -14,7 +14,7 @@
 # - OUT/engine.log, the log of tools/bench/engine.py, in which each part is whole
 #   once the script printed its last round: one tile (QR-1, QR-2) and the four tiles
 #   come first, in the first 80 minutes or so;
-# - OUT/replay.log, the replay of the remote query (QR-4), when $LASR_RS_DATA/replay
+# - OUT/replay.log, the replay of the remote query (QR-4), when $LASRUST_DATA/replay
 #   is there;
 # - OUT/tables.md, the tables for docs/benchmarks.md.
 #
@@ -48,16 +48,16 @@ mkdir "$1"
 OUT=$(cd "$1" && pwd)
 # After Ctrl-C nothing stays: what python3 started it ends itself, and the rest goes here.
 trap 'trap "" INT; [ ! -f "$OUT/engine.log" ] || echo "what was measured until then: python3 tools/bench/engine.py tables --cut $OUT/engine.log" >&2; echo "stopped by hand; to begin again, give another OUT" >&2; exit 130' INT
-TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
+TILES=${2:-${LASRUST_DATA:?set it, or give the directory of the tiles}/benchmark}
 cd "$(dirname "$0")/../.."
 # NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
 if [ -z "${NOTHING:-}" ] && [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
-[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-engine --example run --example split -p lasr-io --example readers
-[ -n "${NOTHING:-}" ] || cargo test --release -p lasr-engine --test runs --no-run
-WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-engine-XXXXXX)
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasrust-engine --example run --example split -p lasrust-io --example readers
+[ -n "${NOTHING:-}" ] || cargo test --release -p lasrust-engine --test runs --no-run
+WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasrust-engine-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
@@ -67,8 +67,8 @@ python3 tools/bench/engine.py run "$OUT/engine.log" ${NOTHING:+--nothing} --data
     --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean} ${CHECKED:+--checked "$CHECKED"} ${UNCHECKED:+--unchecked} \
     ${OCTREE:+--octree "$WORK/octree.copc.laz"}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
-if [ -d "${LASR_RS_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
-    timeout -k 30 3300 taskset -c "${CPUS:-$(python3 tools/bench/machine.py cpus 8)}" cargo test --release -p lasr-engine --test runs -- \
+if [ -d "${LASRUST_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
+    timeout -k 30 3300 taskset -c "${CPUS:-$(python3 tools/bench/machine.py cpus 8)}" cargo test --release -p lasrust-engine --test runs -- \
         --ignored --nocapture replay >"$OUT/replay.log" 2>&1 &
     # It has a group of its own, which Ctrl-C does not reach.
     replay=$!

@@ -1,7 +1,7 @@
-# The rectangles of write_lax through the index that lasr-rs put into the LAZ file:
+# The rectangles of write_lax through the index that lasrust put into the LAZ file:
 # the golden files are what lasR reads with it.
 #
-# Covers: an index of lasr-rs inside a LAZ file, read by lasR (IO-71)
+# Covers: an index of lasrust inside a LAZ file, read by lasR (IO-71)
 # Golden: yes
 # Deviations: none
 pipeline <- reader_rectangles(

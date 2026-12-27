@@ -14,15 +14,15 @@
 //! gives every record of the file and no other.
 //!
 //! It is the body of the target `lax` of the fuzz package, and it is
-//! compiled into the tests of `lasr-io` on stable as well
-//! (`crates/lasr-io/tests/lax/hostile.rs`), which run it over a deterministic
+//! compiled into the tests of `lasrust-io` on stable as well
+//! (`crates/lasrust-io/tests/lax/hostile.rs`), which run it over a deterministic
 //! loop of mutations of the fixtures. It uses nothing but the public
-//! interface of `lasr-io` and `lasr-core`, and `budget.rs`.
+//! interface of `lasrust-io` and `lasrust-core`, and `budget.rs`.
 
 use std::ops::Range;
 
-use lasr_core::grid::BoundingBox;
-use lasr_io::las::{Candidates, LaxFault, LaxIndex, Region, THRESHOLD};
+use lasrust_core::grid::BoundingBox;
+use lasrust_io::las::{Candidates, LaxFault, LaxIndex, Region, THRESHOLD};
 
 use super::budget::{Budget, Meter};
 

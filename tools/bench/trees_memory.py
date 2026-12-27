@@ -1,8 +1,8 @@
 """The memory of runs with the stages for trees and vectors, beside its plan.
 
-    trees_memory.py LASR DIR
+    trees_memory.py LASRUST DIR
 
-LASR is the program, DIR a directory with 5 GB free for the cloud and the outputs of one
+LASRUST is the program, DIR a directory with 5 GB free for the cloud and the outputs of one
 run at a time. The cloud is the same in every run: 160,000 points at random on 100 by
 100 m, among them 400 cones for trees, and 100 copies of that side by side, each up to
 1 cm higher or lower. Prints a row for each run, in MiB: the peak is what the system noted

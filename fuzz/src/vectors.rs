@@ -2,10 +2,10 @@
 //! writers of vectors, `geojson` and `flatgeobuf`. They depart from their layer
 //! at times.
 //!
-//! As the bodies, this file is compiled into the tests of `lasr-io`.
+//! As the bodies, this file is compiled into the tests of `lasrust-io`.
 
-use lasr_core::crs::Crs;
-use lasr_core::vector::{
+use lasrust_core::crs::Crs;
+use lasrust_core::vector::{
     Feature, Field, FieldType, FieldValue, Geometry, GeometryType, Layer, Polygon, Position,
 };
 

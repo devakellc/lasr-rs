@@ -1,5 +1,5 @@
 //! The bodies of the fuzz targets of the LAS reader (QR-8, IO-24): a file
-//! opened from arbitrary bytes, through the public interface of `lasr-io`
+//! opened from arbitrary bytes, through the public interface of `lasrust-io`
 //! on bytes in memory, and everything a caller can reach from it.
 //!
 //! The property is that nothing panics, hangs or allocates out of
@@ -19,20 +19,20 @@
 //! gives counts. Without one, only the size of the columns read is checked.
 //!
 //! This file is the body of the targets `las_open` and `las_read` of the
-//! fuzz package, and it is compiled into the tests of `lasr-io` on stable as
-//! well (`crates/lasr-io/tests/las/hostile.rs`), which run it over a
+//! fuzz package, and it is compiled into the tests of `lasrust-io` on stable as
+//! well (`crates/lasrust-io/tests/las/hostile.rs`), which run it over a
 //! deterministic loop of mutations of the fixtures. It uses nothing but the
-//! public interface of `lasr-io` and `lasr-core`, and `budget.rs`.
+//! public interface of `lasrust-io` and `lasrust-core`, and `budget.rs`.
 
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
 
-use lasr_core::cloud::PointCloud;
-use lasr_core::crs::MAX_PARSED_WKT;
-use lasr_core::schema::AttributeId;
-use lasr_io::las::{LasFile, Selected, Selection};
-use lasr_io::{ByteSource, Error, Location, MemorySource, WarningKind};
+use lasrust_core::cloud::PointCloud;
+use lasrust_core::crs::MAX_PARSED_WKT;
+use lasrust_core::schema::AttributeId;
+use lasrust_io::las::{LasFile, Selected, Selection};
+use lasrust_io::{ByteSource, Error, Location, MemorySource, WarningKind};
 
 use super::budget::{Budget, Meter};
 
@@ -322,7 +322,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
     };
     assert_eq!(whole.len() as u64, n, "the whole read");
     // What the points hold, without a meter: the check that the tests of
-    // `lasr-io` make on every platform.
+    // `lasrust-io` make on every platform.
     let columns = whole.columns().iter().map(|c| c.as_bytes().len());
     READ.check(
         "the columns read",

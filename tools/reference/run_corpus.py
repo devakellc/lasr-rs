@@ -342,8 +342,8 @@ def main() -> int:
         {
             "comment": "Written by tools/reference/run_corpus.py.",
             "lasr_commit": versions["lasr_commit"],
-            "image": os.environ.get("LASR_RS_REFERENCE_IMAGE", ""),
-            "image_id": os.environ.get("LASR_RS_REFERENCE_IMAGE_ID", ""),
+            "image": os.environ.get("LASRUST_REFERENCE_IMAGE", ""),
+            "image_id": os.environ.get("LASRUST_REFERENCE_IMAGE_ID", ""),
             "versions": versions,
             "cpus": cpus(),
             "date": datetime.datetime.now(datetime.timezone.utc).isoformat(

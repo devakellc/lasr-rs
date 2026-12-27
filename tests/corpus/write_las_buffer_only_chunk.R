@@ -6,7 +6,7 @@
 # Golden: yes
 # Shows: the chunk of bcts_4 reads only buffer points: lasR creates and lists
 # bcts_4_strip.las with 0 points (V35)
-# Deviations: V35: bcts_4_strip.las, a file of 0 points that lasr-rs does not
+# Deviations: V35: bcts_4_strip.las, a file of 0 points that lasrust does not
 # write, and the result that lists it [bcts_4_strip.las, /0/write_las]; V25:
 # the WKT record lasR adds, and with it bit 4 of the global encoding, the
 # number of records and the offset to the point data [bcts_3_strip.las#records,

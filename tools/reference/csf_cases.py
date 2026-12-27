@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/csf: what lasR's cloth simulation makes of clouds on one
-thread (spec ST-18), for the tests of lasr-algo.
+thread (spec ST-18), for the tests of lasrust-algo.
 
 Run inside the reference image, through run.sh:
 

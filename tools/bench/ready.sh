@@ -6,7 +6,7 @@ block='first the block "Each time you open a shell" of docs/benchmarks.md'
 # ready OUT: refuses settings that are empty or name nothing, as in a new shell, where
 # "$RUNS/exits" is /exits. Who gives a directory of his own needs no RUNS.
 ready() {
-    for name in RUNS LASR_RS_DATA; do
+    for name in RUNS LASRUST_DATA; do
         if [ -n "${!name+set}" ] && [ ! -d "${!name}" ]; then
             echo "not begun: $name, '${!name}', is no directory: $block" >&2
             exit 2

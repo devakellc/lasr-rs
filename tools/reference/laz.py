@@ -38,7 +38,7 @@ tests/data/synthetic, `<name>` its path with `/` replaced by `_`:
   synthetic fixtures, and 600 points made here (`flight`) whose GPS times
   repeat, step and jump, whose scanner channels alternate, with extra bytes;
 - laszip-items-refused: by the same writer, extra bytes in items of version
-  1, which lasR reads and lasr-rs refuses (spec V74).
+  1, which lasR reads and lasrust refuses (spec V74).
 
 The files of made/ are kept when under 100 KB, as golden.py keeps the
 outputs of lasR; the larger ones are made again by --check, which compares
@@ -398,7 +398,7 @@ def fixtures(scratch: Path) -> list:
     for path in sorted(DATA.rglob("*.laz")):
         relative = path.relative_to(DATA).as_posix()
         if path.parent.name == "las15":
-            continue  # LAS 1.5, which lasr-rs refuses (spec IO-22)
+            continue  # LAS 1.5, which lasrust refuses (spec IO-22)
         crate = path.parent.name == "laz-crate"
         read = relabelled(path, scratch) if crate else path
         s = summary(read, scratch)

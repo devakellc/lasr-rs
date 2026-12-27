@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Options of a run",
-  "description": "What lasr_engine::api takes as the options of a run (BN-1): the long names of the options of lasr run. null is as if the key were not there. Any other key is refused.",
+  "description": "What lasrust_engine::api takes as the options of a run (BN-1): the long names of the options of lasrust run. null is as if the key were not there. Any other key is refused.",
   "type": "object",
   "properties": {
     "threads": {

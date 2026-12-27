@@ -1,6 +1,6 @@
 //! The body of the fuzz target of the CRS (QR-8, DM-35, DM-36): arbitrary
 //! bytes as a WKT string, as the GeoTIFF key directory of a LAS file and as
-//! EPSG codes, through the public interface of `lasr-core`.
+//! EPSG codes, through the public interface of `lasrust-core`.
 //!
 //! The property is that nothing panics, hangs or allocates out of proportion
 //! to the input, and that what is extracted holds together: what was read is
@@ -13,15 +13,15 @@
 //! of the file; here every byte is text or a key.
 //!
 //! This file is the body of the target `crs` of the fuzz package, and it is
-//! compiled into the tests of `lasr-core` on stable as well
-//! (`crates/lasr-core/tests/crs_hostile.rs`). It uses nothing but the public
-//! interface of `lasr-core`, and `budget.rs`.
+//! compiled into the tests of `lasrust-core` on stable as well
+//! (`crates/lasrust-core/tests/crs_hostile.rs`). It uses nothing but the public
+//! interface of `lasrust-core`, and `budget.rs`.
 
-use lasr_core::crs::{
+use lasrust_core::crs::{
     CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOKEY_DIRECTORY,
     GeoKeyDirectory, LASF_PROJECTION, MAX_PARSED_WKT, WKT_RECORD, parse_wkt,
 };
-use lasr_core::{Crs, Record};
+use lasrust_core::{Crs, Record};
 
 use super::budget::{Budget, Meter};
 

@@ -6,5 +6,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::flatgeobuf::write(data, lasr_fuzz::meter::peak);
+    lasrust_fuzz::flatgeobuf::write(data, lasrust_fuzz::meter::peak);
 });

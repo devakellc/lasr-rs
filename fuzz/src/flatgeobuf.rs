@@ -1,6 +1,6 @@
 //! The body of the fuzz target of the FlatGeobuf writer (QR-8, IO-70): a layer
 //! and features made of the bytes of an input, through the public interface of
-//! `lasr-core` and `lasr-io`.
+//! `lasrust-core` and `lasrust-io`.
 //!
 //! The property is that the writer refuses exactly the features that the layer
 //! refuses, holds little more than what it writes, and writes a file from which
@@ -10,17 +10,17 @@
 //! the memory at the end. And that a search through the index finds the features
 //! that a search through all finds.
 //!
-//! This file is compiled into the tests of `lasr-io` on stable as well
-//! (`crates/lasr-io/tests/flatgeobuf/hostile.rs`). It uses nothing but the
-//! public interface of `lasr-io` and `lasr-core`, `budget.rs` and `vectors.rs`.
+//! This file is compiled into the tests of `lasrust-io` on stable as well
+//! (`crates/lasrust-io/tests/flatgeobuf/hostile.rs`). It uses nothing but the
+//! public interface of `lasrust-io` and `lasrust-core`, `budget.rs` and `vectors.rs`.
 
 use std::io::Cursor;
 
-use lasr_core::vector::{
+use lasrust_core::vector::{
     Feature, FieldType, FieldValue, Geometry, GeometryType, Layer, Polygon, Position,
 };
-use lasr_io::Location;
-use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
+use lasrust_io::Location;
+use lasrust_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
 
 use super::budget::{Budget, Meter};
 use super::vectors::{Bytes, MOST};

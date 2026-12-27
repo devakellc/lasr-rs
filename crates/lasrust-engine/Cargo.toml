@@ -1,0 +1,60 @@
+[package]
+name = "lasrust-engine"
+description = "Pipeline model, JSON format, planner, scheduler and stages of lasrust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["remote"]
+# Network access (AR-4), forwarded to lasrust-io.
+remote = ["lasrust-io/remote"]
+
+[dependencies]
+lasrust-core = { path = "../lasrust-core" }
+# Without its default features, so that `--no-default-features` turns
+# `remote` off in lasrust-io too.
+lasrust-io = { path = "../lasrust-io", default-features = false }
+lasrust-algo = { path = "../lasrust-algo" }
+# QR-12: pipelines (EN-4), the result of a run (EN-9) and the JSON of `lasrust
+# info` (CL-4). `raw_value` reads a document without a tree of its values,
+# which a hostile one is free to make 50 times its text (EN-42);
+# `float_roundtrip` parses a number to the f64 it was written from: the
+# numbers of a pipeline decide chunks and cells.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
+# QR-12, EN-18: the thread pool.
+rayon = "1.12"
+
+# QR-12, AR-5: the bindings of `platform`, without native code.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.192"
+
+# The version that the TLS of lasrust-io brings, so that there is one.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# The JSON of the corpus and of the golden files, read by the conformance
+# tests (tests/golden).
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+# LAZ files of small chunks, which the writer of lasrust-io does not make (QR-12);
+# lasrust-io brings it.
+laz = { version = "0.14.0", default-features = false }
+# Reads the tiles of the rasters that the tests write; lasrust-io brings it.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+# Counts what outlines and triangles take (engine/stages/triangulate/tests.rs); an
+# allocator is `unsafe` code, which no file here may hold (QR-15).
+peak_alloc = "=0.3.0"
+
+[lints]
+workspace = true

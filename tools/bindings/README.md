@@ -1,21 +1,21 @@
-# lasR's own tests against lasr-rs
+# lasR's own tests against lasrust
 
 lasR's R package and its Python module write a pipeline as JSON, hand it to
-lasR's engine, and shape what comes back. Here their own tests run with `lasr
+lasR's engine, and shape what comes back. Here their own tests run with `lasrust
 run` in the place of that engine (P6c-1 of [the plan](../../docs/plan.md)), or
-with the [C interface](../../docs/c-interface.md) of lasr-rs, called by R and
+with the [C interface](../../docs/c-interface.md) of lasrust, called by R and
 Python themselves (P6c-2). The front ends and the tests are lasR's, unchanged, at
 the reference commit.
 
 ```sh
 tools/reference/build.sh          # once
 tools/bindings/run.sh build       # adds testthat, terra, sf, httpuv and pytest
-cargo build --release -p lasr-cli
-tools/bindings/run.sh check target/release/lasr   # against known.tsv
-cargo build --release -p lasr-capi
-tools/bindings/run.sh check target/release/liblasr_capi.so   # the same list
-tools/bindings/run.sh update target/release/lasr  # and makes a new known.tsv
-tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
+cargo build --release -p lasrust-cli
+tools/bindings/run.sh check target/release/lasrust   # against known.tsv
+cargo build --release -p lasrust-capi
+tools/bindings/run.sh check target/release/liblasrust_capi.so   # the same list
+tools/bindings/run.sh update target/release/lasrust  # and makes a new known.tsv
+tools/bindings/run.sh write target/release/lasrust   # the same, through lasR first
 ```
 
 | File | Role |
@@ -25,24 +25,24 @@ tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
 | [tests.R](tests.R), [ours.py](ours.py) | Run lasR's tests, with the one call to its engine replaced |
 | [shim.R](shim.R), [shim.c](shim.c), [shim.py](shim.py) | Run a pipeline through the C interface: what a package of R and a module of Python would have |
 | [stop.py](stop.py) | Ctrl-C in the middle of a run of R and of Python, and in Python while one starts, also with the binding that the documents show: the run ends and leaves no file, and the process goes on; and an error of the function that shows the events |
-| [call.py](call.py) | Runs lasr-rs, and gives the result to R in the shape lasR gives it |
+| [call.py](call.py) | Runs lasrust, and gives the result to R in the shape lasR gives it |
 | [known.py](known.py), [known.tsv](known.tsv), [test_known.py](test_known.py) | The list of all tests and of what each gives, the check, and its own test |
 
 Beside the class and the reason of a test the list has what the test gives: the
 expectations that fail, with their values, or the text of the error, and what
-lasr-rs told on standard error beside it. Names of temporary files and
+lasrust told on standard error beside it. Names of temporary files and
 ports are left out, numbers have six digits, and of a long text there is the
 beginning with a sum of the whole.
 
 `check` fails when a test is of another class or gives something else than the
-list says, when one came or went, when a reason is missing, and whenever lasr-rs
+list says, when one came or went, when a reason is missing, and whenever lasrust
 panics, ends by a signal or does not end. A test that passes now and did not is
 named, and is no failure. A reason that begins with `open` is one still to be
 found, and is named each time.
 
 Two things are done so that a test shows all it can:
 
-- lasr-rs refuses GeoPackage (IO-61). A run that asks for it is made again with
+- lasrust refuses GeoPackage (IO-61). A run that asks for it is made again with
   GeoJSON in a temporary directory, of which `sf` makes the file that the test
   reads. Such a test has the
   class `gpkg:` with what it gives then: `gpkg:pass`, `gpkg:differs`.
@@ -56,11 +56,11 @@ the list is one: the library's events are written as the program prints them.
 **When a stage is added**, or anything else that is meant changes what a test
 gives:
 
-1. `tools/bindings/run.sh update <lasr>` runs the tests through lasr-rs and
+1. `tools/bindings/run.sh update <lasrust>` runs the tests through lasrust and
    rewrites the list. What stays as it was keeps its reason.
 2. Of what it prints, `?` stands for a test that needs a reason, and `?` before
    a reason for one that differs in another way than before. Find out why, in lasR
-   and in lasr-rs, and write it, by the number of a deviation of section 12 of the
+   and in lasrust, and write it, by the number of a deviation of section 12 of the
    specification where there is one; what no deviation covers is a defect or a
    question. Take the `?` and its space away when the reason still holds.
 3. `check` passes, and the list goes into the commit of the change.

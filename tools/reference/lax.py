@@ -20,7 +20,7 @@ The files, each with a table `<name>.txt`:
   `bcts` tiles;
 - the four benchmark tiles of the data directory, and
   synthetic/defects/header_bounds_stale.las, which have none: lasR writes
-  it, by its stage `write_lax`, in $LASR_RS_RUNS/lax, and it is kept here as
+  it, by its stage `write_lax`, in $LASRUST_RUNS/lax, and it is kept here as
   `<name>.lax`.
 
 A file that the data directory does not hold is left out, with a message,

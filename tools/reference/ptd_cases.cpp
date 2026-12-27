@@ -7,7 +7,7 @@
 // point, in whole steps of the scale. Each is printed again, the points with
 // their class: 2 for ground, 7 for an outlier, 1 for the rest.
 //
-// Before the sets it prints what the C++ library does that lasr_algo::ptd writes
+// Before the sets it prints what the C++ library does that lasrust_algo::ptd writes
 // anew (D257, D286): a line `R <seed> <count>` with 20 numbers of
 // uniform_real_distribution, as the bits of the f64, and 20 of
 // uniform_int_distribution below <count>, one after the other from one mt19937;
@@ -17,7 +17,7 @@
 // sort changes to a heap.
 //
 // With the arguments `IN DISTANCE ANGLE RES SPACING OUT` it reads and writes what
-// crates/lasr-algo/examples/ptd.rs does, and prints the time.
+// crates/lasrust-algo/examples/ptd.rs does, and prints the time.
 //
 // What LASRptd::process does around it is repeated here: the box is that of the
 // points.

@@ -5,11 +5,11 @@
 //! does not see its records copied once more, which once doubled them.
 //!
 //! One test, alone in its process: the allocator counts what every thread
-//! holds. `crates/lasr-io/tests/header_memory.rs` measures one of these files
+//! holds. `crates/lasrust-io/tests/header_memory.rs` measures one of these files
 //! as resident memory, alone and 64 at once, which is less exact.
 
-use lasr_fuzz::{headers, meter};
-use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, Location};
+use lasrust_fuzz::{headers, meter};
+use lasrust_io::{ByteSources, Catalog, Environment, HttpSettings, Location};
 
 #[test]
 fn a_hostile_header_holds_what_the_specification_says() {
@@ -94,7 +94,7 @@ fn a_hostile_header_holds_what_the_specification_says() {
         ),
     ];
 
-    let dir = std::env::temp_dir().join(format!("lasr-headers-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lasrust-headers-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
     let path = dir.join("a.las");
     let mut wrong = Vec::new();

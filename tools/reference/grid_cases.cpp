@@ -2,8 +2,8 @@
 // computed by lasR's own Grid: this program is compiled against lasR's
 // src/LASRcore/Grid.cpp in the reference image by grid_cases.py, with the
 // compiler and flags R built lasR with, and prints the table that
-// tests/golden/grid/cells.txt holds. lasr-core reads that table in a tier 1
-// test (crates/lasr-core/tests/grid_golden.rs).
+// tests/golden/grid/cells.txt holds. lasrust-core reads that table in a tier 1
+// test (crates/lasrust-core/tests/grid_golden.rs).
 //
 // Lines, numbers printed with 17 significant digits so that they read back
 // exactly:

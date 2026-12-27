@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/grid/cells.txt: grid alignment and cells computed by
-lasR's own Grid (spec DM-28, DM-29), for the tier 1 test of lasr-core.
+lasR's own Grid (spec DM-28, DM-29), for the tier 1 test of lasrust-core.
 
 Run inside the reference image, through run.sh:
 

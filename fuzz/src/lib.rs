@@ -1,18 +1,18 @@
-//! The bodies of the fuzz targets of lasr-rs (QR-8). A target in
+//! The bodies of the fuzz targets of lasrust (QR-8). A target in
 //! `fuzz_targets/` calls a plain function of a module here, and nothing
 //! else, so that the same function runs on stable too: the tests of the
 //! crate whose parser it fuzzes include its module with `#[path]` and call
 //! it over a deterministic loop of mutations of the fixtures (for the LAS
-//! reader, `crates/lasr-io/tests/las/hostile.rs`; for the `.lax`
-//! index, `crates/lasr-io/tests/lax/hostile.rs`; for S3 access,
-//! `crates/lasr-io/tests/s3/hostile.rs`; for virtual point clouds,
-//! `crates/lasr-io/tests/catalog/hostile.rs`; for the CRS,
-//! `crates/lasr-core/tests/crs_hostile.rs`; for GeoTIFF files,
-//! `crates/lasr-io/tests/geotiff/hostile.rs`; for the writer of GeoJSON files,
-//! `crates/lasr-io/tests/geojson/hostile.rs`, and for that of FlatGeobuf files,
-//! `crates/lasr-io/tests/flatgeobuf/hostile.rs`; for filters and metrics,
-//! `crates/lasr-algo/tests/hostile.rs`; for the JSON of
-//! pipelines, `crates/lasr-engine/tests/pipeline/hostile.rs`).
+//! reader, `crates/lasrust-io/tests/las/hostile.rs`; for the `.lax`
+//! index, `crates/lasrust-io/tests/lax/hostile.rs`; for S3 access,
+//! `crates/lasrust-io/tests/s3/hostile.rs`; for virtual point clouds,
+//! `crates/lasrust-io/tests/catalog/hostile.rs`; for the CRS,
+//! `crates/lasrust-core/tests/crs_hostile.rs`; for GeoTIFF files,
+//! `crates/lasrust-io/tests/geotiff/hostile.rs`; for the writer of GeoJSON files,
+//! `crates/lasrust-io/tests/geojson/hostile.rs`, and for that of FlatGeobuf files,
+//! `crates/lasrust-io/tests/flatgeobuf/hostile.rs`; for filters and metrics,
+//! `crates/lasrust-algo/tests/hostile.rs`; for the JSON of
+//! pipelines, `crates/lasrust-engine/tests/pipeline/hostile.rs`).
 //!
 //! A module of bodies uses only the public interface of the crates it
 //! fuzzes and, of this package, the module `budget`, which those tests
@@ -24,7 +24,7 @@
 //! nothing that is only out of proportion to a small input.
 //!
 //! `headers` is no module of bodies: it makes the headers of LAS files that
-//! cost the most memory, for `tests/headers.rs` and the tests of `lasr-io`.
+//! cost the most memory, for `tests/headers.rs` and the tests of `lasrust-io`.
 //! Nor is `vectors`, which makes the features for the two writers of vectors.
 //!
 //! To add a target: a module here (or a function in one), a file

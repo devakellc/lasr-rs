@@ -20,7 +20,7 @@
 # are offline: see docs/benchmarks.md before using them elsewhere.
 #
 # Times are written in UTC and the load from /proc/loadavg; paths under
-# $LASR_RS_DATA are printed as such. The committed log of the first run was
+# $LASRUST_DATA are printed as such. The committed log of the first run was
 # made before this and cleaned afterwards by spikes/scrub_logs.py.
 set -euo pipefail
 
@@ -59,10 +59,10 @@ header() {
     echo "   busy before: $load"
 }
 
-# A path with the data directory written as $LASR_RS_DATA.
+# A path with the data directory written as $LASRUST_DATA.
 shown() {
-    if [ -n "${LASR_RS_DATA:-}" ]; then
-        echo "${1/#$LASR_RS_DATA/\$LASR_RS_DATA}"
+    if [ -n "${LASRUST_DATA:-}" ]; then
+        echo "${1/#$LASRUST_DATA/\$LASRUST_DATA}"
     else
         echo "$1"
     fi

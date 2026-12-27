@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Result of lasr run",
+  "title": "Result of lasrust run",
   "description": "One element for each stage that returns something, in the order of the pipeline (EN-9). docs/results.md describes it. New stages and new keys may come: a reader passes over those that it does not know.",
   "type": "array",
   "items": {

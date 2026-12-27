@@ -48,11 +48,11 @@ tests/golden/
   transform_with/          rasters with holes, and what lasR's transform_with
                            stores with them (transform_with.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
-  info/<path>.json         what lasr info --json prints for tests/data/<path>
+  info/<path>.json         what lasrust info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
   info/pdal.json           what pdal info gives for the sources of info/
-  plan/<case>.json         what lasr plan --json prints for a case of the corpus
-  plan/<case>.txt          what lasr plan prints for it, of some cases
+  plan/<case>.json         what lasrust plan --json prints for a case of the corpus
+  plan/<case>.txt          what lasrust plan prints for it, of some cases
   plan/large/<case>.json   the same for a case over the data directory
   plan/made/<name>.*       both for pipelines that plan.rs makes
   laz/made/<writer>/<name>.laz       a LAZ file laszip or PDAL made (laz.py)
@@ -62,16 +62,16 @@ tests/golden/
   copc/made/<name>.copc.laz          a COPC file of PDAL, lasR or copc.py
   copc/made/damaged/<what>.copc.laz  one with one thing wrong
   copc/<name>.json         what lasR and PDAL read from it under queries
-  written/<name>.las, .laz a file that the writer of lasr-rs wrote
+  written/<name>.las, .laz a file that the writer of lasrust wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
-  cog/gdal.json            what GDAL finds in the COGs of lasr-rs (cog.py)
-  geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
+  cog/gdal.json            what GDAL finds in the COGs of lasrust (cog.py)
+  geotiff/<name>.tif, .vrt a raster that the writer of lasrust wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
-  outline/outlines.txt     outlines of triangles that lasr-rs made, as WKT
+  outline/outlines.txt     outlines of triangles that lasrust made, as WKT
   outline/gdal.txt         what GDAL finds of them (outline.py)
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
   geotiff_read/gdal.json   how, and what GDAL reads from it
-  geojson/<name>.geojson   vectors that the writer of lasr-rs wrote
+  geojson/<name>.geojson   vectors that the writer of lasrust wrote
   geojson/gdal.json        what GDAL reads from them (geojson.py)
   flatgeobuf/<name>.fgb    the same layers and a few more, in FlatGeobuf
   flatgeobuf/gdal.json     what GDAL reads from them (flatgeobuf.py)
@@ -85,28 +85,28 @@ A ring starts at its smallest position, in the direction that it had, and the
 parts of a multipolygon and the rings of a polygon but the first are sorted, since
 lasR starts a triangle at any corner. Coordinates and attributes are as written.
 
-The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
+The files of `info/` are not lasR's: they record what lasrust prints (CL-4),
 run in `tests/data`, or in the data directory for `large/`, with `/` between
 the parts of a path. They were reviewed when they were committed, and
 `run.sh info` compares them with PDAL. The head of
-[info.rs](../../crates/lasr-cli/tests/info.rs) says how they are written
+[info.rs](../../crates/lasrust-cli/tests/info.rs) says how they are written
 again.
 
-Those of `plan/` record what lasr-rs prints too (EN-17), run in the same places
+Those of `plan/` record what lasrust prints too (EN-17), run in the same places
 with one thread and 4 GiB of memory. The head of
-[plan.rs](../../crates/lasr-cli/tests/plan.rs) says how they are written again.
+[plan.rs](../../crates/lasrust-cli/tests/plan.rs) says how they are written again.
 
 The summaries of `laz/` are those of the point clouds of a case: the points
 are what LAStools' `laszip` decompresses from the file. Those of `made/`
 also name the source and the writer (`laszip-items` and
 `laszip-items-refused`: LASzip's own encoder, called by
 `tools/reference/laz_items.cpp` with the item versions of the file name,
-the second for files that lasr-rs refuses, V74), give the fields and items of the
+the second for files that lasrust refuses, V74), give the fields and items of the
 LASzip record and the number of chunks of the chunk table (`laszip`), and
 say whether `laszip` gives back the records of the source byte for byte
 (`records_equal_source`). `laszip` decompresses a COPC file in another
 order than the order of its chunks in the file, which PDAL's `readers.las`
-and lasr-rs follow: a test compares the points of a COPC file as a
+and lasrust follow: a test compares the points of a COPC file as a
 multiset.
 
 Those of `copc/` give the hierarchy of a file and, for each query, the count
@@ -115,7 +115,7 @@ and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
 point source as `i16` and clamps it (V15), and both lose points of
 `coarse.copc.laz` (V114).
 
-The files of `written/` are not lasR's: a test of `lasr-io` (`writer_files.rs`,
+The files of `written/` are not lasR's: a test of `lasrust-io` (`writer_files.rs`,
 and `copc/written.rs` for the COPC files) writes them, and checks that the
 writer still writes the same bytes and that what the programs read is what it
 was given. Their JSON holds `laszip` (header, records and points, as in a
@@ -125,34 +125,34 @@ the CRS and `extra_dimensions`, the extra bytes PDAL shows by itself) and
 `summarise`). `alias.las` has an extra-bytes attribute named `z`, which PDAL
 takes for its dimension Z: its `pdal` holds the values of that attribute there.
 
-Nor are those of `geotiff/`: tests of `lasr-io`
-([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
+Nor are those of `geotiff/`: tests of `lasrust-io`
+([files.rs](../../crates/lasrust-io/tests/geotiff/files.rs)) write them, and check
 that the writer still writes the same bytes and that GDAL read what it was given.
 `vrt.vrt` names its files `vrt_<i>.tif`, in their order, by names that not every
 system has, which the script gives them. `past_4_gib.head` and
 `past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
 4.3 GB.
 
-Nor are those of `geojson/` and `flatgeobuf/`: tests of `lasr-io`
-([one](../../crates/lasr-io/tests/geojson/files.rs),
-[the other](../../crates/lasr-io/tests/flatgeobuf/files.rs)) write them, as above.
+Nor are those of `geojson/` and `flatgeobuf/`: tests of `lasrust-io`
+([one](../../crates/lasrust-io/tests/geojson/files.rs),
+[the other](../../crates/lasrust-io/tests/flatgeobuf/files.rs)) write them, as above.
 
-Nor is `outline/outlines.txt`: a test of `lasr-algo`
-([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,
+Nor is `outline/outlines.txt`: a test of `lasrust-algo`
+([outline_golden.rs](../../crates/lasrust-algo/tests/outline_golden.rs)) writes it,
 and checks that GDAL found each polygon valid, with the parts, the holes and the
 area of its triangles.
 
-`cog/` has the digests of files that are not kept: a test of `lasr-io`
-([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
+`cog/` has the digests of files that are not kept: a test of `lasrust-io`
+([cog.rs](../../crates/lasrust-io/tests/geotiff/cog.rs)) makes them again and
 compares the digests, what GDAL read with what was written, and that no cell of
-an overview is `unequal` to that of GDAL. A test of `lasr-engine`
-([cog.rs](../../crates/lasr-engine/tests/rasters/cog.rs)) does so with the files
+an overview is `unequal` to that of GDAL. A test of `lasrust-engine`
+([cog.rs](../../crates/lasrust-engine/tests/rasters/cog.rs)) does so with the files
 `run_*`, which the stage `write_cog` writes in runs: the exit of phase 5.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
 
-## What lasr-rs is expected to produce differently
+## What lasrust is expected to produce differently
 
 `manifest.json` holds, per case, `deviations`: the differences between lasR
 and the specification that touch the golden result. They come from the
@@ -167,7 +167,7 @@ has:
 
 - `ids`: the deviations of section 12 of the specification (`V21`), the open
   questions of section 14 (`OQ-15`) whose answer decides the fields, or a
-  requirement that makes lasr-rs refuse what lasR accepts (`V9` with FX-5);
+  requirement that makes lasrust refuse what lasR accepts (`V9` with FX-5);
 - `touches`: what differs, in words;
 - `fields`: what a test must not compare with the golden file, in these
   forms:
@@ -184,16 +184,16 @@ has:
   - `<file>#band:<name>` for cells of a band, with `cells`;
   - `<file>#features` for which features a vector file has, `<file>#ids` for
     their numbers, `<file>#attribute:<name>` for one attribute of them, and
-    `<file>#z` for heights that lasR cut to 1/1000 (V386), which lasr-rs has at
+    `<file>#z` for heights that lasR cut to 1/1000 (V386), which lasrust has at
     most that much higher;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster
-  lasr-rs writes has another grid (a VRT that lists other files).
+  lasrust writes has another grid (a VRT that lists other files).
 
 A test compares everything else exactly, or within the tolerances below, and
 checks the fields an entry names against the specification instead. An
-empty list means that lasr-rs must reproduce the golden result. A generic
+empty list means that lasrust must reproduce the golden result. A generic
 helper that applies the entries must handle:
 
 - a file present on one side only: a field `<file>` names a file that one
@@ -231,14 +231,14 @@ machine, and a test does not compare them:
   the horizontal and vertical parts of the CRS it carries.
 - `crs.wkt` of summaries: GDAL's text or the source's. A test compares
   `crs.epsg` and whether `wkt` is empty.
-- `compression` of raster headers: lasR writes ZSTD, lasr-rs Deflate (V5).
+- `compression` of raster headers: lasR writes ZSTD, lasrust Deflate (V5).
 - `size` and `sha256` of a point cloud file, and the `sha256` and `length`
   of its LASzip record (`laszip encoded`): the bytes of a LAZ file depend on
   the encoder.
 - `description` of variable-length records: LASlib writes its own.
 - `generating_software` and `system_identifier` of a point cloud header:
-  lasR writes `lasr with LASlib` and an empty identifier; lasr-rs writes
-  `lasr-rs <version>` and an empty identifier (spec IO-23).
+  lasR writes `lasr with LASlib` and an empty identifier; lasrust writes
+  `lasrust <version>` and an empty identifier (spec IO-23).
 
 ## Text kept for reference only
 
@@ -296,7 +296,7 @@ at byte `4 × ((b × height + r) × width + c)`. Its centre is at
 `gpstime` below.
 
 A raster without a file of cells is compared through `sha256`, so only where
-lasr-rs gives lasR's cells bit for bit.
+lasrust gives lasR's cells bit for bit.
 
 ### Cells that lasR does not repeat
 
@@ -317,7 +317,7 @@ Another run gives other files, so the manifest keeps the SHA-256 of each file of
 such a case. `golden.py --check` compares the files with it and the cells with
 their header, and every run that it finds with the ranges; it names the case, the
 run and the number of cells that lie outside.
-[mod.rs](../../crates/lasr-io/tests/golden/mod.rs) has the digests and the rule
+[mod.rs](../../crates/lasrust-io/tests/golden/mod.rs) has the digests and the rule
 for tests (`Case::ranges`).
 
 ### Tolerances of phase 3
@@ -340,7 +340,7 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 | `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
 | `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
 
-`spikefree_adaptive` is compared twice, since lasr-rs reads the points of 20 m
+`spikefree_adaptive` is compared twice, since lasrust reads the points of 20 m
 around a query and lasR those of 2 m (D307, D330): the raster of the stage, of
 whose cells at the edge of the query at most 150 may differ, and that of the
 kernel over lasR's points, by the tolerance of the table everywhere.
@@ -444,7 +444,7 @@ change. It is checked in the image of the reference commit `c16f7aa9`
 are the same and whose `Grid.cpp` differs only in the constructor's check of
 the number of cells, which no case reaches: both give the same file.
 
-The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
+The tier 1 test is `crates/lasrust-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
 
 ## Triangulations
@@ -458,7 +458,7 @@ generated sets: 1,480 points and 2,674 triangles. The format is at the head of
 on one circle the sides are those that the order of the points gives; the stage
 of lasR moves the points at random first.
 
-The tier 1 test is `crates/lasr-algo/tests/delaunay_golden.rs`: every triangle
+The tier 1 test is `crates/lasrust-algo/tests/delaunay_golden.rs`: every triangle
 with no fourth point on its circle must be in both triangulations, and the
 circle of every other triangle of lasR's must be empty too.
 
@@ -468,7 +468,7 @@ the rule with which `spikefree` freezes triangles: 800 points of
 point on the side of a frozen triangle (V321), with 1,918 triangles. The format
 and the rule are at the head of
 [frozen_cases.cpp](../../tools/reference/frozen_cases.cpp). The tier 1 test is
-`crates/lasr-algo/tests/frozen_golden.rs`: every triangle and which are frozen
+`crates/lasrust-algo/tests/frozen_golden.rs`: every triangle and which are frozen
 must be the same, but for the 8 points.
 
 `delaunay/spikefree.txt` is made by the same step with lasR's own `spikefree`:
@@ -477,16 +477,16 @@ and with 0, some of whose points a filter leaves out. The last has points on the
 four sides of its box, which is one of whole cells. No two points have one height,
 so that lasR leaves nothing open. The format is at the head of
 [spikefree_cases.cpp](../../tools/reference/spikefree_cases.cpp). The tier 1 test
-is `crates/lasr-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
+is `crates/lasrust-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
 relative, and the same cells without data.
 
 `delaunay/ptd.txt` is made by the same step with lasR's `PTD`: the classes of
 5,561 generated points in eight sets, and before them random numbers and orders
 of equal keys from the C++ library. The format is at the head of
 [ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
-`crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
+`crates/lasrust-algo/tests/ptd_golden.rs`, where every class must be the same but
 that of the first seed (V335), and those of
-`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
+`crates/lasrust-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
 of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
 [delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
 of the large fixtures beside it, by D320. `delaunay/ptd_jittered.txt` has those
@@ -510,7 +510,7 @@ or `pit_fill <lap_size> <thr_lap> <thr_spk> <med_size> <dil_radius>`.
 and those that lasR makes in each case, little-endian `f32`, no data −9999.
 
 The tier 1 test is `golden_files_of_lasr` of
-`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
+`crates/lasrust-algo/tests/raster_filters.rs`: every cell equals lasR's to the
 bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
 141 cells of V310.
 
@@ -532,7 +532,7 @@ in the order of the lines, little-endian, the heights of a raster (`f32`, no dat
 The heights are the highest Z of `MixedConifer.las` and `Megaplot.las` in cells
 of 1 m, the seeds lasR's tops of these cells or of the points, and there are
 eight rasters that the script makes. The tier 1 test is `golden_files_of_lasr` of
-`crates/lasr-algo/tests/crowns.rs`: every cell is in the crown that it has in
+`crates/lasrust-algo/tests/crowns.rs`: every cell is in the crown that it has in
 lasR.
 
 ## The cloth simulation
@@ -551,7 +551,7 @@ its number of points (`i32`), a scale and three offsets (`f64`), and x, y, z of
 each point (`i32`), little-endian.
 
 The tests are `golden_files_of_lasr` and `golden_files_of_lasr_large_fixtures` of
-`crates/lasr-algo/src/csf/tests.rs`: every height and every class equals lasR's.
+`crates/lasrust-algo/src/csf/tests.rs`: every height and every class equals lasR's.
 
 ## The fixtures as PDAL reads them
 
@@ -597,7 +597,7 @@ their descriptors, are read through its option `extra_dims`, as stored
 numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
 which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
-`crates/lasr-io/tests/las/fixtures.rs`.
+`crates/lasrust-io/tests/las/fixtures.rs`.
 
 ## Points kept by voxels and cells
 
@@ -609,7 +609,7 @@ which the specification carries as opaque bytes, are not attributes here.
 nor removes the directory. Each file holds the points of a cloud, then for each
 stage what lasR ran and what it kept, classified or sorted; the lines are
 described at the top of the script. Where lasR draws random numbers only the
-count is kept. The tier 1 test is `crates/lasr-algo/tests/voxels.rs`.
+count is kept. The tier 1 test is `crates/lasrust-algo/tests/voxels.rs`.
 
 ## Intervals selected with `.lax` files
 
@@ -649,6 +649,6 @@ files of different scales, with and without an index (V87); and the intervals
 LASlib gives for four odd indexes of `Example.las`. It is kept for
 reference: the tests make the same indexes and name it.
 
-The tier 1 tests are in `crates/lasr-io/tests/lax`. The intervals of a region
+The tier 1 tests are in `crates/lasrust-io/tests/lax`. The intervals of a region
 marked `lasr` must be LASlib's; those of a region marked `edge`, all of which
 have a width and a height, hold LASlib's and more (V85).

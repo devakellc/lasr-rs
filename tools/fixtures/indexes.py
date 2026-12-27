@@ -17,8 +17,8 @@ cell and selects nothing. The points lie on a lattice, so that the file is small
 - `wrong_beside`, `wrong_inside`: the same with the tree moved by one cell to the
   south-west, as if the index were that of another file: lasR loses points by it.
 
-`own_beside` and `own_inside`, what lasr-rs writes, are not made here but by a test
-(crates/lasr-cli/tests/run.rs, `write_the_indexes`), which this script leaves alone.
+`own_beside` and `own_inside`, what lasrust writes, are not made here but by a test
+(crates/lasrust-cli/tests/run.rs, `write_the_indexes`), which this script leaves alone.
 """
 
 import shutil

@@ -315,29 +315,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "lasr-algo"
+name = "lasrust-algo"
 version = "0.2.0"
 dependencies = [
- "lasr-core",
+ "lasrust-core",
  "peak_alloc",
  "rayon",
  "robust",
 ]
 
 [[package]]
-name = "lasr-capi"
+name = "lasrust-capi"
 version = "0.2.0"
 dependencies = [
  "cc",
- "lasr-engine",
+ "lasrust-engine",
  "serde_json",
 ]
 
 [[package]]
-name = "lasr-cli"
+name = "lasrust-cli"
 version = "0.2.0"
 dependencies = [
- "lasr-engine",
+ "lasrust-engine",
  "lexopt",
  "miniz_oxide",
  "rustls",
@@ -345,19 +345,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "lasr-core"
+name = "lasrust-core"
 version = "0.2.0"
 dependencies = [
  "crs-definitions",
 ]
 
 [[package]]
-name = "lasr-engine"
+name = "lasrust-engine"
 version = "0.2.0"
 dependencies = [
- "lasr-algo",
- "lasr-core",
- "lasr-io",
+ "lasrust-algo",
+ "lasrust-core",
+ "lasrust-io",
  "laz 0.14.0",
  "libc",
  "miniz_oxide",
@@ -368,11 +368,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "lasr-io"
+name = "lasrust-io"
 version = "0.2.0"
 dependencies = [
  "copc-reader",
- "lasr-core",
+ "lasrust-core",
  "laz 0.14.0",
  "log",
  "miniz_oxide",

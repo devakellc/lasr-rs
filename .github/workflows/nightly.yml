@@ -41,7 +41,7 @@ env:
 
 jobs:
   miri:
-    name: Miri on lasr-core and lasr-capi, and the address sanitizer
+    name: Miri on lasrust-core and lasrust-capi, and the address sanitizer
     if: ${{ !inputs.fuzz_only && !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -53,21 +53,21 @@ jobs:
       # `+nightly` takes precedence over rust-toolchain.toml. Each step runs whatever the
       # earlier ones gave, so that a red one hides no other.
       # The unit tests of the C interface go through each of its `unsafe` blocks (QR-15).
-      - run: cargo +nightly miri test -p lasr-capi --lib --no-default-features
+      - run: cargo +nightly miri test -p lasrust-capi --lib --no-default-features
         if: ${{ !cancelled() }}
       # The program in C once more, now with the library itself built for the address
       # sanitizer: with the C compiler's alone it sees what the program and the system's
       # functions touch, and no read that Rust code makes of memory that it freed. A target
       # that is named keeps the flag from build scripts.
       - run: >-
-          cargo +nightly test -p lasr-capi --no-default-features
+          cargo +nightly test -p lasrust-capi --no-default-features
           --target x86_64-unknown-linux-gnu --test c_program the_address_sanitizer
         if: ${{ !cancelled() }}
         env:
           RUSTFLAGS: -Zsanitizer=address
-          LASR_CAPI_IS_SANITIZED: 1
+          LASRUST_CAPI_IS_SANITIZED: 1
       # The longest by far, up to 35 minutes: so it comes last.
-      - run: cargo +nightly miri test -p lasr-core --no-fail-fast
+      - run: cargo +nightly miri test -p lasrust-core --no-fail-fast
         if: ${{ !cancelled() }}
 
   # The interoperability job of plan 2.4: builds the reference image (lasR at
@@ -83,7 +83,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      LASR_RS_RUNS: ${{ github.workspace }}/data/reference/runs
+      LASRUST_RUNS: ${{ github.workspace }}/data/reference/runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,18 +186,18 @@ jobs:
       # COPC files, and what lasR and PDAL read from them (IO-32 to IO-36).
       - run: tools/reference/run.sh copc --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      # What `lasr info --json` prints for every fixture, against `pdal info`
+      # What `lasrust info --json` prints for every fixture, against `pdal info`
       # (CL-4).
       - run: tools/reference/run.sh info --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      # What lasR, PDAL and LAStools read from files that lasr-rs wrote.
+      # What lasR, PDAL and LAStools read from files that lasrust wrote.
       - run: tools/reference/run.sh written --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # What lasR's stages on voxels and cells keep, classify and sort (FX-17
       # to FX-22).
       - run: tools/reference/run.sh voxels --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      # What GDAL reads from the rasters that lasr-rs wrote (IO-55, IO-56, IO-58).
+      # What GDAL reads from the rasters that lasrust wrote (IO-55, IO-56, IO-58).
       - run: tools/reference/run.sh geotiff --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # Whether GDAL finds the outlines of triangles valid (FX-34).
@@ -206,35 +206,35 @@ jobs:
       # GDAL's validation of the Cloud Optimized GeoTIFF files of the writer and
       # of runs of `write_cog` (IO-60, the exit of phase 5), which are not kept.
       # Only `reference` has the container, so that they are written here.
-      - run: cargo test -p lasr-io --test geotiff -- --ignored write_the_cog_files
+      - run: cargo test -p lasrust-io --test geotiff -- --ignored write_the_cog_files
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      - run: cargo test -p lasr-engine --test rasters -- --ignored write_the_cog_files_of_runs
+      - run: cargo test -p lasrust-engine --test rasters -- --ignored write_the_cog_files_of_runs
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh cog --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      # What GDAL reads from the vectors that lasr-rs wrote (IO-62, IO-70).
+      # What GDAL reads from the vectors that lasrust wrote (IO-62, IO-70).
       - run: tools/reference/run.sh geojson --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh flatgeobuf --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      # lasR's own tests of R and Python with `lasr run` in the place of its engine
+      # lasR's own tests of R and Python with `lasrust run` in the place of its engine
       # (P6c-1), against the list of what each of them gives; then with the C interface,
       # called by R and Python themselves, against the same list, and Ctrl-C in both (P6c-2).
-      - name: lasR's own tests through lasr-rs
+      - name: lasR's own tests through lasrust
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         # A first run builds the release, with one codegen unit, and the image of R and Python.
         timeout-minutes: 60
         env:
           JOBS: 4
         run: |
-          cargo build --release -p lasr-cli -p lasr-capi
+          cargo build --release -p lasrust-cli -p lasrust-capi
           python3 tools/bindings/test_known.py
           tools/bindings/run.sh build
-          LASR_RS_RUNS=$PWD/data/bindings/program tools/bindings/run.sh check target/release/lasr
-          LASR_RS_RUNS=$PWD/data/bindings/c tools/bindings/run.sh check target/release/liblasr_capi.so
+          LASRUST_RUNS=$PWD/data/bindings/program tools/bindings/run.sh check target/release/lasrust
+          LASRUST_RUNS=$PWD/data/bindings/c tools/bindings/run.sh check target/release/liblasrust_capi.so
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -273,10 +273,10 @@ jobs:
           # The build takes 8 minutes more and the tests 18 less. Debug assertions
           # and overflow checks stay on.
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
-          LASR_RS_DATA: ${{ github.workspace }}/data
+          LASRUST_DATA: ${{ github.workspace }}/data
 
-  # Reads through lasr-io from an S3 server that is not ours, with signed
-  # requests (IO-18 to IO-21, crates/lasr-io/tests/s3_store.rs). A job of its
+  # Reads through lasrust-io from an S3 server that is not ours, with signed
+  # requests (IO-18 to IO-21, crates/lasrust-io/tests/s3_store.rs). A job of its
   # own beside the one above: it needs neither lasR nor its image, and takes a
   # few minutes. STORE_IMAGE names the server, pinned by digest: Silo, the
   # maintained fork of MinIO, which publishes no image any more (D97); its
@@ -291,11 +291,11 @@ jobs:
     timeout-minutes: 30
     env:
       STORE_IMAGE: pgsty/silo@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
-      LASR_S3_STORE: s3.lasr.test:9000
+      LASRUST_S3_STORE: s3.lasr.test:9000
       # Not the region that requests are signed for when none is known.
-      LASR_S3_STORE_REGION: eu-west-3
-      LASR_S3_STORE_BUCKET: lasr-fixtures
-      LASR_S3_STORE_FILES: ${{ github.workspace }}/target/s3-store
+      LASRUST_S3_STORE_REGION: eu-west-3
+      LASRUST_S3_STORE_BUCKET: lasr-fixtures
+      LASRUST_S3_STORE_FILES: ${{ github.workspace }}/target/s3-store
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -306,35 +306,35 @@ jobs:
           secret=$(openssl rand -hex 20)
           echo "::add-mask::$secret"
           {
-            echo "LASR_S3_STORE_KEY=$key"
-            echo "LASR_S3_STORE_SECRET=$secret"
+            echo "LASRUST_S3_STORE_KEY=$key"
+            echo "LASRUST_S3_STORE_SECRET=$secret"
           } >> "$GITHUB_ENV"
-          echo "127.0.0.1 s3.lasr.test $LASR_S3_STORE_BUCKET.s3.lasr.test" | sudo tee -a /etc/hosts
+          echo "127.0.0.1 s3.lasr.test $LASRUST_S3_STORE_BUCKET.s3.lasr.test" | sudo tee -a /etc/hosts
       - name: Start the server
         run: |
           docker run -d --name store -p 127.0.0.1:9000:9000 \
-            -e MINIO_ROOT_USER="$LASR_S3_STORE_KEY" \
-            -e MINIO_ROOT_PASSWORD="$LASR_S3_STORE_SECRET" \
-            -e MINIO_SITE_REGION="$LASR_S3_STORE_REGION" \
+            -e MINIO_ROOT_USER="$LASRUST_S3_STORE_KEY" \
+            -e MINIO_ROOT_PASSWORD="$LASRUST_S3_STORE_SECRET" \
+            -e MINIO_SITE_REGION="$LASRUST_S3_STORE_REGION" \
             -e MINIO_DOMAIN=s3.lasr.test \
             "$STORE_IMAGE" server /data
       # Files of the tests, and names and sizes that they do not have: a key to
       # encode, an object of no byte, one of several requests.
       - name: Choose the objects
         run: |
-          mkdir -p "$LASR_S3_STORE_FILES/odd names"
-          cp tests/data/lasr/*.las "$LASR_S3_STORE_FILES/"
+          mkdir -p "$LASRUST_S3_STORE_FILES/odd names"
+          cp tests/data/lasr/*.las "$LASRUST_S3_STORE_FILES/"
           cp tests/data/lasr/Example.las \
-            "$LASR_S3_STORE_FILES/odd names/a b+c=d&e@f(1),'\$;é.las"
-          : > "$LASR_S3_STORE_FILES/empty"
-          head -c 20000000 /dev/urandom > "$LASR_S3_STORE_FILES/large.bin"
+            "$LASRUST_S3_STORE_FILES/odd names/a b+c=d&e@f(1),'\$;é.las"
+          : > "$LASRUST_S3_STORE_FILES/empty"
+          head -c 20000000 /dev/urandom > "$LASRUST_S3_STORE_FILES/large.bin"
       # With the AWS command line, which is not ours: the image of the runner
       # has it.
       - name: Put them in a bucket
         env:
-          AWS_ACCESS_KEY_ID: ${{ env.LASR_S3_STORE_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ env.LASR_S3_STORE_SECRET }}
-          AWS_REGION: ${{ env.LASR_S3_STORE_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ env.LASRUST_S3_STORE_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ env.LASRUST_S3_STORE_SECRET }}
+          AWS_REGION: ${{ env.LASRUST_S3_STORE_REGION }}
           AWS_ENDPOINT_URL: http://s3.lasr.test:9000
         run: |
           aws --version
@@ -342,14 +342,14 @@ jobs:
             aws s3api list-buckets > /dev/null 2>&1 && break
             sleep 1
           done
-          aws s3api create-bucket --bucket "$LASR_S3_STORE_BUCKET" \
-            --create-bucket-configuration LocationConstraint="$LASR_S3_STORE_REGION"
-          aws s3 cp --recursive --no-progress "$LASR_S3_STORE_FILES" "s3://$LASR_S3_STORE_BUCKET/"
+          aws s3api create-bucket --bucket "$LASRUST_S3_STORE_BUCKET" \
+            --create-bucket-configuration LocationConstraint="$LASRUST_S3_STORE_REGION"
+          aws s3 cp --recursive --no-progress "$LASRUST_S3_STORE_FILES" "s3://$LASRUST_S3_STORE_BUCKET/"
       # The server gives them to a user, not to the owner of its first keys.
       # The user is made with the client that its image holds.
       - name: Get temporary credentials
         env:
-          AWS_REGION: ${{ env.LASR_S3_STORE_REGION }}
+          AWS_REGION: ${{ env.LASRUST_S3_STORE_REGION }}
           AWS_ENDPOINT_URL: http://s3.lasr.test:9000
         run: |
           secret=$(openssl rand -hex 20)
@@ -368,41 +368,41 @@ jobs:
             echo "::add-mask::$temporary"
             echo "::add-mask::$token"
             {
-              echo "LASR_S3_STORE_TEMP_KEY=$key"
-              echo "LASR_S3_STORE_TEMP_SECRET=$temporary"
-              echo "LASR_S3_STORE_TEMP_TOKEN=$token"
+              echo "LASRUST_S3_STORE_TEMP_KEY=$key"
+              echo "LASRUST_S3_STORE_TEMP_SECRET=$temporary"
+              echo "LASRUST_S3_STORE_TEMP_TOKEN=$token"
             } >> "$GITHUB_ENV"
           }
       - run: rustup toolchain install
         id: toolchain
       # The test says "read" for each way to read, and "skipped" when it found
       # no server, which must not pass for a success here.
-      - name: Read them through lasr-io
+      - name: Read them through lasrust-io
         run: |
           set -o pipefail
-          cargo test -q -p lasr-io --test s3_store -- --nocapture | tee read.log
+          cargo test -q -p lasrust-io --test s3_store -- --nocapture | tee read.log
           [ "$(grep -c '^read ' read.log)" -eq 5 ]
       # The command that reads a private bucket by hand, on the same server. It runs
       # also when the step above failed, but not without the server and its objects.
       - name: Read one with the example
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         env:
-          AWS_ACCESS_KEY_ID: ${{ env.LASR_S3_STORE_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ env.LASR_S3_STORE_SECRET }}
+          AWS_ACCESS_KEY_ID: ${{ env.LASRUST_S3_STORE_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ env.LASRUST_S3_STORE_SECRET }}
           AWS_ENDPOINT_URL: http://s3.lasr.test:9000
         run: |
-          cargo run -q -p lasr-io --example read_source -- \
-            "s3://$LASR_S3_STORE_BUCKET/large.bin" | tee read.log
-          digest=$(sha256sum < "$LASR_S3_STORE_FILES/large.bin" | cut -d' ' -f1)
+          cargo run -q -p lasrust-io --example read_source -- \
+            "s3://$LASRUST_S3_STORE_BUCKET/large.bin" | tee read.log
+          digest=$(sha256sum < "$LASRUST_S3_STORE_FILES/large.bin" | cut -d' ' -f1)
           grep -qx "sha256    $digest" read.log
       - name: Show the log of the server
         if: failure()
         run: docker logs store
 
-  # A public server over HTTPS with the public roots that lasr-io brings, which
+  # A public server over HTTPS with the public roots that lasrust-io brings, which
   # no server of the tests can show (IO-16). It is not ours, so that it is asked
   # with curl first: when that step fails, the server or the way to it is at
-  # fault, and lasr-io only when the one after it does. A job of its own, so
+  # fault, and lasrust-io only when the one after it does. A job of its own, so
   # that neither hides what the others say. The file is of the public bucket
   # that the remote benchmark reads; the test names it.
   public-server:
@@ -414,7 +414,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ask AWS for them with curl, not lasr-io
+      - name: Ask AWS for them with curl, not lasrust-io
         run: |
           curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 60 \
             --range 0-63 --output start \
@@ -422,10 +422,10 @@ jobs:
           [ "$(stat -c %s start)" -eq 64 ]
       - run: rustup toolchain install
       # A test that was renamed is none, which must not pass for a success.
-      - name: Ask AWS for them with lasr-io
+      - name: Ask AWS for them with lasrust-io
         run: |
           set -o pipefail
-          cargo test -p lasr-io --test remote -- --ignored --nocapture --exact \
+          cargo test -p lasrust-io --test remote -- --ignored --nocapture --exact \
             certificates::a_public_server_is_reached_without_bundle | tee read.log
           grep -q '^test result: ok. 1 passed' read.log
 

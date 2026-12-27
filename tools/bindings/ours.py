@@ -1,5 +1,5 @@
 """A plugin of pytest for lasR's Python tests (`-p ours`): writes a line for each
-test to $RESULTS and, with WHO=ours, runs `lasr run` where pylasr calls lasR."""
+test to $RESULTS and, with WHO=ours, runs `lasrust run` where pylasr calls lasR."""
 import os
 import re
 import unittest

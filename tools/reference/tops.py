@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/tops: the tops that lasR's `local_maximum` finds, for the
-tests of the kernel of lasr-algo (spec FX-30 to FX-32).
+tests of the kernel of lasrust-algo (spec FX-30 to FX-32).
 
 Run inside the reference image, through run.sh:
 

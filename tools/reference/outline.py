@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Writes tests/golden/outline/gdal.txt: what GDAL finds of the outlines of
-triangles in outlines.txt there, which lasr-rs made (spec FX-34).
+triangles in outlines.txt there, which lasrust made (spec FX-34).
 
 Run inside the reference image, through run.sh:
 
     tools/reference/run.sh outline            # write the file
     tools/reference/run.sh outline --check    # fail if it would change
 
-The outlines are made by a test of lasr-algo
-(crates/lasr-algo/tests/outline_golden.rs, which says how to write them again);
+The outlines are made by a test of lasrust-algo
+(crates/lasrust-algo/tests/outline_golden.rs, which says how to write them again);
 this script never changes them. A line is the name of an outline, `valid` or
 `invalid` (`OGR_G_IsValid`, which asks GEOS), its parts, its holes and its area.
 """

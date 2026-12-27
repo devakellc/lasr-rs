@@ -679,7 +679,7 @@ class Tables(unittest.TestCase):
 
         self.assertEqual(verdicts(of_copc()), ["yes"] * 3)
         text = self.shown(copc, of_copc(), ("tile",))
-        self.assertIn("| as it is | 8 | lasr-rs | 11.2 (11.2 to 11.2) | 90.0 (90.0 to 90.0) | 1000 | 271.0 | yes | 5 of 5 |", text)
+        self.assertIn("| as it is | 8 | lasrust | 11.2 (11.2 to 11.2) | 90.0 (90.0 to 90.0) | 1000 | 271.0 | yes | 5 of 5 |", text)
         # Of the writer in v0.23 no verdict is given, though it is faster here on one thread.
         self.assertIn("| as it is | 1 | lasR v0.23 | 0.89 (0.89 to 0.89) |  |", text)
 
@@ -864,7 +864,7 @@ class Settings(unittest.TestCase):
 
     def begun(self, script: str, out: str, directory: str, **settings) -> tuple:
         environment = {key: value for key, value in os.environ.items()
-                       if key not in ("CPUS", "ROUNDS", "PASSES", "TRIAL", "RUNS", "LASR_RS_DATA", "NOTHING")}
+                       if key not in ("CPUS", "ROUNDS", "PASSES", "TRIAL", "RUNS", "LASRUST_DATA", "NOTHING")}
         # What comes after the settings ends at once: these tiles are not there.
         done = subprocess.run([engine.ROOT / f"tools/bench/{script}.sh", out, f"{directory}/none"], text=True,
                               capture_output=True, check=False, env=environment | settings)
@@ -879,7 +879,7 @@ class Settings(unittest.TestCase):
                         ("/exits", {}, "/exits is in the root of the disk: RUNS was empty"),
                         (out, {"RUNS": ""}, "RUNS, '', is no directory"),
                         (out, {"RUNS": f"{directory}/no"}, "is no directory: first the block"),
-                        (out, {"LASR_RS_DATA": ""}, "LASR_RS_DATA, '', is no directory"),
+                        (out, {"LASRUST_DATA": ""}, "LASRUST_DATA, '', is no directory"),
                         (out, {"CPUS": "0-7"}, "no verdict would be judged: CPUS is set, 0-7. Unset it"),
                         (out, {"ROUNDS": "4", "PASSES": "1"}, "ROUNDS is 4, and 5 is the least; PASSES is 1")):
                     status, text = self.begun(script, path, directory, **settings)
@@ -972,7 +972,7 @@ class Stops(unittest.TestCase):
 
     def test_a_container_of_the_readers(self):
         command = ["tools/bench/readers.sh", "@/tiles/a.laz", "/rlib", "/bin", "1"]
-        status, said, _ = self.stopped(command, "lasr-rs-readers-*", {"PARTS": "checks series", "LASR_IMAGE": "one"})
+        status, said, _ = self.stopped(command, "lasrust-readers-*", {"PARTS": "checks series", "LASR_IMAGE": "one"})
         self.assertEqual(status, 130, said)
         self.assertIn("stopped by hand", said)
         self.assertNotIn("== series", said)
@@ -985,7 +985,7 @@ class Stops(unittest.TestCase):
         functions = "\n".join(line for line in functions.splitlines() if "machine.py show" not in line)
         text = ('set -euo pipefail\nOUT=$1/out TILES=$1/tiles pieces=(copc rest)\nmkdir "$OUT"\n' + functions +
                 '\nmeasure copc copc tile\necho "the next piece"\n')
-        status, said, kept = self.stopped(["bash", "-c", text, "night", "@"], "lasr-rs-*", {})
+        status, said, kept = self.stopped(["bash", "-c", text, "night", "@"], "lasrust-*", {})
         self.assertEqual(status, 130, said)
         self.assertNotIn("the next piece", said)
         self.assertNotIn("Traceback", said)
@@ -1004,17 +1004,17 @@ class Stops(unittest.TestCase):
 
     def test_a_docker_that_hangs(self):
         readers = ["tools/bench/readers.sh", "@/tiles/a.laz", "/rlib", "/bin", "1"]
-        for command, waits_for, more in ((readers, "lasr-rs-readers-*", {"PARTS": "checks", "LASR_IMAGE": "one"}),
-                                         (["tools/bench/copc.sh", "@/out", "@/tiles"], "lasr-rs-*", {})):
+        for command, waits_for, more in ((readers, "lasrust-readers-*", {"PARTS": "checks", "LASR_IMAGE": "one"}),
+                                         (["tools/bench/copc.sh", "@/out", "@/tiles"], "lasrust-*", {})):
             status, said, _ = self.stopped(command, waits_for, {"HANGS": "1", "RM_LIMIT": "1"} | more, is_left=True)
             self.assertEqual(status, 130, said)
-            self.assertRegex(said, r"docker did not end the container lasr-rs-[\w-]+, which may be left")
+            self.assertRegex(said, r"docker did not end the container lasrust-[\w-]+, which may be left")
             self.assertIn("stopped by hand", said)
 
     def test_the_replay(self):
         command = ["tools/bench/engine.sh", "@/out", "@/tiles"]
         # The cargo of the replay is the made one that sleeps.
-        status, said, kept = self.stopped(command, "cargo", {"NOTHING": "1", "UNCHECKED": "1", "LASR_RS_DATA": "@"})
+        status, said, kept = self.stopped(command, "cargo", {"NOTHING": "1", "UNCHECKED": "1", "LASRUST_DATA": "@"})
         self.assertEqual(status, 130, said)
         self.assertIn("stopped by hand in the replay", said)
         self.assertIn("tables.md", kept)

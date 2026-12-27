@@ -10,17 +10,17 @@
 //! has a body of its own, [`beside`].
 //!
 //! It is the body of the target `geotiff_read` of the fuzz package, and it is
-//! compiled into the tests of `lasr-io` on stable as well
-//! (`crates/lasr-io/tests/geotiff/hostile.rs`), which run it over a
+//! compiled into the tests of `lasrust-io` on stable as well
+//! (`crates/lasrust-io/tests/geotiff/hostile.rs`), which run it over a
 //! deterministic loop of mutations of the files that GDAL wrote. It uses
-//! nothing but the public interface of `lasr-io`, and `budget.rs`.
+//! nothing but the public interface of `lasrust-io`, and `budget.rs`.
 
 use std::ops::Range;
 use std::sync::Arc;
 
-use lasr_core::crs::MAX_PARSED_WKT;
-use lasr_io::geotiff::{GeoTiff, aux_xml_crs};
-use lasr_io::{Error, Location, MemorySource};
+use lasrust_core::crs::MAX_PARSED_WKT;
+use lasrust_io::geotiff::{GeoTiff, aux_xml_crs};
+use lasrust_io::{Error, Location, MemorySource};
 
 use super::budget::{Budget, Meter};
 

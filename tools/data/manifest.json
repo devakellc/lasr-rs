@@ -1,5 +1,5 @@
 {
-  "description": "Large test and benchmark files of lasr-rs, which are not committed. tools/data/fetch.py puts them in the data directory, $LASR_RS_DATA or else <repository>/data; 'path' is relative to it. lasR's files come from the public repository r-lidar/lasR at the reference commit of plan 2.2; the benchmark tiles are those of plan 2.3. A set of many files of one origin, such as the recording of the remote benchmark query, has its own list, each file as its path below that of the set and below its URL, its size and its SHA-256.",
+  "description": "Large test and benchmark files of lasrust, which are not committed. tools/data/fetch.py puts them in the data directory, $LASRUST_DATA or else <repository>/data; 'path' is relative to it. lasR's files come from the public repository r-lidar/lasR at the reference commit of plan 2.2; the benchmark tiles are those of plan 2.3. A set of many files of one origin, such as the recording of the remote benchmark query, has its own list, each file as its path below that of the set and below its URL, its size and its SHA-256.",
   "files": [
     {
       "path": "lasr/Megaplot.las",

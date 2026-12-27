@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures the program `lasr` beside lasR for the end of phase 2b (QR-3, QR-5 to QR-7),
+"""Measures the program `lasrust` beside lasR for the end of phase 2b (QR-3, QR-5 to QR-7),
 and prints the tables of docs/benchmarks.md.
 
     tools/bench/whole.sh OUT [TILES]
@@ -10,48 +10,48 @@ and prints the tables of docs/benchmarks.md.
 whole.sh is the measurement of record; the rest is for trials and for a part of it. It
 works as tools/bench/engine.py does, whose rounds, CPUs, wait for a quiet machine and
 rule for a disturbed round it uses. It needs, beside docker and the image of
-tools/reference, `cargo build --release -p lasr-cli` and
-`cargo build --release -p lasr-engine --example compute`, and for `remote` the image
+tools/reference, `cargo build --release -p lasrust-cli` and
+`cargo build --release -p lasrust-engine --example compute`, and for `remote` the image
 of tools/bench/lasr-ept.
 
-Of `lasr` the whole process is timed, from its start to its end, and of lasR `exec()`
+Of `lasrust` the whole process is timed, from its start to its end, and of lasR `exec()`
 alone, after one over a small file: what R takes to start is not held against it. Nor
 is the memory that R and the library take before anything runs: a peak is no more than
 lasR's when it is no more than what lasR added to that. Both write the raster into
-memory, `lasr` with Deflate at level 6 and lasR with ZSTD at level 9: neither can be told
+memory, `lasrust` with Deflate at level 6 and lasR with ZSTD at level 9: neither can be told
 to write as the other does.
 The parts:
 
 - cells: the 1 m `max` raster of the four tiles has the same bytes with the fewest and
   the most threads and with 4 GiB, and in every timed run, and its cells are compared
   with those of lasR. QR-3, QR-6 and QR-7 have a verdict only when none differs. The
-  points that `lasr` writes to LAZ files are compared with those of the tiles, by their
+  points that `lasrust` writes to LAZ files are compared with those of the tiles, by their
   number and a hash of each record (tools/bench/points.py): not with lasR's files, which
   have the points on the edges twice (V13). What writes them has a verdict only when they
   are the same;
 - raster: in each round, for each number of threads, the loop that only computes, the
-  raster by `lasr`, by lasR with each strategy that uses so many threads, on as many CPUs
-  and on one more, for its main thread, and `lasr` that writes the raster and the points
+  raster by `lasrust`, by lasR with each strategy that uses so many threads, on as many CPUs
+  and on one more, for its main thread, and `lasrust` that writes the raster and the points
   to one LAZ file for each tile (QR-3, QR-6). One strategy cuts the tiles into chunks of
   500 m, as many at once as there are threads.
   lasR has an index beside each tile, made before anything is timed;
-- memory: the peak of both pipelines of `lasr` with a budget of 4 GiB, in five runs with
+- memory: the peak of both pipelines of `lasrust` with a budget of 4 GiB, in five runs with
   the most threads (QR-7);
 - remote: the benchmark query, or that of --query, in rounds of its own (--passes,
-  five): `lasr run --threads 16` at default settings, then lasR's branch
+  five): `lasrust run --threads 16` at default settings, then lasR's branch
   parallel-ept-acquisition with its best strategy, in turn on 17 CPUs and on 16, so that
   the best of its runs is that beside both (QR-5). A run that fails is written
   down and the others go on, since how many complete is what is asked. Each round
-  fetches 391 MB with `lasr` and some 570 with lasR. --connections 8 16 32 64 adds
-  runs of `lasr` with so many requests in flight at most (OQ-6);
+  fetches 391 MB with `lasrust` and some 570 with lasR. --connections 8 16 32 64 adds
+  runs of `lasrust` with so many requests in flight at most (OQ-6);
 - second: a square of 750 m of a dataset of NOAA on S3 in another region, about 400 MB,
-  by `lasr` alone at default settings, as many times (OQ-6, OQ-344).
+  by `lasrust` alone at default settings, as many times (OQ-6, OQ-344).
 
 The part `raster` ends when in five rounds nothing was disturbed, after --rounds at the
 latest. --lean leaves out the timed runs that write points, which no target asks for.
 
 A file for --query is JSON: `files`, a list of URLs; `rectangle`, xmin, ymin, xmax and
-ymax; `points`, how many the query has, or null; and `lasr`, whether lasR runs it too.
+ymax; `points`, how many the query has, or null; and `lasrust`, whether lasR runs it too.
 """
 
 import argparse
@@ -110,7 +110,7 @@ class Whole(Bench):
              "chunk": cut[1]},
             {"algoname": "reader", **(query or {})}, *stages]})
         path.write_text(text.replace("@OUT@", str(out)), "utf-8")
-        command = [RELEASE / "lasr", "run", path, "--threads", threads, "--no-progress",
+        command = [RELEASE / "lasrust", "run", path, "--threads", threads, "--no-progress",
                    "--report", report, "--result", self.work / "result.json", *options]
 
         def read(done, seconds: float, cpu: float) -> dict:
@@ -372,7 +372,7 @@ def of_raster(log: Log) -> None:
             part, who, case, strategy, of = key
             if part != "raster" or of != threads or who == "loop":
                 continue
-            name = {"raster": "lasr-rs", "written": "lasr-rs, and points"}.get(case, f"lasR, {strategy}")
+            name = {"raster": "lasrust", "written": "lasrust, and points"}.get(case, f"lasR, {strategy}")
             if who.startswith("lasr") and who != "lasr-rs":
                 # Each strategy has to be there on one CPU more too.
                 theirs[(part, "lasr", case, strategy, of)] = name
@@ -391,10 +391,10 @@ def of_raster(log: Log) -> None:
     table("The 1 m `max` raster of the four tiles",
           ["What", "Threads", "Seconds", "CPU seconds", "Highest peak, MiB", "Rounds that count"], rows)
     table("QR-3: beside the strategy of lasR that is the fastest with so many threads",
-          ["Threads", "Strategy", "lasr-rs is faster by", "No more time",
+          ["Threads", "Strategy", "lasrust is faster by", "No more time",
            "Its peak over lasR's", "Over lasR's without R", "No more memory"], verdicts)
     if rows:
-        print("Of `lasr` the whole process is timed, of lasR `exec()` alone. The peaks are of all "
+        print("Of `lasrust` the whole process is timed, of lasR `exec()` alone. The peaks are of all "
               "rounds; lasR's includes R, and what R and the library took before the run is taken "
               "off beside it: both must hold.\n")
         alone = log.field(("raster", "lasr-rs", "raster", None, min(log.threads())), "cpu_s")
@@ -455,7 +455,7 @@ def of_remote(log: Log, part="remote", title="QR-5: the remote query, run by run
     rows = []
     for key, e in every:
         f, ours = e["fields"], key[1] == "lasr-rs"
-        row = ["lasr-rs" if ours else "lasR", key[2] + (", on 17 CPUs" if key[1] == "lasr-spare" else ""), str(e["round"]), "yes" if whole(e) else "no",
+        row = ["lasrust" if ours else "lasR", key[2] + (", on 17 CPUs" if key[1] == "lasr-spare" else ""), str(e["round"]), "yes" if whole(e) else "no",
                f"{wall(e):.1f}" if "wall_s" in f else "-", f"{float(f['cpu_s']):.1f}"]
         if ours:
             row += [*map(str, asked(e)[:3]), f"{asked(e)[3] / 1e6:.1f}"] if "io" in f else ["not known"] * 4
@@ -519,7 +519,7 @@ def main() -> None:
     one.add_argument("--lean", action="store_true", help="only what a target asks for")
     one.add_argument("--connections", nargs="+", type=int, default=[], help="for `remote`")
     one.add_argument("--query", help="a file that names another remote query")
-    one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    one.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
     two = commands.add_parser("tables")
     two.add_argument("log")

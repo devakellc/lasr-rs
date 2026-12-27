@@ -1,11 +1,11 @@
 # What a run gives back
 
-`lasr run` gives two JSON documents, for programs that call it: the *result*,
+`lasrust run` gives two JSON documents, for programs that call it: the *result*,
 which holds what the stages return, and the *report*, which says how the run
 went. This page describes both. Their JSON Schemas are
 [result.schema.json](schemas/result.schema.json) and
 [report.schema.json](schemas/report.schema.json); the tests hold what the
-program writes against them. A program that has lasr-rs inside gives its options
+program writes against them. A program that has lasrust inside gives its options
 as JSON and can take the events of a run so:
 [options.schema.json](schemas/options.schema.json) and
 [event.schema.json](schemas/event.schema.json), and asks of a pipeline what it
@@ -15,7 +15,7 @@ How to run a pipeline is in [pipelines.md](pipelines.md#running-a-pipeline).
 
 ## What stays the same
 
-One rule holds for both documents, that of the versions of lasr-rs: within a
+One rule holds for both documents, that of the versions of lasrust: within a
 major version, and before 1.0 within a minor one, the keys that are described
 here keep their names, their types and their meanings. What the report
 *measures* is the exception: its numbers of times, memory, requests and points
@@ -252,7 +252,7 @@ its number:
 - **`metrics` when no chunk counts** has an empty array for each metric, and is
   `null` in lasR (V148). A metric that is asked for twice has its values once, and
   is `null` in lasR (V145).
-- **`wkt` of a CRS that is known by its code alone** is the text that lasr-rs has
+- **`wkt` of a CRS that is known by its code alone** is the text that lasrust has
   for the code, or empty, where lasR has GDAL's (V30).
 - **The numbers of points** of `summary` count a point on the edge of two chunks
   once, and lasR twice (V1, V13).
@@ -273,7 +273,7 @@ widths of the bins and the `uid` from the pipeline.
 | failed | 1 | no | `failed` | a text | `null` |
 | was ended by a signal | 130, 143, 129, 152 | no | `interrupted` | `null` | its name |
 | did all, and a signal came while the result was being printed, or written to a pipe or a device | 130, 143, 129, 152 | no, or a part of it | `completed` | `null` | `null` |
-| was stopped by the program that has lasr-rs inside | | no | `interrupted` | `null` | `null` |
+| was stopped by the program that has lasrust inside | | no | `interrupted` | `null` | `null` |
 | was refused, or ended before its plan was made | 2, or that of the signal | no | no report | | |
 
 A pipeline that cannot be read is refused, and so is a source that is missing;
@@ -289,7 +289,7 @@ the program at once, and then there may be no report at all.
 | Key | Type | Holds |
 |---|---|---|
 | `format` | integer | The number of this form: 1 |
-| `lasr_rs` | string | The version of the program |
+| `lasrust` | string | The version of the program |
 | `outcome` | string | `completed`, `incomplete`, `failed` or `interrupted`, as in the table above |
 | `error` | string or null | Why it failed: a text when the `outcome` is `failed`, and only then |
 | `signal` | string or null | The signal that ended the run: `SIGINT`, which is Ctrl-C, on Windows too; `SIGTERM`; `SIGHUP`; or `SIGXCPU`, the soft limit on processor time |
@@ -352,7 +352,7 @@ the disk:
 ```json
 {
   "format": 1,
-  "lasr_rs": "0.2.0",
+  "lasrust": "0.2.0",
   "outcome": "completed",
   "error": null,
   "signal": null,
@@ -411,7 +411,7 @@ the disk:
 
 ### What a stopped run can leave for a while
 
-A program that has lasr-rs inside goes on after a run that it stopped, and a run
+A program that has lasrust inside goes on after a run that it stopped, and a run
 that reads from a server can leave something there for a while:
 
 - a thread that looks up a name or opens a connection, for up to 20 s;
@@ -421,11 +421,11 @@ that reads from a server can leave something there for a while:
 
 These are the times with the default timeouts. The run waits for such threads at
 its end, a second at most. They write no file, and the next run can start beside
-them. The program `lasr` ends without waiting for them.
+them. The program `lasrust` ends without waiting for them.
 
 ## What a pipeline says before a run
 
-A program that has lasr-rs inside can ask it of a pipeline without a run, and
+A program that has lasrust inside can ask it of a pipeline without a run, and
 without a look at a file that the pipeline names (`Pipeline::to_json`). It is
 one JSON object, by [pipeline.schema.json](schemas/pipeline.schema.json):
 

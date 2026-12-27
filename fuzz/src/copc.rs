@@ -1,6 +1,6 @@
 //! The body of the fuzz target of the COPC reader (QR-8, IO-32 to IO-36): a
 //! COPC file opened from arbitrary bytes, the nodes its hierarchy gives under
-//! queries, and the points of some, through the public interface of `lasr-io`
+//! queries, and the points of some, through the public interface of `lasrust-io`
 //! on bytes in memory.
 //!
 //! The property is that nothing panics, hangs or allocates out of proportion
@@ -18,19 +18,19 @@
 //! whose budget of a read this one takes: only nodes of at most [`BATCH`]
 //! points are decoded, and at most [`DECODED`] of them.
 //!
-//! Compiled into the tests of `lasr-io` too, as `las.rs` is, from which it
+//! Compiled into the tests of `lasrust-io` too, as `las.rs` is, from which it
 //! takes the sources of the input.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use lasr_core::attribute::Scaling;
-use lasr_core::cloud::PointCloud;
-use lasr_core::grid::BoundingBox;
-use lasr_io::copc::{CopcFile, Node, Query, Region, VoxelKey};
-use lasr_io::las::{Selected, Selection};
-use lasr_io::{ByteSource, Error};
+use lasrust_core::attribute::Scaling;
+use lasrust_core::cloud::PointCloud;
+use lasrust_core::grid::BoundingBox;
+use lasrust_io::copc::{CopcFile, Node, Query, Region, VoxelKey};
+use lasrust_io::las::{Selected, Selection};
+use lasrust_io::{ByteSource, Error};
 
 use super::budget::{Budget, Meter};
 use super::las::{Discard, NAME, OPEN, check_error, opening, select, sources};

@@ -6,7 +6,7 @@
 # Golden: yes
 # Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [wkt_vlr.las#header:guid, wkt_vlr.las#header:file_source_id]; V59: the
-# version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a
+# version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a
 # WKT record only in LAS 1.4, and with it the header size and the offset to the
 # point data [wkt_vlr.las#header:version, wkt_vlr.las#header:header_size,
 # wkt_vlr.las#header:offset_to_point_data]; V15: PointSourceID above 32767,

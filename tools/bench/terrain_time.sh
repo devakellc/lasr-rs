@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The terrain stages of `lasr run` beside those of lasR (plan, exit of phase 3,
+# The terrain stages of `lasrust run` beside those of lasR (plan, exit of phase 3,
 # docs/benchmarks.md):
 #
 #   sg docker -c 'tools/bench/terrain_time.sh OUT [TILES]'
 #
-# TILES holds the benchmark tiles, $LASR_RS_DATA/benchmark by default, of which it uses
+# TILES holds the benchmark tiles, $LASRUST_DATA/benchmark by default, of which it uses
 # the first, and of all four for the part `tiles`. It needs the machine alone, 6 GB in
 # /dev/shm, or the directory WORK_IN, 15 GB of memory, and docker with the image of
 # tools/reference.
@@ -27,7 +27,7 @@ mkdir "$1"
 OUT=$(cd "$1" && pwd)
 # After Ctrl-C nothing stays: what python3 started it ends itself, and the rest goes here.
 trap 'trap "" INT; [ ! -f "$OUT/terrain.log" ] || echo "what was measured until then: python3 tools/bench/terrain_time.py tables --cut $OUT/terrain.log" >&2; echo "stopped by hand; to begin again, give another OUT" >&2; exit 130' INT
-TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
+TILES=${2:-${LASRUST_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
 # NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
@@ -37,8 +37,8 @@ if [ -z "${NOTHING:-}" ] && [ -n "$(git status --porcelain)" ]; then
 fi
 read -ra parts <<<"${PARTS:-dtm trees surfaces ground noise tiles}"
 timeout 60 docker image inspect "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" >/dev/null
-[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-cli
-WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-terrain-XXXXXX)
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasrust-cli
+WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasrust-terrain-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 tiles=(502378)
 [[ " ${parts[*]} " != *" tiles "* ]] || tiles=(502378 502379 503378 503379)

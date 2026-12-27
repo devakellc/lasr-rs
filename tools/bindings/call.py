@@ -1,9 +1,9 @@
 """What a binding does for one call of lasR's `execute`: writes nothing of its own,
-runs lasr-rs on the JSON that lasR's front end wrote, and gives the result.
+runs lasrust on the JSON that lasR's front end wrote, and gives the result.
 `python3 call.py pipeline.json out.R` writes the result as R source, in the shape
-of lasR's `Engine::to_R`. The exit status is that of `lasr`.
+of lasR's `Engine::to_R`. The exit status is that of `lasrust`.
 
-$LASR is the program, or the shared library of the C interface (P6c-2). R calls that
+$LASRUST is the program, or the shared library of the C interface (P6c-2). R calls that
 one itself, by shim.c, and gives this program what came of it:
 `call.py pipeline.json out.R ran` with a directory of the files `status`, `result`, `error`
 and `told`. With exit status 100 it asks for one more run, of the pipeline that the file
@@ -16,17 +16,17 @@ import subprocess
 import sys
 import tempfile
 
-LASR = os.environ.get("LASR", "/lasr/lasr")
+LASRUST = os.environ.get("LASRUST", "/lasrust/lasrust")
 LOG = os.environ.get("CALLS")
 
 
-def lasr(path):
-    if LASR.endswith(".so"):
+def lasrust(path):
+    if LASRUST.endswith(".so"):
         return through_c(path)
     try:
-        return subprocess.run([LASR, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
+        return subprocess.run([LASRUST, "run", path, "--no-progress"], capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess([], 124, "", "lasr did not end within 120 s")
+        return subprocess.CompletedProcess([], 124, "", "lasrust did not end within 120 s")
 
 
 def through_c(path):
@@ -47,15 +47,15 @@ def printed(kind, result, error, lines):
 
 def run(path):
     """The status, the result and what was told on standard error."""
-    ran = lasr(path)
+    ran = lasrust(path)
     if not wants_gpkg(ran):
         return finish(path, ran)
     with tempfile.TemporaryDirectory() as beside:
-        return finish(path, lasr(as_geojson(path, beside)[0]), beside)
+        return finish(path, lasrust(as_geojson(path, beside)[0]), beside)
 
 
 def wants_gpkg(ran):
-    """Refused by decision (IO-61). So that the test sees the values, lasr-rs writes
+    """Refused by decision (IO-61). So that the test sees the values, lasrust writes
     GeoJSON, of which sf makes the file that the test reads."""
     return ran.returncode == 2 and ".gpkg is no format of vector outputs" in ran.stderr
 

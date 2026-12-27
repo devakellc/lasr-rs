@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Writes tests/golden/flatgeobuf/gdal.json: what GDAL reads from the FlatGeobuf
-files there, which the writer of lasr-rs wrote (spec IO-70; plan P5b-1).
+files there, which the writer of lasrust wrote (spec IO-70; plan P5b-1).
 
 Run inside the reference image, through run.sh:
 
     tools/reference/run.sh flatgeobuf            # write the JSON file
     tools/reference/run.sh flatgeobuf --check    # fail if it would change
 
-The files themselves are made by a test of lasr-io
-(crates/lasr-io/tests/flatgeobuf/files.rs, which says how to write them again);
+The files themselves are made by a test of lasrust-io
+(crates/lasrust-io/tests/flatgeobuf/files.rs, which says how to write them again);
 this script never changes them. `files` says of each what geojson.py says of a
 GeoJSON file, and `indexed`, whether GDAL looks for a feature by its place and
 for those of a window through the index.

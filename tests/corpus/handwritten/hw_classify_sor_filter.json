@@ -3,7 +3,7 @@
   "_description": "classify_with_sor with the points of class 2 as its filter.",
   "_covers": "ST-17, the filter of classify_with_sor",
   "_golden": "yes",
-  "_deviations": "V301: lasR gives class 18 to no point, lasr-rs to those of class 2 beyond the mean [sor_ground.laz#attribute:Classification, sor_ground.laz#points]",
+  "_deviations": "V301: lasR gives class 18 to no point, lasrust to those of class 2 beyond the mean [sor_ground.laz#attribute:Classification, sor_ground.laz#points]",
   "processing": {
     "ncores": [
       1,

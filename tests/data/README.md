@@ -1,6 +1,6 @@
 # Test data
 
-The fixtures of lasr-rs (plan 2.3, work package P0-3). Eight groups, each
+The fixtures of lasrust (plan 2.3, work package P0-3). Eight groups, each
 with its own origin and license:
 
 | Where | What | Origin | License |
@@ -11,7 +11,7 @@ with its own origin and license:
 | `tests/data/raster/` | Three GeoTIFF files with cells of 10 m over `Topography.las`, two of 32 by 32, for `load_raster`: `topo_10m.tif` on multiples of 10 m with a hole without data, `topo_10m_beside.tif` 4 m beside them with two bands (V298), and `topo_10m_wide.tif` of 58 by 58, which goes on for 14 cells beside the points (V481) | Made by [rasters.py](../../tools/fixtures/rasters.py) | GPL-3, as this repository |
 | `tests/data/heights/` | `topography.laz`, the first point of each height of `Topography.las`, 46,779 points of which no two are equally high, for `spikefree` (ST-16) | Made by [heights.py](../../tools/fixtures/heights.py) from lasR's file | GPL-3 |
 | `tests/data/terrain/` | `west.laz` and `east.laz`, two tiles of 80 by 80 m side by side, points of ground, water and trees, for whole pipelines of the terrain stages | Cut from lasR's `Topography.las` by [terrain.py](../../tools/fixtures/terrain.py) | GPL-3 |
-| `tests/data/indexes/` | A LAZ file of 102,400 points and a LAS file of 400 beside it, without a spatial index, with that of lasR, with a wrong one and with that of lasr-rs, for `write_lax` (ST-37) | Made by [indexes.py](../../tools/fixtures/indexes.py), which describes them, with lasR; `own_*` by a test of `lasr-cli` | GPL-3, as this repository |
+| `tests/data/indexes/` | A LAZ file of 102,400 points and a LAS file of 400 beside it, without a spatial index, with that of lasR, with a wrong one and with that of lasrust, for `write_lax` (ST-37) | Made by [indexes.py](../../tools/fixtures/indexes.py), which describes them, with lasR; `own_*` by a test of `lasrust-cli` | GPL-3, as this repository |
 | `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
@@ -83,7 +83,7 @@ The LAS 1.5 files (`las15/`) have a header of 393 bytes, which adds the
 largest and smallest GPS times and a time offset, and the LAZ file holds the
 item `POINT14` of version 4, as `lasinfo` of the image reports. PDAL reads
 both, the points of `pdrf6/dataset.las`, and so does lasR, without a warning
-(V20); lasr-rs refuses them (IO-22, D14). No sample file of LAS 1.5 from
+(V20); lasrust refuses them (IO-22, D14). No sample file of LAS 1.5 from
 ASPRS was found: the ASPRS LAS repository holds the specification only, LAS
 1.5 R00 of 2025-08-26 as a PDF, without data or a license for data.
 
@@ -145,12 +145,12 @@ packets version 2, which LASzip and lasR refuse, though they are LASzip's
 version 1 (V76): `run.sh laz` checks that `laszip` gives back the records of
 the fixtures from copies with the label 1. A test checks that they are what
 `laz` writes, and another writes them again
-(`crates/lasr-io/tests/las/laz_limits.rs`).
+(`crates/lasrust-io/tests/las/laz_limits.rs`).
 
 ## WKT strings
 
 `tests/data/wkt/` holds CRS as WKT strings, one per file, without a trailing
-NUL or newline, for the tests of DM-36 in `crates/lasr-core/tests/crs.rs`.
+NUL or newline, for the tests of DM-36 in `crates/lasrust-core/tests/crs.rs`.
 All but the last are real: written by a tool or found in a file.
 
 | File | Origin |
@@ -172,7 +172,7 @@ lasR come with lasR (GPL-3); the USGS tile is public domain.
 
 [fetch.py](../../tools/data/fetch.py) puts the files listed in
 [manifest.json](../../tools/data/manifest.json) into the data directory:
-`$LASR_RS_DATA` when it is set, else `data/` at the root of the repository,
+`$LASRUST_DATA` when it is set, else `data/` at the root of the repository,
 which git ignores. It checks the size and SHA-256 of every file and skips
 those already present and correct.
 
@@ -199,5 +199,5 @@ for: the `ept.json`, 9 hierarchy files and 1,592 tiles of the USGS 3DEP dataset
 the tests of the requirement QR-4, which run on request:
 
 ```sh
-LASR_RS_DATA=$PWD/data cargo test -p lasr-io --test ept -- --ignored replay
+LASRUST_DATA=$PWD/data cargo test -p lasrust-io --test ept -- --ignored replay
 ```

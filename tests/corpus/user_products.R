@@ -6,7 +6,7 @@
 # Golden: yes
 # Deviations: V403: the terrain model, made after the normalisation, is 0
 # everywhere in lasR, which takes the heights that the points have by then,
-# and the terrain in lasr-rs [dtm.tif]
+# and the terrain in lasrust [dtm.tif]
 del <- triangulate(filter = keep_ground())
 norm <- transform_with(del)
 pipeline <- reader() + del + norm + write_las(out("*_norm.laz")) +

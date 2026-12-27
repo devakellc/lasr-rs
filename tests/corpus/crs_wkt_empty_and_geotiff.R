@@ -10,7 +10,7 @@
 # Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [wkt_empty_and_geotiff.las#header:guid,
 # wkt_empty_and_geotiff.las#header:file_source_id]; V64: the WKT record of 16
-# NULs that lasR copies beside the key records, where lasr-rs reads the CRS from
+# NULs that lasR copies beside the key records, where lasrust reads the CRS from
 # the keys and writes their records only (IO-23, IO-26)
 # [wkt_empty_and_geotiff.las#records,
 # wkt_empty_and_geotiff.las#header:number_of_vlrs,

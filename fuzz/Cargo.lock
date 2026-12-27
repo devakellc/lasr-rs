@@ -115,27 +115,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "lasr-algo"
+name = "lasrust-algo"
 version = "0.2.0"
 dependencies = [
- "lasr-core",
+ "lasrust-core",
  "rayon",
 ]
 
 [[package]]
-name = "lasr-core"
+name = "lasrust-core"
 version = "0.2.0"
 dependencies = [
  "crs-definitions",
 ]
 
 [[package]]
-name = "lasr-engine"
+name = "lasrust-engine"
 version = "0.2.0"
 dependencies = [
- "lasr-algo",
- "lasr-core",
- "lasr-io",
+ "lasrust-algo",
+ "lasrust-core",
+ "lasrust-io",
  "libc",
  "rayon",
  "serde_json",
@@ -143,23 +143,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "lasr-fuzz"
+name = "lasrust-fuzz"
 version = "0.0.0"
 dependencies = [
- "lasr-algo",
- "lasr-core",
- "lasr-engine",
- "lasr-io",
+ "lasrust-algo",
+ "lasrust-core",
+ "lasrust-engine",
+ "lasrust-io",
  "libfuzzer-sys",
  "peak_alloc",
  "serde_json",
 ]
 
 [[package]]
-name = "lasr-io"
+name = "lasrust-io"
 version = "0.2.0"
 dependencies = [
- "lasr-core",
+ "lasrust-core",
  "laz",
  "miniz_oxide",
  "rayon",

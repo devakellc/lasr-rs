@@ -12,7 +12,7 @@
 # depcost" by default; setup builds the programs, which the others need.
 # The parts lasrwarm, edges, threads and tlsroots were added after the first
 # run, to answer a review (docs/benchmarks.md, P0-6); they are not in the
-# default list. Times are UTC; paths under $LASR_RS_DATA are printed as
+# default list. Times are UTC; paths under $LASRUST_DATA are printed as
 # such.
 # REPS rounds of the sweep (default 3); PDAL runs in the first PDAL_ROUNDS
 # (default 2). Every program runs on the CPUs of CPUS (default 16-31, the
@@ -105,10 +105,10 @@ print(m["stages"]["filters.stats"]["statistic"][0]["count"])' "$meta")
     fi
 }
 
-# A path with the data directory written as $LASR_RS_DATA.
+# A path with the data directory written as $LASRUST_DATA.
 shown() {
-    if [ -n "${LASR_RS_DATA:-}" ]; then
-        echo "${1/#$LASR_RS_DATA/\$LASR_RS_DATA}"
+    if [ -n "${LASRUST_DATA:-}" ]; then
+        echo "${1/#$LASRUST_DATA/\$LASRUST_DATA}"
     else
         echo "$1"
     fi

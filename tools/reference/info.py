@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares the golden files of `lasr info --json` (tests/golden/info) with
+"""Compares the golden files of `lasrust info --json` (tests/golden/info) with
 `pdal info`, and records what PDAL gives in tests/golden/info/pdal.json (spec
 CL-4; plan P1-11).
 
@@ -8,7 +8,7 @@ Run inside the reference image, through run.sh:
     tools/reference/run.sh info            # compare, write pdal.json
     tools/reference/run.sh info --check    # compare, fail if it would change
 
-The golden files are this project's own: `cargo test -p lasr-cli --test info`
+The golden files are this project's own: `cargo test -p lasrust-cli --test info`
 writes and checks them, and its head says how. This script changes none. For
 every source of every golden file, `pdal info --metadata` reads the file, and
 its kind, version, point format, count, bounds, scales, offsets, records,
@@ -24,7 +24,7 @@ an index inside it.
 PDAL does not list the records of the user `copc`, which are passed over. Where
 it gives another CRS than the specification, CRS_DIFFERS says why. The factor of
 the unit and the text of the WKT are not compared: they rest on review and on
-the tests of lasr-core.
+the tests of lasrust-core.
 
 The count and the bounds of a source of a .vpc file are those the file declares
 (IO-47): they are compared with its `pc:count` and `proj:bbox`, exactly, and

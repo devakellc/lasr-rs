@@ -1,0 +1,26 @@
+[package]
+name = "lasrust-algo"
+description = "Algorithms and spatial indexes of lasrust, working on columns"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lasrust-core = { path = "../lasrust-core" }
+# QR-12: the loops over a large cloud run on the pool of the engine (EN-18).
+rayon = "1.12"
+
+[dev-dependencies]
+# Shewchuk's predicates, against which those of `plane` are tested; the product
+# computes on integers and does without (QR-13).
+robust = "1.2"
+# Counts what the kernels and the indexes allocate (tests/ptd_memory.rs,
+# tests/memory.rs); an allocator is `unsafe`
+# code, which no file here may hold (QR-15).
+peak_alloc = "=0.3.0"
+
+[lints]
+workspace = true

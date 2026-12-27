@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The notices of the third-party code in the binary (D13, QR-12).
 
-    tools/licenses/notices.py            write crates/lasr-cli/licenses/notices.txt
+    tools/licenses/notices.py            write crates/lasrust-cli/licenses/notices.txt
     tools/licenses/notices.py --check    fail when that file is not what it would write
 
-`lasr version --licenses` prints the part of the file that is true of the binary:
+`lasrust version --licenses` prints the part of the file that is true of the binary:
 which crates it holds depends on the system and on the feature `remote`. They come
 from `cargo tree`, which says what is linked, without what only builds or tests;
 where their sources are comes from `cargo metadata`; and the texts are the files of
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-NOTICES = ROOT / "crates/lasr-cli/licenses/notices.txt"
+NOTICES = ROOT / "crates/lasrust-cli/licenses/notices.txt"
 # The platforms of QR-9, by the names that the program has for them.
 TARGETS = {
     "linux-x86_64": "x86_64-unknown-linux-gnu",
@@ -49,7 +49,7 @@ def cargo(*arguments):
 def linked(target, flags):
     """The crates that a binary holds, as (name, version)."""
     tree = cargo(
-        *("tree", "--locked", "--package", "lasr-cli", "--target", target, *flags),
+        *("tree", "--locked", "--package", "lasrust-cli", "--target", target, *flags),
         *("--edges", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}"),
     )
     found = set()
@@ -59,7 +59,7 @@ def linked(target, flags):
         words = line.removesuffix(" (*)").split()
         if len(words) == 2:
             found.add((words[0], words[1].removeprefix("v")))
-        elif words and not words[0].startswith("lasr-"):
+        elif words and not words[0].startswith("lasrust-"):
             sys.exit(f"a crate that is not of crates.io: {words[0]}")
     return found
 

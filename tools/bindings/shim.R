@@ -9,10 +9,10 @@ dyn.load(Sys.getenv("SHIM"))
 run_pipeline <- function(file, options = NULL, show = show_event) {
   failure <- NULL
   each <- function(event) tryCatch({ show(jsonlite::fromJSON(event)); TRUE }, error = function(e) { failure <<- e; FALSE })
-  ran <- .Call("lasr_shim_run", enc2utf8(file), options, each)
+  ran <- .Call("lasrust_shim_run", enc2utf8(file), options, each)
   names(ran) <- c("kind", "result", "error", "interrupted")
   if (ran$interrupted) failure <- structure(class = c("interrupt", "condition"), list(message = "the run was interrupted", call = NULL))
-  if (ran$kind == 4) stop(failure)  # LASR_STOPPED
+  if (ran$kind == 4) stop(failure)  # LASRUST_STOPPED
   if (!is.null(failure)) warning("the run had ended already: ", conditionMessage(failure), call. = FALSE)
   ran
 }

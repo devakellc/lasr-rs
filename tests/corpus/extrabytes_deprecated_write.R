@@ -7,9 +7,9 @@
 # v0.23), with a warning, and writes neither its descriptor nor its 4 bytes:
 # records of 24 bytes instead of 28, Amplitude kept (V43)
 # Deviations: V43: the descriptor of type 13 and its bytes, which lasR drops
-# and lasr-rs writes back [deprecated.las#header, deprecated.las#records,
+# and lasrust writes back [deprecated.las#header, deprecated.las#records,
 # deprecated.las#points, deprecated.las#extra_bytes]; V93: the version, LAS
-# 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the
+# 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the
 # header size and the offset to the point data [deprecated.las#header:version,
 # deprecated.las#header:header_size,
 # deprecated.las#header:offset_to_point_data]
