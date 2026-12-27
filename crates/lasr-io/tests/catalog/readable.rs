@@ -258,7 +258,7 @@ fn what_concerns_no_single_source_ends_the_catalog() {
         (&["gone", "a.las", "a.las"], "is given twice"),
         (&["gone", "a.las", "gone.vpc"], "cannot open"),
         (&["gone.vpc"], "cannot open"),
-        (&["a.las", "gone/ept.json"], "only input"),
+        (&["gone/ept.json", "bad.vpc"], "only input"),
         (&["bad.las", "a.las", "a.las"], "is given twice"),
         (&["bad.las", "a.las", "."], "given twice"),
         (&["bad.vpc"], "not JSON"),

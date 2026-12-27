@@ -15,6 +15,7 @@
 //! - `neighborhood`: the metrics of the points around trees;
 //! - `products`: what stages make for others, and the stages that connect to them;
 //! - `rasters`: the raster files that a run reads by window;
+//! - `several`: runs over several EPT datasets, and over datasets and files;
 //! - `told`: warnings and errors, where they go, how often, and without what;
 //! - `tops`: the tops of trees among points and among cells;
 //! - `trees`: trees as a product, two connections of a stage, and the numbers of trees;
@@ -51,6 +52,7 @@ mod schema;
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]
 mod server;
+mod several;
 mod told;
 mod tops;
 mod transform;

@@ -1868,9 +1868,8 @@ sample files of lasR.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P7-1 | `keep_latest`, `random_walker`, `multichm` | FX-36 to FX-38, ST-38 to ST-40 | Points, crowns and trees are those of the fork on three clouds, but for V480 and V483 to V485. The kernels are those of plain models, on any number of threads. *Built* |
-| ST-41 | P7-2: `pipeline/area.rs` and `random_areas_follow_the_rules_written_out` of `lasr-engine`, and its `engine/area.rs` |
 | P7-2 | `reader_polygons` | ST-41 | Points and buffers are those of the fork, for polygons with holes and of several parts; of COPC and EPT only the nodes that a polygon touches are fetched. *Built* |
-| P7-3 | Several EPT datasets in one run, and EPT with files | | A run over two datasets that share a border has each point once, and is that over the same points in files |
+| P7-3 | Several EPT datasets in one run, and EPT with files | IO-37, IO-43 | A run over two datasets that share a border has each point once, and is that over the same points in files. *Built* |
 | P7-4 | Runs that go on after a stop | | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended |
 | P7-5 | `transform_crs`, in Rust alone (D5) | | Places are those of PROJ within 1 mm for the projections that are supported, and any other is refused by name |
 | P7-6 | `write_vpc` | | Answers OQ-12. GDAL and QGIS open the file |
@@ -1969,6 +1968,7 @@ exits.
 | ST-20 | P3c-1b |
 | ST-21, ST-22 | P3b-3a: `focal_is_the_plain_one`, `pit_fill_is_the_plain_one` and `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`; the stages P3b-6: `chunks_give_what_the_kernel_makes_of_the_whole` in `rasters/filtered.rs` of `lasr-engine` |
 | ST-23 | P3c-1b: `the_random_order_is_that_of_the_run_and_the_stage`, `a_choice_that_depends_on_the_chunks_is_a_warning` and, for an attribute that is not there, `what_a_stage_on_cells_cannot_do_is_told` in `points/cells.rs` |
+| ST-41 | P7-2: `pipeline/area.rs` and `random_areas_follow_the_rules_written_out` of `lasr-engine`, and its `engine/area.rs` |
 | AL-6 to AL-8 | P3b-2 |
 | AL-9 | P3b-3b |
 | AL-10 | P3c-3b |

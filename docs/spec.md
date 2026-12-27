@@ -511,6 +511,7 @@ with evidence; the step is named.
 | D476 | Where the fork and lasr-rs could differ | As for lasR: the result does not depend on the threads, nor on the chunks as far as the method allows it, and what the fork does otherwise is a deviation of section 12 | Proposed, 2026-12-27 |
 | D477 | `keep_latest` with `independent_files` | An error at plan time: it compares files that overlap, and none sees the points of another then | Proposed, 2026-12-27 |
 | D478 | Rectangles of a reader with an `aoi` that share places | The first has them, where queries without one each own their points (DM-22): the rectangles only cut the area into chunks, and the boxes of the polygons share sides | Proposed, 2026-12-27 |
+| D479 | Several EPT datasets in one run, and EPT datasets with files | Read, as in the fork `devakellc/lasR`: each is a source like a file, with the rules of DM-9, DM-14 and DM-16 for what they share. An `ept.json` in a VPC stays refused (D152), since the fork refuses it as well | Proposed, 2026-12-27 |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -851,7 +852,8 @@ The chunks of a run are made in one of three ways, as in lasR
 
 - **DM-17.** By file (default). One chunk per source, in catalog order
   (IO-43). The name is the file stem without `.copc`; for an EPT source it is
-  `ept`. A source flagged `noprocess` makes no chunk and serves only as a
+  `ept`, whatever its directory: files of several that would have one name are
+  refused by the plan. A source flagged `noprocess` makes no chunk and serves only as a
   buffer for others; the other chunks keep the index of their source, as in
   lasR (OQ-142).
 - **DM-18.** By grid (`chunk` option greater than 0). The bounding box of the
@@ -3155,7 +3157,8 @@ proxy; and URLs with their query string at the trace level of its logs
 ### 5.7 EPT, reading
 
 - **IO-37.** An EPT source is the URL or path of an `ept.json` file. A run
-  reads one EPT source, as in lasR. Version 1 reads datasets whose `dataType`
+  reads as many as it is given, beside files too (D479); lasR reads one, alone.
+  Datasets are read whose `dataType`
   is `laszip` and whose `hierarchyType` is `json`; other values are refused
   with a clear message (V120). A `hierarchyType` that is absent is taken for
   `json`: a page that is not JSON is refused when it is read. The `bounds` must
@@ -3347,8 +3350,9 @@ proxy; and URLs with their query string at the trace level of its logs
 ### 5.8 Catalog and VPC
 
 - **IO-43.** The inputs of a run are: files and directories (the `.las` and
-  `.laz` files of a directory, not recursive); or one `ept.json`; or one
-  `.vpc` file. Mixing these kinds is an error, as in lasR. Catalog order is
+  `.laz` files of a directory, not recursive) and `ept.json` files, in any
+  mix (D479); or one `.vpc` file, which with any other input is an error, as in
+  lasR. Catalog order is
   the order given; the files of a directory are taken in byte order of their
   names (lasR takes the order of the operating system, V19); a VPC keeps the
   order of its features. An `ept.json` in a directory is passed over, as in
@@ -3367,7 +3371,9 @@ proxy; and URLs with their query string at the trace level of its logs
   number on Unix, where hard links are one file; the same path once its links
   are followed on Windows. A remote file is its location, query string
   included. The files of a VPC are compared in the same way, without opening
-  them. Inputs that hold no file, or none with points, are an error, as in
+  them, and so are the `ept.json` of datasets. Datasets are opened in catalog
+  order once the headers of all files are read, so that the error of a file
+  comes before that of a dataset. Inputs that hold no file, or none with points, are an error, as in
   lasR.
 - **IO-44.** A source with zero points is left out of the catalog with a
   warning, as in lasR; so is a feature of a VPC whose `pc:count` is 0, once
@@ -7823,6 +7829,8 @@ The following are deviations from the fork (D475), by its code:
 | V486 | A reader with an `aoi`: `summarise` counts the area of the boxes of the polygons, so that the density of a narrow polygon is far too low | The area of the polygons (ST-41) | The density is that of the points |
 | V487 | With an `aoi` and a `chunk`, a point on a side that two boxes or squares share is in both: one of 5,351 points of `MixedConifer.las` was written twice | It is in the first (ST-41) | A point is one point |
 | V488 | An `aoi` without rectangles in the reader ends in an error when a merged raster is written: "Access window out of range in RasterIO()" | The boxes of the polygons are the queries (ST-41) | The raster has the extent of the area |
+| V489 | Of several EPT datasets, or datasets and files, the fork loses or repeats points at the edges of chunks: 146,792 of 146,806 for two datasets side by side, one chunk for each, and 146,836 in squares of 90 m; 147,105 and 146,845 for a file and a dataset (run with the fork) | Each point has one owner (DM-16, DM-21) | Each point once |
+| V490 | A chunk with sources of both kinds takes the attributes that all share with one type, scale and offset, in the scale of a file among them (`multireader.cpp`, `readmixed.cpp` of the fork, read, not run) | The rules for several files: the first source with points of the chunk decides (DM-9, DM-14) | One rule for all sources; what is lost is told |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -11080,3 +11088,7 @@ The first stages of the fork (2026-12-27):
 Polygons in the reader (2026-12-27):
 
 - New: D478, ST-41 and V486 to V488. Appendix B has `aoi`.
+
+Several EPT datasets, and datasets with files (2026-12-27):
+
+- New: D479, V489 and V490. IO-37, IO-43 and DM-17 say what holds for several.

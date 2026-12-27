@@ -506,7 +506,12 @@ A source is one of these:
 - a directory, whose `.las` and `.laz` files are read, not those of its
   subdirectories;
 - a `.vpc` file, a virtual point cloud, which must be the only source;
-- the `ept.json` of an Entwine dataset (EPT), which must be the only source too.
+- the `ept.json` of an Entwine dataset (EPT).
+
+Files, directories and datasets go together. The points of a chunk take their scale
+and their attributes from the first source that gives it points. By file, the chunk of
+a dataset is named `ept`: with several of them, name the files of `*` outputs by another
+tag, or cut the run by `chunk`.
 
 A path is relative to the directory in which `lasr` is started. All but a
 directory may be on a server: `https://…`, `http://…`, or `s3://bucket/key`,

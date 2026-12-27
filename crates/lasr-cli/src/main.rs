@@ -65,8 +65,8 @@ Options of `run` and `plan`:
 
 `plan` checks the names of the files that these options give and writes none.
 
-A source is a LAS or LAZ file, COPC included, or a directory of such files; or
-the only source is a .vpc file or the ept.json of an EPT dataset. All but a
+A source is a LAS or LAZ file, COPC included, a directory of such files or the
+ept.json of an EPT dataset; or the only source is a .vpc file. All but a
 directory may be given by an http, https or s3 URL.
 
 A file or a directory that is missing or cannot be read is named on standard

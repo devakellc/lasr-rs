@@ -340,13 +340,7 @@ fn the_units_of_a_plan_hold_what_its_chunks_keep() {
     let mut left_out = 0;
     for kind in KINDS {
         let directory = directory();
-        // An EPT dataset is the only source of its run.
-        let names = if kind == Kind::Ept {
-            &["fine"][..]
-        } else {
-            &["fine", "coarse"]
-        };
-        let made = names
+        let made = ["fine", "coarse"]
             .iter()
             .map(|name| write(&directory, name, &data(name), kind, cube));
         let files: Vec<PathBuf> = made.collect();

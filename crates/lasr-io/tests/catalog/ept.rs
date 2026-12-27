@@ -52,6 +52,71 @@ fn dataset(changes: Value) -> (Scratch, PathBuf) {
     (dir, path)
 }
 
+/// Datasets beside files and other datasets are sources in the order of the inputs, with
+/// what each says of itself; one that is given twice is refused, whatever its names, and a
+/// file at fault has its error before a dataset.
+#[test]
+fn datasets_are_sources_beside_files() {
+    let (dir, moved) = dataset(json!({"points": "many"}));
+    let (synthetic, multi) = (
+        fixture(SYNTHETIC).join("ept.json"),
+        fixture(MULTI).join("ept.json"),
+    );
+    let twin = fixture(TWIN);
+    let catalog = build(&[&multi, &twin, &moved, &synthetic]).unwrap();
+    let kinds_of: Vec<_> = (catalog.sources().iter())
+        .map(|source| (source.ept().is_some(), source.point_count()))
+        .collect();
+    assert_eq!(
+        kinds_of,
+        [
+            (true, Some(73_403)),
+            (false, Some(3002)),
+            (true, None),
+            (true, Some(3002))
+        ]
+    );
+    let of = |of: fn(&lasr_core::BoundingBox) -> f64| {
+        let all = catalog.sources().iter().map(|source| of(&source.bounds()));
+        (
+            all.clone().fold(f64::MAX, f64::min),
+            all.fold(f64::MIN, f64::max),
+        )
+    };
+    let bounds = catalog.bounds();
+    assert_eq!(
+        (bounds.xmin(), bounds.xmax()),
+        (of(|b| b.xmin()).0, of(|b| b.xmax()).1)
+    );
+    assert_eq!(
+        (bounds.ymin(), bounds.ymax()),
+        (of(|b| b.ymin()).0, of(|b| b.ymax()).1)
+    );
+    assert_eq!(catalog.point_count(), None);
+    // Its places stay, however often they are asked for.
+    let told = catalog.warnings();
+    assert!(told.iter().any(|w| w.location == Location::local(&moved)));
+    assert_eq!(catalog.warnings(), told);
+
+    let other = dir.0.join("ept-data").join("..").join("ept.json");
+    for inputs in [[&moved, &moved], [&moved, &other]] {
+        let message = refused(&inputs);
+        assert!(
+            message.contains("its points would count twice"),
+            "{message}"
+        );
+    }
+    let bad = dir.write("bad.las", "x");
+    let broken = dir.0.join("broken");
+    std::fs::create_dir(&broken).unwrap();
+    let broken = broken.join("ept.json");
+    std::fs::write(&broken, "x").unwrap();
+    for (inputs, name) in [([&broken, &bad], "bad.las"), ([&twin, &broken], "broken")] {
+        let message = refused(&inputs);
+        assert!(message.contains(name), "{message}");
+    }
+}
+
 fn only(catalog: &Catalog) -> &CatalogSource {
     match catalog.sources() {
         [source] => source,
