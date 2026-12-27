@@ -6,23 +6,21 @@
 //! datum of the table with parameters to WGS 84. PROJ was given the WKTs of the table, and
 //! the points were chosen in the area of use of each code.
 
-use std::path::Path;
-
 use lasr_core::crs::{Change, Crs, NoTransform, Transform, epsg};
 
 /// PROJ reads the WKT of this one without the turn of the Belgian method, some 750 m off
 /// the example of EPSG, which has a test below.
 const BELGIUM: u32 = 31300;
 
-fn lines(name: &str) -> Vec<Vec<f64>> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/proj");
-    let text = std::fs::read_to_string(dir.join(name)).unwrap();
+/// Miri opens no file, so the tables are in the program; it is slow, and takes few lines.
+fn lines(text: &str) -> Vec<Vec<f64>> {
     let numbers = |line: &str| {
         line.split_whitespace()
             .map(|v| v.parse().unwrap())
             .collect()
     };
-    text.lines().map(numbers).collect()
+    let step = if cfg!(miri) { 200 } else { 1 };
+    text.lines().step_by(step).map(numbers).collect()
 }
 
 fn of_code(code: u32) -> Crs {
@@ -44,7 +42,7 @@ fn base(code: u32) -> Crs {
 #[test]
 fn every_projection_of_the_table_is_that_of_proj() {
     let (mut compared, mut refused) = (0, 0);
-    for line in lines("projections.txt") {
+    for line in lines(include_str!("proj/projections.txt")) {
         let [code, x, y, to_x, to_y] = line[..] else {
             panic!("{line:?}")
         };
@@ -70,13 +68,15 @@ fn every_projection_of_the_table_is_that_of_proj() {
         let around = (back_x - x) - 360.0 * ((back_x - x) / 360.0).round();
         assert!(around.hypot(back_y - y) < 1e-9, "{code}: {back_x} {back_y}");
     }
-    assert_eq!((compared, refused), (5186, 15));
+    if !cfg!(miri) {
+        assert_eq!((compared, refused), (5186, 15));
+    }
 }
 
 #[test]
 fn every_datum_with_parameters_is_that_of_proj() {
     let mut compared = 0;
-    for line in lines("datums.txt") {
+    for line in lines(include_str!("proj/datums.txt")) {
         let [from, to, x, y, to_x, to_y] = line[..] else {
             panic!("{line:?}")
         };
@@ -100,7 +100,9 @@ fn every_datum_with_parameters_is_that_of_proj() {
         );
         compared += 1;
     }
-    assert_eq!(compared, 747);
+    if !cfg!(miri) {
+        assert_eq!(compared, 747);
+    }
 }
 
 /// The worked example of the IOGP Guidance Note 7-2.
@@ -121,9 +123,13 @@ fn two_codes_go_by_the_horizontal_one() {
     let both = Crs::from_codes(Some(26917), Some(5703));
     let there = |from: &Crs| Transform::new(from, &of_code(26918)).unwrap();
     let place = (500_000.0, 4_400_000.0);
-    let found = there(&both).at(place.0, place.1);
-    assert!(found.is_some());
-    assert_eq!(found, there(&of_code(26917)).at(place.0, place.1));
+    let (x, y) = there(&both).at(place.0, place.1).unwrap();
+    let (one_x, one_y) = there(&of_code(26917)).at(place.0, place.1).unwrap();
+    // Miri gives a sine another last bit each time.
+    assert!(
+        (x - one_x).hypot(y - one_y) < 1e-6,
+        "{x} {y}, not {one_x} {one_y}"
+    );
     assert!(there(&both).reversed().at(place.0, place.1).is_some());
 }
 

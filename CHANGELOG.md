@@ -2,14 +2,16 @@
 
 What each version of lasr-rs has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
-when something that worked changes.
+when something that worked changes, or when a version brings new features.
 
-## Not published yet
+## 0.2.0 (2026-12-27)
 
-- Three stages of the fork [devakellc/lasR](https://github.com/devakellc/lasR):
-  `keep_latest`, which keeps the last acquisition where several overlap;
-  `multichm`, which finds the tops of trees in the layers of a canopy, those
-  under higher crowns too; and `random_walker`, another way to find crowns.
+What the fork [devakellc/lasR](https://github.com/devakellc/lasR) can do beyond
+lasR, with the same JSON.
+
+- Three stages of that fork: `keep_latest`, which keeps the last acquisition
+  where several overlap; `multichm`, which finds the tops of trees in the layers
+  of a canopy, those under higher crowns too; and `random_walker`, another way to find crowns.
 - The `reader` takes polygons with holes, `aoi`, as the `reader_polygons` of that
   fork, and a `chunk` with them.
 - A run reads several EPT datasets, and EPT datasets together with LAS and LAZ
@@ -19,9 +21,11 @@ when something that worked changes.
   files for each chunk.
 - `transform_crs`, a stage of the same fork, takes points to another CRS, for the
   codes of the EPSG table and for WKT. It needs no other library, uses no grids
-  and leaves heights as they are. Rasters after it need a run of one chunk.
-- `write_vpc` lists the files of a run in a virtual point cloud, for QGIS, PDAL
-  and `lasr` itself.
+  and leaves heights as they are. NAD83, ETRS89 and WGS 84 count as the same,
+  with a warning, though they lie up to a metre or two apart; NAD27 to NAD83 is
+  refused. Rasters after it need a run of one chunk.
+- `write_vpc` lists the files of a run in a virtual point cloud (`.vpc`), the
+  format of QGIS and PDAL, which `lasr` reads too.
 - `set_crs` and `transform_crs` take codes as text, `EPSG:26917` or, with that of
   the heights, `EPSG:26917+5703`.
 
