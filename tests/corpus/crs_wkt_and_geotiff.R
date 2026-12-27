@@ -12,7 +12,7 @@
 # wkt_and_geotiff.las#header:offset_to_point_data]; V49: guid and
 # file_source_id, which lasR sets to 0 [wkt_and_geotiff.las#header:guid,
 # wkt_and_geotiff.las#header:file_source_id]; V59: the version, LAS 1.2 in lasR
-# and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS
+# and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS
 # 1.4, and with it the header size and the offset to the point data
 # [wkt_and_geotiff.las#header:version, wkt_and_geotiff.las#header:header_size,
 # wkt_and_geotiff.las#header:offset_to_point_data]; V15: PointSourceID above

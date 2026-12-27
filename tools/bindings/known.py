@@ -1,22 +1,22 @@
-"""Compares what lasR's own tests gave through lasr-rs with known.tsv, or writes
+"""Compares what lasR's own tests gave through lasrust with known.tsv, or writes
 that list anew: known.py check|write|update <directory of the runs>
 
 A line of the list has the file, the test, its class, why, and what it gives: the
-expectations that fail with their values, or the error, and what lasr-rs told on
+expectations that fail with their values, or the error, and what lasrust told on
 standard error beside it. The classes:
-  pass          with at least one run of lasr-rs; a reason that begins with "no value"
+  pass          with at least one run of lasrust; a reason that begins with "no value"
                 is written by hand, for a test that looks at no value of a stage: it
                 would not notice a wrong one
   builds        passes without a run: the test only makes pipelines
   aside         passes, but lasR alone ran: what it reads with `callback` is no
-                output of lasr-rs
+                output of lasrust
   lasr          does not pass through lasR in this image, so that it says nothing of
-                lasr-rs; a reason that begins with "at times" stays when it passes once
+                lasrust; a reason that begins with "at times" stays when it passes once
   waits:<stage> the stage is planned and not there yet
   refused:<what> not supported by decision
   text          fails by the words of errors alone (D402): each is one, and each is seen
-  gpkg:<class>  asks for GeoPackage, which lasr-rs refuses (IO-61). The class is what the
-                test gives when lasr-rs writes GeoJSON, of which sf makes the .gpkg
+  gpkg:<class>  asks for GeoPackage, which lasrust refuses (IO-61). The class is what the
+                test gives when lasrust writes GeoJSON, of which sf makes the .gpkg
   differs       anything else; the reason is written by hand, and begins with "open"
                 while it is not known whole
 `check` fails when a test is not of its class any more or gives something else,
@@ -54,7 +54,7 @@ def classify(status, why, ran):
         return "skipped"
     if found := re.search(r"'(\w+)' is not supported yet: it is planned", why):
         return "waits:" + found[1]
-    if found := re.search(r"'(\w+)'(?:: this version of lasr-rs does not run this stage| with an `output` is not supported) yet", why):
+    if found := re.search(r"'(\w+)'(?:: this version of lasrust does not run this stage| with an `output` is not supported) yet", why):
         return "waits:" + found[1]
     if ".copc.laz` file is not supported yet" in why:
         return "waits:write_copc"
@@ -154,7 +154,7 @@ def write(runs, from_lasr=True):
 
 def tell_broken(broken):
     for test, status, error in broken:
-        print(f"lasr-rs broke, exit status {status}: {test}: {error}")
+        print(f"lasrust broke, exit status {status}: {test}: {error}")
     return 1 if broken else 0
 
 
@@ -183,7 +183,7 @@ def check(runs):
     counts = collections.Counter(kind.split(":")[0] for kind, _ in ours.values())
     print(f"{len(ours)} tests:", ", ".join(f"{n} {k}" for k, n in counts.most_common()))
     blind = sum(kind in ("pass", "gpkg:pass") and known.get(key, ("", ""))[1].startswith(NO_VALUE) for key, (kind, _) in ours.items())
-    print(f"{blind} of those that pass look at no value of a stage, builds and aside at none of lasr-rs")
+    print(f"{blind} of those that pass look at no value of a stage, builds and aside at none of lasrust")
     return tell_broken(broken) or (1 if wrong else 0)
 
 

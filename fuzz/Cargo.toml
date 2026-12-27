@@ -1,4 +1,4 @@
-# The fuzz targets of lasr-rs (QR-8), run with cargo-fuzz and libFuzzer on a
+# The fuzz targets of lasrust (QR-8), run with cargo-fuzz and libFuzzer on a
 # nightly toolchain by the job `fuzz` of .github/workflows/nightly.yml. Not a
 # member of the workspace: the root Cargo.toml excludes this directory, which
 # has its own Cargo.lock. QR-12 does not bind the dependencies of fuzzing and
@@ -30,7 +30,7 @@ bin = [
 ]
 
 [package]
-name = "lasr-fuzz"
+name = "lasrust-fuzz"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
@@ -47,15 +47,15 @@ libfuzzer-sys = "0.4.13"
 # The allocator that counts for the budgets of memory (src/meter.rs, QR-8).
 # Pinned: the budgets are measured with its way of counting.
 peak_alloc = "=0.3.0"
-lasr-core = { path = "../crates/lasr-core" }
-lasr-algo = { path = "../crates/lasr-algo" }
+lasrust-core = { path = "../crates/lasrust-core" }
+lasrust-algo = { path = "../crates/lasrust-algo" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.
-lasr-io = { path = "../crates/lasr-io", default-features = false }
-lasr-engine = { path = "../crates/lasr-engine", default-features = false }
+lasrust-io = { path = "../crates/lasrust-io", default-features = false }
+lasrust-engine = { path = "../crates/lasrust-engine", default-features = false }
 # What the parsers of VPC files, of EPT datasets and of pipelines read is
 # compared with a tree of the same JSON, which they do not make (src/vpc.rs,
-# src/ept.rs, src/pipeline.rs); lasr-io and lasr-engine have the same crate.
+# src/ept.rs, src/pipeline.rs); lasrust-io and lasrust-engine have the same crate.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints.rust]

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/geotiff/gdal.json: what GDAL reads from the GeoTIFF and
-VRT files there, which the writer of lasr-rs wrote (spec IO-55, IO-56, IO-58;
+VRT files there, which the writer of lasrust wrote (spec IO-55, IO-56, IO-58;
 plan P2b-2).
 
 Run inside the reference image, through run.sh:
@@ -8,8 +8,8 @@ Run inside the reference image, through run.sh:
     tools/reference/run.sh geotiff            # write the JSON file
     tools/reference/run.sh geotiff --check    # fail if it would change
 
-The files themselves are made by tests of lasr-io
-(crates/lasr-io/tests/geotiff/files.rs, which says how to write them again);
+The files themselves are made by tests of lasrust-io
+(crates/lasrust-io/tests/geotiff/files.rs, which says how to write them again);
 this script never changes them. GDAL runs with GTIFF_REPORT_COMPD_CS, without
 which GDAL 3.8 gives the CRS of keys 3072 and 4096 of revision 1.0 without its
 vertical part.

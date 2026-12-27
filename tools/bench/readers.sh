@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures the readers of lasr-io beside lasR, for QR-1 and QR-2 (plan P1-11),
+# Measures the readers of lasrust-io beside lasR, for QR-1 and QR-2 (plan P1-11),
 # and prints raw results; tools/bench/readers.py computes the tables from them.
 #
 #   tools/bench/readers.sh FILE RLIB LASTOOLS [REPS] > NAME.log 2>&1
@@ -241,7 +241,7 @@ tool() {
     # The container has a name of its own, by which it is ended after Ctrl-C: docker's end
     # does not end it, and only `wait` lets the trap run at once.
     {
-        name=lasr-rs-readers-$BASHPID-$RANDOM
+        name=lasrust-readers-$BASHPID-$RANDOM
         client=
         trap 'trap "" INT; stop "$client" "$name"; exit 130' INT
         timeout -k 30 $((LIMIT + 120)) docker run --rm --name "$name" --network none \
@@ -296,7 +296,7 @@ setup() {
     echo "R $(tool Rscript -e 'cat(R.version.string)')"
     echo "LASR $(tool Rscript -e "cat(as.character(packageVersion('lasR', lib.loc = '$RLIB')))") in $(basename "$RLIB")"
     echo "DATA $(sha256sum "$FILE" | cut -d' ' -f1) $(basename "$FILE")"
-    cargo build --release --quiet -p lasr-io --example readers
+    cargo build --release --quiet -p lasrust-io --example readers
     las2las=las2las$([ -n "$IMAGE" ] || echo 64) # the image has it under another name
     tool "$LASTOOLS/$las2las" -i "$FILE" -o "$REFERENCE"
     echo "WRITTEN $(basename "$REFERENCE") by $las2las"

@@ -7,5 +7,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::crs::read(data, lasr_fuzz::meter::peak);
+    lasrust_fuzz::crs::read(data, lasrust_fuzz::meter::peak);
 });

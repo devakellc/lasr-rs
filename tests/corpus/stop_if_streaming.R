@@ -4,7 +4,7 @@
 #
 # Covers: stop_if in streaming mode (EN-47, V18)
 # Expect: crash, signal 11
-# Deviations: V18: lasR crashes, lasr-rs counts the points of bcts_2
+# Deviations: V18: lasR crashes, lasrust counts the points of bcts_2
 # [result.json]
 pipeline <- stop_if_outside(885100, 629450, 885150, 629500) + reader() +
   summarise()

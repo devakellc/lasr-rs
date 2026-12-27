@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures how long `lasr run` takes to write a COPC file of a benchmark tile, beside
+"""Measures how long `lasrust run` takes to write a COPC file of a benchmark tile, beside
 lasR (D370), and prints the tables of docs/benchmarks.md.
 
     tools/bench/copc.sh OUT [TILES]
@@ -11,13 +11,13 @@ copc.sh is the measurement of record. Its way to time, its rounds, CPUs, wait fo
 machine and rule for a disturbed round are those of tools/bench/whole.py.
 
 `write_las` to a `.copc.laz` name, one file from one tile of 45 million points, in one
-chunk. `lasr` has a budget of 600 MB, as D370 has it, and else its defaults. The tile
-lies in memory; the files, and the scratch file of `lasr` beside its own, are written to
+chunk. `lasrust` has a budget of 600 MB, as D370 has it, and else its defaults. The tile
+lies in memory; the files, and the scratch file of `lasrust` beside its own, are written to
 DIRECTORY of --disk, the directory of LOG by default, which is to be a local disk. lasR
 has two writers, and each runs with its own defaults:
 
 - branch: the experimental writer of the branch `copc-stack`, whose rule for the octree
-  `lasr` follows (IO-63): the one that D370 means. It is in no release; the image is
+  `lasrust` follows (IO-63): the one that D370 means. It is in no release; the image is
   that of tools/bench/lasr-copc;
 - release: the writer of lasR v0.23, of LASlib, which users have. It takes a denser
   grid, 256 where the others have 128, so that its nodes are not the same.
@@ -31,7 +31,7 @@ The parts, each in rounds until in five of them nothing was disturbed, --rounds 
 lasR with N threads above one runs on N + 1 CPUs, to its advantage, and not on N as well,
 to spare the hours. That a file holds the points of the tile, each once, whatever their
 order, is looked at for each writer, order and number of threads in the first round, by a
-sum of a hash of every record. `lasr` has to write the same bytes in every run. A
+sum of a hash of every record. `lasrust` has to write the same bytes in every run. A
 target is met only when all that holds for both.
 """
 
@@ -224,7 +224,7 @@ class Log(whole.Log):
         return ""
 
 
-NAMES = {None: "lasr-rs", "branch": "lasR, branch copc-stack at 4c33c16a", "release": "lasR v0.23"}
+NAMES = {None: "lasrust", "branch": "lasR, branch copc-stack at 4c33c16a", "release": "lasR v0.23"}
 
 
 def of_part(log: Log, part: str, title: str) -> None:
@@ -255,10 +255,10 @@ def of_part(log: Log, part: str, title: str) -> None:
     table(title, ["Points", "Threads", "Who", "Seconds", "CPU seconds", "Highest peak, MiB", "File, MB",
                   "The points of the tile", "Rounds that count"], rows)
     table("D370: beside each writer of lasR",
-          ["Points", "Threads", "Writer", "lasr-rs is faster by", "No more time", "Its peak over lasR's",
+          ["Points", "Threads", "Writer", "lasrust is faster by", "No more time", "Its peak over lasR's",
            "Over lasR's without R"], verdicts)
     if rows:
-        print(f"`lasr` has a budget of {log.setup['memory']}B. Of it the whole process is timed, of lasR `exec()` "
+        print(f"`lasrust` has a budget of {log.setup['memory']}B. Of it the whole process is timed, of lasR `exec()` "
               "alone. Above one thread lasR has one CPU more than threads. The verdict of D370 is against the "
               "writer of the branch copc-stack, which is in no release; that of v0.23 is shown beside it, with a "
               "denser grid, and reads a number of returns above 7 as 7 (V29). A peak is the highest of all rounds; "
@@ -278,7 +278,7 @@ def main() -> None:
                      help="begin and end, and measure nothing: for tools/bench/machine.py")
     one.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
     one.add_argument("--rounds", type=int, default=7)
-    one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    one.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', 'data')}/benchmark")
     one.add_argument("--disk", help="where the files are written, beside LOG by default")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
     two = commands.add_parser("tables")

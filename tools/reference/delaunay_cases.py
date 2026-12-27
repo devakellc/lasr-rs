@@ -3,7 +3,7 @@
 own delaunator (spec AL-1), and frozen.txt beside it: triangulations with frozen
 triangles made by lasR's incremental code (AL-6), spikefree.txt: surfaces of
 lasR's spikefree (ST-16), and ptd.txt: the classes of lasR's classify_with_ptd
-(AL-10), for the tier 1 tests of lasr-algo; and
+(AL-10), for the tier 1 tests of lasrust-algo; and
 ptd_large.txt: those of three whole clouds, for its test of the large fixtures. For
 each cloud it has a line `S <name> <points> <distance> <angle> <res> <spacing>`, and
 lines `C` with two points in each hexadecimal digit, the first in the higher bits: 1
@@ -185,7 +185,7 @@ def jittered():
     """20,000 points for classify_with_ptd, one in each square of 0.7 m, in steps of
     0.05 mm: none lies on a side of a triangle. Slopes with plants, and points far
     below and above. The numbers are such that lasR finds the same when it leaves no
-    cell out (V322). crates/lasr-algo/tests/ptd_golden.rs makes the same."""
+    cell out (V322). crates/lasrust-algo/tests/ptd_golden.rs makes the same."""
     numbers = random_numbers(4)
     for i in range(20000):
         x = i % 142 * 14000 + next(numbers) % 14000

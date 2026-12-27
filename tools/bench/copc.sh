@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# A COPC file of a benchmark tile, by `lasr run` and by lasR (D370, docs/benchmarks.md):
+# A COPC file of a benchmark tile, by `lasrust run` and by lasR (D370, docs/benchmarks.md):
 #
 #   sg docker -c 'tools/bench/copc.sh OUT [TILES]'
 #
-# TILES holds the benchmark tiles, $LASR_RS_DATA/benchmark by default, of which it uses
+# TILES holds the benchmark tiles, $LASRUST_DATA/benchmark by default, of which it uses
 # the first. It needs the machine alone, 3 GB in /dev/shm, or the directory WORK_IN, for
 # what is read, 4 GB on the local disk of OUT for what is written, 15 GB of memory, and
 # docker with the images of tools/reference and of tools/bench/lasr-copc.
@@ -26,7 +26,7 @@ mkdir "$1"
 OUT=$(cd "$1" && pwd)
 # After Ctrl-C nothing stays: what python3 started it ends itself, and the rest goes here.
 trap 'trap "" INT; [ ! -f "$OUT/copc.log" ] || echo "what was measured until then: python3 tools/bench/copc.py tables --cut $OUT/copc.log" >&2; echo "stopped by hand; to begin again, give another OUT" >&2; exit 130' INT
-TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
+TILES=${2:-${LASRUST_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
 # NOTHING=1, by tools/bench/machine.py: begin and end, build and measure nothing.
@@ -38,8 +38,8 @@ read -ra parts <<<"${PARTS:-tile orders}"
 for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_COPC_IMAGE:-lasr-rs-copc:4c33c16a}"; do
     timeout 60 docker image inspect "$image" >/dev/null
 done
-[ -n "${NOTHING:-}" ] || cargo build --release -p lasr-cli
-WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasr-rs-copc-XXXXXX)
+[ -n "${NOTHING:-}" ] || cargo build --release -p lasrust-cli
+WORK=$(mktemp -d "${WORK_IN:-/dev/shm}"/lasrust-copc-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz" "$WORK"
 

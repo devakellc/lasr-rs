@@ -6,7 +6,7 @@
 # Golden: yes
 # Shows: lasR reads the legacy count, 60, without a warning, as for the LAS
 # file; PDAL reads the 64-bit count, 100 (V27)
-# Deviations: V27: the points counted, 60 in lasR, 100 in lasr-rs, the count
+# Deviations: V27: the points counted, 60 in lasR, 100 in lasrust, the count
 # that the chunk table allows [/0/summary/npoints, /0/summary/nsingle,
 # /0/summary/nwithheld, /0/summary/nsynthetic, /0/summary/npoints_per_return,
 # /0/summary/npoints_per_class, /0/summary/z_histogram,

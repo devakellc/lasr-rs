@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Put the large test and benchmark files of lasr-rs in the data directory.
+"""Put the large test and benchmark files of lasrust in the data directory.
 
 The files are listed in tools/data/manifest.json with their URL, size and
-SHA-256. The data directory is $LASR_RS_DATA when it is set, else the
+SHA-256. The data directory is $LASRUST_DATA when it is set, else the
 directory `data` at the root of the repository (ignored by git). Each file
 goes to <data directory>/<path of the manifest entry>. A set of the manifest
 is many files of one origin, each at its own path below that of the set: they
@@ -41,13 +41,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = Path(__file__).resolve().with_name("manifest.json")
 CHUNK = 1 << 20
-USER_AGENT = "lasr-rs-fetch/1"
+USER_AGENT = "lasrust-fetch/1"
 AT_ONCE = 4  # files of a set fetched at a time
 WAITS = [5, 20, 60, 120, 240]  # seconds between the attempts of a download
 
 
 def data_dir():
-    env = os.environ.get("LASR_RS_DATA")
+    env = os.environ.get("LASRUST_DATA")
     return Path(env).expanduser() if env else REPO / "data"
 
 
@@ -166,7 +166,7 @@ def files_of(entry):
 def main():
     parser = argparse.ArgumentParser(
         description="Put the files of tools/data/manifest.json in the data "
-                    "directory ($LASR_RS_DATA, else <repository>/data).")
+                    "directory ($LASRUST_DATA, else <repository>/data).")
     parser.add_argument("--from-dir", type=Path, metavar="DIR",
                         help="copy from this directory instead of downloading")
     parser.add_argument("--group", action="append",

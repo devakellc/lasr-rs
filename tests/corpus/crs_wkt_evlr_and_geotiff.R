@@ -12,11 +12,11 @@
 # Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [wkt_evlr_and_geotiff.las#header:guid,
 # wkt_evlr_and_geotiff.las#header:file_source_id]; V66: the CRS lasR writes, the
-# key records of the source and GDAL's WKT of 32617, where lasr-rs writes the
+# key records of the source and GDAL's WKT of 32617, where lasrust writes the
 # WKT record of 26917 alone [wkt_evlr_and_geotiff.las#records,
 # wkt_evlr_and_geotiff.las#header:number_of_vlrs,
 # wkt_evlr_and_geotiff.las#header:offset_to_point_data]; V59: the version, LAS
-# 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record
+# 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record
 # only in LAS 1.4, and with it the header size and the offset to the point data
 # [wkt_evlr_and_geotiff.las#header:version,
 # wkt_evlr_and_geotiff.las#header:header_size,

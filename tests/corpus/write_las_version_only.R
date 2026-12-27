@@ -6,7 +6,7 @@
 # Expect: error, "pdrf > 5 is not compatible with version < 4"
 # Shows: lasR chooses format 6 from the attributes, then refuses the pair when
 # it opens the file, after the run has started (V48)
-# Deviations: V48: lasR fails, lasr-rs writes LAS 1.2 of format 1, drops
+# Deviations: V48: lasR fails, lasrust writes LAS 1.2 of format 1, drops
 # ScannerChannel and Overlap with a warning, and writes the CRS, a WKT whose
 # root code is 26917, as GeoTIFF keys (IO-25) [result.json, dataset_v12.las]
 pipeline <- reader() + write_las(out("dataset_v12.las"), version = 2)

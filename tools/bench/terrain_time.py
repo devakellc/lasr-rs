@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures the terrain stages of the program `lasr` beside those of lasR (plan, exit of
+"""Measures the terrain stages of the program `lasrust` beside those of lasR (plan, exit of
 phases 3 and 4), and prints the tables of docs/benchmarks.md. That the results are lasR's
 is what tools/bench/terrain.py shows.
 
@@ -46,7 +46,7 @@ A pipeline that makes no raster ends with `summarise`, which costs little and gi
 points of each class. `read`, that alone, is timed beside the others of the file: the
 rest is the stages' own. In the first round, on one thread, the rasters are compared cell
 by cell and the classes by their counts: whether both did the same work. Every run of
-`lasr` gives the bytes of its first. A stage that the program does not have yet is left out, and
+`lasrust` gives the bytes of its first. A stage that the program does not have yet is left out, and
 the tables say so.
 """
 
@@ -258,7 +258,7 @@ class Terrain(whole.Whole):
     def has(self, stages: list) -> str:
         """What the program says that it does not have of these stages, or nothing."""
         path = self.document("plan", [self.files["small"]], stages, 1, self.work)
-        command = [whole.RELEASE / "lasr", "plan", path]
+        command = [whole.RELEASE / "lasrust", "plan", path]
         done = subprocess.run(command, text=True, capture_output=True, check=False)
         lacks = [line for line in done.stderr.splitlines() if "stage" in line and " yet" in line
                  or "planned for phase" in line]
@@ -406,10 +406,10 @@ def of_part(log: Log, part: str) -> None:
     table({"dtm": "The DTM of a tile, beside lasR", "surfaces": "Heights and canopy models",
            "trees": "Tree tops of a tile", "ground": "The ground", "noise": "Noise and voxels",
            "tiles": "Four tiles in chunks, with a buffer"}[part],
-          ["What", "File", "In", "Threads", "lasR, s", "lasr-rs, s", "Faster by", "CPU, lasR", "CPU, lasr-rs",
-           "Peak, lasR, MiB", "Peak, lasr-rs", "Rounds",
+          ["What", "File", "In", "Threads", "lasR, s", "lasrust, s", "Faster by", "CPU, lasR", "CPU, lasrust",
+           "Peak, lasR, MiB", "Peak, lasrust", "Rounds",
            *(["Faster than lasR on one CPU more by"] if part in ("dtm", "trees", "tiles") else [])], rows)
-    print("Of `lasr` the whole process is timed, of lasR `exec()` alone. A peak is the highest of "
+    print("Of `lasrust` the whole process is timed, of lasR `exec()` alone. A peak is the highest of "
           "all rounds; lasR's includes R.\n")
     if part == "dtm":
         of_exit(log)
@@ -434,7 +434,7 @@ def of_trees(log: Log) -> None:
                 name, speed, time, whole_, added, room = engine.beside(log, (case, "one"), theirs, ours)
                 rows.append([case, str(threads), name, spread(speed), time, spread(whole_), spread(added), room])
     table("The exit of phase 4: tree tops beside the faster runs of lasR",
-          ["What", "Threads", "lasR", "lasr-rs is faster by", "No more time", "Its peak over lasR's",
+          ["What", "Threads", "lasR", "lasrust is faster by", "No more time", "Its peak over lasR's",
            "Over lasR's without R", "No more memory"], rows)
 
 
@@ -463,7 +463,7 @@ def of_exit(log: Log) -> None:
             slower.append(f"**With {threads} threads the pipeline that a user writes first, the whole tile in one "
                           f"chunk, takes {1 / median(speed):.2f} times as long as the fastest way of lasR.**")
     table("The exit of phase 3 and QR-3: the DTM, the fastest way beside the fastest of lasR",
-          ["lasr-rs in", "Threads", "lasR in", "lasr-rs is faster by", "No more time", "Its peak over lasR's",
+          ["lasrust in", "Threads", "lasR in", "lasrust is faster by", "No more time", "Its peak over lasR's",
            "Over lasR's without R", "No more memory"], rows)
     for one in slower:
         print(one + "\n")
@@ -487,7 +487,7 @@ def of_alike(log: Log) -> None:
         rows.append([f"{case}, in {WAYS[way]}", *told, "" if same else DECLARED.get(case, "**not known**")])
     if rows:
         table("Whether both did the same work: cells, or points by class",
-              ["What", "lasr-rs", "lasR", "Declared differences"], rows)
+              ["What", "lasrust", "lasR", "Declared differences"], rows)
         print("Equal numbers of points by class do not say that each point has the same class.\n")
 
 
@@ -503,7 +503,7 @@ def main() -> None:
                      help="begin and end, and measure nothing: for tools/bench/machine.py")
     one.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
     one.add_argument("--rounds", type=int, default=7)
-    one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
+    one.add_argument("--data", default=f"{os.environ.get('LASRUST_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
     two = commands.add_parser("tables")
     two.add_argument("log")

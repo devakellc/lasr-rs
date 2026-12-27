@@ -11,8 +11,8 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{
+use lasrust_fuzz::budget::{Budget, Meter};
+use lasrust_fuzz::{
     copc, crs, ept, filter, flatgeobuf, geojson, geotiff, las, lax, laz, meter, pipeline, s3, vpc,
 };
 

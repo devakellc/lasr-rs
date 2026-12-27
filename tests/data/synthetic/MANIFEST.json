@@ -1,5 +1,5 @@
 {
-  "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR did, at commit c16f7aa9 (v0.23) as at d106d8a4. 'made_by' says who wrote the file: the generator, PDAL or LAStools, from the source whose SHA-256 is 'source_sha256'.",
+  "description": "Synthetic fixtures of lasrust, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR did, at commit c16f7aa9 (v0.23) as at d106d8a4. 'made_by' says who wrote the file: the generator, PDAL or LAStools, from the source whose SHA-256 is 'source_sha256'.",
   "generator": "tools/fixtures/generate.py",
   "pdal_version": "2.9.0 (git-version: Release)",
   "lastools_version": "260326",
@@ -1020,7 +1020,7 @@
       "las_version": "1.2",
       "lasr_observed": {
         "error": "'end-of-file' after 100 of 150 points for 'defects/count_larger_than_file.las'",
-        "note": "lasR fails: it does not tolerate this defect, which IO-24 says lasr-rs tolerates"
+        "note": "lasR fails: it does not tolerate this defect, which IO-24 says lasrust tolerates"
       },
       "made_by": "generator",
       "offset": [

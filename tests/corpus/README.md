@@ -45,14 +45,14 @@ helpers give paths:
 | Helper | Path under | Placeholder in the JSON |
 |---|---|---|
 | `fixture(...)` | `tests/data` of the repository | `@TESTDATA@` |
-| `large(...)` | the data directory, `LASR_RS_DATA` | `@DATA@` |
+| `large(...)` | the data directory, `LASRUST_DATA` | `@DATA@` |
 | `out(...)` | the output directory of the case | `@OUT@` |
 | `copy(...)` | copies of files of `tests/data`, made for the case, each with the `.lax` beside it | `@COPY@` |
 
 A case whose pipeline writes beside its inputs or into them, as `write_lax`
 does, names them with `copy()`: `corpus.py` refuses others. A program that runs
 the corpus and does not know `@COPY@` finds no such file, and so writes nothing
-either; the test of `lasr-cli` that runs it also looks that no file of
+either; the test of `lasrust-cli` that runs it also looks that no file of
 `tests/data` has changed at the end, also when a case has failed.
 
 The header is a comment block: a description, then lines `Key: value`, a
@@ -106,7 +106,7 @@ the placeholders above, which the runner replaces:
 - `@COPY@` by a directory made for the case, with copies of the files that the
   JSON names under it, the paths being those of `tests/data`.
 
-[cells/](cells) holds, per raster case, the cells in which lasr-rs is
+[cells/](cells) holds, per raster case, the cells in which lasrust is
 expected to differ from lasR, per band, written by
 [deviation_cells.py](../../tools/reference/deviation_cells.py)
 (`run.sh cells`): it computes the raster the specification asks for from
@@ -142,7 +142,7 @@ check an error or a crash.
   record beside key records, a WKT of the ESRI authority, a compound WKT 2
   with a code on its root only), the defect fixtures (`defect_*`, two of
   them also as LAZ in chunks of 10 points), and the LAS 1.5 files of
-  LAStools, which lasr-rs refuses (`summarise_las15`).
+  LAStools, which lasrust refuses (`summarise_las15`).
 - `info`, `summarise` with and without metrics, every metric function
   (`summarise_all_metrics`, `rasterize_all_metrics`, and
   `summarise_metrics_synthetic` on a file of the repository), metric names
@@ -188,7 +188,7 @@ check an error or a crash.
   points (V86). The same run reads four rectangles by the index, one of them
   over both files; the golden files are the points found. The same rectangles
   by the indexes that lasR wrote (`lax_of_lasr*`), and, read by lasR, by those
-  that lasr-rs wrote (`lax_of_lasr_rs*`). All but the two with a wrong index
+  that lasrust wrote (`lax_of_lasr_rs*`). All but the two with a wrong index
   find the same points.
 - The processing options (`processing_*`): the four strategies, `buffer`,
   `chunk`, `independent_files`, `noprocess`, `progress`, `verbose` and the

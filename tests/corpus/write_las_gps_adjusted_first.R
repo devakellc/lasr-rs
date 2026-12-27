@@ -6,7 +6,7 @@
 # Golden: yes
 # Shows: lasR writes the 16 points without a word, with bit 0 of the global
 # encoding set, as the first file has it, over the same 16 times (V97)
-# Deviations: V97: lasR writes the file, lasr-rs refuses it before reading,
+# Deviations: V97: lasR writes the file, lasrust refuses it before reading,
 # since it keeps gpstime [result.json, write_las_gps_adjusted_first.las]
 pipeline <- reader() + write_las(out("write_las_gps_adjusted_first.las"))
 on <- fixture("synthetic", "gps", c("adjusted.las", "week.las"))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the synthetic point cloud fixtures of lasr-rs (plan P0-3, VF-7).
+"""Generate the synthetic point cloud fixtures of lasrust (plan P0-3, VF-7).
 
 The generator writes tests/data/synthetic/:
 
@@ -55,6 +55,7 @@ SEED = 20261211
 # Fixed header identity of every file the generator writes. The creation date
 # is a constant (day 345 of 2026, the day P0-3 was written), never "today".
 CREATION_DOY, CREATION_YEAR = 345, 2026
+# The name that lasrust had: it is in the bytes of the committed files (D484).
 SYSTEM_ID = "lasr-rs synthetic fixtures"
 SOFTWARE_ID = "lasr-rs tools/fixtures"
 # Project GUID: data 1 (u32), data 2 (u16), data 3 (u16), data 4 (8 bytes).
@@ -430,7 +431,7 @@ def committed_wkt(name):
 
 
 # The codes of the parts of a compound EPSG code, as the WKT of the EPSG
-# table of lasr-rs (crs-definitions 0.6.0) gives them. DM-36 takes the codes
+# table of lasrust (crs-definitions 0.6.0) gives them. DM-36 takes the codes
 # of the parts of a compound WKT whose root carries such a code and whose
 # parts carry none from there (decision D29).
 TABLE_COMPOUND_PARTS = {7415: (28992, 5709)}
@@ -915,7 +916,7 @@ def make_defects(fx):
         defects={"header_bounds": stale})
 
 
-# The longest WKT that GDAL, lasR and lasr-rs parse, in bytes (spec D75).
+# The longest WKT that GDAL, lasR and lasrust parse, in bytes (spec D75).
 MAX_PARSED_WKT = 100000
 
 
@@ -1757,7 +1758,7 @@ def make_pdrf6(fx):
         "hierarchyType": "json",
         "points": n,
         # The dimensions PDAL reads from a format 6 tile. Readers of lasR and
-        # lasr-rs take the schema from a tile instead (IO-38).
+        # lasrust take the schema from a tile instead (IO-38).
         "schema": [
             dim("X", "signed", 4, scale=P6_SCALE[0], offset=P6_OFFSET[0]),
             dim("Y", "signed", 4, scale=P6_SCALE[1], offset=P6_OFFSET[1]),
@@ -1892,7 +1893,7 @@ LASR_OBSERVED = {
         "error": "'end-of-file' after 100 of 150 points for "
                  "'defects/count_larger_than_file.las'",
         "note": "lasR fails: it does not tolerate this defect, which IO-24 "
-                "says lasr-rs tolerates"},
+                "says lasrust tolerates"},
     "defects/count_smaller_than_file.las": {"points": 60},
     "defects/counts_legacy_larger.las": {
         "points": 100, "note": "LASlib reads the legacy count when it is not "
@@ -2264,7 +2265,7 @@ def manifest_bytes(fx, file_bytes, pdal_ver, lastools_ver):
         files[path] = dict(sorted(entry.items()))
     manifest = {
         "description": (
-            "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py "
+            "Synthetic fixtures of lasrust, made by tools/fixtures/generate.py "
             "(plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, "
             "maxz] of the points the file holds. 'crs' gives the record and "
             "the EPSG codes DM-36 extracts (null: none). 'pdal' is what "

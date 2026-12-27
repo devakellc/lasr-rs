@@ -7,7 +7,7 @@ docs/benchmarks.md are its.
     python3 tools/bench/stages.py run DIRECTORY LOG [--clouds NAME ...] [--stages NAME ...]
         [--threads 1 8] [--rounds N] [--seconds 600] [--gigabytes 16] [--together 1] [--cut]
     python3 tools/bench/stages.py tables LOG
-    python3 tools/bench/stages.py pairs DIRECTORY LASR LASR [--cloud tile-2] [--stages NAME ...]
+    python3 tools/bench/stages.py pairs DIRECTORY LASRUST LASRUST [--cloud tile-2] [--stages NAME ...]
         [--rounds 5]
 
 `make` cuts squares of 0.5, 2 and 8 million points out of a benchmark tile, and makes the
@@ -17,12 +17,12 @@ square metre; `lattice`, a flat and regular one, 0.15 m from point to point; `sa
 of the points at one place; `strip`, 1 m wide and 10 km long; `spots`, two discs of 5 m
 that lie 10 km apart. DIRECTORY should be on a memory file system, for the outputs too.
 
-`run` writes a line of JSON to LOG for each process of `lasr run`, one chunk alone, each
+`run` writes a line of JSON to LOG for each process of `lasrust run`, one chunk alone, each
 stage behind the reader and before `summarise`, with its defaults and with a hard setting;
 with `--cut` in eight chunks of the same size, two by four. It asks for what a busy machine
 changes little: the processor time (user and system) of the process and of its busiest
 thread, which is looked at every 20 ms, and the most memory that was resident, beside what
-`lasr plan` says of the chunk. `--together` processes run at a time, and nothing starts
+`lasrust plan` says of the chunk. `--together` processes run at a time, and nothing starts
 while less than 40 GB of memory are free. A process is ended after `--seconds` of processor
 time, and fails when it asks for more than `--gigabytes`: the log says so.
 
@@ -34,10 +34,10 @@ It is of the whole run, with its reader. "Share of the run" is the time of the s
 of its pipeline, for the largest cloud: where it is small, the exponent says little.
 "Runs" is how often the largest cloud was run on one thread, of which the median counts,
 and "load" the median of what the machine had to do at the end of the runs of the row.
-It builds nothing: `cargo build --release -p lasr-cli` comes before, and
+It builds nothing: `cargo build --release -p lasrust-cli` comes before, and
 CARGO_TARGET_DIR is heeded.
 
-`pairs` compares two programs, such as the `lasr` of two commits: it runs them in turn on one
+`pairs` compares two programs, such as the `lasrust` of two commits: it runs them in turn on one
 thread and one processor, and prints for each stage the processor time of the whole run with
 either, the medians, and the second by the first. The same source can be compiled to slower
 code when another part of its crate grows, which no test shows: run it before a release.
@@ -62,7 +62,7 @@ from pathlib import Path
 from statistics import median
 
 ROOT = Path(__file__).resolve().parents[2]
-LASR = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/lasr"
+LASRUST = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/lasrust"
 TILE_CLOUDS = {"tile-0.5": 500_000, "tile-2": 2_000_000, "tile-8": 8_000_000}
 HARD = ("even", "cell", "lattice", "same", "strip", "spots")
 HARD_SIZES = {"0.25": 250_000, "1": 1_000_000}
@@ -276,7 +276,7 @@ def make(arguments):
             sys.exit(f"{source} is not LAS 1.4: `make` needs a tile of that version")
     to = Path(arguments.directory)
     to.mkdir(parents=True, exist_ok=True)
-    done = subprocess.run([LASR, "info", source, "--json"], check=True, capture_output=True,
+    done = subprocess.run([LASRUST, "info", source, "--json"], check=True, capture_output=True,
                           text=True)
     found = json.loads(done.stdout)["sources"][0]
     low, high = found["bounds"][:2], found["bounds"][3:5]
@@ -291,7 +291,7 @@ def make(arguments):
                    "xmax": [middle[0] + half], "ymax": [middle[1] + half]}
             run = pipeline(str(source), [stage("write_las", output=str(path))], box)
             (to / "make.json").write_text(json.dumps(run))
-            subprocess.run([LASR, "run", to / "make.json", "--threads=8", "--memory=8G",
+            subprocess.run([LASRUST, "run", to / "make.json", "--threads=8", "--memory=8G",
                             "--no-progress"], check=True, stdout=subprocess.DEVNULL)
             got = points_of(path)
             print(name, got)
@@ -306,7 +306,7 @@ def make(arguments):
         run = pipeline(str(path), [stage("rasterize", res=1, method="max",
                                          output=str(path.with_suffix(".tif")))])
         (to / "make.json").write_text(json.dumps(run))
-        subprocess.run([LASR, "run", to / "make.json", "--memory=8G"], check=True)
+        subprocess.run([LASRUST, "run", to / "make.json", "--memory=8G"], check=True)
 
 
 def free_memory():
@@ -366,7 +366,7 @@ class Runs:
         text = text.replace("@RASTER@", str(self.directory / f"{cloud}.tif"))
         (work / "p.json").write_text(text)
         options = [work / "p.json", f"--threads={threads}", "--memory=12G"]
-        plan = subprocess.run([LASR, "plan", *options, "--json"], capture_output=True, text=True)
+        plan = subprocess.run([LASRUST, "plan", *options, "--json"], capture_output=True, text=True)
         said = json.loads(plan.stdout) if plan.returncode == 0 else {}
 
         def limits():
@@ -378,7 +378,7 @@ class Runs:
         start, seen = time.monotonic(), {}
         with (work / "err").open("wb") as err:
             process = subprocess.Popen(
-                [LASR, "run", *options, "--no-progress", "--report", work / "r.json"],
+                [LASRUST, "run", *options, "--no-progress", "--report", work / "r.json"],
                 stdout=subprocess.DEVNULL, stderr=err, preexec_fn=limits)
             self.running.add(process)
             if self.stopped:

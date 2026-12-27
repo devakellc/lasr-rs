@@ -5,7 +5,7 @@ them, edges included, in the image of tools/reference: for tools/bench/engine.py
     python3 doubled.py FILE...
 
 lasR takes a chunk of a run by file as a closed box, so that a point on an edge where
-two files touch is in both chunks; lasr-rs gives each point once (DM-20). The line
+two files touch is in both chunks; lasrust gives each point once (DM-20). The line
 CHECK has the number of such points, one for each other box that holds it, the sums of
 their stored coordinates and how many are of class 2; `own`, the points of each file;
 `into`, those of others that each box holds; and `pairs`, those of a file in the box of

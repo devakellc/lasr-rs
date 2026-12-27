@@ -1,6 +1,6 @@
 //! The body of the fuzz target of the GeoJSON writer (QR-8, IO-62): a layer and
 //! features made of the bytes of an input, through the public interface of
-//! `lasr-core` and `lasr-io`.
+//! `lasrust-core` and `lasrust-io`.
 //!
 //! The property is that the writer refuses exactly the features that the layer
 //! refuses, holds little more than what it writes, and writes a file that a
@@ -8,17 +8,17 @@
 //! number bit for bit, the texts, the numbers of the features and their order,
 //! whatever pieces they came in and were taken back.
 //!
-//! This file is compiled into the tests of `lasr-io` on stable as well
-//! (`crates/lasr-io/tests/geojson/hostile.rs`). It uses nothing but the public
-//! interface of `lasr-io` and `lasr-core`, `serde_json`, `budget.rs` and
+//! This file is compiled into the tests of `lasrust-io` on stable as well
+//! (`crates/lasrust-io/tests/geojson/hostile.rs`). It uses nothing but the public
+//! interface of `lasrust-io` and `lasrust-core`, `serde_json`, `budget.rs` and
 //! `vectors.rs`.
 
 use std::io::Cursor;
 
-use lasr_core::BoundingBox;
-use lasr_core::vector::{Feature, FieldValue, Geometry, Layer, Polygon, Position};
-use lasr_io::Location;
-use lasr_io::geojson::{GeoJsonPlan, GeoJsonWriter};
+use lasrust_core::BoundingBox;
+use lasrust_core::vector::{Feature, FieldValue, Geometry, Layer, Polygon, Position};
+use lasrust_io::Location;
+use lasrust_io::geojson::{GeoJsonPlan, GeoJsonWriter};
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};

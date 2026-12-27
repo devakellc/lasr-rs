@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The memory and the time of two writers of FlatGeobuf files (OQ-4, docs/benchmarks.md,
-# P5b-1): the `flatgeobuf` crate and that of lasr-io, for POINTS points, 10 million by
+# P5b-1): the `flatgeobuf` crate and that of lasrust-io, for POINTS points, 10 million by
 # default. The files go to a new directory in DIRECTORY, which needs 4 GB and is not to be
 # in memory, and are removed; the crate also takes 2 GB in $TMPDIR.
 #

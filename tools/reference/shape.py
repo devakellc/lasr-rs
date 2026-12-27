@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/shape: what lasR's `svd` gives points, for the test of the
-kernel of lasr-algo (spec FX-35).
+kernel of lasrust-algo (spec FX-35).
 
 Run inside the reference image, through run.sh:
 

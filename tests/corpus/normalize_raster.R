@@ -4,7 +4,7 @@
 # Golden: yes
 # Deviations: V330: 5 heights within 5 m of the north edge of the query, by up
 # to 3.2 mm, and 33 cells of dtm.tif in its rows 0 to 3, columns 5 to 16, by up
-# to 0.051 m, where lasR reads 20 m beyond the edge and lasr-rs the cells of
+# to 0.051 m, where lasR reads 20 m beyond the edge and lasrust the cells of
 # the raster besides: with a buffer of 24 m lasR has all but one of the heights
 # and cells, by a step of the file and 0.06 mm
 # [normalized_raster.laz#attribute:Z, normalized_raster.laz#points]; V25: the

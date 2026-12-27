@@ -661,7 +661,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "example_extrabytes.las#header:version",
             "example_extrabytes.las#header:header_size",
@@ -697,7 +697,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "example_height.las#header:version",
             "example_height.las#header:header_size",
@@ -733,7 +733,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "example_types.las#header:version",
             "example_types.las#header:header_size",
@@ -932,7 +932,7 @@
           "ids": [
             "V305"
           ],
-          "touches": "lasR looks as far as the square root of the radius, 1.22 m, lasr-rs 1.5 m",
+          "touches": "lasR looks as far as the square root of the radius, 1.22 m, lasrust 1.5 m",
           "fields": [
             "ipf.laz#attribute:Classification",
             "ipf.laz#points"
@@ -1741,7 +1741,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt1_compound.las#header:version",
             "wkt1_compound.las#header:header_size",
@@ -1787,7 +1787,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt2_compound.las#header:version",
             "wkt2_compound.las#header:header_size",
@@ -1833,7 +1833,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt2_compound_root_code.las#header:version",
             "wkt2_compound_root_code.las#header:header_size",
@@ -1910,7 +1910,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt_and_geotiff.las#header:version",
             "wkt_and_geotiff.las#header:header_size",
@@ -2000,7 +2000,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt_bytes_after_nul.las#header:version",
             "wkt_bytes_after_nul.las#header:header_size",
@@ -2046,7 +2046,7 @@
           "ids": [
             "V64"
           ],
-          "touches": "the WKT record of 16 NULs that lasR copies beside the key records, where lasr-rs reads the CRS from the keys and writes their records only (IO-23, IO-26)",
+          "touches": "the WKT record of 16 NULs that lasR copies beside the key records, where lasrust reads the CRS from the keys and writes their records only (IO-23, IO-26)",
           "fields": [
             "wkt_empty_and_geotiff.las#records",
             "wkt_empty_and_geotiff.las#header:number_of_vlrs",
@@ -2122,7 +2122,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt_esri_authority.las#header:version",
             "wkt_esri_authority.las#header:header_size",
@@ -2178,7 +2178,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt_evlr.las#header:version",
             "wkt_evlr.las#header:header_size",
@@ -2224,7 +2224,7 @@
           "ids": [
             "V66"
           ],
-          "touches": "the CRS lasR writes, the key records of the source and GDAL's WKT of 32617, where lasr-rs writes the WKT record of 26917 alone",
+          "touches": "the CRS lasR writes, the key records of the source and GDAL's WKT of 32617, where lasrust writes the WKT record of 26917 alone",
           "fields": [
             "wkt_evlr_and_geotiff.las#records",
             "wkt_evlr_and_geotiff.las#header:number_of_vlrs",
@@ -2235,7 +2235,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt_evlr_and_geotiff.las#header:version",
             "wkt_evlr_and_geotiff.las#header:header_size",
@@ -2301,7 +2301,7 @@
           "ids": [
             "V53"
           ],
-          "touches": "the record of 34,466 bytes that lasR writes, where lasr-rs writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
+          "touches": "the record of 34,466 bytes that lasR writes, where lasrust writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
           "fields": [
             "wkt_evlr_long.las#records",
             "wkt_evlr_long.las#header:number_of_vlrs",
@@ -2349,7 +2349,7 @@
           "ids": [
             "V59"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
             "wkt_vlr.las#header:version",
             "wkt_vlr.las#header:header_size",
@@ -2415,7 +2415,7 @@
           "ids": [
             "V27"
           ],
-          "touches": "the points counted, 60 in lasR, 100 in lasr-rs",
+          "touches": "the points counted, 60 in lasR, 100 in lasrust",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
@@ -2444,7 +2444,7 @@
           "ids": [
             "V27"
           ],
-          "touches": "the points counted, 60 in lasR, 100 in lasr-rs, the count that the chunk table allows",
+          "touches": "the points counted, 60 in lasR, 100 in lasrust, the count that the chunk table allows",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
@@ -2571,7 +2571,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "malformed_copy.las#header:version",
             "malformed_copy.las#header:header_size",
@@ -2763,7 +2763,7 @@
           "ids": [
             "V43"
           ],
-          "touches": "the descriptors of types 0 and 24 and the bytes lasR drops, which lasr-rs writes back",
+          "touches": "the descriptors of types 0 and 24 and the bytes lasR drops, which lasrust writes back",
           "fields": [
             "all_types.las#header",
             "all_types.las#records",
@@ -2826,7 +2826,7 @@
           "ids": [
             "V43"
           ],
-          "touches": "the descriptor of type 0 and its bytes, which lasR drops and lasr-rs writes back",
+          "touches": "the descriptor of type 0 and its bytes, which lasR drops and lasrust writes back",
           "fields": [
             "datatype0.las#header",
             "datatype0.las#records",
@@ -2838,7 +2838,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "datatype0.las#header:version",
             "datatype0.las#header:header_size",
@@ -2872,7 +2872,7 @@
           "ids": [
             "V43"
           ],
-          "touches": "the descriptor of type 13 and its bytes, which lasR drops and lasr-rs writes back",
+          "touches": "the descriptor of type 13 and its bytes, which lasR drops and lasrust writes back",
           "fields": [
             "deprecated.las#header",
             "deprecated.las#records",
@@ -2884,7 +2884,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "deprecated.las#header:version",
             "deprecated.las#header:header_size",
@@ -2974,7 +2974,7 @@
           "ids": [
             "V151"
           ],
-          "touches": "lasr-rs refuses the first six conditions, and gives the last",
+          "touches": "lasrust refuses the first six conditions, and gives the last",
           "fields": [
             "/0/summary",
             "/1/summary",
@@ -14122,7 +14122,7 @@
           "ids": [
             "V23"
           ],
-          "touches": "the text of stdout.txt, which lasr-rs prints on standard error, as ST-2 requires",
+          "touches": "the text of stdout.txt, which lasrust prints on standard error, as ST-2 requires",
           "fields": [
             "stdout.txt"
           ]
@@ -14187,7 +14187,7 @@
       "other_outputs": []
     },
     "lax_of_lasr_rs": {
-      "description": "The rectangles of write_lax through the .lax files that lasr-rs wrote: the golden files are what lasR reads with them.",
+      "description": "The rectangles of write_lax through the .lax files that lasrust wrote: the golden files are what lasR reads with them.",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -14199,7 +14199,7 @@
       "other_outputs": []
     },
     "lax_of_lasr_rs_embedded": {
-      "description": "The rectangles of write_lax through the index that lasr-rs put into the LAZ file: the golden files are what lasR reads with it.",
+      "description": "The rectangles of write_lax through the index that lasrust put into the LAZ file: the golden files are what lasR reads with it.",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -14240,7 +14240,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "band.laz#header:version",
             "band.laz#header:header_size",
@@ -14287,7 +14287,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "loaded.laz#header:version",
             "loaded.laz#header:header_size",
@@ -14486,7 +14486,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "hag.laz#header:version",
             "hag.laz#header:header_size",
@@ -14605,7 +14605,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "kept.las#header:version",
             "kept.las#header:header_size",
@@ -14629,7 +14629,7 @@
           "ids": [
             "V336"
           ],
-          "touches": "lasR deletes every point, lasr-rs gives each the height above the nearest ground point: the summary counts 240",
+          "touches": "lasR deletes every point, lasrust gives each the height above the nearest ground point: the summary counts 240",
           "fields": [
             "/0/summary"
           ]
@@ -14649,7 +14649,7 @@
           "ids": [
             "V330"
           ],
-          "touches": "5 heights within 5 m of the north edge of the query, by up to 3.2 mm, and 33 cells of dtm.tif in its rows 0 to 3, columns 5 to 16, by up to 0.051 m, where lasR reads 20 m beyond the edge and lasr-rs the cells of the raster besides: with a buffer of 24 m lasR has all but one of the heights and cells, by a step of the file and 0.06 mm",
+          "touches": "5 heights within 5 m of the north edge of the query, by up to 3.2 mm, and 33 cells of dtm.tif in its rows 0 to 3, columns 5 to 16, by up to 0.051 m, where lasR reads 20 m beyond the edge and lasrust the cells of the raster besides: with a buffer of 24 m lasR has all but one of the heights and cells, by a step of the file and 0.06 mm",
           "fields": [
             "normalized_raster.laz#attribute:Z",
             "normalized_raster.laz#points"
@@ -14785,7 +14785,7 @@
           "ids": [
             "V336"
           ],
-          "touches": "lasR deletes every point, lasr-rs gives each the height above the nearest ground point: the summary counts 240",
+          "touches": "lasR deletes every point, lasrust gives each the height above the nearest ground point: the summary counts 240",
           "fields": [
             "/0/summary"
           ]
@@ -28506,7 +28506,7 @@
       "other_outputs": []
     },
     "rasterize_l_shape_negative_window_whole": {
-      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner at negative coordinates, in one chunk: the raster that rasterize_l_shape_negative_window makes by file in lasr-rs (D142).",
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner at negative coordinates, in one chunk: the raster that rasterize_l_shape_negative_window makes by file in lasrust (D142).",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -28738,7 +28738,7 @@
       "other_outputs": []
     },
     "rasterize_l_shape_window_whole": {
-      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: in lasr-rs, the raster that rasterize_l_shape_window makes by file and rasterize_l_shape_window_chunks by grid (D142).",
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: in lasrust, the raster that rasterize_l_shape_window makes by file and rasterize_l_shape_window_chunks by grid (D142).",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -29537,7 +29537,7 @@
           "ids": [
             "V9"
           ],
-          "touches": "lasr-rs refuses the flag on summarise, which lasR ignores",
+          "touches": "lasrust refuses the flag on summarise, which lasR ignores",
           "fields": [
             "/0/summary"
           ]
@@ -29597,7 +29597,7 @@
           "ids": [
             "V61"
           ],
-          "touches": "lasr-rs keeps 100 points, the first of the tiles in the order of FX-16, where lasR ignores head n",
+          "touches": "lasrust keeps 100 points, the first of the tiles in the order of FX-16, where lasR ignores head n",
           "fields": [
             "/0/summary"
           ]
@@ -29627,7 +29627,7 @@
           "ids": [
             "V61"
           ],
-          "touches": "lasr-rs refuses head n outside the reader at plan time (FX-16), where lasR ignores it",
+          "touches": "lasrust refuses head n outside the reader at plan time (FX-16), where lasR ignores it",
           "fields": [
             "/0/summary"
           ]
@@ -29775,7 +29775,7 @@
             "V17",
             "V47"
           ],
-          "touches": "every flag removed, so lasR writes LAS 1.2 of format 1, while lasr-rs keeps format 6 and its flags",
+          "touches": "every flag removed, so lasR writes LAS 1.2 of format 1, while lasrust keeps format 6 and its flags",
           "fields": [
             "pdrf6_no_withheld.las#header",
             "pdrf6_no_withheld.las#points",
@@ -30041,7 +30041,7 @@
             "V25",
             "V30"
           ],
-          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasr-rs (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasrust (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
           "fields": [
             "example_2949.las#records",
             "example_2949.las#header:global_encoding",
@@ -30075,7 +30075,7 @@
           "ids": [
             "V30"
           ],
-          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasr-rs (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasrust (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
           "fields": [
             "example_2949.las#records",
             "example_2949.las#header:global_encoding",
@@ -30123,7 +30123,7 @@
           "ids": [
             "V367"
           ],
-          "touches": "145 cells within 7 cells of the edge of the query, where lasr-rs also takes the points between 2 m and 20 m around it",
+          "touches": "145 cells within 7 cells of the edge of the query, where lasrust also takes the points between 2 m and 20 m around it",
           "fields": [
             "adaptive.tif"
           ]
@@ -30268,7 +30268,7 @@
           "ids": [
             "V18"
           ],
-          "touches": "the summary, 1,355,607 points in lasR, 823,945 in lasr-rs",
+          "touches": "the summary, 1,355,607 points in lasR, 823,945 in lasrust",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
@@ -30885,7 +30885,7 @@
           "ids": [
             "V20"
           ],
-          "touches": "lasr-rs refuses both files with the message of IO-22",
+          "touches": "lasrust refuses both files with the message of IO-22",
           "fields": [
             "/0/summary"
           ]
@@ -31000,7 +31000,7 @@
           "ids": [
             "V150"
           ],
-          "touches": "lasr-rs refuses the first two names, and reads the third as the maximum of an attribute named z_p99",
+          "touches": "lasrust refuses the first two names, and reads the third as the maximum of an attribute named z_p99",
           "fields": [
             "/0/summary/metrics"
           ]
@@ -31729,7 +31729,7 @@
           "ids": [
             "V358"
           ],
-          "touches": "lasr-rs refuses the run, for the doubled Y does not fit in 32 bits, where lasR gives every point one wrong Y",
+          "touches": "lasrust refuses the run, for the doubled Y does not fit in 32 bits, where lasR gives every point one wrong Y",
           "fields": [
             "scaled.las#points"
           ]
@@ -31756,7 +31756,7 @@
       "other_outputs": []
     },
     "user_csf_normalize": {
-      "description": "Ground found by the cloth, then heights above it, as in the tutorial of lasR's Python package, without the sampling, which is random. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "description": "Ground found by the cloth, then heights above it, as in the tutorial of lasR's Python package, without the sampling, which is random. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasrust their sum, and a point can change (D254).",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -31784,7 +31784,7 @@
       "other_outputs": []
     },
     "user_dsm_dtm": {
-      "description": "The pipeline of lasR's README: noise found and deleted, then a surface and a terrain model of 1 m, over two tiles. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "description": "The pipeline of lasR's README: noise found and deleted, then a surface and a terrain model of 1 m, over two tiles. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasrust their sum, and a point can change (D254).",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -31810,7 +31810,7 @@
       "other_outputs": []
     },
     "user_ground_dtm": {
-      "description": "Ground found by the densification, and the terrain model of what it finds. The buffer is given, since the classes depend on it: the stages together need 51 m, which lasr-rs reads, and lasR keeps one of 50 (V370).",
+      "description": "Ground found by the densification, and the terrain model of what it finds. The buffer is given, since the classes depend on it: the stages together need 51 m, which lasrust reads, and lasR keeps one of 50 (V370).",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -31895,7 +31895,7 @@
           "ids": [
             "V403"
           ],
-          "touches": "the terrain model, made after the normalisation, is 0 everywhere in lasR, which takes the heights that the points have by then, and the terrain in lasr-rs",
+          "touches": "the terrain model, made after the normalisation, is 0 everywhere in lasR, which takes the heights that the points have by then, and the terrain in lasrust",
           "fields": [
             "dtm.tif"
           ]
@@ -31923,7 +31923,7 @@
           "ids": [
             "V35"
           ],
-          "touches": "bcts_4_strip.las, a file of 0 points that lasr-rs does not write, and the result that lists it",
+          "touches": "bcts_4_strip.las, a file of 0 points that lasrust does not write, and the result that lists it",
           "fields": [
             "bcts_4_strip.las",
             "/0/write_las"
@@ -32069,7 +32069,7 @@
           "ids": [
             "V30"
           ],
-          "touches": "the WKT record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG table for it in lasr-rs",
+          "touches": "the WKT record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG table for it in lasrust",
           "fields": [
             "ept_rectangle.las#records",
             "ept_rectangle.las#header:offset_to_point_data"
@@ -32102,7 +32102,7 @@
           "ids": [
             "V30"
           ],
-          "touches": "the WKT record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG table for it in lasr-rs",
+          "touches": "the WKT record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG table for it in lasrust",
           "fields": [
             "ept_whole.laz#records",
             "ept_whole.laz#header:offset_to_point_data"
@@ -32135,7 +32135,7 @@
           "ids": [
             "V93"
           ],
-          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes, and with it the header size and the offset to the point data",
           "fields": [
             "extra_byte_copy.las#header:version",
             "extra_byte_copy.las#header:header_size",
@@ -32194,7 +32194,7 @@
           "ids": [
             "V97"
           ],
-          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "touches": "lasR writes the file, lasrust refuses it before reading, since it keeps gpstime",
           "fields": [
             "result.json",
             "write_las_gps_adjusted_first.las"
@@ -32217,7 +32217,7 @@
           "ids": [
             "V97"
           ],
-          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "touches": "lasR writes the file, lasrust refuses it before reading, since it keeps gpstime",
           "fields": [
             "result.json",
             "write_las_gps_week_first.las"
@@ -32480,7 +32480,7 @@
           "ids": [
             "V31"
           ],
-          "touches": "the CRS records: lasR copies the GeoTIFF keys of Example.las (26917) and adds GDAL's WKT, lasr-rs writes the WKT that the table of DM-40 gives for 26917, alone",
+          "touches": "the CRS records: lasR copies the GeoTIFF keys of Example.las (26917) and adds GDAL's WKT, lasrust writes the WKT that the table of DM-40 gives for 26917, alone",
           "fields": [
             "example_14_6.las#records",
             "example_14_6.las#header:number_of_vlrs",
@@ -32633,7 +32633,7 @@
             "V301",
             "V305"
           ],
-          "touches": "lasR gives class 18 to points of other classes too and looks as far as the square root of the radius, lasr-rs gives it to points of class 2 alone and looks 2 m far",
+          "touches": "lasR gives class 18 to points of other classes too and looks as far as the square root of the radius, lasrust gives it to points of class 2 alone and looks 2 m far",
           "fields": [
             "ipf_ground.laz#attribute:Classification",
             "ipf_ground.laz#points"
@@ -32656,7 +32656,7 @@
           "ids": [
             "V301"
           ],
-          "touches": "lasR gives class 18 to no point, lasr-rs to those of class 2 beyond the mean",
+          "touches": "lasR gives class 18 to no point, lasrust to those of class 2 beyond the mean",
           "fields": [
             "sor_ground.laz#attribute:Classification",
             "sor_ground.laz#points"

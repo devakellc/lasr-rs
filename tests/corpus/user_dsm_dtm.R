@@ -1,7 +1,7 @@
 # The pipeline of lasR's README: noise found and deleted, then a surface and a
 # terrain model of 1 m, over two tiles.
 # The buffer is given, since the classes depend on it: without one lasR takes the
-# largest of the stages and lasr-rs their sum, and a point can change (D254).
+# largest of the stages and lasrust their sum, and a point can change (D254).
 #
 # Covers: classify_with_sor, filter, rasterize with max, triangulate and its raster, one
 #   after the other (ST-11, ST-12, ST-17)

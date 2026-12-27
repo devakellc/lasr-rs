@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 # The six crates of AR-1. Which may depend on which is checked by
-# crates/lasr-cli/tests/workspace_rules.rs.
+# crates/lasrust-cli/tests/workspace_rules.rs.
 members = [
-    "crates/lasr-core",
-    "crates/lasr-io",
-    "crates/lasr-algo",
-    "crates/lasr-engine",
-    "crates/lasr-capi",
-    "crates/lasr-cli",
+    "crates/lasrust-core",
+    "crates/lasrust-io",
+    "crates/lasrust-algo",
+    "crates/lasrust-engine",
+    "crates/lasrust-capi",
+    "crates/lasrust-cli",
 ]
 # Throwaway measurement programs of phase 0 (docs/benchmarks.md), and the
 # fuzz targets (QR-8, fuzz/Cargo.toml), with their own Cargo.lock and
@@ -28,12 +28,12 @@ publish = false
 # code are at "deny" and fail any build.
 [workspace.lints.rust]
 missing_docs = "warn"
-# lasr-core, lasr-engine and lasr-capi allow `unsafe` in one module each; the other
+# lasrust-core, lasrust-engine and lasrust-capi allow `unsafe` in one module each; the other
 # crates forbid it at their root (QR-15).
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
-# Shows what lasr-engine hides from its documentation (BN-3).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(lasr_all_docs)"] }
+# Shows what lasrust-engine hides from its documentation (BN-3).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(lasrust_all_docs)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
@@ -45,7 +45,7 @@ missing_safety_doc = "deny"
 codegen-units = 1
 
 # The LAZ codec decodes some hundred times slower unoptimised, and the tests
-# of lasr-io decode many thousands of chunks. Optimised, it keeps the checks
+# of lasrust-io decode many thousands of chunks. Optimised, it keeps the checks
 # of overflow and the debug assertions of the dev profile.
 [profile.dev.package.laz]
 opt-level = 3

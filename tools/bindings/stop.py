@@ -85,7 +85,7 @@ import os, random, signal, sys, time
 if sys.argv[1] == "document":
     code = open(os.path.join(os.environ["HERE"], "../../docs/c-interface.md")).read()
     code = code.split("```python\\n")[1].split("```")[0].rsplit("print(", 1)[0]
-    sys.argv[1] = os.environ["LASR"]
+    sys.argv[1] = os.environ["LASRUST"]
     exec(code)
 else:
     from shim import run_pipeline as run

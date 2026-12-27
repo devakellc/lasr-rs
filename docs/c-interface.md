@@ -1,33 +1,33 @@
 # The C interface
 
-`crates/lasr-capi` is lasr-rs as a library for C, and for whatever can call C: R,
+`crates/lasrust-capi` is lasrust as a library for C, and for whatever can call C: R,
 Python by `ctypes`, others (BN-7 of the [specification](spec.md)). It is a thin
-layer over `lasr_engine::api` (BN-3). Options go in as JSON, and events, result,
+layer over `lasrust_engine::api` (BN-3). Options go in as JSON, and events, result,
 report and plan come out as JSON, by the [schemas](results.md) that the program
 uses, so that no struct can change.
 
-The functions are in the header, [lasr.h](../crates/lasr-capi/include/lasr.h),
+The functions are in the header, [lasrust.h](../crates/lasrust-capi/include/lasrust.h),
 with what each does. Here are the rules that hold for all of them.
 
 ## The library
 
 ```sh
-cargo build --release -p lasr-capi
-cc program.c -I crates/lasr-capi/include -L target/release -llasr_capi
+cargo build --release -p lasrust-capi
+cc program.c -I crates/lasrust-capi/include -L target/release -llasrust_capi
 ```
 
-The first makes `liblasr_capi.so` in `target/release`, on macOS
-`liblasr_capi.dylib`, on Windows `lasr_capi.dll` with `lasr_capi.dll.lib` for the
+The first makes `liblasrust_capi.so` in `target/release`, on macOS
+`liblasrust_capi.dylib`, on Windows `lasrust_capi.dll` with `lasrust_capi.dll.lib` for the
 linker. It gives out the functions of the header and nothing else. A static
 library is made by
 
 ```sh
-cargo rustc --release -p lasr-capi --crate-type staticlib -- --print native-static-libs
+cargo rustc --release -p lasrust-capi --crate-type staticlib -- --print native-static-libs
 ```
 
 which also prints the libraries of the system that a program then has to name.
 `--no-default-features` leaves out the network (AR-4). The name has `capi` in it
-because `lasr` is the program, and lasR's own library has that name but for a
+because `lasrust` is the program, and lasR's own library has that name but for a
 capital.
 
 ## The rules
@@ -37,33 +37,33 @@ capital.
   be freed when the function returns. A file whose name is not UTF-8 cannot be
   named.
 - **A text that the library gives** belongs to its handle: it stays as it is
-  until the handle is freed, but for the event of `lasr_run_next`, which stays
+  until the handle is freed, but for the event of `lasrust_run_next`, which stays
   until the next call. Events can be many, so they are not kept. For R each text
   is marked as UTF-8 (`mkCharCE` with `CE_UTF8`), and what comes from R goes
   through `enc2utf8` first: its own encoding can be another.
 - **Errors** are in the handles, and no function that makes one gives null. A
-  pipeline that is none can be given to `lasr_run_start`: that run has ended,
+  pipeline that is none can be given to `lasrust_run_start`: that run has ended,
   refused, with the same error. So has a run whose options are wrong. A caller
   can look once, at the end.
-- **Null** as a handle is no crash: its kind is `LASR_REFUSED`, its error says
-  that it is null, `lasr_run_next` says `LASR_ENDED`, and to stop or free it
+- **Null** as a handle is no crash: its kind is `LASRUST_REFUSED`, its error says
+  that it is null, `lasrust_run_next` says `LASRUST_ENDED`, and to stop or free it
   does nothing. A handle that was freed is not to be used, as in all of C.
-- **Order.** The texts of a run are null before its end, which `lasr_run_kind`
+- **Order.** The texts of a run are null before its end, which `lasrust_run_kind`
   tells without waiting. Events that nobody took by then stay: neither
-  `lasr_run_kind` nor a text of the run, nor `lasr_run_wait` after the end, takes
-  them away, and `lasr_run_next` gives them in their order before it says
-  `LASR_ENDED`.
+  `lasrust_run_kind` nor a text of the run, nor `lasrust_run_wait` after the end, takes
+  them away, and `lasrust_run_next` gives them in their order before it says
+  `LASRUST_ENDED`.
 - **A run waits for its caller** when 1,000 texts of its stages wait for him. Who
-  only looks at `lasr_run_kind` now and then, and takes no event, may never see
-  its end: take the events, or call `lasr_run_wait`.
-- **Threads.** `lasr_run_next` and `lasr_run_free` are for one thread at a time.
+  only looks at `lasrust_run_kind` now and then, and takes no event, may never see
+  its end: take the events, or call `lasrust_run_wait`.
+- **Threads.** `lasrust_run_next` and `lasrust_run_free` are for one thread at a time.
   Everything else that takes a run may be called from any thread at any time
-  before `lasr_run_free`. Nothing of the caller is called from another thread.
-  While the run goes on `lasr_run_wait` takes its events, also from a thread that
-  waits in `lasr_run_next`: who wants them all calls `lasr_run_next` until
-  `LASR_ENDED`, and `lasr_run_wait` after that. A pipeline does not change, and
+  before `lasrust_run_free`. Nothing of the caller is called from another thread.
+  While the run goes on `lasrust_run_wait` takes its events, also from a thread that
+  waits in `lasrust_run_next`: who wants them all calls `lasrust_run_next` until
+  `LASRUST_ENDED`, and `lasrust_run_wait` after that. A pipeline does not change, and
   any threads may use it at once until it is freed.
-- **Waiting.** `lasr_run_next`, `lasr_run_wait` and `lasr_run_free` wait, the
+- **Waiting.** `lasrust_run_next`, `lasrust_run_wait` and `lasrust_run_free` wait, the
   last until a run that goes on has stopped, also where a garbage collector
   calls it as a finaliser: the program stands still meanwhile, so a front end
   stops and frees its runs itself, and leaves to the finaliser what was
@@ -92,7 +92,7 @@ capital.
   The library starts no program, and calls nothing of the caller on a thread of
   a run, so nothing of the caller gets this mask; code that would run there one
   day, and start a program, would have to take it off first.
-- **Panics** stay inside: they are the end of the run, `LASR_FAILED`. Their
+- **Panics** stay inside: they are the end of the run, `LASRUST_FAILED`. Their
   message goes to standard error by Rust's hook for panics, which the library
   leaves as it is; it prints nothing else. One outside of a run, in a function
   of the library itself, is an error of what that function gives: a pipeline
@@ -103,7 +103,7 @@ capital.
   in the child, and what they were given counts there as given, so that a run in
   the child with the default budget has a smaller one: give it a `memory`. A
   handle knows the process that made it: in another one its kind is
-  `LASR_FAILED`, its error says why, and `lasr_run_free` waits for nothing and
+  `LASRUST_FAILED`, its error says why, and `lasrust_run_free` waits for nothing and
   leaves its memory. Without this the finaliser of an object in R would hang in
   each child of `mclapply`.
 - **Versions** are those of BN-9. New functions, new kinds and new keys are no
@@ -112,23 +112,23 @@ capital.
 ## A caller
 
 ```c
-lasr_pipeline *pipeline = lasr_pipeline_from_file("pipeline.json");
-lasr_run *run = lasr_run_start(pipeline, "{\"threads\": 4}");
-lasr_pipeline_free(pipeline);
+lasrust_pipeline *pipeline = lasrust_pipeline_from_file("pipeline.json");
+lasrust_run *run = lasrust_run_start(pipeline, "{\"threads\": 4}");
+lasrust_pipeline_free(pipeline);
 
 const char *event;
 int32_t next;
-while ((next = lasr_run_next(run, 100, &event)) != LASR_ENDED) {
-    if (next == LASR_EVENT)
+while ((next = lasrust_run_next(run, 100, &event)) != LASRUST_ENDED) {
+    if (next == LASRUST_EVENT)
         show(event);
     if (user_wants_to_stop())
-        lasr_run_stop(run);
+        lasrust_run_stop(run);
 }
-if (lasr_run_kind(run) == LASR_COMPLETED)
-    use(lasr_run_result(run));
+if (lasrust_run_kind(run) == LASRUST_COMPLETED)
+    use(lasrust_run_result(run));
 else
-    complain(lasr_run_error(run));
-lasr_run_free(run);
+    complain(lasrust_run_error(run));
+lasrust_run_free(run);
 ```
 
 ## A small binding
@@ -145,33 +145,33 @@ from ctypes import CDLL, POINTER, byref, c_char_p, c_int32, c_uint32, c_void_p
 class Run(c_void_p):
     def close(self):  # stops it first, if it still goes on; may be called twice
         run, self.value = self.value, None
-        lasr.lasr_run_free(run)
+        lasrust.lasrust_run_free(run)
     __del__ = close
 
-lasr = CDLL(sys.argv[1])  # target/release/liblasr_capi.so, .dylib or lasr_capi.dll
+lasrust = CDLL(sys.argv[1])  # target/release/liblasrust_capi.so, .dylib or lasrust_capi.dll
 for name, gives, *takes in [
-    ("lasr_pipeline_from_file", c_void_p, c_char_p),
-    ("lasr_pipeline_free", None, c_void_p),
-    ("lasr_run_start", Run, c_void_p, c_char_p),
-    ("lasr_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
-    ("lasr_run_error", c_char_p, c_void_p), ("lasr_run_result", c_char_p, c_void_p),
-    ("lasr_run_stop", None, c_void_p), ("lasr_run_free", None, c_void_p)]:
-    function = getattr(lasr, name)
+    ("lasrust_pipeline_from_file", c_void_p, c_char_p),
+    ("lasrust_pipeline_free", None, c_void_p),
+    ("lasrust_run_start", Run, c_void_p, c_char_p),
+    ("lasrust_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
+    ("lasrust_run_error", c_char_p, c_void_p), ("lasrust_run_result", c_char_p, c_void_p),
+    ("lasrust_run_stop", None, c_void_p), ("lasrust_run_free", None, c_void_p)]:
+    function = getattr(lasrust, name)
     function.restype, function.argtypes = gives, takes
 
 def run(path, options={}, show=print):
     handle = None
     try:
-        pipeline = lasr.lasr_pipeline_from_file(path.encode())
-        handle = lasr.lasr_run_start(pipeline, json.dumps(options).encode())
-        lasr.lasr_pipeline_free(pipeline)
+        pipeline = lasrust.lasrust_pipeline_from_file(path.encode())
+        handle = lasrust.lasrust_run_start(pipeline, json.dumps(options).encode())
+        lasrust.lasrust_pipeline_free(pipeline)
         event = c_char_p()
-        while (came := lasr.lasr_run_next(handle, 100, byref(event))) != 2:  # LASR_ENDED
-            if came == 1:  # LASR_EVENT
+        while (came := lasrust.lasrust_run_next(handle, 100, byref(event))) != 2:  # LASRUST_ENDED
+            if came == 1:  # LASRUST_EVENT
                 show(json.loads(event.value))
-        if error := lasr.lasr_run_error(handle):
+        if error := lasrust.lasrust_run_error(handle):
             raise RuntimeError(error.decode())
-        return json.loads(lasr.lasr_run_result(handle))
+        return json.loads(lasrust.lasrust_run_result(handle))
     finally:
         if handle:
             handle.close()
@@ -180,24 +180,24 @@ print(json.dumps(run(sys.argv[2], {"threads": 2})))
 ```
 
 ```sh
-python3 binding.py target/release/liblasr_capi.so pipeline.json
+python3 binding.py target/release/liblasrust_capi.so pipeline.json
 ```
 
 - **To stop.** Ctrl-C comes at the latest after the 100 ms, as
   `KeyboardInterrupt`. `finally` then stops the run, waits until it has removed
-  what it had begun, and frees it. It can also come while `lasr_run_start`
+  what it had begun, and frees it. It can also come while `lasrust_run_start`
   works, before the run has a name: that is what the class `Run` is for, which
-  frees a run that nobody holds. A button in a window calls `lasr_run_stop`
+  frees a run that nobody holds. A button in a window calls `lasrust_run_stop`
   instead, from any thread, and the loop ends by itself.
 - **At the end of the program** a run that still goes on ends with it, and
   leaves the files that it had begun, whose names end in `.part`. It happens in
   Python to a run in a daemon thread: start none there. A run that nobody
   closed is freed by the class `Run`, and in R by a finaliser; still, close
   each run, since only that says when it ends.
-- **What went wrong** is always in `lasr_run_error`, also a file that is no
+- **What went wrong** is always in `lasrust_run_error`, also a file that is no
   pipeline and a wrong option: there is one place to look. A run that lost some
   chunks (`keep-going`) has an error and a result both; who wants that result
-  asks `lasr_run_kind`.
+  asks `lasrust_run_kind`.
 - **The options** are those of the program, by the names of
   [their schema](schemas/options.schema.json), and the events and the result
   have [schemas](results.md) too.
@@ -221,7 +221,7 @@ lasR's own tests of R and Python run through both (P6c-2).
 
 ## The tests
 
-`tests/c_program.rs` compiles a [program in C](../crates/lasr-capi/tests/c/program.c)
+`tests/c_program.rs` compiles a [program in C](../crates/lasrust-capi/tests/c/program.c)
 with the compiler of the platform, runs it on Linux, macOS and Windows with every
 `cargo test`, and once more on Linux with the sanitizers of the compiler for
 addresses, leaks and undefined behaviour. Those see no read or write of the
@@ -234,14 +234,14 @@ sanitizer too, and runs the program once more.
 | The header and the library have the same functions with the same types, and the same constants | A test reads both |
 | Null for every pointer that can be given, a null among the sources, bytes that are not UTF-8 | An error that says which; no crash |
 | A text that is no pipeline, a file that is not there | The error, and the line and column of the first |
-| Wrong options | `LASR_REFUSED`, and the error names the option |
+| Wrong options | `LASRUST_REFUSED`, and the error names the option |
 | The options are overwritten and freed right after the start, the pipeline is freed while its run goes on | The run completes |
-| A run to its end by `lasr_run_next` | Result and report are there; a text asked for twice is the same pointer. Events, results, reports and pipelines are valid by their schemas |
+| A run to its end by `lasrust_run_next` | Result and report are there; a text asked for twice is the same pointer. Events, results, reports and pipelines are valid by their schemas |
 | A run whose events nobody takes until it has ended, and that is asked for its kind and its result first | Every event is still there |
-| Each kind of outcome | Completed; incomplete, by a source that `lasr_run_info` cannot read; refused; failed, by a LAZ file with damage; stopped |
+| Each kind of outcome | Completed; incomplete, by a source that `lasrust_run_info` cannot read; refused; failed, by a LAZ file with damage; stopped |
 | The plan and the headers | Each is there as JSON and as text, which are not the same, and null for a run of another sort |
-| The texts before the end | Null, and the kind is `LASR_RUNNING` |
-| Stopped from another thread, twenty times, while one thread takes events; then two threads wait | `LASR_STOPPED` for both |
+| The texts before the end | Null, and the kind is `LASRUST_RUNNING` |
+| Stopped from another thread, twenty times, while one thread takes events; then two threads wait | `LASRUST_STOPPED` for both |
 | Freed while it goes on, twenty times | No file of the run is left, and no more files are open than before |
 | A handler of `SIGINT` and the limit of open files that the program has set | They are as they were |
 | `SIGPIPE` and `SIGXFSZ` as a program has them that never heard of them: a log to a pipe whose reader goes, an output larger than `ulimit -f` | The run ends, with a warning or an error; the program lives, and the mask of its thread is what it was. On macOS the log alone |

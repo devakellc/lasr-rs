@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the JSON files of tests/golden/written: what lasR, PDAL and
-LAStools read from the LAS and LAZ files there, which the writer of lasr-rs
+LAStools read from the LAS and LAZ files there, which the writer of lasrust
 wrote (spec IO-23, IO-25 to IO-27, IO-31; plan P1-4).
 
 Run inside the reference image, through run.sh:
@@ -8,8 +8,8 @@ Run inside the reference image, through run.sh:
     tools/reference/run.sh written            # write the JSON files
     tools/reference/run.sh written --check    # fail if one would change
 
-The .las and .laz files themselves are made by a test of lasr-io
-(crates/lasr-io/tests/las/writer_files.rs, which says how to write them
+The .las and .laz files themselves are made by a test of lasrust-io
+(crates/lasrust-io/tests/las/writer_files.rs, which says how to write them
 again); this script never changes them, and never runs the writer: with
 --check it shows that the programs still read the committed files alike, and
 that test alone shows that the writer still writes these files. For each it writes `<name>.json`:

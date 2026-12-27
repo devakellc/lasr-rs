@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Writes tests/golden/cog/gdal.json: what GDAL finds in the Cloud Optimized
-GeoTIFF files of lasr-rs (spec IO-60; plan P5a-2).
+GeoTIFF files of lasrust (spec IO-60; plan P5a-2).
 
 Run inside the reference image, through run.sh:
 
     tools/reference/run.sh cog            # write the JSON file
     tools/reference/run.sh cog --check    # fail if it would change
 
-The files are in target/cog, where a test of lasr-io writes them
-(crates/lasr-io/tests/geotiff/cog.rs, which says how), and one of lasr-engine
+The files are in target/cog, where a test of lasrust-io writes them
+(crates/lasrust-io/tests/geotiff/cog.rs, which says how), and one of lasrust-engine
 those that the stage `write_cog` writes in runs, whose names begin with `run_`
-(crates/lasr-engine/tests/rasters/cog.rs). They are not kept, but their digests
+(crates/lasrust-engine/tests/rasters/cog.rs). They are not kept, but their digests
 are, which these tests compare. A name is that of the raster, a dot and the
 resampling method. For each file:
 

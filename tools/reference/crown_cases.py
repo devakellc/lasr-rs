@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/crowns: the crowns that lasR's `region_growing` grows from
-its own seeds (spec FX-33), for the tier 1 test of lasr-algo.
+its own seeds (spec FX-33), for the tier 1 test of lasrust-algo.
 
 Run inside the reference image, through run.sh:
 

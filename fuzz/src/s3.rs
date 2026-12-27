@@ -1,7 +1,7 @@
 //! The bodies of the fuzz targets of S3 access (QR-8, IO-19): the shared
 //! credentials and config files of AWS, the JSON in which a credential
 //! endpoint gives keys, and the XML in which S3 says why it refuses a
-//! request, through the public interface of `lasr-io`.
+//! request, through the public interface of `lasrust-io`.
 //!
 //! The property is that nothing panics, hangs or allocates out of
 //! proportion to the input; that a value read is a piece of the input; that
@@ -12,13 +12,13 @@
 //!
 //! This file is the body of the targets `s3_shared_file`, `s3_credentials` and
 //! `s3_refusal` of the fuzz package, and it is compiled into the tests of
-//! `lasr-io` on stable as well (`crates/lasr-io/tests/s3/hostile.rs`), which
+//! `lasrust-io` on stable as well (`crates/lasrust-io/tests/s3/hostile.rs`), which
 //! run it over a deterministic loop of mutations. It uses nothing but the
-//! public interface of `lasr-io`, and `budget.rs`.
+//! public interface of `lasrust-io`, and `budget.rs`.
 
 use std::fmt::{Debug, Display};
 
-use lasr_io::s3::{
+use lasrust_io::s3::{
     Credentials, MAX_REFUSAL, Section, SharedFile, parse_credentials, parse_refusal,
     parse_shared_file,
 };

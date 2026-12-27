@@ -1,10 +1,14 @@
-# lasr-rs benchmarks
+# lasrust benchmarks
 
 Measurements that a work package of the [plan](plan.md) records (plan 2.1),
 with the machine, the data and the commands. Numbers are wall time on one
 machine; compare them only with numbers taken the same way.
 
-Since D459 (2026-12-25) a release build of lasr-rs has one codegen unit. All
+Until 0.1.0 lasrust was called lasr-rs, its program `lasr` and the variable of the
+data directory `LASR_RS_DATA` (D484). This document has the new names; the committed
+logs keep the old ones.
+
+Since D459 (2026-12-25) a release build of lasrust has one codegen unit. All
 figures before that are of builds with 16, unless a section says otherwise.
 
 The lasR figures of P0-4, P0-6 and P0-7 were measured with lasR at
@@ -13,16 +17,16 @@ The lasR figures of P0-4, P0-6 and P0-7 were measured with lasR at
 and at `d106d8a4` in the same session: `v0.23` reads 3 % faster on one
 thread and 21 % faster at 16.
 
-Times are UTC. `$LASR_RS_DATA` is the data directory of the plan (2.3).
+Times are UTC. `$LASRUST_DATA` is the data directory of the plan (2.3).
 The committed logs of P0-4, P0-5 and P0-6 were written with local times,
 `uptime` lines and absolute paths; `spikes/scrub_logs.py` replaced them
-afterwards with UTC times, the load averages alone and `$LASR_RS_DATA`, in
+afterwards with UTC times, the load averages alone and `$LASRUST_DATA`, in
 the logs and in this document. `spikes/tables.py` and
 `spikes/tables_p06.py` print the same tables from the cleaned logs as from
 the original ones, except the start times of their `loads` tables, which
 are now UTC, and the library paths of their `setup` output; neither is in
 this document. The scripts that write the logs now write UTC times, the
-load from `/proc/loadavg` and `$LASR_RS_DATA` themselves.
+load from `/proc/loadavg` and `$LASRUST_DATA` themselves.
 
 ## P0-4 and P0-5: LAZ decoding and column layout
 
@@ -58,7 +62,7 @@ Every timed run is pinned with `taskset`, lasR and Rust on the same sets:
 
 | | |
 |---|---|
-| File | `$LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, the first benchmark tile of plan 2.3, on an internal disk; the same bytes as `/mnt/external/lasR/benchmarks/copc/data/input.laz` |
+| File | `$LASRUST_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, the first benchmark tile of plan 2.3, on an internal disk; the same bytes as `/mnt/external/lasR/benchmarks/copc/data/input.laz` |
 | Size | 228,213,464 bytes |
 | SHA-256 | `67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c` |
 | Points | 45,243,335 |
@@ -66,7 +70,7 @@ Every timed run is pinned with `taskset`, lasR and Rust on the same sets:
 | Compression | LASzip 3.4 revision 3 ("by laszip of LAStools (221128)"), layered chunked compressor, item `Point14` version 3, fixed chunks of 50,000 points: 905 chunks |
 
 For the run the file was copied to a memory file system,
-`/dev/shm/lasr-rs-bench/input.laz` (same SHA-256), and LAStools `las2las`
+`/dev/shm/lasrust-bench/input.laz` (same SHA-256), and LAStools `las2las`
 wrote its decompressed copy next to it, `input.las`: the reference records
 every decoder is checked against. The Rust programs read the whole file
 into memory before timing; lasR and LAStools read it from the memory file
@@ -636,7 +640,7 @@ are not affected, and the result is never wrong. The engine's version of the
 test (work package P1-1) scales with the offset.
 
 **Note of 2026-12-21, work package P1-1.** The engine's integer cell
-(`crates/lasr-core/src/grid/integer.rs`, spec DM-16) keeps the bound E of
+(`crates/lasrust-core/src/grid/integer.rs`, spec DM-16) keeps the bound E of
 this section and drops the two tests that came before it: the resolution
 within one ulp of `fl(k × s)`, and each edge within 4 ulps of
 `fl(offset + fl(s × n))`. E already holds the distance of the resolution
@@ -693,7 +697,7 @@ phase 0.
 directory. lasR and LAStools as built here:
 
 ```sh
-REF=$LASR_RS_DATA/ref
+REF=$LASRUST_DATA/ref
 mkdir -p $REF/src/lasR-d106d8a4 $REF/src/LAStools-c46290e $REF/rlib
 git -C ~/projects/lasR archive d106d8a45ef7 |
     tar -x -C $REF/src/lasR-d106d8a4
@@ -708,15 +712,15 @@ The data, on a memory file system:
 
 ```sh
 TILE=USGS_LPC_CA_NorthCoastRanges_B23_502378.laz
-mkdir -p /dev/shm/lasr-rs-bench
-cp $LASR_RS_DATA/benchmark/$TILE \
-    /dev/shm/lasr-rs-bench/input.laz
+mkdir -p /dev/shm/lasrust-bench
+cp $LASRUST_DATA/benchmark/$TILE \
+    /dev/shm/lasrust-bench/input.laz
 ```
 
 The complete run (about 75 minutes), then the tables:
 
 ```sh
-spikes/run.sh /dev/shm/lasr-rs-bench/input.laz $REF/rlib \
+spikes/run.sh /dev/shm/lasrust-bench/input.laz $REF/rlib \
     $REF/src/LAStools-c46290e/bin64 7 > spikes/results/p0-4-5.log 2>&1
 python3 spikes/tables.py spikes/results/p0-4-5.log all
 ```
@@ -727,7 +731,7 @@ the others need). The series of one thread, for example, are:
 
 ```sh
 cd spikes
-F=/dev/shm/lasr-rs-bench/input.laz
+F=/dev/shm/lasrust-bench/input.laz
 taskset -c 0 target/release/decode $F --reference ${F%.laz}.las \
     --threads 1 --reps 7
 taskset -c 0 Rscript lasr/decode.R $REF/rlib $F 1 7
@@ -884,7 +888,7 @@ lasR `v0.23` was built beside the build of `d106d8a4`, which stays in
 install logs show the same compile flags and the same link line:
 
 ```sh
-REF=$LASR_RS_DATA/ref
+REF=$LASRUST_DATA/ref
 mkdir -p $REF/src/lasR-c16f7aa9 $REF/rlib-c16f7aa9
 git -C ~/projects/lasR archive c16f7aa913fd |
     tar -x -C $REF/src/lasR-c16f7aa9
@@ -995,8 +999,8 @@ GDAL, which v0.23 does not change.
 The data as in P0-4 (on `/dev/shm`), then the two runs and the tables:
 
 ```sh
-REF=$LASR_RS_DATA/ref
-F=/dev/shm/lasr-rs-bench/input.laz
+REF=$LASRUST_DATA/ref
+F=/dev/shm/lasrust-bench/input.laz
 LASTOOLS=$REF/src/LAStools-c46290e/bin64
 PARTS="setup checks p04lasr" spikes/run.sh $F $REF/rlib-c16f7aa9 \
     $LASTOOLS 7 > spikes/results/p1-0-lasr-v0.23.log 2>&1
@@ -1029,7 +1033,7 @@ which other work kept busy for most of the time: it showed that every part works
 and gives no result.
 
 P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
-unpacks into columns of its own. This section measures `lasr_io::las`, the
+unpacks into columns of its own. This section measures `lasrust_io::las`, the
 reader the engine will use, on the same tile, beside lasR `v0.23`.
 
 ### Machine
@@ -1066,7 +1070,7 @@ number of CPUs it may use, and its main thread stores the points beside them:
 N + 1 threads on the N CPUs, at every number of threads above one. In the trial
 at 4 threads the main thread used 2.58 s of CPU in a load of 8.05 s and waited
 1.54 s for one. This is how P0-4 and P1-0 measured the baselines, and "the same
-threads" of QR-1, but it is to the advantage of lasr-rs: a user who does not pin
+threads" of QR-1, but it is to the advantage of lasrust: a user who does not pin
 lasR to N CPUs gets a faster lasR than these columns show. A row of table `qr1`
 says by how much: at 4, 8 and 16 threads each round runs lasR's `read` once more
 with its N workers on N + 1 CPUs, each on a core of its own. At 18 no core is
@@ -1139,7 +1143,7 @@ What the container costs:
   `/proc/self/status` is the same inside and outside);
 - the container and the session of the user are in control groups of equal
   weight, so that other work of the same user takes CPU time from the readers
-  and hardly any from lasR: that works against lasr-rs, never for it, and is one
+  and hardly any from lasR: that works against lasrust, never for it, and is one
   more reason for a quiet machine.
 
 LAStools' `laszip -dry`, one program file run on the host and in the container
@@ -1153,7 +1157,7 @@ lasR that of Ubuntu 24.04 (2.39).
 
 ### What is timed
 
-`crates/lasr-io/examples/readers` times, on N threads that each take the next
+`crates/lasrust-io/examples/readers` times, on N threads that each take the next
 batch, a batch being one chunk of a LAZ file:
 
 - **load**: opens the file from its path, reads its header and chunk table,
@@ -1226,13 +1230,13 @@ written beside it:
 
 ```sh
 . ~/.cargo/env
-export LASR_RS_DATA=$PWD/data
+export LASRUST_DATA=$PWD/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
-cargo build --release -p lasr-io --example readers
-D=/dev/shm/lasr-rs-bench
+cargo build --release -p lasrust-io --example readers
+D=/dev/shm/lasrust-bench
 F=$D/input.laz
 mkdir -p $D
-cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz $F
+cp $LASRUST_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz $F
 ```
 
 **1. One round at 18 and 36 threads**, about 4 minutes. The accounting of
@@ -1844,10 +1848,10 @@ strategy is `concurrent_points(half_cores())`:
 
 | Library | CPUs | `ncores()` | `half_cores()` |
 |---|---|---|---|
-| $LASR_RS_DATA/ref/rlib | 16-31 | 16 | 8 |
-| $LASR_RS_DATA/ref/rlib | 0-3,6-31 | 30 | 15 |
-| $LASR_RS_DATA/ref/rlib-pea | 16-31 | 16 | 8 |
-| $LASR_RS_DATA/ref/rlib-pea | 0-3,6-31 | 30 | 15 |
+| $LASRUST_DATA/ref/rlib | 16-31 | 16 | 8 |
+| $LASRUST_DATA/ref/rlib | 0-3,6-31 | 30 | 15 |
+| $LASRUST_DATA/ref/rlib-pea | 16-31 | 16 | 8 |
+| $LASRUST_DATA/ref/rlib-pea | 0-3,6-31 | 30 | 15 |
 
 Tiles and bytes per point (table `sizes`); the last columns are the
 spread of the bytes per point of single tiles within a depth:
@@ -2166,7 +2170,7 @@ in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
 | Connections opened are not counted; counting needs the `unversioned` transport API, outside `ureq`'s semver promise | IO-13 | Wraps the connector and the resolver of that API |
 
 **Learned since, building P1-5 (2026-12-21).** Read in the source of `ureq`
-3.6.0 and seen in the tests of `lasr-io` against its local server:
+3.6.0 and seen in the tests of `lasrust-io` against its local server:
 
 - Through an HTTP proxy, an `http` URL is requested in a `CONNECT` tunnel to
   its port, never in absolute form (`src/unversioned/transport/connect.rs`):
@@ -2178,7 +2182,7 @@ in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
 - The read timeout bounds each read, not the answer: a server that sends a
   byte now and then keeps a request alive without limit.
   `timeout_recv_response` bounds the headers; nothing bounds a body, whose
-  rate `lasr-io` measures itself (D33).
+  rate `lasrust-io` measures itself (D33).
 - The framing of a body, `Content-Length` or chunks, bounds what is read,
   not `Content-Range`: a 206 for 10 bytes with a chunked body that never ends
   is read for ever.
@@ -2189,7 +2193,7 @@ in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
   0.7.2), chunk-size lines, and a TLS record, of which rustls gives no
   plaintext before it is complete. The headers and the TLS handshake are
   bounded as a whole, since `TransportAdapter` gives each read the budget
-  left; the body has no budget. `lasr-io` therefore measures the body on
+  left; the body has no budget. `lasrust-io` therefore measures the body on
   the socket, below TLS, in a connector chain of its own made of `ureq`'s
   public connectors (D33).
 - With a resolve timeout set, every request spawns a thread to resolve the
@@ -2460,7 +2464,7 @@ lasR at `d106d8a4`, then the reference commit, is the library of P0-4
 `parallel-ept-acquisition`, in its own private library:
 
 ```sh
-REF=$LASR_RS_DATA/ref
+REF=$LASRUST_DATA/ref
 mkdir -p $REF/src/lasR-pea-67b1cb14 $REF/rlib-pea
 git -C ~/projects/lasR archive 67b1cb14 |
     tar -x -C $REF/src/lasR-pea-67b1cb14
@@ -2601,7 +2605,7 @@ reads of a slow link or of a server that queues. They are left out here.
 
 ### How
 
-`crates/lasr-io/src/scheduler/compare.rs`, test code, runs the same workloads
+`crates/lasrust-io/src/scheduler/compare.rs`, test code, runs the same workloads
 in two ways, with the defaults of the product. It now holds the rule of the
 product, under the name H-4w\*, and E, G'w, G'w\* and 64 beside it; the tables
 up to "What is not known" were printed at commit f2fe1ee, which has every
@@ -2626,7 +2630,7 @@ what the tests print, and says how to run them:
 
 ```sh
 CASES='600 tiles' RULES="E;H-4w*;G'w*" RUNS=3 cargo test --release \
-    -p lasr-io --lib scheduler::compare::measured -- --ignored --nocapture \
+    -p lasrust-io --lib scheduler::compare::measured -- --ignored --nocapture \
     > runs.tsv
 python3 tools/limit/tables.py named runs.tsv
 ```
@@ -3149,7 +3153,7 @@ file, deleted at once afterwards. In the repository:
 
 ```sh
 . ~/.cargo/env
-cargo build --release -p lasr-io --example read_source
+cargo build --release -p lasrust-io --example read_source
 env -i HOME="$(mktemp -d)" PATH="$PATH" TERM="$TERM" bash --noprofile --norc
 ```
 
@@ -3296,11 +3300,11 @@ What it says:
   than one run.
 
 ```sh
-cargo test --release -p lasr-io --test catalog_remote -- --ignored \
+cargo test --release -p lasrust-io --test catalog_remote -- --ignored \
     --nocapture headers_under_the_rule_of_the_limit
 ```
 
-`LASR_CASES=2,4` runs the cases of 64 KiB alone, counted from 0 (7 minutes);
+`LASRUST_CASES=2,4` runs the cases of 64 KiB alone, counted from 0 (7 minutes);
 all take 29 minutes with rule E.
 
 ### What follows the error of a catalog
@@ -3333,7 +3337,7 @@ the last file. "Before" is commit dceb067.
   default timeouts, which the owner accepted (D169).
 
 ```sh
-cargo test -p lasr-io --test catalog_remote -- --ignored \
+cargo test -p lasrust-io --test catalog_remote -- --ignored \
     --nocapture what_follows_an_error
 ```
 
@@ -3341,7 +3345,7 @@ cargo test -p lasr-io --test catalog_remote -- --ignored \
 
 The recording of the remote benchmark query, served by the local test server
 over HTTP, its rectangle cut into chunks with buffers of 20 m whose tiles
-`Units` of `lasr-io` gives (IO-12), without the engine and without decoding.
+`Units` of `lasrust-io` gives (IO-12), without the engine and without decoding.
 Counted on 2026-12-24. The query grown by the buffer touches the same 1,592
 tiles, 390,893,192 bytes, as without. "Needed" adds up the tiles of each chunk:
 what would be fetched without a shared cache.
@@ -3362,18 +3366,18 @@ what would be fetched without a shared cache.
   needed, with them 3,032.
 
 ```sh
-cargo test -p lasr-io --test ept -- --ignored --nocapture replay
+cargo test -p lasrust-io --test ept -- --ignored --nocapture replay
 ```
 
 ## P3c-3a: the cloth of `classify_with_csf`
 
-`lasr_algo::csf::classify` with the default parameters (ST-18), and lasR's class
+`lasrust_algo::csf::classify` with the default parameters (ST-18), and lasR's class
 `CSF` with one thread, compiled from its source at `c16f7aa9` by GCC 15 with
 `-O2 -ffp-contract=off`. Measured on 2026-12-24 on 36 logical CPUs (18 cores) of
 a Xeon Platinum 8124M at 3.0 GHz, which other jobs shared: the load average was
 30 to 80. Seconds, without the reading of the points; the best of 3 runs for the
 first two clouds, one run for the third. The ground points of lasR and of
-lasr-rs are the same ones for the first two; for the third lasR's were not
+lasrust are the same ones for the first two; for the third lasR's were not
 compared.
 
 | Points | Particles | Steps | lasR, 1 thread | 1 thread | 2 | 4 | 8 | 16 |
@@ -3394,7 +3398,7 @@ compared.
   The result is the same.
 
 ```sh
-cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16
+cargo run --release -p lasrust-algo --example csf -- <file.las> 2 4 8 16
 ```
 
 ### In chunks
@@ -3478,7 +3482,7 @@ against one chunk:
 | | Small tiles | `Topography.las` | `bcts` |
 |---|---|---|---|
 | Cells | 12,683 | 81,276 | 200,654 |
-| lasr-rs | 2,725 | 18,369 | 4,143 |
+| lasrust | 2,725 | 18,369 | 4,143 |
 | lasR, one thread | 2,738 | 22,543 | 4,281 |
 | lasR, several threads | 3,000 | 22,810 | 4,518 |
 | The ground classes of the files | 0 | 7 | 17 |
@@ -3532,8 +3536,8 @@ thread each, and 1.9 to 4.9 s when each may use all, for some 1.5 times the CPU
 time (D322).
 
 ```sh
-cargo run --release -p lasr-algo --example csf -- <file.las> chunks 100 2.5 10 40
-cargo run --release -p lasr-algo --example csf -- <file.las> \
+cargo run --release -p lasrust-algo --example csf -- <file.las> chunks 100 2.5 10 40
+cargo run --release -p lasrust-algo --example csf -- <file.las> \
     resolution=0.25 iterations=60 cloths=4 most=1 8
 ```
 
@@ -3541,7 +3545,7 @@ cargo run --release -p lasr-algo --example csf -- <file.las> \
 
 Measured on 2026-12-24 on the first 10 million points of the first benchmark
 tile, in the order of the file: steps of 0.01, 48 points within 1 m of a point
-on average. `index_speed` is the program of `lasr-algo`; `index_nanoflann.cpp`
+on average. `index_speed` is the program of `lasrust-algo`; `index_nanoflann.cpp`
 does the same searches with the nanoflann of lasR, its parameters and its way
 to read a coordinate, without the copies of points that lasR makes of each
 result. The machine, an Intel Xeon Platinum 8124M at 3.0 GHz with 18 cores and
@@ -3550,11 +3554,11 @@ logical CPUs: the programs ran in turns, three times each, on the same 4 or 8
 logical CPUs. Seconds, the best run and the slowest; compare the two sides,
 and take neither for the time on a quiet machine.
 
-| Threads | 4, lasr-rs | 4, nanoflann | 8, lasr-rs | 8, nanoflann |
+| Threads | 4, lasrust | 4, nanoflann | 8, lasrust | 8, nanoflann |
 |---|---|---|---|---|
 | Building the tree in space | 0.60 to 0.75 | 2.48 to 3.10 (one thread) | 0.35 to 0.66 | 2.48 to 3.39 (one thread) |
 | The 10 nearest of each point | 3.91 to 6.00 | 4.78 to 5.13 | 2.22 to 2.49 | 2.71 to 3.49 |
-| All within 1 m of each point; lasr-rs stops at 7 | 0.71 to 1.00 | 9.90 to 11.02 | 0.49 to 0.73 | 6.01 to 7.49 |
+| All within 1 m of each point; lasrust stops at 7 | 0.71 to 1.00 | 9.90 to 11.02 | 0.49 to 0.73 | 6.01 to 7.49 |
 | Building the partition | 0.29 to 0.42 | | 0.17 to 0.30 | |
 | Circles of 0.5 m around each point | 2.07 to 2.46 | | 1.11 to 1.52 | |
 
@@ -3574,7 +3578,7 @@ and take neither for the time on a quiet machine.
   It is not used.
 
 ```sh
-RAYON_NUM_THREADS=8 cargo run --release -p lasr-algo --example index_speed -- xyz.bin
+RAYON_NUM_THREADS=8 cargo run --release -p lasrust-algo --example index_speed -- xyz.bin
 g++ -O2 -std=c++17 -fopenmp -I <lasR>/src/vendor \
     tools/bench/index_nanoflann.cpp -o index_nanoflann
 ./index_nanoflann xyz.bin 8
@@ -3588,14 +3592,14 @@ decompressed. Without a file the program makes scan lines by a formula.
 The first 10,000,000 points of the benchmark tile `502378`, whole in memory, on
 2026-12-24, on the development machine (36 logical CPUs) while other builds
 loaded it with 29 to 160 runnable threads: the times are rough, the best of
-three for lasr-rs and one run for lasR, and only large differences mean
+three for lasrust and one run for lasR, and only large differences mean
 something. Those of lasR are of the stage in its profile, one thread; at eight
-its `filter_grid` and `sampling_poisson` took as long. Those of lasr-rs are of
+its `filter_grid` and `sampling_poisson` took as long. Those of lasrust are of
 the kernel, without marking or moving points. "First" is the order of the cloud,
 a `shuffle_size` of 0. The points kept are equal in number but for
 `sampling_poisson` in a random order.
 
-| Kernel | lasr-rs, 1 thread | 8 threads | lasR | Points kept, lasr-rs | lasR |
+| Kernel | lasrust, 1 thread | 8 threads | lasR | Points kept, lasrust | lasR |
 |---|---|---|---|---|---|
 | `sampling_voxel` 0.5 m, random | 1.56 s | 0.60 s | 3.33 s | 3,598,555 | 3,598,555 |
 | the same, first | 1.21 s | 0.30 s | 0.98 s | 3,598,555 | 3,598,555 |
@@ -3633,7 +3637,7 @@ a `shuffle_size` of 0. The points kept are equal in number but for
   2.7 s in the same minute.
 
 ```sh
-cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
+cargo run --release -p lasrust-algo --example voxels -- 8 first10m.las
 ```
 
 ## P3c-1b: the stages on voxels and cells
@@ -3641,13 +3645,13 @@ cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
 The whole benchmark tile `502378`, 45,243,335 points in one chunk, on
 2026-12-24, on the development machine (36 logical CPUs) while other builds
 loaded it: the load average was between 41 and 126 from row to row, so the times
-are rough, and only large differences mean something. For each row lasr-rs on one
-thread, lasR on one thread and lasr-rs on eight ran in turn, twice, and the
+are rough, and only large differences mean something. For each row lasrust on one
+thread, lasR on one thread and lasrust on eight ran in turn, twice, and the
 smaller time counts. Both are the time of the stage alone, without the reader:
-that of lasr-rs from the report of the run, that of lasR from its profile. "First"
+that of lasrust from the report of the run, that of lasR from its profile. "First"
 is the order of the cloud, a `shuffle_size` of 0. The program is that of 67d842d.
 
-| Stage | lasr-rs, 1 thread | 8 threads | lasR, 1 thread | Points after it, lasr-rs |
+| Stage | lasrust, 1 thread | 8 threads | lasR, 1 thread | Points after it, lasrust |
 |---|---|---|---|---|
 | `sampling_voxel` 0.5 m, random | 19.81 s | 3.99 s | 24.96 s | 16,130,438 |
 | the same, first | 9.00 s | 2.99 s | 19.65 s | 16,130,438 |
@@ -3661,8 +3665,8 @@ is the order of the cloud, a `shuffle_size` of 0. The program is that of 67d842d
 | `sort` | 5.17 s | 1.23 s | 10.66 s | 45,243,335 |
 
 - On one thread lasR is faster in `sampling_poisson`, in `sampling_voxel` at 2 m
-  and in `sampling_pixel`; lasr-rs in the others. The table below says why.
-- On eight threads lasr-rs is faster than lasR on one in every row but
+  and in `sampling_pixel`; lasrust in the others. The table below says why.
+- On eight threads lasrust is faster than lasR on one in every row but
   `sampling_poisson` in the order of the cloud. lasR was not run on eight.
 - The run counted at most 1.9 GB of memory for the stages on cells, 2.2 for
   `sampling_pixel` with `max`, 1.2 for `filter_grid`, 2.0 for `classify_with_ivf`
@@ -3672,16 +3676,16 @@ A run is a pipeline of the reader, the stage and `{"algoname": "nothing",
 "loop": true}`, which adds no time of its own:
 
 ```sh
-lasr run pipeline.json --threads 1 --memory 20G --report report.json
+lasrust run pipeline.json --threads 1 --memory 20G --report report.json
 ```
 
-Where the time goes on one thread, as user CPU time on one processor, lasr-rs and
+Where the time goes on one thread, as user CPU time on one processor, lasrust and
 lasR in turn, the medians of three runs, on 2026-12-24 with a load of 60 to 180.
 The tile was an uncompressed LAS file. The time of lasR is that of a run less that
 of one without the stage. "Pieces" is the default `shuffle_size` of 10,000,
-"whole" the largest, 2,147,483,647; for lasr-rs both are the same random order.
+"whole" the largest, 2,147,483,647; for lasrust both are the same random order.
 
-| Stage | lasr-rs | lasR, pieces | lasR, whole |
+| Stage | lasrust | lasR, pieces | lasR, whole |
 |---|---|---|---|
 | `sampling_poisson` 2 m, random | 23.4 s | 9.9 s | 41.2 s |
 | `sampling_voxel` 2 m, random | 10.9 s | 4.9 s | 18.5 s |
@@ -3689,11 +3693,11 @@ of one without the stage. "Pieces" is the default `shuffle_size` of 10,000,
 
 - lasR shuffles the points within pieces of the file, so that it goes through
   them nearly in the order of the file, where neighbours are near in memory. In
-  an order that is random all over it takes more than lasr-rs. The kernels of
+  an order that is random all over it takes more than lasrust. The kernels of
   P3c-1a were most likely compared with that one: of the first 10,000,000 points
   lasR's `sampling_poisson` takes 2.5 s in pieces and 8.1 s whole (one run), and
   7.2 s are in the table there.
-- lasr-rs puts the points together by voxels first, 5 to 6 s in each row, and ranks
+- lasrust puts the points together by voxels first, 5 to 6 s in each row, and ranks
   them in the order of the voxels, some 5 s more. `sampling_poisson` then decides
   for 9 s: a voxel that has to wait for another is taken up again, 3 to 4 times
   each, and gathers the points kept around it anew.
@@ -3705,13 +3709,13 @@ of one without the stage. "Pieces" is the default `shuffle_size` of 10,000,
 
 ## The triangulation (P3b-1)
 
-`lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
+`lasrust_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
 -O2`, without the noise of the stage), on 2026-12-24, both pinned to one and the
 same CPU and one after the other. The machine was very busy (a load of 60 to 170
 on 36 CPUs), so the seconds are rough, and only those of one line can be
 compared. The memory is what the resident set grew by, without the input.
 
-| Points | lasr-rs, s | MB | lasR, s | MB |
+| Points | lasrust, s | MB | lasR, s | MB |
 |---|---|---|---|---|
 | 1,000,000 ground points of a benchmark tile, in file order | 0.74 to 0.82 | 65 | 0.86 to 1.00 | 136 |
 | 10,000,000 at random, one for each square metre | 12.5, 14.0 | 640 | 57.8, 33.2 | 1,360 |
@@ -3760,13 +3764,13 @@ compared. The memory is what the resident set grew by, without the input.
 | 8,103,641, all | 13.5 to 14.2 | 10.1 to 10.7 |
 
 ```sh
-cargo build --release -p lasr-algo --example delaunay
+cargo build --release -p lasrust-algo --example delaunay
 RAYON_NUM_THREADS=1 taskset -c 9 target/release/examples/delaunay spread 10000000
 ```
 
 ## The triangulation with frozen triangles (P3b-2)
 
-`lasr_algo::delaunay::incremental` beside lasR's incremental code
+`lasrust_algo::delaunay::incremental` beside lasR's incremental code
 (`tools/bench/incremental.cpp`, `v0.23`, compiled with `g++ -O2`), on 2026-12-24,
 one thread, both pinned to one and the same CPU and one after the other, three
 rounds. The machine was very busy (a load of 33 to 100 on 36 CPUs), and other
@@ -3774,7 +3778,7 @@ measurements shared the CPU in some rounds, so the seconds are rough: compare th
 pairs, which stand in the order of the rounds. The memory is what the resident
 set grew by, without the input.
 
-| Points | lasr-rs, s | MB | lasR, s | MB |
+| Points | lasrust, s | MB | lasR, s | MB |
 |---|---|---|---|---|
 | 1,000,000 ground points of a benchmark tile, the lowest first | 0.85, 0.90, 2.02 | 82 | 14.6, 12.7, 32.5 | 158 |
 | The same after a ring of points 30 m around them, as `classify_with_ptd` has it | 1.88, 1.96, 2.68 | 83 | 22.1, 21.3, 22.8 | 159 |
@@ -3786,24 +3790,24 @@ set grew by, without the input.
 - lasR writes every triangle that it makes or turns into all cells of 1 m that its
   box meets. Without the first points in each square of 10 m, which both programs
   insert before all others, it did not end within 60 s on the ground points;
-  lasr-rs took 1.5 s.
-- One point 10,000 km away, among 1,000,000 at random, takes lasr-rs no longer than
+  lasrust took 1.5 s.
+- One point 10,000 km away, among 1,000,000 at random, takes lasrust no longer than
   without it (3.5 against 4.2 s).
 
 ```sh
-cargo build --release -p lasr-algo --example incremental
+cargo build --release -p lasrust-algo --example incremental
 taskset -c 9 target/release/examples/incremental gen spread 1000000 spread.xyz
 taskset -c 9 target/release/examples/incremental insert spread.xyz
 ```
 
 ## The densification (P3c-3b)
 
-`lasr_algo::ptd` beside lasR's own code (`tools/reference/ptd_cases.cpp`,
+`lasrust_algo::ptd` beside lasR's own code (`tools/reference/ptd_cases.cpp`,
 `v0.23`, compiled with `g++ -O2`), on 2026-12-24, one thread, both pinned to one
 CPU and one after the other, three rounds, on a busy machine (a load of 60 on 36
 CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
 
-| Points | lasr-rs, s | lasR, s |
+| Points | lasrust, s | lasR, s |
 |---|---|---|
 | `Topography.las`, 73,403 | 0.25 to 0.29 | 0.69 to 0.86 |
 | The square of P3-0, 1,601,917 | 3.4 to 3.6 | 9.9 to 11.5 |
@@ -3814,7 +3818,7 @@ CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
   that are nearly all vertices take 230 MB of the 302 that are told.
 
 ```sh
-cargo build --release -p lasr-algo --example ptd
+cargo build --release -p lasrust-algo --example ptd
 RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
 target/release/examples/ptd Topography.bin 2 30 10 0.25 chunks 100 30
 ```
@@ -3823,7 +3827,7 @@ How far the classes are from lasR's (D320, V344), by the review of the kernel on
 2026-12-24. The vertices, ground and outliers together, that are so in one only,
 in 1,000 points:
 
-| Points | lasr-rs and lasR | lasR built with GCC 15 and 13 |
+| Points | lasrust and lasR | lasR built with GCC 15 and 13 |
 |---|---|---|
 | The three clouds and two dense squares, 3 to 5 sets of parameters each | at most 0.36 | |
 | Coordinates in steps of 10 cm | 0.8 to 2.1 | |
@@ -3889,7 +3893,7 @@ feet, and `distance`, `res`, `spacing` and the ring converted.
 With the 0.75 m of D342 the stage finds 24,445 and 1,026 in feet, 7,634 and 94,
 and 10,502 and 312: as in metres but for the cells, which begin at whole units.
 
-What `lasr plan` tells of a chunk of the benchmark tile 502378, 45,243,335
+What `lasrust plan` tells of a chunk of the benchmark tile 502378, 45,243,335
 points on 1 km², with `summarise` after the stage, and the points of the buffer
 counted:
 
@@ -3899,13 +3903,13 @@ counted:
 | 500 m | 19,063,660 | 1.9 GiB | 919 MiB |
 | 250 m | 5,890,800 | 591 MiB | 285 MiB |
 
-`lasr run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB
+`lasrust run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB
 at most for the tile whole, and 59 s and 2.6 GiB in chunks of 500 m, one run
 each.
 
 ## `spikefree` (P3b-3b)
 
-`lasr_algo::spikefree` beside lasR (`v0.23`, the reference image, the whole
+`lasrust_algo::spikefree` beside lasR (`v0.23`, the reference image, the whole
 pipeline of reading and `spikefree`), on 2026-12-24, with a `freeze_distance` of
 1 and a `height_buffer` of 0.5 where nothing else is said. "Square" is 200 by
 200 m of the tile 502378, 1,601,917 points, as in P3-0.
@@ -3986,7 +3990,7 @@ more than 1 mm and 1 m apart, and that have data in one only:
 | 160 | 0, 0 | 0, 0 | | 0 |
 
 ```sh
-cargo build --release -p lasr-algo --example spikefree
+cargo build --release -p lasrust-algo --example spikefree
 target/release/examples/spikefree square.las 0.5 1 0.5
 target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
 target/release/examples/spikefree flat 1000 10 1
@@ -3996,7 +4000,7 @@ These are the figures of the kernel, a cell being that of the chunk with its
 centre. The stage writes 1,466 and 153 with 20 m, and 281 with data in the run of
 one chunk only, none in the other only: the row of cells beside a line between
 chunks is written by both, and the earlier one's stay (DM-32). Its rasters are
-those of `lasr run` with this pipeline and a `chunk` of 0 and of 100, compared
+those of `lasrust run` with this pipeline and a `chunk` of 0 and of 100, compared
 cell by cell after `gdal_translate -of ENVI`:
 
 ```json
@@ -4014,7 +4018,7 @@ cell by cell after `gdal_translate -of ENVI`:
 
 On a strip of a benchmark tile more cells differ from lasR than the lines of the
 exit of phase 3 allow on its own clouds (D418). Each of them was followed to its
-cause, on 2026-12-24, with `lasr run` of b9026c13. The strip is the first
+cause, on 2026-12-24, with `lasrust run` of b9026c13. The strip is the first
 1,000,000 points of the tile 502378, 715 by 27.5 m; `spikefree` had its 300 m in
 the middle, 425,858 points, with the parameters above and cells of 0.5 m. Of
 33,000 cells with data 181 differ by more than 10⁻⁵ relative and 185 by more than
@@ -4026,11 +4030,11 @@ holds lasR's code. It reads the points as the stage does and gives the raster of
 the reference image in every cell. (Compiled by GCC with `-O1` or without
 optimisation; with `-O2` the copy, not lasR's unchanged code, gives other values
 in 93 cells, probably because `orient2d` reads Y through a pointer to X.) Four
-of its rules can be exchanged for those of lasr-rs, and with all four it gives
-the raster of lasr-rs in every cell. So nothing is left without a cause. The
+of its rules can be exchanged for those of lasrust, and with all four it gives
+the raster of lasrust in every cell. So nothing is left without a cause. The
 cells of the 185 that each exchange changes, made in this order:
 
-| Exchanged for the rule of lasr-rs | Cells | Fact |
+| Exchanged for the rule of lasrust | Cells | Fact |
 |---|---|---|
 | The order of points of one height, among the first points of the cells too | 106 | V323 |
 | The coordinates: the stored whole numbers in place of rounded ones | 18 | V470 |
@@ -4046,7 +4050,7 @@ not depend on it. The largest difference is one of the order of heights.
   each other in 105 to 135 cells for each pair, and the three from that of the
   file in 207 cells together. 100 of the 185 are among these. Of the other 85, 52
   go by points on a side, 18 by the rounding, 12 by the order and 3 by a circle.
-  The raster of lasr-rs is the same for all four orders.
+  The raster of lasrust is the same for all four orders.
 - With the first point of each height only, 8,390 points, no order is open: 5 of
   32,673 cells differ, by up to 2.8 m. Two points on a side, which one of the
   two triangles leaves out and the other takes in, make all five. In the stored
@@ -4054,13 +4058,13 @@ not depend on it. The largest difference is one of the order of heights.
   437898405, Z 156230. Without these two no cell differs.
 
 The DTM of 1 m of the ground of the whole strip, 285,636 points of the classes 2
-and 9, has 20,040 cells with data. Three runs of lasR differ from lasr-rs in 7,
+and 9, has 20,040 cells with data. Three runs of lasR differ from lasrust in 7,
 8 and 8 of them by more than 1 mm, by at most 7 mm, and from each other in 1 to
 3; other runs give other numbers, such as 6. In all nine cells the value of
-lasr-rs is that of a Delaunay triangle that holds the centre, computed with
+lasrust is that of a Delaunay triangle that holds the centre, computed with
 whole numbers from all ground points.
 
-| Row, column | lasr-rs, m | lasR, three runs, m | Cause |
+| Row, column | lasrust, m | lasR, three runs, m | Cause |
 |---|---|---|---|
 | 8, 301 | 1529.1815 | 1529.1865, 1529.1865, 1529.1815 | Four points on one circle, V296 |
 | 8, 353 | 1525.7053 | 1525.7012 in all | The same |
@@ -4077,7 +4081,7 @@ is that of the other cut of the four points. The last four lie in the row at the
 cut, where the ground points along it make long, flat triangles.
 
 To get the numbers again but for the table of causes, in an empty directory and
-with `lasr` of this repository on the path. `strips.py`:
+with `lasrust` of this repository on the path. `strips.py`:
 
 ```python
 import json, random, struct
@@ -4153,14 +4157,14 @@ for name in orders[1:]:
 ```sh
 in_image() {
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -w /work \
-        -v "$PWD:/work" -v "$LASR_RS_DATA/benchmark:/in:ro" \
+        -v "$PWD:/work" -v "$LASRUST_DATA/benchmark:/in:ro" \
         lasr-rs-reference:c16f7aa9 "$@"
 }
 in_image las2las -i /in/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz \
     -stop_at_point 1000000 -o strip.las
 in_image las2las -i strip.las -keep_xy 502708 4378836 503008 4379136 -o square.las
 in_image python3 strips.py
-for case in ours_*.json; do lasr run "$case"; done
+for case in ours_*.json; do lasrust run "$case"; done
 in_image sh -c 'for case in lasr_*.json; do lasr-run "$case" -o result.json; done'
 in_image python3 compare.py
 ```
@@ -4335,20 +4339,20 @@ each, one side after the other, on the machine of P3a-1 at a load of 77 to 86.
 For lasR: the time of a pipeline of the reader and the stage, less that of
 one of the reader alone (0.11 s). Seconds.
 
-| | lasr-rs | lasR |
+| | lasrust | lasR |
 |---|---|---|
 | `classify_with_sor`, `k` 8, `m` 6 | 0.94, 1.19 | 3.13, 3.33 |
 | `classify_with_ipf`, `radius` 1, `n` 6 | 0.57, 0.40 | 4.88, 5.20 |
 
 - Both find 2,788 points with `classify_with_sor`. With `classify_with_ipf`
-  lasr-rs finds 30,925 and lasR 30,924. The one more has 6 neighbours within the
+  lasrust finds 30,925 and lasR 30,924. The one more has 6 neighbours within the
   radius and a seventh at 1 m to the step of the scale, which is outside here
   (D290) and inside for lasR's `f64`.
 - At most 30 bytes a point for `sor` and 19 for `ipf`, the index included.
 - A loop over all points takes 26 ms for one of them, or 13 hours for all.
 
 ```sh
-RAYON_NUM_THREADS=4 cargo run --release -p lasr-algo --example noise_speed -- t.las
+RAYON_NUM_THREADS=4 cargo run --release -p lasrust-algo --example noise_speed -- t.las
 ```
 
 ## P3a-3: reading GeoTIFF files
@@ -4365,7 +4369,7 @@ and `GDAL_NUM_THREADS=1`. `GeoTiff` has the store that
 `store_for` gives for a row of windows: 50 and 20 MiB for tiles of `f32`. The two
 columns are of runs one after the other, not side by side.
 
-| File | GDAL: whole, 1,000, 256 | lasr-rs: whole, 1,000, 256 |
+| File | GDAL: whole, 1,000, 256 | lasrust: whole, 1,000, 256 |
 |---|---|---|
 | `f32`, tiles, not compressed | 0.32, 0.29, 0.21 | 0.54, 0.25, 0.22 |
 | `f32`, strips, not compressed | 0.30, 0.26, 0.29 | 0.51, 0.47, 1.13 |
@@ -4450,7 +4454,7 @@ the code of 39e136c5. One run each, at a load of 230 to 480:
   was memory that threads had given back and the process kept.
 
 Once beside lasR, on 2026-12-24: the tile 503379 as it is (44,847,974 points),
-in one chunk, one run each, lasR first and `lasr run` right after it. lasR is
+in one chunk, one run each, lasR first and `lasrust run` right after it. lasR is
 its experimental COPC writer at `4c33c16a`, built in the reference container,
 with `ncores` 1 and `density` 128; its time is that of the call that runs the
 pipeline. Ours is the release build of `d549c768` with
@@ -4459,7 +4463,7 @@ pipeline. Ours is the release build of `d549c768` with
 | | Time | CPU time (user and system) | Peak memory | File | Load of the machine |
 |---|---|---|---|---|---|
 | lasR | 172.1 s | not recorded | 536 MiB | 274,301,069 bytes | 79 to 134 |
-| `lasr run` | 125.5 s | 95.2 s | 336 MiB | 274,358,608 bytes | 135 to 178 |
+| `lasrust run` | 125.5 s | 95.2 s | 336 MiB | 274,358,608 bytes | 135 to 178 |
 
 Ours took 0.73 of lasR's time. This is a sign and no measurement: it is one run
 each, and builds and test programs of other work ran beside both on the 36
@@ -4500,7 +4504,7 @@ Seconds of wall time, median (least to most). "Faster" counts the rounds in whic
   beside that the points are read, packed, sampled and sorted.
 - With 16 threads and 600 MiB "before" was slower than with 8. The plan had set
   aside memory for compressors while points still came, which left nothing for the
-  chunks (`lasr plan`), and their batches were small. "After" leaves 288 MiB.
+  chunks (`lasrust plan`), and their batches were small. "After" leaves 288 MiB.
 
 In chunks, on the same machine, as busy (load 147 to 254), "after" with the rest
 of the phase merged: the same points with 32 threads and 2 GiB, 3 rounds in turns.
@@ -4533,7 +4537,7 @@ the same bytes in all. The runs above their budget say so.
 other work ran on it. This is a check of what is written and no measure of speed;
 the times only say what the check costs. The tile 503379 of 44,847,974 points,
 which take 1,283 MiB as records, as LAS files with the points as they are, sorted
-by GPS time, and shuffled (IO-67), `crates/lasr-engine/tests/write_las/order.rs`:
+by GPS time, and shuffled (IO-67), `crates/lasrust-engine/tests/write_las/order.rs`:
 
 | Points | Threads | Budget | Peak | Time |
 |---|---|---|---|---|
@@ -4553,12 +4557,12 @@ by GPS time, and shuffled (IO-67), `crates/lasr-engine/tests/write_las/order.rs`
 - `large_fixtures_benchmark_a_copc_file_is_whole`, which the nightly job leaves
   out, passes: the COPC file and a LAS file written from the LAZ file in one run
   have the same points. Its run took at most 634 MiB of 1,024.
-- `copcverify` (c7d8c5ac) finds no fault in the file that `lasr run` makes of the
+- `copcverify` (c7d8c5ac) finds no fault in the file that `lasrust run` makes of the
   LAZ file (D445).
 
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
-`lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
+`lasrust run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
 2026-12-24, on the machine of P3-0, with the pipeline of `dtm_topography`: the
 ground points (`Classification %in% 2 9`) and rasters of 1 and 0.5 m, in one
 chunk. "Square" is that of P3-0, "tile" the whole tile 502378 of 45,243,335
@@ -4581,9 +4585,9 @@ The tile, one run each, pinned to the same CPUs:
 
 | | Wall, s | CPU, s | Most memory, MiB |
 |---|---|---|---|
-| lasr-rs, 1 CPU | 88.4 | 60.3 | 2,125 |
+| lasrust, 1 CPU | 88.4 | 60.3 | 2,125 |
 | lasR, 1 CPU | 109.6 | 107.9 | 5,192 |
-| lasr-rs, 8 CPUs | 51.2 | 58.6 | 2,036 |
+| lasrust, 8 CPUs | 51.2 | 58.6 | 2,036 |
 | lasR, 8 CPUs | 61.4 | 109.8 | 5,199 |
 
 - The machine was not quiet: 98 to 210 programs wanted its 36 CPUs, and the runs
@@ -4601,7 +4605,7 @@ The tile, one run each, pinned to the same CPUs:
 What `delete_points` costs at the start of a loaded run, before and after EN-26
 let such stages work on each batch as it is decoded. One benchmark tile of
 45,243,335 points, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, as one chunk;
-`lasr run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
+`lasrust run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
 2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
 CPU time are to be compared, and not the wall time.
 The memory of this section may be too low where a run writes files at its end, as
@@ -4668,7 +4672,7 @@ and two after. "Before" is the merge of P3c-4, commit 8223bdfa.
 | `sort` | 2,763 | 1,989 | 1,532, 1,535 |
 | `write_las` | 2,100 | 2,925 | 2,160, 2,159 |
 
-- What is still above the estimate is 58 to 67 MiB. The estimate of `lasr plan`
+- What is still above the estimate is 58 to 67 MiB. The estimate of `lasrust plan`
   is that of the chunk alone, with one unit at a time and without the decoders
   and the program itself.
 - The CPU time of a `nothing` that has its chunk loaded did not grow, five runs
@@ -4678,7 +4682,7 @@ and two after. "Before" is the merge of P3c-4, commit 8223bdfa.
 
 ### What a surface and a search for the ground are planned with
 
-`lasr plan` counted the cells of the triangulation of `spikefree` and
+`lasrust plan` counted the cells of the triangulation of `spikefree` and
 `classify_with_ptd` by the points, as if each lay far from the others. It counts
 them by the area since 2026-12-24, and so the squares of the density and the seeds.
 One chunk, 1 thread, `reader`, the stage and `summarise`, one run each; "tile" is
@@ -4700,11 +4704,11 @@ flat ground, where almost every point becomes a vertex. MB. "Hard" is `res` 0.1,
 
 - The plan counts every point as a vertex, or every candidate. That cloud is
   real: on noisy flat ground the surface alone took 93 % of what its kernel
-  says, counted by the allocator (`crates/lasr-algo/tests/spikefree_memory.rs`),
+  says, counted by the allocator (`crates/lasrust-algo/tests/spikefree_memory.rs`),
   and the search for the ground 88 % (`ptd_memory.rs`). Which cloud it is only
   the points can tell.
 - The plan of a chunk does not have the raster that all chunks write to, which is
-  taken off the budget before them (EN-23) and is in what `lasr plan` leaves for
+  taken off the budget before them (EN-23) and is in what `lasrust plan` leaves for
   chunks. It counts where a raster is long and narrow: a strip of 1 m by 10 km at
   0.1 m has 196 tiles of 1 MiB open, and `rasterize` took 227 MB on it, where the
   same points and as many cells on 100 by 100 m took 43.
@@ -4713,7 +4717,7 @@ flat ground, where almost every point becomes a vertex. MB. "Hard" is `res` 0.1,
 
 `tools/bench/terrain.sh` runs each line of the exit but the time on both
 programs, lasR on one thread in the reference image, and prints this table. "The
-square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
+square" is that of P3-0, cut from the tile by `lasrust run`. Run on 2026-12-24 on
 the machine of P3-0, with 0e73403d, in 4 minutes:
 
 ```sh
@@ -4765,7 +4769,7 @@ point beyond 0.1 m fails the line.
   that of lasR, 0.07 mm outside the hull of the ground points. It lies at the
   eastern edge, beside a side of 5.9 m. lasR counts what lies up to 0.14 mm
   beside a triangle as inside (V329) and gives it the height between the two
-  ends of that side, 1647.22 m; lasr-rs gives it that of the nearest ground
+  ends of that side, 1647.22 m; lasrust gives it that of the nearest ground
   point, as every point beyond the hull has in both (D250), 1647.06 m. lasR gave
   the same in 12 further runs. Of the 146 points beyond the hull no other
   differs. The other point that differed by more than a step, by 2 in 6 of the
@@ -4784,20 +4788,20 @@ point beyond 0.1 m fails the line.
 
 lasR ran 60 times on the square, one thread each. A range of so many of them,
 drawn 1,000 times, leaves these cells of 157,265 outside after `pit_fill`, where
-the exit allows 157: of lasr-rs, and of one more run of lasR.
+the exit allows 157: of lasrust, and of one more run of lasR.
 
-| Runs in the range | lasr-rs: median, 95 %, most | Over 157 | lasR: median, 95 %, most | Over 157 |
+| Runs in the range | lasrust: median, 95 %, most | Over 157 | lasR: median, 95 %, most | Over 157 |
 |---|---|---|---|---|
 | 10 | 67, 125, 200 | 7 of 1,000 | 23, 82, 156 | 0 |
 | 15 | 40, 74, 124 | 0 | 4, 35, 78 | 0 |
 | 20 | 31, 52, 103 | 0 | 0, 18, 82 | 0 |
 | 30 | 23, 35, 50 | 0 | 0, 6, 22 | 0 |
 
-- lasR passes more clearly than lasr-rs. Before `pit_fill` 9 cells of 160,000
+- lasR passes more clearly than lasrust. Before `pit_fill` 9 cells of 160,000
   lie outside all 60 runs, and each has its reason: in one, 2 mm, lasR takes the
   plane of a neighbouring triangle (V329); in eight, by up to 9.7 m, four first
   returns lie exactly on one circle, so that both diagonals are right, and lasR
-  takes the one in every run and lasr-rs the other (QR-13).
+  takes the one in every run and lasrust the other (QR-13).
 - That lasR does not waver there comes from its noise, which is below the last
   bit of a Y of 4,378,500: on the same points moved to Y 0 it took both
   diagonals in each of the eight within 20 runs, and moved to X 0 alone the same
@@ -4805,10 +4809,10 @@ the exit allows 157: of lasr-rs, and of one more run of lasR.
 - The rest is chance. In 1,021 cells lasR changes between values from run to
   run, each about half of the time, and `pit_fill` spreads them to 5,881.
 - 100 more runs of lasR give more: with all 160, 16 of 1,000 draws of ten leave
-  more than 157 cells of lasr-rs outside, and 1 of lasR. Of 18 tens as they came
+  more than 157 cells of lasrust outside, and 1 of lasR. Of 18 tens as they came
   three did, with 162, 174 and 185, which is more than these draws expect.
   Nothing else was different: one thread, the same points, the same raster of
-  lasr-rs, and runs that follow each other are no nearer to each other than
+  lasrust, and runs that follow each other are no nearer to each other than
   others.
 
 ## P4-0: trees and vectors
@@ -4878,13 +4882,13 @@ each of their crowns has cells whose centre is beyond the box of the file
 
 2026-12-24, the machine of 36 processors while other work ran on it, at a load
 of some 120: the figures are rough, and the two programs ran one after the
-other, not side by side. `crates/lasr-algo/examples/crowns.rs` makes rasters of
-2,000 by 2,000 cells and grows the crowns with `lasr_algo::crowns::grow`; lasR's
+other, not side by side. `crates/lasrust-algo/examples/crowns.rs` makes rasters of
+2,000 by 2,000 cells and grows the crowns with `lasrust_algo::crowns::grow`; lasR's
 class `LASRregiongrowing` grew them from the same file in the reference image
 (`crown_cases time`). Both work on one thread. The least of five runs in
 milliseconds, with the default parameters:
 
-| Raster | Trees | Cells in crowns | lasR | lasr-rs |
+| Raster | Trees | Cells in crowns | lasR | lasrust |
 |---|---|---|---|---|
 | trees 6 cells apart | 111,556 | 3,999,999 | 4,629 | 473 |
 | trees 12 cells apart, rough | 27,889 | 3,914,918 | 6,508 | 522 |
@@ -4913,7 +4917,7 @@ point counting (`min_height` 0 on heights above the sea). Seconds of the kernel,
 FX-30, and of lasR's `local_maximum`, which is what its run took beyond one of
 `summarise` (29.6 with one thread, 14.2 with 8):
 
-| `ws` | Threads | lasr-rs | lasR | Tops, lasr-rs | lasR |
+| `ws` | Threads | lasrust | lasR | Tops, lasrust | lasR |
 |---|---|---|---|---|---|
 | 3 | 1 | 10.9, 14.8 | 167 | 41,739 | 42,250 |
 | 3 | 8 | 3.6, 4.5 | 21 | 41,739 | 42,250 |
@@ -4928,7 +4932,7 @@ FX-30, and of lasR's `local_maximum`, which is what its run took beyond one of
 
 ```sh
 export RAYON_NUM_THREADS=8
-cargo run --release -p lasr-algo --example tops_speed -- t.las 5 0
+cargo run --release -p lasrust-algo --example tops_speed -- t.las 5 0
 ```
 
 ## P4c-3: the memory of outlines and triangles
@@ -4937,7 +4941,7 @@ What `hulls` with `connect` and `triangulate` with `output` take beside the
 triangulation, counted by the allocator on 2026-12-24: 2,000 to 300,000 points,
 random, on a shaken lattice and in a strip of two rows, with `max_edge` from 0.8
 times the spacing up, just above it where most holes are, below 0 and 0.
-Coordinates had two decimals. A small form is a test of `lasr-engine`,
+Coordinates had two decimals. A small form is a test of `lasrust-engine`,
 `outlines_take_what_is_counted`, which fails when less is counted than taken.
 
 | What | Measured at most | Counted |
@@ -4962,7 +4966,7 @@ local test server over HTTP: `triangulate` of the ground, `transform_with`,
 2, to GeoJSON. The needs of the stages add up to a buffer of 24.5 m, for which the
 query asks for no more tiles than without one.
 
-One run each of `lasr run` with `--threads 8` and `--memory 8G`, release build,
+One run each of `lasrust run` with `--threads 8` and `--memory 8G`, release build,
 on 2026-12-25. **The machine was busy**: 36 logical CPUs with a load average of
 250 to 290. The seconds are recorded and say nothing about the speed: a second
 run of the rectangle, at a load average of about 170, took 94 s, with a peak of
@@ -4983,7 +4987,7 @@ be too low and are not to be compared with newer ones.
 - lasR was not run beside it.
 
 ```sh
-cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
+cargo test --release -p lasrust-cli --test tops_remote -- --ignored --nocapture \
     --test-threads=1 replay
 ```
 
@@ -5000,8 +5004,8 @@ others kept busy**: 36 logical CPUs with a load average of 80 to 145 before the
 runs and 46 after them. No tile was read, and lasR was not run beside it.
 
 ```sh
-cargo build --release -p lasr-cli
-python3 tools/bench/trees_memory.py target/release/lasr DIR
+cargo build --release -p lasrust-cli
+python3 tools/bench/trees_memory.py target/release/lasrust DIR
 ```
 
 The script makes the cloud, holds the pipelines and prints this table, in MiB.
@@ -5047,7 +5051,7 @@ end included. The peak in the report, which has the end of a run since 4bc7f4a3
 2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
 the times are provisional, and a second run at a lower priority took ten times as
 long. The memory is not. `spikes/flatgeobuf/run.sh` writes points with one
-attribute to a file, with the writer of `lasr-io` and with the `flatgeobuf` crate
+attribute to a file, with the writer of `lasrust-io` and with the `flatgeobuf` crate
 7.2.0, both with the index, each in a process of its own.
 
 ```sh
@@ -5057,15 +5061,15 @@ spikes/flatgeobuf/run.sh DIRECTORY 1000000
 
 | Points | Writer | Seconds | Peak, MiB | File |
 |---|---|---|---|---|
-| 1 million | `lasr-io` | 2.6 | 61 | 162.7 MB |
+| 1 million | `lasrust-io` | 2.6 | 61 | 162.7 MB |
 | 1 million | the crate | 9.5 | 65 | 146.7 MB |
-| 10 million | `lasr-io` | 69 | 62 | 1,626.7 MB |
+| 10 million | `lasrust-io` | 69 | 62 | 1,626.7 MB |
 | 10 million | the crate | 69 | 636 | 1,466.7 MB |
 
-- The peak of `lasr-io` does not grow with the features: it sorts within 64 MiB,
+- The peak of `lasrust-io` does not grow with the features: it sorts within 64 MiB,
   and within 8 MiB for the file of a chunk (IO-70). That of the crate does, since
   it keeps the box of each.
-- The file of `lasr-io` is larger by the 16 bytes that align each of these
+- The file of `lasrust-io` is larger by the 16 bytes that align each of these
   features (IO-70). Its scratch file had 2,040 MB before the end.
 - A signal stopped the end of the file of 10 million points after 0.01 s. The
   longest time between two questions whether to go on was 0.8 s in that run.
@@ -5090,7 +5094,7 @@ spikes/flatgeobuf/run.sh DIRECTORY 1000000
 
 lasR's R tests (`tests/testthat`) and Python tests of the reference commit, run
 in the reference image through lasR itself and again through a shim that takes
-the JSON which lasR's package writes and gives it to `lasr run` of 7ff8c2a7
+the JSON which lasR's package writes and gives it to `lasrust run` of 7ff8c2a7
 (phase 2b and parts of phase 3), with 2 processors and no network
 (`spikes/results/p6-0-bindings.log`; `tools/bindings` has taken the place of the
 scripts). The image has no `testthat`, `terra`, `sf` and `pytest`; small
@@ -5101,7 +5105,7 @@ itself says nothing and is not counted below.
 |---|---|---|
 | Tests | 302 | 102 |
 | Pass through lasR here | 229 | 100 |
-| Of these through `lasr run`: pass, with a run | 64 | 13 |
+| Of these through `lasrust run`: pass, with a run | 64 | 13 |
 | Pass, without a run (they only build pipelines) | 37 | 76 |
 | Fail: another text of an error | 13 | 5 |
 | Fail: a stage that was not there yet | 52 | 3 |
@@ -5109,9 +5113,9 @@ itself says nothing and is not counted below.
 | Fail: PCD, `write_vpc` | 13 | 1 |
 | Fail: other | 16 | 2 |
 
-The passes without a run say nothing about lasr-rs, and 17 of the 37 of R ran
+The passes without a run say nothing about lasrust, and 17 of the 37 of R ran
 lasR's own engine: the shim lets it read points back for `callback`. Warnings of
-lasr-rs are not shown by the shim; 5 of the passing tests would show one. The
+lasrust are not shown by the shim; 5 of the passing tests would show one. The
 review repeated the trial with the same counts, but for one test of PCD that has
 the name of a passing one and was counted as it; a build of the same evening,
 with more of the stages of phase 3, passes 77. 55 R tests fail through lasR
@@ -5142,7 +5146,7 @@ refuse.
 The rim of a query. `Megaplot.las`, 1 m, a buffer of 10 m; a circle of 10 m and
 a rectangle of 20 by 19 m:
 
-| Metric | Circle: cells with data, lasr-rs and lasR | Values that differ | Rectangle: cells | Values that differ |
+| Metric | Circle: cells with data, lasrust and lasR | Values that differ | Rectangle: cells | Values that differ |
 |---|---|---|---|---|
 | `max` | 281, 295 | 7 | 367, 376 | 11 |
 | `min` | 281, 295 | 5 | 367, 376 | 12 |
@@ -5157,7 +5161,7 @@ has without one (284 of `max`; the mask of DM-31).
 
 ## D436: what glibc keeps of freed memory
 
-`lasr run` on 2026-12-24 and 25, on 36 logical CPUs at 3.0 GHz under a load of
+`lasrust run` on 2026-12-24 and 25, on 36 logical CPUs at 3.0 GHz under a load of
 100 to 450: the memory is what the system reports for the process at its peak;
 the times are a sign, and are taken again with the long comparison. Settings ran
 in turns. The input of the rows with "in chunks" is a LAS file of 3,000,000
@@ -5271,23 +5275,23 @@ not looked into.
 
 ## P6c-1: lasR's own tests
 
-`tools/bindings`: lasR's tests of R and Python with `lasr run` in the place of
+`tools/bindings`: lasR's tests of R and Python with `lasrust run` in the place of
 lasR's engine, in a second image with `testthat` 3.2.1, `terra` 1.7-65, `sf`
 1.0-15, `httpuv` and `pytest`, 539 MB compressed where the reference image has
 510, built in 57 s on top of it. All 406 tests, two files at once with 2
 processors, on a machine that did much else (a load of 150 on 36 processors):
-308 s through lasR, 214 and 228 s through `lasr run`. On a runner of GitHub the
+308 s through lasR, 214 and 228 s through `lasrust run`. On a runner of GitHub the
 step that builds the program and the image and runs them takes 3.8 minutes.
 Three runs of the program gave every test the same class and, but for the names
 of temporary files and ports, the same text.
 
-The list is that of lasr-rs at 5a1d9bab, which has trees, outlines, `svd` and
+The list is that of lasrust at 5a1d9bab, which has trees, outlines, `svd` and
 `write_cog`. At 0b81a458, without them, 105 tests passed with a run and 56
 waited for a stage; none waits now.
 
 | Class | Tests |
 |---|---|
-| Pass, with a run of lasr-rs | 127 |
+| Pass, with a run of lasrust | 127 |
 | Pass without one: the test only makes pipelines | 96 |
 | Pass, but lasR alone ran, for `callback` | 20 |
 | Pass behind GeoPackage | 17 |
@@ -5298,7 +5302,7 @@ waited for a stage; none waits now.
 | Skipped, for a gap of the front end | 1 |
 | Do not pass through lasR in this image | 21 |
 
-lasr-rs refuses GeoPackage by decision (IO-61), and 28 of the tests that waited
+lasrust refuses GeoPackage by decision (IO-61), and 28 of the tests that waited
 ask for it. So that their values are seen, such a run is made again with
 GeoJSON, of which `sf` makes the file that the test reads. Of the 12 that
 differ then, 10 are by the rule for equal tops (V380), among them the crowns of
@@ -5333,7 +5337,7 @@ have another value than in lasR. Two runs of lasR differ in 2,446 (V296).
 
 ## Rasters across gaps between the points
 
-`lasr run` before and after the mend, on 2026-12-24, on 8 threads, one run each.
+`lasrust run` before and after the mend, on 2026-12-24, on 8 threads, one run each.
 The machine was very busy (a load of 90 to 290 on 36 CPUs): the CPU times are
 rough. The file is a COPC of four tiles cut to 1,000,000 points each, about 800
 m apart, in one chunk; most of the 1,908 by 1,028 cells of 1 m lie in the gaps.
@@ -5381,7 +5385,7 @@ points in four squares, 2.7 of their sides apart:
   and after.
 
 ```sh
-cargo build --release -p lasr-algo --example delaunay
+cargo build --release -p lasrust-algo --example delaunay
 target/release/examples/delaunay squares 2560000
 python3 tools/bench/survey_shapes.py corridor30 200000 points.xy  # --ordered
 target/release/examples/delaunay points.xy
@@ -5389,7 +5393,7 @@ target/release/examples/delaunay points.xy
 
 ## The engine beside lasR (P2a-4h)
 
-The whole engine (`lasr_engine::run`), with a stage that counts the points,
+The whole engine (`lasrust_engine::run`), with a stage that counts the points,
 against lasR's `nothing`, on the four benchmark tiles. One tile and the memory
 were measured on 2026-12-25 ("The long comparison on the 9950X3D"), and the numbers
 of D214 and OQ-7 on 2026-12-26. **What is marked
@@ -5402,7 +5406,7 @@ used. They compare variants by units decoded and CPU time, not by wall time.
 sg docker -c 'tools/bench/engine.sh OUT'
 ```
 
-- `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
+- `LASRUST_DATA` names the data directory with the tiles, and `OUT` a directory
   that does not exist yet. The tree must have no changes.
 - It takes three and a quarter hours, by an estimate from trials, on the machine
   of the other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
@@ -5499,8 +5503,8 @@ Measured on 2026-12-26 in the same run. The four tiles as one COPC file, by file
 that its one chunk is cut into pieces of at most 2, 8 (as built) or 32 million
 points, on 4 and 16 threads with a budget of 4 GiB: a DTM, which has one
 triangulation for each piece, and the noise of `classify_with_sor` with a raster
-of the rest. The stages run, by the example `split` of `lasr-engine`: no option
-of `lasr` sets the number. PDAL makes the file, which holds each point once,
+of the rest. The stages run, by the example `split` of `lasrust-engine`: no option
+of `lasrust` sets the number. PDAL makes the file, which holds each point once,
 195,851,148 in all.
 
 | Stage | Threads | Most points, millions | Pieces | Seconds | CPU seconds | Peak, MiB |
@@ -5527,7 +5531,7 @@ A trial on four squares of a million points each, which lie 800 m apart, cannot
 stand for it. In one piece their DTM took 110 s of CPU, and 2.2 s without the
 raster; in four pieces 5 s with it. The raster has 1.9 million cells, most of
 them in the gaps, where the triangles are long and thin: the walk to the
-triangle of a cell is long there, some 0.1 ms, as `Locator` of `lasr-algo` says
+triangle of a cell is long there, some 0.1 ms, as `Locator` of `lasrust-algo` says
 of itself. That was before the walk across gaps was mended ("Rasters across gaps
 between the points").
 
@@ -5569,7 +5573,7 @@ dropped then depends on the order in which they arrive.
   that run together take a tile before it is dropped.
 
 ```sh
-cargo test --release -p lasr-engine --test runs -- --ignored --nocapture replay
+cargo test --release -p lasrust-engine --test runs -- --ignored --nocapture replay
 ```
 
 ### Trials
@@ -5657,8 +5661,8 @@ refuse to begin without it, and when a setting is left that takes the verdicts
 away:
 
 ```sh
-export LASR_RS_DATA=DIRECTORY            # on a local disk, a whole path
-export RUNS=$LASR_RS_DATA/runs && mkdir -p "$RUNS"
+export LASRUST_DATA=DIRECTORY            # on a local disk, a whole path
+export RUNS=$LASRUST_DATA/runs && mkdir -p "$RUNS"
 unset CPUS ROUNDS PASSES TRIAL
 ```
 
@@ -5696,7 +5700,7 @@ Step 5, on the machine that stands still:
 ```sh
 CHECKED=$RUNS/check/engine.log tools/bench/night.sh "$RUNS/exits"
 python3 tools/bench/machine.py show | tee "$RUNS/tops-remote.txt"
-cargo test --release -p lasr-cli --test tops_remote -- --ignored --nocapture \
+cargo test --release -p lasrust-cli --test tops_remote -- --ignored --nocapture \
     --test-threads=1 replay 2>&1 | tee -a "$RUNS/tops-remote.txt"
 ```
 
@@ -5724,7 +5728,7 @@ be read, but does not count for the next run. The lengths say what that costs.
 
 The lengths are for the server of P1-11 and were computed, not measured, but for
 step 6. A desktop with a higher clock should need less. The remote query takes
-as long as its network does: 391 MB with `lasr` and some 570 MB with lasR, five
+as long as its network does: 391 MB with `lasrust` and some 570 MB with lasR, five
 times each. On a line of 100 Mbit/s one takes more than half a minute, and one
 of 80 s or more leaves a row of QR-5 "not known".
 
@@ -5774,7 +5778,7 @@ What of phase 1 a table of 0.1.0 needs, and where it is measured anew:
 |---|---|---|---|
 | QR-1, QR-2 of the whole engine | the 9950X3D | step 5 | in its 2 h 30 min |
 | QR-1, QR-2 of the readers alone (P1-11) | the 9950X3D | step 6 | 1 h 25 min |
-| lasR's best time of the remote query, 157.5 s; 154.7 on the desktop of phase 0 (P0-6) | the 9950X3D | step 5, in turn with `lasr` | in its 2 h 30 min |
+| lasR's best time of the remote query, 157.5 s; 154.7 on the desktop of phase 0 (P0-6) | the 9950X3D | step 5, in turn with `lasrust` | in its 2 h 30 min |
 | QR-4 (P2a-4e) | the server | no need: it counts requests and bytes, and no time | none |
 | The size of a batch (P1-11), the decoder of phase 0 | the server | no table of 0.1.0 needs them; `PARTS="setup batches"` and `PARTS="setup decoder"` of `readers.sh` | 5 and 20 min |
 | The limit of requests in flight and the headers of catalogs (P1-5c, P1-9) | the server, on its network | `hosts` | 1 h 40 min |
@@ -5869,7 +5873,7 @@ tiles gave on the busy one. They may be off by a quarter.
   a few MB, and 5 GB for `target` when nothing is built yet, 4 GB for what the
   pieces `copc` write, and some 3 GB for the three images, which share most of it.
 - **Network**: `exits` fetches 4.8 GB from the bucket of the USGS, five times
-  391 MB with `lasr` and some 570 MB with lasR (P0-6), but for what is asked
+  391 MB with `lasrust` and some 570 MB with lasR (P0-6), but for what is asked
   again. `second` fetches five times some 400 MB from that of NOAA, and
   `hosts.py` up to 1.35 GB from each, of which the size of the tiles decides
   half.
@@ -5879,14 +5883,14 @@ tiles gave on the busy one. They may be off by a quarter.
 
 ### How the program is held against lasR
 
-- Of `lasr run` the whole process is timed, of lasR `exec()` alone, after one
+- Of `lasrust run` the whole process is timed, of lasR `exec()` alone, after one
   over a small file. Both have the tiles in memory and write there.
 - **lasR on one CPU more**: with N workers it has its main thread beside them.
   Everything with a target also runs on N + 1 CPUs, as in P1-11, where that made
-  1.70 of 1.82 at 16 threads, and the faster of the two is what `lasr` is held
+  1.70 of 1.82 at 16 threads, and the faster of the two is what `lasrust` is held
   against. The remote query alone runs in turn on 17 CPUs and on 16, not on both
   in each round, to spare the public server 2.9 GB: lasR's best run of the five
-  is held against `lasr`, and there must be one of each.
+  is held against `lasrust`, and there must be one of each.
 - **No verdict without a comparison that passed**: QR-1 and the engine's QR-7
   need the points of both to be the same, QR-3, QR-6 and the program's QR-7 the
   cells, and the DTM the tolerance of the exit of phase 3; rasters without a
@@ -5900,15 +5904,15 @@ tiles gave on the busy one. They may be off by a quarter.
   each on logs with one thing wrong.
 - **A peak is the system's** for both programs: the most memory that the process
   had resident until its end, of lasR until the end of its run. No table of
-  these scripts takes it from the report of `lasr`. Before a954c338 the report
+  these scripts takes it from the report of `lasrust`. Before a954c338 the report
   left out the end of a run (EN-28), so that its figures are too low for a run
   that writes a COG, and may be for others that write files at their end. "At
   most" stands before a figure that is no more than what the script held that
   began the process, and nothing is judged by it.
 - **A peak counts** whatever disturbed its round. That of lasR includes R, some
-  100 MiB before anything runs, and is held against `lasr` with and without it.
+  100 MiB before anything runs, and is held against `lasrust` with and without it.
 - Every second round runs in the opposite order.
-- **The compression of rasters is not the same**: `lasr` writes Deflate at level
+- **The compression of rasters is not the same**: `lasrust` writes Deflate at level
   6, lasR ZSTD at level 9, which its code fixes. The log has the size of both
   files and the CPU time that GDAL takes to write the same cells in each way, and
   the tables what part of a run that is. For 4 million cells it was 0.46 s with
@@ -5920,9 +5924,9 @@ tiles gave on the busy one. They may be off by a quarter.
   `sequential()` for one. The peak is held against that of the same strategy.
 - **QR-6**: the speed-up of the raster, and of the raster with `write_las` to
   one LAZ file for each tile, over that of `examples/compute.rs` of
-  `lasr-engine` in the same round: a loop on 8 KiB for each thread, which waits
+  `lasrust-engine` in the same round: a loop on 8 KiB for each thread, which waits
   for nothing.
-- **QR-5**: `lasr run --threads 16` at default settings, five times, each
+- **QR-5**: `lasrust run --threads 16` at default settings, five times, each
   followed by lasR's branch `parallel-ept-acquisition` with
   `concurrent_files(16)`, whose best time was 154.7 s on the machine of P0-6.
   The report gives the requests and the retries. It does not give the longest
@@ -5958,7 +5962,7 @@ last two cases over one file in one chunk, on 1 and 8 threads, lasR with
 
 - Only `dtm` has a target: no more time than lasR on 1 and 8 threads, by the
   exit of phase 3, and no more memory, by QR-3. On 8 threads both also run it in
-  chunks of 250 m, lasR with `concurrent_files(8)`, and the faster way of `lasr`
+  chunks of 250 m, lasR with `concurrent_files(8)`, and the faster way of `lasrust`
   decides beside the fastest of lasR's. All four stand in the table. When the
   pipeline that a user writes first, the whole tile in one chunk, is slower than
   lasR's fastest, a sentence below the verdict says so. Of the others the tables
@@ -6003,16 +6007,16 @@ last two cases over one file in one chunk, on 1 and 8 threads, lasR with
   where the exit allows 5 on its clouds; lasR repeats itself. Neither is a cloud
   that the exit names. V296, V329, V323 and V341 may explain them; no cell was
   traced.
-- One round on 8 busy CPUs, which decides nothing: `lasr` in one chunk took 1.23
+- One round on 8 busy CPUs, which decides nothing: `lasrust` in one chunk took 1.23
   times as long as lasR in chunks, and in chunks 0.72 times.
 
 ### COPC files beside lasR (D370)
 
 `tools/bench/copc.py` has both programs write one COPC file of the first
-benchmark tile, 45 million points, in one chunk. `lasr` has a budget of 600 MB.
+benchmark tile, 45 million points, in one chunk. `lasrust` has a budget of 600 MB.
 
 - lasR has two writers. **The one that D370 means** is the experimental writer
-  of its branch `copc-stack` at 4c33c16a, whose rule for the octree `lasr`
+  of its branch `copc-stack` at 4c33c16a, whose rule for the octree `lasrust`
   follows (IO-63); it is in no release, and `tools/bench/lasr-copc` builds it.
   That of v0.23, which users have, runs beside it over the tile as it is and
   gets no verdict: it samples with a denser grid, so that its nodes are not the
@@ -6023,9 +6027,9 @@ benchmark tile, 45 million points, in one chunk. `lasr` has a budget of 600 MB.
 - **No verdict without the points**: each file has to be COPC and to hold every
   point of the tile once, by their number and the sum of a hash of every record.
   In the first round that is looked at for each writer, order and number of
-  threads. `lasr` has to write the same bytes in every run.
+  threads. `lasrust` has to write the same bytes in every run.
 - **The disk**: the tile is read from memory; the files, and the scratch file of
-  `lasr`, are written to the disk of `OUT`, as a user has it. That needs 4 GB,
+  `lasrust`, are written to the disk of `OUT`, as a user has it. That needs 4 GB,
   and a disk that is on this machine.
 - v0.23 reads a number of returns above 7 as 7 (V29), so that its file does not
   hold the points as the tile has them, and the table says "no".
@@ -6038,7 +6042,7 @@ benchmark tile, 45 million points, in one chunk. `lasr` has a budget of 600 MB.
 
 The second host is that of the coastal lidar of NOAA (D337), S3 in us-east-1:
 dataset 10418, 28,363,120,672 points in EPSG:6334, and in it the square of 750 m
-around (600,000, 6,590,000), for which `lasr plan` expects 20 million points and
+around (600,000, 6,590,000), for which `lasrust plan` expects 20 million points and
 370 MiB. Its page, <https://registry.opendata.aws/noaa-coastal-lidar>, read on
 2026-12-24, says that the data "are open to the public and can be used as
 desired", asks to be named where they are used or passed on unaltered, and
@@ -6055,9 +6059,9 @@ were answered with ranges. The AHN calls its point clouds open data
 which is read here, no licence was found that is named (looked up on
 2026-12-26). No part runs it.
 
-Part 7 runs the square five times at default settings, by `lasr` alone. Part 8
+Part 7 runs the square five times at default settings, by `lasrust` alone. Part 8
 is runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the
-defaults of the product (`crates/lasr-io/src/scheduler/hosts.rs`), against the
+defaults of the product (`crates/lasrust-io/src/scheduler/hosts.rs`), against the
 tiles of both datasets. Each run ends after 600 MB, or after its time:
 
 | Run of the note | Run | What it asks for | Its time at most |
@@ -6088,7 +6092,7 @@ and `9950x3d-hosts.log` in `tools/bench/results`. Others built on the PC
 meanwhile, and there is one run of each, so the times are rough. No host refused
 a request: no 429 and no 503 in some 125,000 requests.
 
-Two COPC tiles of the AHN5, 49,691,362 points, by `lasr` on 16 threads:
+Two COPC tiles of the AHN5, 49,691,362 points, by `lasrust` on 16 threads:
 
 | In flight at most | Connections opened | Seconds | Requests | Retries | MB |
 |---|---|---|---|---|---|
@@ -6144,7 +6148,7 @@ order". AMD Ryzen 9 9950X3D, 16 cores, 64 GB at 4,800 MT/s, Linux 7.0.0-44, gove
 `powersave`. Figures of another machine do not belong beside these.
 
 - Medians, and the range where it is told. Of the 10 to 115 processes of each part one was
-  disturbed, a DTM, and its round is left out. Of `lasr` the whole process is timed, of
+  disturbed, a DTM, and its round is left out. Of `lasrust` the whole process is timed, of
   lasR `exec()` alone. lasR's peaks include R.
 - lasR has the faster of its runs on as many CPUs as threads and on one more, and of
   its strategies the fastest.
@@ -6187,7 +6191,7 @@ The readers have no run of lasR on one CPU more at 16 threads.
   428 with the points written too, and 2,141 for the engine loading the four tiles with
   a buffer. 4,710 are allowed.
 - With 8 threads and the tile in one chunk the DTM takes 1.08 times as long as lasR in
-  chunks, its fastest way. In chunks `lasr` is the faster.
+  chunks, its fastest way. In chunks `lasrust` is the faster.
 - From the recording of the remote query to tree tops: 8.0 s, 1,602 requests,
   390,949,569 bytes, a peak of 2,501 MiB of 8 GiB, 108,531 tops.
 - AHN5, two COPC tiles of 1 km² beside each other (Waterschapshuis, on an object store
@@ -6205,7 +6209,7 @@ again".
 All lie in the two rows beside the edge between the upper and the lower tiles, at
 Y = 4,379,000, on which 1,525 points lie exactly. lasR puts those of the upper tiles
 into the last row of their own file (V21), on one thread as on 16. By hand, with scripts
-that are not in the repository, both rows were computed from the points: `lasr` has the
+that are not in the repository, both rows were computed from the points: `lasrust` has the
 highest point in every cell, and lasR what V21 gives. `not_by_v21` alone would not show
 that, since it goes by place and sign and not by size. The log of the times has no count of
 this, so `9950x3d-cells.log` compares the same two rasters again, and `not_by_v21` is 0:
@@ -6215,13 +6219,13 @@ python3 tools/bench/whole.py tables tools/bench/results/9950x3d-program.log \
     --cells tools/bench/results/9950x3d-cells.log
 ```
 
-**The tops of the canopy.** `lasr` finds 11,970, lasR 12,002, and 11,964 are the same.
+**The tops of the canopy.** `lasrust` finds 11,970, lasR 12,002, and 11,964 are the same.
 The script gives no verdict, since six are not lasR's. They were looked at one by one, by
 hand, against a second pair of runs with the same counts; neither the scripts nor those
 runs are in the repository:
 
 - 38 are lasR's alone. Each has a cell of equal height in its window (V380).
-- 5 of the six of `lasr` lie in the last row or column of the tile, where the canopies
+- 5 of the six of `lasrust` lie in the last row or column of the tile, where the canopies
   differ because lasR moves or loses the points on its south and east edge (V21).
 - For the sixth, at (503080.5, 4378202.5), a height in the window is one step of 1 cm
   apart, which gives lasR two equal cells. Why was not followed.
@@ -6243,7 +6247,7 @@ classification is a `triangulate` and no `summarise` (D474).
 
 Tree tops of the points of the tile:
 
-| Threads | lasR, s | `lasr`, s | Before, s | Faster than lasR by | Peak of lasR, MiB | Peak of `lasr` | Before |
+| Threads | lasR, s | `lasrust`, s | Before, s | Faster than lasR by | Peak of lasR, MiB | Peak of `lasrust` | Before |
 |---|---|---|---|---|---|---|---|
 | 1 | 44.87 | 7.03 (7.02 to 7.06) | 7.86 | 6.37 | 1,720 | 671 | 2,221 |
 | 8 | 6.82 | 1.08 (1.05 to 1.11) | 1.37 | 6.24, with lasR on one CPU more | 1,760 | 689 | 2,237 |
@@ -6281,7 +6285,7 @@ Seconds without what the same pipeline takes without the stage; the exponents of
 the points on one thread, where the times are long enough (n log n is 1.07);
 then on 8 threads, and by how much more than its busiest thread all threads of
 the whole run worked together: the most that threads can bring. The memory is
-the most that was resident, beside that of `lasr plan`. The load is the median
+the most that was resident, beside that of `lasrust plan`. The load is the median
 over the runs of a row. Stages below half a second at 8 million points are left
 out.
 
@@ -6345,7 +6349,7 @@ out.
   same per particle. That is the method, which lasR has too.
 - The same stage, hard, took 41 % more time on 76f44a83 than in this table, 4.0
   and 22.1 s at 2 and 8 million points, and a third more when the two programs
-  were run in turn at 2 million. The source is the same: `lasr-algo` had
+  were run in turn at 2 million. The source is the same: `lasrust-algo` had
   grown, the compiler cut it into other units, and no longer worked on the lanes
   of the cloth side by side. Built as one unit both commits are equal. Of the
   stages that both have no other differs by more than 10 %, one pair of runs
@@ -6445,7 +6449,7 @@ middle:
   59 MB with 20,000.
 
 ```sh
-cargo build --release -p lasr-cli
+cargo build --release -p lasrust-cli
 python3 tools/bench/stages.py make /dev/shm/survey tile.laz
 python3 tools/bench/stages.py run /dev/shm/survey survey.log
 python3 tools/bench/stages.py tables survey.log
@@ -6454,7 +6458,7 @@ rm -r /dev/shm/survey  # it is memory
 
 ## D459: one codegen unit
 
-Processor seconds of whole runs of `lasr run` on 2026-12-25, one thread on one
+Processor seconds of whole runs of `lasrust run` on 2026-12-25, one thread on one
 processor, the 2 million points square of a benchmark tile, two programs in
 turn. `classify_with_csf`, medians of five pairs each:
 
@@ -6470,7 +6474,7 @@ turn. `classify_with_csf`, medians of five pairs each:
 
 - The machine code says why: at 76f44a83 most of the loop over the lanes of the
   cloth worked on single numbers, at 8366da33 on two at a time. The kernel had
-  the same source; other parts of `lasr-algo` had grown. The loop is now written
+  the same source; other parts of `lasrust-algo` had grown. The loop is now written
   so that it becomes vector code in either case, also where the function is kept
   apart from its caller (1.09 of the time).
 - All stages at 76f44a83, one unit by 16, one pair each: 0.81 and 0.76 for the
@@ -6482,7 +6486,7 @@ turn. `classify_with_csf`, medians of five pairs each:
   `classify_with_csf` (9 pairs), 0.96 and 1.05 for `neighborhood_metrics`, hard
   (9 pairs each), and 1.05 for `classify_with_ptd`, hard (5 pairs). The setting
   is a safeguard from here on.
-- A clean `cargo build --release -p lasr-cli -j 4` on the same 4 processors, once
+- A clean `cargo build --release -p lasrust-cli -j 4` on the same 4 processors, once
   each at a load of 15 to 35: 164.5 s by the clock and 358 s of processor time
   with one unit, 99.5 and 372 with 16. The program has 21.8 MB in place of 26.0.
   The jobs on GitHub were not timed.

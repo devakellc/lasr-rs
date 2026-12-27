@@ -1,6 +1,6 @@
 //! The bodies of the fuzz targets of the EPT reader (QR-8, IO-37 to IO-39):
 //! an `ept.json` and a hierarchy file read from arbitrary bytes, through the
-//! public interface of `lasr-io`.
+//! public interface of `lasrust-io`.
 //!
 //! The property is that nothing panics, hangs or allocates out of proportion
 //! to the input, and that what is read is what a tree of the same JSON holds,
@@ -10,13 +10,13 @@
 //!
 //! The tiles of a dataset are LAZ files, which `laz.rs` reads.
 //!
-//! Compiled into the tests of `lasr-io` too, as `las.rs` is.
+//! Compiled into the tests of `lasrust-io` too, as `las.rs` is.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::{self, Write as _};
 
-use lasr_core::grid::BoundingBox;
-use lasr_io::ept::{EptFault, EptHierarchy, EptInfo, EptKey, EptNode, EptQuery, PageFault};
+use lasrust_core::grid::BoundingBox;
+use lasrust_io::ept::{EptFault, EptHierarchy, EptInfo, EptKey, EptNode, EptQuery, PageFault};
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};

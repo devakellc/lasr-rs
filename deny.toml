@@ -20,7 +20,7 @@ ignore = []
 # Only licenses compatible with GPL-3. Add one only when a dependency needs
 # it, and never one that GPL-3 code cannot use.
 # Apache-2.0 and MIT are offered by most dependencies of the feature `remote`
-# of lasr-io (ureq and its tree, P1-5), and by those of spikes/ (laz, and
+# of lasrust-io (ureq and its tree, P1-5), and by those of spikes/ (laz, and
 # rayon and its dependencies), checked with
 # `cargo deny --manifest-path spikes/Cargo.toml check`.
 # ISC, BSD-3-Clause and CDLA-Permissive-2.0 come with `ureq` and its
@@ -33,7 +33,7 @@ ignore = []
 # (docs/benchmarks.md, P0-6). The owner accepted it on 2026-12-12
 # (docs/spec.md, D13): release binaries built with the `remote` feature ship
 # its text with the other third-party notices.
-# CC0-1.0 comes with crs-definitions, the EPSG table of lasr-core (QR-12,
+# CC0-1.0 comes with crs-definitions, the EPSG table of lasrust-core (QR-12,
 # decision D19): a dedication to the public domain, with a fallback license
 # that sets no condition; the FSF lists it as compatible with the GPL.
 allow = [

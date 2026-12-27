@@ -2,10 +2,10 @@
 
 tools/bench/terrain.sh runs the parts one after another in a directory W:
 
-    terrain.py cut W TILE LASR      W/square.las, cut from the tile by lasr-rs
+    terrain.py cut W TILE LASRUST      W/square.las, cut from the tile by lasrust
     terrain.py distinct W           W/distinct.las (numpy)
     terrain.py lasr W PROGRAM       the rasters and points of lasR, on one thread
-    terrain.py lasr-rs W PROGRAM    those of lasr-rs
+    terrain.py lasrust W PROGRAM    those of lasrust
     terrain.py table W              the table (numpy, GDAL); fails when a line does
 
 Both programs get the same JSON but for the paths of their results.
@@ -20,7 +20,7 @@ from pathlib import Path
 # 200 by 200 m of the first benchmark tile.
 SQUARE = {"xmin": [502500.0], "ymin": [4378500.0], "xmax": [502700.0], "ymax": [4378700.0]}
 SQUARE_POINTS = 1_601_917
-# Of lasR, whose range is taken, and one more that is held against it as lasr-rs is.
+# Of lasR, whose range is taken, and one more that is held against it as lasrust is.
 RUNS = 20
 # By how much a normalised height may differ, in metres.
 MOST = 0.1
@@ -207,7 +207,7 @@ def raster(path):
 
 def two_rasters(work, name, suffix=""):
     (at, theirs), (ours_at, ours) = (
-        raster(work / who / f"{name}.0{suffix}.tif") for who in ("lasr", "lasr-rs"))
+        raster(work / who / f"{name}.0{suffix}.tif") for who in ("lasr", "lasrust"))
     if at != ours_at or theirs.shape != ours.shape:
         raise ValueError(f"grids {at} {theirs.shape} and {ours_at} {ours.shape}")
     return theirs, ours
@@ -255,7 +255,7 @@ def outside(work, name, suffix):
 
 def two_clouds(work, name):
     (head, form, a), (_, form_too, b) = (
-        points(work / who / f"{name}.0.las") for who in ("lasr", "lasr-rs"))
+        points(work / who / f"{name}.0.las") for who in ("lasr", "lasrust"))
     if form != form_too or len(a) != len(b) or (places(a)[:, :2] != places(b)[:, :2]).any():
         raise ValueError("not the same points in the same order")
     return head, form, a, b
@@ -383,7 +383,7 @@ def rows(work: Path):
 
 def table(work: Path) -> int:
     failed = {who: json.loads((work / who / "failed.json").read_text())
-              for who in ("lasr", "lasr-rs")}
+              for who in ("lasr", "lasrust")}
     print("| Line | Cloud | Cells or points | Differ | Largest | Allowed | Met |")
     print("|---|---|---|---|---|---|---|")
     all_met = True
@@ -413,7 +413,7 @@ def main() -> int:
         cut(work, *rest)
     elif part == "distinct":
         distinct(work)
-    elif part in ("lasr", "lasr-rs"):
+    elif part in ("lasr", "lasrust"):
         run(work, part, *rest)
     elif part == "table":
         return table(work)

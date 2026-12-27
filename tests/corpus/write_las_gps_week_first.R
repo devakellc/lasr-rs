@@ -8,7 +8,7 @@
 # encoding unset, as the first file has it, over the 8 week times and the 8
 # adjusted times of 3.0e8 and more; lasinfo then warns that the range violates
 # GPS week time (V97)
-# Deviations: V97: lasR writes the file, lasr-rs refuses it before reading,
+# Deviations: V97: lasR writes the file, lasrust refuses it before reading,
 # since it keeps gpstime [result.json, write_las_gps_week_first.las]
 pipeline <- reader() + write_las(out("write_las_gps_week_first.las"))
 on <- fixture("synthetic", "gps", c("week.las", "adjusted.las"))

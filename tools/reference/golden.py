@@ -72,10 +72,10 @@ GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
 # cog: cog.py; copc: copc.py; crowns: crown_cases.py; csf: csf_cases.py; delaunay:
 # delaunay_cases.py; flatgeobuf: flatgeobuf.py and geojson: geojson.py, both with
-# the tests of lasr-io; geotiff:
+# the tests of lasrust-io; geotiff:
 # geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
-# and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
-# noise.py; outline: outline.py; plan: the tests of lasr-cli; raster_filters:
+# and the tests of lasrust-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
+# noise.py; outline: outline.py; plan: the tests of lasrust-cli; raster_filters:
 # raster_filter_cases.py; shape: shape.py; tops: tops.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
 OTHER_STEPS = ("cog", "copc", "crowns", "csf", "delaunay", "flatgeobuf", "geojson",
@@ -769,7 +769,7 @@ def horizontal_vertical(srs) -> dict:
     return out
 
 
-# The CRS that lasr-rs gives a summary and writes into a raster, derived
+# The CRS that lasrust gives a summary and writes into a raster, derived
 # from the CRS records of the sources (DM-35, DM-36, ST-3, IO-56), against
 # what lasR gave: the entries of the manifest marked "derived".
 
@@ -851,7 +851,7 @@ def ept_crs(path: Path) -> dict:
 
 
 def source_crs(name: str) -> dict:
-    """The CRS of the first source of a catalog (DM-39), as lasr-rs reads it."""
+    """The CRS of the first source of a catalog (DM-39), as lasrust reads it."""
     for placeholder, root in ROOTS.items():
         name = name.replace(placeholder, str(root))
     path = Path(name)
@@ -870,7 +870,7 @@ def source_crs(name: str) -> dict:
     return las_crs(path)
 
 
-# DM-40: whether the EPSG table of lasr-rs (the `crs-definitions` crate,
+# DM-40: whether the EPSG table of lasrust (the `crs-definitions` crate,
 # 0.6.0) holds a code, for the codes the corpus meets, checked against the
 # crate. A code not listed stops the script, so that it is checked too.
 EPSG_TABLE = {2949: True, 3005: True, 4269: True, 26912: True, 26917: True,
@@ -931,7 +931,7 @@ def expected_crs(crs: dict) -> dict:
 
 def other_authority(wkt: str) -> bool:
     """Whether the root of a WKT carries the code of another authority than
-    EPSG, which lasR reports and lasr-rs does not (V62)."""
+    EPSG, which lasR reports and lasrust does not (V62)."""
     srs = osr.SpatialReference()
     try:
         srs.ImportFromWkt(wkt)

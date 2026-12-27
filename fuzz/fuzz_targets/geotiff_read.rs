@@ -8,8 +8,8 @@
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     if data.starts_with(b"<") {
-        lasr_fuzz::geotiff::beside(data, lasr_fuzz::meter::peak);
+        lasrust_fuzz::geotiff::beside(data, lasrust_fuzz::meter::peak);
     } else {
-        lasr_fuzz::geotiff::read(data, lasr_fuzz::meter::peak);
+        lasrust_fuzz::geotiff::read(data, lasrust_fuzz::meter::peak);
     }
 });

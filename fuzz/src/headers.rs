@@ -1,7 +1,7 @@
 //! LAS files whose headers make a reader hold the most memory (IO-33, D134),
 //! made here: they take megabytes. What opening them holds is counted in
 //! `tests/headers.rs` of this package, and seen as resident memory in
-//! `crates/lasr-io/tests/header_memory.rs`, which includes this file. It uses
+//! `crates/lasrust-io/tests/header_memory.rs`, which includes this file. It uses
 //! nothing but the standard library.
 
 /// The size of a LAS 1.4 header.

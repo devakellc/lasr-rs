@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/raster_filters: rasters that lasR's `focal` and
-`pit_fill` filter (spec ST-21, ST-22), for the tier 1 test of lasr-algo.
+`pit_fill` filter (spec ST-21, ST-22), for the tier 1 test of lasrust-algo.
 
 Run inside the reference image, through run.sh:
 

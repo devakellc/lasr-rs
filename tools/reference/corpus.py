@@ -37,14 +37,14 @@ CORPUS = REPO / "tests" / "corpus"
 HANDWRITTEN = CORPUS / "handwritten"
 
 # Roots used while the JSON is generated, and their placeholders. TESTDATA is
-# tests/data of the repository; DATA is the data directory (LASR_RS_DATA);
+# tests/data of the repository; DATA is the data directory (LASRUST_DATA);
 # OUT is the output directory of one case, made by the runner, and COPY its
 # directory of copies: COPY/<path> is a copy of tests/data/<path> that the case
 # may change, with the .lax file beside it.
 TESTDATA_ROOT = str(REPO / "tests" / "data")
 DATA_ROOT = "/data"
-OUT_ROOT = "/lasr-rs-out"
-COPY_ROOT = "/lasr-rs-copy"
+OUT_ROOT = "/lasrust-out"
+COPY_ROOT = "/lasrust-copy"
 PLACEHOLDERS = [
     (TESTDATA_ROOT, "@TESTDATA@"),
     (DATA_ROOT, "@DATA@"),
@@ -293,7 +293,7 @@ def main() -> int:
         " the cases. Do not edit.",
         "placeholders": {
             "@TESTDATA@": "tests/data of the repository",
-            "@DATA@": "the data directory, LASR_RS_DATA",
+            "@DATA@": "the data directory, LASRUST_DATA",
             "@OUT@": "the output directory of the case",
             "@COPY@": "copies of files of tests/data, made for the case",
         },

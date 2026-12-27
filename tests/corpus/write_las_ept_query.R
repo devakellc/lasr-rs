@@ -7,7 +7,7 @@
 # Deviations: V2: the 73,403 points written instead of the 2,102 in the
 # rectangle [ept_rectangle.las#points, ept_rectangle.las#header]; V30: the WKT
 # record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG
-# table for it in lasr-rs [ept_rectangle.las#records,
+# table for it in lasrust [ept_rectangle.las#records,
 # ept_rectangle.las#header:offset_to_point_data];
 # V50: the liblas copy of the WKT record lasR keeps, and the number of records
 # and the offset to the point data [ept_rectangle.las#records,

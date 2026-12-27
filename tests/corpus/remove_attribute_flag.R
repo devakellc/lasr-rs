@@ -9,7 +9,7 @@
 # before (V39); scan angles become whole degrees, as format 1 stores them;
 # PointSourceID above 32767 is clamped (V15)
 # Deviations: V17, V47: every flag removed, so lasR writes LAS 1.2 of format 1,
-# while lasr-rs keeps format 6 and its flags [pdrf6_no_withheld.las#header,
+# while lasrust keeps format 6 and its flags [pdrf6_no_withheld.las#header,
 # pdrf6_no_withheld.las#points, pdrf6_no_withheld.las#attribute:Synthetic,
 # pdrf6_no_withheld.las#attribute:Keypoint,
 # pdrf6_no_withheld.las#attribute:Overlap,

@@ -14,21 +14,21 @@
 //! (`budget.rs`), which the meter that the caller gives counts.
 //!
 //! This file is the body of the target `pipeline_read` of the fuzz package,
-//! and it is compiled into the tests of `lasr-engine` on stable as well
-//! (`crates/lasr-engine/tests/pipeline/hostile.rs`). It uses nothing but the
-//! public interface of `lasr-engine`, `budget.rs`, and `serde_json`.
+//! and it is compiled into the tests of `lasrust-engine` on stable as well
+//! (`crates/lasrust-engine/tests/pipeline/hostile.rs`). It uses nothing but the
+//! public interface of `lasrust-engine`, `budget.rs`, and `serde_json`.
 
 use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
-use lasr_algo::focal::Function;
-use lasr_algo::pit_fill::Parameters;
-use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{
+use lasrust_algo::focal::Function;
+use lasrust_algo::pit_fill::Parameters;
+use lasrust_core::cloud::GpsTimeType;
+use lasrust_engine::pipeline::{
     self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
     StopCondition, Windows,
 };
-use lasr_io::Location;
+use lasrust_io::Location;
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};

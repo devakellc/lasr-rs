@@ -5,13 +5,13 @@
   (2026-01-02T15:04:05+02:00 becomes 2026-01-02T13:04:05+00:00);
 - lines of `uptime` keep only their load average (the local time, the time
   up and the number of users go);
-- the data directory becomes $LASR_RS_DATA and any other home directory
+- the data directory becomes $LASRUST_DATA and any other home directory
   $HOME.
 
     python3 spikes/scrub_logs.py FILE...
 
 The scripts that write the logs now write UTC times, the load from
-/proc/loadavg and $LASR_RS_DATA themselves; this cleans what they wrote
+/proc/loadavg and $LASRUST_DATA themselves; this cleans what they wrote
 before. Applying it twice changes nothing. Standard library only.
 """
 
@@ -35,7 +35,7 @@ def scrub(text):
     for name, pattern, repl in (
         ("times", STAMP, utc),
         ("uptime", UPTIME, r"\1\2"),
-        ("data paths", DATA, "$LASR_RS_DATA"),
+        ("data paths", DATA, "$LASRUST_DATA"),
         ("home paths", HOME, "$HOME"),
     ):
         text, n = pattern.subn(repl, text)

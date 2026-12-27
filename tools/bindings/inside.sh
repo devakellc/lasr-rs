@@ -7,9 +7,9 @@ who=$1
 export WHO="$who" HOME=/tmp TMPDIR=/tmp
 rm -f "/runs/$who.tsv" "/runs/$who".*.tsv "/runs/$who".*.log
 [ "$who" = lasr ] || rm -f /runs/calls.jsonl /runs/calls.*.jsonl
-case $who:$LASR in ours:*.so)
+case $who:$LASRUST in ours:*.so)
   mkdir /tmp/shim && cp /work/tools/bindings/shim.c /tmp/shim && cd /tmp/shim || exit 1
-  PKG_CFLAGS="-I/work/crates/lasr-capi/include -Wall -Wextra -Werror" PKG_LIBS="$LASR" R CMD SHLIB shim.c > /runs/shim.log 2>&1 ||
+  PKG_CFLAGS="-I/work/crates/lasrust-capi/include -Wall -Wextra -Werror" PKG_LIBS="$LASRUST" R CMD SHLIB shim.c > /runs/shim.log 2>&1 ||
     { cat /runs/shim.log >&2; exit 1; }
   export SHIM=/tmp/shim/shim.so
   python3 -B /work/tools/bindings/stop.py > /runs/stop.log 2>&1 || { cat /runs/stop.log >&2; exit 1; } ;;

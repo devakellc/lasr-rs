@@ -2,7 +2,7 @@
 
 A pipeline is a JSON file that says which files of points to read and what to do
 with them, stage after stage: find the ground, make a terrain model, find trees,
-write a part. `lasr run` runs it. This is how to write one by hand, and the
+write a part. `lasrust run` runs it. This is how to write one by hand, and the
 reference of all that can stand in it.
 
 You know lasR and have a pipeline of R or Python? Start at
@@ -45,11 +45,11 @@ its place in the alphabet behind the reader, with a heading that is the
 `algoname` in backticks, a sentence on what it does, the table of its keys with
 their defaults, what it needs, an example, and "Unlike lasR" when a user would
 notice. It leaves the list of "Stages of lasR that are not here". A test
-(crates/lasr-cli/tests/documents.rs) runs every block of JSON that has a
+(crates/lasrust-cli/tests/documents.rs) runs every block of JSON that has a
 `pipeline`, in a directory with the files that it names at its top, and fails
 when one gives an error or a warning. A block that is an array is what the
 example before it gives, compared whole. An example with an address (`://`) is
-read and not run; a line of a `sh` block that starts `lasr` runs with the example
+read and not run; a line of a `sh` block that starts `lasrust` runs with the example
 before it as `pipeline.json`. The words of the warnings must be those of the
 program. The test also fails when a stage that
 runs has no section with an example of its own, and when the keys or the
@@ -61,7 +61,7 @@ You have a directory with tiles, LAS or LAZ files, here `tiles/`. First see what
 is in them:
 
 ```sh
-lasr info tiles/
+lasrust info tiles/
 ```
 
 It prints the extent, the number of points and the CRS of each file, from the
@@ -92,11 +92,11 @@ Then write this as `pipeline.json`:
 `ncores` is the number of threads. See what a run would do, and run it:
 
 ```sh
-lasr plan pipeline.json
-lasr run pipeline.json --result result.json
+lasrust plan pipeline.json
+lasrust run pipeline.json --result result.json
 ```
 
-`lasr plan` reads no point. It finds the mistakes in a pipeline and prints what
+`lasrust plan` reads no point. It finds the mistakes in a pipeline and prints what
 the run will read and how much memory it needs, beginning with:
 
 ```text
@@ -112,7 +112,7 @@ chunks       2
 A chunk is a part of the area that is worked on as a whole, here one file. When
 the files are large, read [Chunks and the buffer](#chunks-and-the-buffer) next.
 
-`lasr run` shows its progress and writes `top.tif`. The counts, and the names of
+`lasrust run` shows its progress and writes `top.tif`. The counts, and the names of
 the files that were written, are the result, here in `result.json`; without
 `--result` they go to standard output. Lines that start with `warning:` name
 something to look at, and the run goes on; one that starts with `error:` says
@@ -122,7 +122,7 @@ why it ended.
 
 | Wish | Stages |
 |---|---|
-| Know what is in the files | `lasr info`, [`summarise`](#summarise) |
+| Know what is in the files | `lasrust info`, [`summarise`](#summarise) |
 | Find noise, and leave it out | [`classify_with_sor`](#classify_with_sor), [`classify_with_ivf`](#classify_with_ivf) or [`classify_with_ipf`](#classify_with_ipf), then [`filter`](#filter) |
 | Find the ground | [`classify_with_ptd`](#classify_with_ptd) or [`classify_with_csf`](#classify_with_csf). Most delivered tiles have it classified already: [how to see it](#from-points-to-a-terrain-model), and [the recipe](#when-the-ground-is-not-classified) |
 | A terrain, a surface or a canopy height model | [From points to a terrain model](#from-points-to-a-terrain-model) |
@@ -515,7 +515,7 @@ and their attributes from the first source that gives it points. By file, the ch
 a dataset is named `ept`: with several of them, name the files of `*` outputs by another
 tag, or cut the run by `chunk`.
 
-A path is relative to the directory in which `lasr` is started. All but a
+A path is relative to the directory in which `lasrust` is started. All but a
 directory may be on a server: `https://…`, `http://…`, or `s3://bucket/key`,
 with the credentials, the region and the endpoint that the usual `AWS_…`
 variables and files give. Of COPC and EPT, and of LAZ files where that is worth
@@ -523,7 +523,7 @@ it, only the parts that a chunk needs are fetched.
 
 Profiles that take a role or use single sign-on, and web identity tokens, are
 not supported. The AWS command line gives keys for a profile that it can use
-itself, which `lasr` then reads from the environment until they expire:
+itself, which `lasrust` then reads from the environment until they expire:
 
 ```sh
 eval "$(aws configure export-credentials --profile NAME --format env)"
@@ -571,7 +571,7 @@ which then count in each of them.
 **The buffer** is what a stage sees beyond the edge of its chunk. Its points are
 read for the stages that look at neighbours, and are never counted or written
 unless asked for. A stage that needs more buffer than `buffer` gets it by
-itself; `lasr plan` and the `log_file` say how much is read. So `buffer` is for
+itself; `lasrust plan` and the `log_file` say how much is read. So `buffer` is for
 `write_las` with `keep_buffer`, and for when a warning asks for a larger one.
 
 With it most stages give the same whatever the chunks are. These do not:
@@ -758,7 +758,7 @@ chunk without points is `null`.
 
 ## Names of the outputs
 
-The `output` of a stage is a path, relative to the directory in which `lasr` is
+The `output` of a stage is a path, relative to the directory in which `lasrust` is
 started like those of the sources. The extension gives the format. One of these
 in the name makes a file for each chunk; without them one file is made for the
 run:
@@ -1767,7 +1767,7 @@ each square of 50:
 }
 ```
 
-`lasr plan` shows for these two what the stage costs: the mode `streaming` for
+`lasrust plan` shows for these two what the stage costs: the mode `streaming` for
 the first, `loaded` with a buffer for the second, whose chunks are larger by the
 points around them.
 
@@ -2317,14 +2317,14 @@ and those that make or read a raster, need a run of one chunk after it. For
 larger data write the points first, as above, and make the rasters in a second
 run over these files. Lengths such as `res` are in the units of the new CRS.
 
-**The coordinates** are computed by `lasr` itself and agree with PROJ within a
+**The coordinates** are computed by `lasrust` itself and agree with PROJ within a
 millimetre. Between projected CRS the points keep their step, such as 0.01. In
 degrees it is 0.00000001, about a millimetre, or ten times that for data wider
 than 20 degrees; from degrees to metres it is 0.001, or 0.01 for data wider than
 2,000 km. A point that has no place in the new CRS is deleted, and a warning
 counts them.
 
-**Datums.** `lasr` has no grids. NAD83, ETRS89 and others like them are taken
+**Datums.** `lasrust` has no grids. NAD83, ETRS89 and others like them are taken
 for the same as WGS 84, from which they lie up to a metre or two apart, and other
 datums go by the parameters of the CRS, right to some metres; a warning names
 both. Two datums without parameters, such as NAD27 to NAD83, are an error. So is
@@ -2687,7 +2687,7 @@ old `.ovr` beside the file is removed.
 ### `write_vpc`
 
 Lists the files of `build_catalog` in a virtual point cloud, a `.vpc` file, which
-QGIS, PDAL and `lasr` open in place of the files: with the box, the CRS and the
+QGIS, PDAL and `lasrust` open in place of the files: with the box, the CRS and the
 number of points of each, and its place on the globe.
 
 | Key | Default | Meaning |
@@ -2714,7 +2714,7 @@ writes, whatever the stages before it do. To list new files, run it over them.
 
 Each file is listed with its own CRS, or all with that of a `set_crs` before the
 stage. A file without a CRS is an error, and so is one whose CRS
-`lasr` cannot take to WGS 84: see [`transform_crs`](#transform_crs), which also
+`lasrust` cannot take to WGS 84: see [`transform_crs`](#transform_crs), which also
 says how sure the places on the globe are. The boxes with the heights are in the
 coordinates of the files, and exact.
 
@@ -2778,16 +2778,16 @@ changed in its place.
 ## Running a pipeline
 
 ```text
-lasr plan pipeline.json [options] [--json]
-lasr run pipeline.json [options]
+lasrust plan pipeline.json [options] [--json]
+lasrust run pipeline.json [options]
 ```
 
-`lasr plan` makes every check of a run and prints its chunks, the attributes
+`lasrust plan` makes every check of a run and prints its chunks, the attributes
 that are decoded, and estimates of points, bytes and memory, and of the room that
 rasters and COPC files take in scratch files on the disk while the run goes on.
 What is held for the whole run, such as the raster of a run, stands apart from
 the memory of a chunk: both are there at once. It reads no point and writes no
-file. `lasr info tiles/` prints what the headers of the sources say. `run` and
+file. `lasrust info tiles/` prints what the headers of the sources say. `run` and
 `plan` take these options:
 
 | Option | Default | Meaning |
@@ -2816,12 +2816,12 @@ smaller `chunk` helps then, which `independent_files` excludes. A pipeline that
 takes rasters from files and reads no point is cut into small enough squares
 without being asked, unless it has queries, `chunk`, `independent_files`, a
 `stop_if`, a file for each chunk or a reader that keeps the first points of each
-chunk, such as `head 5`; the files that it writes are the same. `lasr plan` and
+chunk, such as `head 5`; the files that it writes are the same. `lasrust plan` and
 the report give the side of these squares, under `squares` in their JSON. Each
 square unpacks the strips that it meets: a raster in compressed strips of several
 rows is read faster when it is in tiles instead, or with a larger `--memory`. A
 pipeline whose stages all work batch by batch needs little memory whatever the
-size of the chunks: `lasr plan` calls its mode `streaming`.
+size of the chunks: `lasrust plan` calls its mode `streaming`.
 
 The budget is not a limit that holds. The program can take more, since the
 system's allocator keeps memory that was freed and an estimate can fall short:
@@ -2832,7 +2832,7 @@ threads, and 141 to 182 of 100 on one. A run that held more says so at its end.
 Where a job is stopped at a limit, give a budget well below it.
 
 On Linux with glibc the allocator keeps memory for each thread. When the budget
-is small for the number of threads, `lasr` lets the threads share fewer of its
+is small for the number of threads, `lasrust` lets the threads share fewer of its
 arenas, which costs 1 to 7 % more CPU time: with 1 GiB from 6 threads on, with 4
 GiB from 21. `MALLOC_ARENA_MAX` in the environment sets another number, and
 `MALLOC_MMAP_THRESHOLD_=131072` has it keep still less, for 5 to 10 % more CPU
@@ -2845,7 +2845,7 @@ Two stages take memory that is not known before the run. The outlines of
 `max_edge` just above the distance between the points there is almost one side
 for each point; the run says when that takes a chunk beyond its budget. With a
 `max_edge` of 0.3 m on 8 million points, which leaves a great many holes, a run
-took a quarter to a third more than `lasr plan` said: take a smaller `chunk` if
+took a quarter to a third more than `lasrust plan` said: take a smaller `chunk` if
 memory is short. A compressed raster of [`load_raster`](#load_raster) is
 unpacked in strips or tiles, which are kept in an eighth of the memory at most:
 one in tiles needs the least.
@@ -2858,7 +2858,7 @@ something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,
 `output`. A pipeline without such a stage gives `[]`. Progress, warnings, errors
 and the text of `info` go to standard error. Of the warnings the first 1,000 are
 printed, those before a run and those during it counted together, and a last
-line says how many more there were; `lasr plan` prints no more either.
+line says how many more there were; `lasrust plan` prints no more either.
 
 [results.md](results.md) describes both documents key by key, for programs that
 read them, and has a JSON Schema of each.
@@ -2867,7 +2867,7 @@ read them, and has a JSON Schema of each.
 went, with its chunks, times, memory and warnings:
 
 ```sh
-lasr run pipeline.json --result result.json --report report.json
+lasrust run pipeline.json --result result.json --report report.json
 ```
 
 | Member | Holds |
@@ -2875,7 +2875,7 @@ lasr run pipeline.json --result result.json --report report.json
 | `outcome` | `completed`; `incomplete`, when a chunk failed in a run with `--keep-going`; `failed`; or `interrupted`, by a signal |
 | `error` | Why it failed, else `null` |
 | `signal` | The signal that ended it, such as `SIGTERM`, else `null` |
-| `lasr_rs` | The version of the program |
+| `lasrust` | The version of the program |
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
 | `memory`, `threads`, `seconds` | The budget and the peak in bytes, the threads, the time |
@@ -2914,7 +2914,7 @@ is killed.
 **Named pipes on macOS.** Now and then the reader of a pipe made with `mkfifo`,
 such as that of a `progress_file`, is not told its end: the run has closed the
 pipe, the reader has every byte, and still it waits. It is more likely with many
-runs at once. This comes from the system, and happens without lasr-rs too.
+runs at once. This comes from the system, and happens without lasrust too.
 `: > PIPE` in a shell, once the run has closed the pipe, opens and closes it
 again, which woke the reader each time that it was tried. A file in the place of
 the pipe does not have this.
@@ -2936,8 +2936,8 @@ one writes a raster for each square:
 ```
 
 ```sh
-lasr run pipeline.json --checkpoint run.ckpt --memory 4G
-lasr run pipeline.json --checkpoint run.ckpt --memory 4G --resume
+lasrust run pipeline.json --checkpoint run.ckpt --memory 4G
+lasrust run pipeline.json --checkpoint run.ckpt --memory 4G --resume
 ```
 
 The second command leaves out the chunks that are done, and gives the files and
@@ -2947,7 +2947,7 @@ says how many were done before, under `chunks_done_before` of `plan`; its times
 and points are those of the chunks that this run did, and warnings of the
 earlier run are not repeated.
 
-The pipeline, its sources, the names of its outputs and the version of `lasr`
+The pipeline, its sources, the names of its outputs and the version of `lasrust`
 have to be the same, else the run is refused and says what differs. A file is
 taken for the same by its size and the time of its last change, one on a server
 by what its header says. The number of threads may differ. Where the program

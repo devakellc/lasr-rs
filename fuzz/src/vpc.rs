@@ -12,16 +12,16 @@
 //! (`budget.rs`), which the meter that the caller gives counts.
 //!
 //! This file is the body of the target `vpc_parse` of the fuzz package, and
-//! it is compiled into the tests of `lasr-io` on stable as well
-//! (`crates/lasr-io/tests/catalog/hostile.rs`). It uses nothing but the
-//! public interface of `lasr-io` and `lasr-core`, `budget.rs`, and
+//! it is compiled into the tests of `lasrust-io` on stable as well
+//! (`crates/lasrust-io/tests/catalog/hostile.rs`). It uses nothing but the
+//! public interface of `lasrust-io` and `lasrust-core`, `budget.rs`, and
 //! `serde_json`.
 
 use std::fmt::Write as _;
 
-use lasr_core::crs::{Crs, CrsSource, MAX_PARSED_WKT};
-use lasr_io::Location;
-use lasr_io::catalog::vpc::{self, MAX_HREF, Vpc, VpcItem};
+use lasrust_core::crs::{Crs, CrsSource, MAX_PARSED_WKT};
+use lasrust_io::Location;
+use lasrust_io::catalog::vpc::{self, MAX_HREF, Vpc, VpcItem};
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};

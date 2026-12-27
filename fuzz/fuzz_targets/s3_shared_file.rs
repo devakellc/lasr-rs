@@ -7,5 +7,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::s3::shared_file(data, lasr_fuzz::meter::peak);
+    lasrust_fuzz::s3::shared_file(data, lasrust_fuzz::meter::peak);
 });

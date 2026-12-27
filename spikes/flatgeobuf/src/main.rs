@@ -2,7 +2,7 @@
 //!
 //! `flatgeobuf-spike ours|stopped|crate POINTS DIRECTORY`
 //!
-//! with the writer of lasr-io or the `flatgeobuf` crate, and prints the seconds, the most
+//! with the writer of lasrust-io or the `flatgeobuf` crate, and prints the seconds, the most
 //! memory that the process had resident (`VmHWM`) and the bytes on the disk, once the
 //! points are added and once the file is written. `stopped` is told to stop 5 s after the
 //! end of the file began, and says how long that took.
@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 use flatgeobuf::{ColumnType, FgbWriter, FgbWriterOptions};
 use geozero::wkt::Wkt;
 use geozero::{ColumnValue, PropertyProcessor};
-use lasr_core::vector::{
+use lasrust_core::vector::{
     Feature, Field, FieldType, FieldValue, Geometry, GeometryType, Layer, Position,
 };
-use lasr_io::Location;
-use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter, MEMORY};
+use lasrust_io::Location;
+use lasrust_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter, MEMORY};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

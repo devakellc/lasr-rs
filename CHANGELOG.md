@@ -1,10 +1,21 @@
 # Changelog
 
-What each version of lasr-rs has for its users. Versions are numbered by
+What each version of lasrust has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
 when something that worked changes, or when a version brings new features.
 
 ## 0.2.0 (2026-12-27)
+
+lasr-rs is now called lasrust. The JSON of pipelines and the options stay as they
+were. What has another name:
+
+- The program is `lasrust`, no longer `lasr`: `lasrust run pipeline.json`. The
+  archives of a release are named `lasrust-VERSION-SYSTEM`.
+- The version in the file of `--report` is under the key `lasrust`, no longer
+  `lasr_rs`.
+- The library of the C interface is `lasrust_capi`, its header `lasrust.h`, and its
+  names begin with `lasrust_` and `LASRUST_`.
+- LAS and LAZ files name `lasrust` as the software that made them.
 
 What the fork [devakellc/lasR](https://github.com/devakellc/lasR) can do beyond
 lasR, with the same JSON.
@@ -25,7 +36,7 @@ lasR, with the same JSON.
   with a warning, though they lie up to a metre or two apart; NAD27 to NAD83 is
   refused. Rasters after it need a run of one chunk.
 - `write_vpc` lists the files of a run in a virtual point cloud (`.vpc`), the
-  format of QGIS and PDAL, which `lasr` reads too.
+  format of QGIS and PDAL, which `lasrust` reads too.
 - `set_crs` and `transform_crs` take codes as text, `EPSG:26917` or, with that of
   the heights, `EPSG:26917+5703`.
 

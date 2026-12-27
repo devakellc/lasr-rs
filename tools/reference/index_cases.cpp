@@ -2,8 +2,8 @@
 // program is compiled against lasR's own nanoflann, GridPartition and Shape in
 // the reference image by index_cases.py, with the compiler and flags R built
 // lasR with, and prints the table that tests/golden/index/queries.txt holds.
-// lasr-algo reads that table in a tier 1 test
-// (crates/lasr-algo/tests/index_golden.rs).
+// lasrust-algo reads that table in a tier 1 test
+// (crates/lasrust-algo/tests/index_golden.rs).
 //
 // The searches are those of PointCloud.cpp (knn, query_sphere, rknn, query),
 // without its records: the points are those of an uncompressed LAS file, each

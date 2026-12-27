@@ -1,4 +1,4 @@
-// The searches of crates/lasr-algo/examples/index_speed.rs with nanoflann as
+// The searches of crates/lasrust-algo/examples/index_speed.rs with nanoflann as
 // lasR uses it (PointCloud.h, PointCloud::knn), for docs/benchmarks.md, section
 // P3a-1. The points are read from a file of X, Y and Z as int32 in steps of
 // 0.01, into records of 40 bytes from which each coordinate is converted when it

@@ -6,5 +6,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::s3::credentials(data, lasr_fuzz::meter::peak);
+    lasrust_fuzz::s3::credentials(data, lasrust_fuzz::meter::peak);
 });

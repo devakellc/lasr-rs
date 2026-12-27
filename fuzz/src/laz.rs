@@ -1,7 +1,7 @@
 //! The body of the fuzz target of the LAZ reader (QR-8, IO-28 to IO-30): a
 //! LAZ file opened from arbitrary bytes, its units listed from its chunk
 //! table, and its points read and decoded, through the public interface of
-//! `lasr-io` on bytes in memory.
+//! `lasrust-io` on bytes in memory.
 //!
 //! The property is that nothing panics, hangs or allocates out of proportion
 //! to what is asked for and to the input, and that what the reader gives
@@ -13,7 +13,7 @@
 //!
 //! It compares the reader with itself, so it cannot see a wrong value that
 //! every read gives: a layer that is never decoded, or an item decoded with
-//! the code of another version. The tests of `lasr-io` against LAS twins and
+//! the code of another version. The tests of `lasrust-io` against LAS twins and
 //! against what laszip decompresses are for those (`tests/las/laz.rs`).
 //!
 //! What a LAZ file decodes to is no measure of its size: a valid file holds
@@ -24,17 +24,17 @@
 //! its first point. Each read has a budget made of what was asked for, of
 //! the input, and of the models of the decoder ([`reading`]).
 //!
-//! Compiled into the tests of `lasr-io` too, as `las.rs` is, from which it
+//! Compiled into the tests of `lasrust-io` too, as `las.rs` is, from which it
 //! takes the sources of the input and the check of a selection.
 
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
 
-use lasr_core::attribute::Scaling;
-use lasr_core::cloud::PointCloud;
-use lasr_io::Error;
-use lasr_io::las::{LasFile, Selected, Selection, Unit, UnitCursor};
+use lasrust_core::attribute::Scaling;
+use lasrust_core::cloud::PointCloud;
+use lasrust_io::Error;
+use lasrust_io::las::{LasFile, Selected, Selection, Unit, UnitCursor};
 
 use super::budget::{Budget, Meter};
 use super::las::{Discard, NAME, OPEN, check_error, compare, opening, select, sources};

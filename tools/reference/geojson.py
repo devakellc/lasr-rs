@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Writes tests/golden/geojson/gdal.json: what GDAL reads from the GeoJSON files
-there, which the writer of lasr-rs wrote (spec IO-62; plan P4a-1).
+there, which the writer of lasrust wrote (spec IO-62; plan P4a-1).
 
 Run inside the reference image, through run.sh:
 
     tools/reference/run.sh geojson            # write the JSON file
     tools/reference/run.sh geojson --check    # fail if it would change
 
-The files themselves are made by a test of lasr-io
-(crates/lasr-io/tests/geojson/files.rs, which says how to write them again);
+The files themselves are made by a test of lasrust-io
+(crates/lasrust-io/tests/geojson/files.rs, which says how to write them again);
 this script never changes them. For each file:
 
 - `messages`: every warning and error of GDAL while it opens and reads the file;

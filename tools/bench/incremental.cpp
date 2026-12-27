@@ -1,5 +1,5 @@
 // Times lasR's incremental triangulation, beside
-// crates/lasr-algo/examples/incremental.rs, whose head describes the files:
+// crates/lasrust-algo/examples/incremental.rs, whose head describes the files:
 //
 //   V=LASR/src/vendor
 //   g++ -O2 -std=c++17 -I $V incremental.cpp $V/hporro/{delaunay,index,pred3d}.cpp -o incremental

@@ -9,7 +9,7 @@
 # records and the offset to the point data [band.laz#records,
 # band.laz#header:global_encoding, band.laz#header:number_of_vlrs,
 # band.laz#header:offset_to_point_data]; V93: the version, LAS 1.2 in lasR and
-# 1.4 in lasr-rs, which defines extra bytes, and with it the header size and
+# 1.4 in lasrust, which defines extra bytes, and with it the header size and
 # the offset to the point data [band.laz#header:version,
 # band.laz#header:header_size, band.laz#header:offset_to_point_data]
 dtm <- load_raster(fixture("raster", "topo_10m_beside.tif"), band = 2L)

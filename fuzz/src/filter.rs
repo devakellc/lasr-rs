@@ -1,29 +1,29 @@
 //! The bodies of the fuzz targets of filters and of metrics (QR-8, FX-1 to
 //! FX-12, FX-16): the texts of a pipeline, one a line, through the public
-//! interface of `lasr-algo`.
+//! interface of `lasrust-algo`.
 //!
 //! The property is that nothing panics, hangs or allocates out of
 //! proportion to the input; that an error is one short line; that what is
 //! read, written back as text, reads the same; and that a filter keeps, and
 //! a metric gives, on whole columns what the texts of the input say of each
 //! point. That is worked out here from the input itself, one point at a time
-//! and with nothing of `lasr-algo`: how conditions, flags and names are cut,
+//! and with nothing of `lasrust-algo`: how conditions, flags and names are cut,
 //! which attribute an alias names, how flags combine, and what each keeps
 //! ([`kept_by`], [`given_by`]). Two readings of one text that agree are not
-//! the reference; the golden files are (`crates/lasr-engine/tests/points`).
+//! the reference; the golden files are (`crates/lasrust-engine/tests/points`).
 //! Inputs longer than [`COMPARED`] are not compared, for time.
 //!
 //! This file is the body of the targets `filter_parse` and `metric_parse` of
-//! the fuzz package, and it is compiled into the tests of `lasr-algo` on
-//! stable as well (`crates/lasr-algo/tests/hostile.rs`). It uses nothing but
-//! the public interface of `lasr-algo` and `lasr-core`, and `budget.rs`.
+//! the fuzz package, and it is compiled into the tests of `lasrust-algo` on
+//! stable as well (`crates/lasrust-algo/tests/hostile.rs`). It uses nothing but
+//! the public interface of `lasrust-algo` and `lasrust-core`, and `budget.rs`.
 
 use std::sync::OnceLock;
 
-use lasr_algo::{Error, Mask, MetricSet, ReaderFilter, Sample, StageFilter};
-use lasr_core::attribute::{Attribute, Scaling, StorageType, canonical};
-use lasr_core::flags::Flag;
-use lasr_core::{NODATA, PointCloud, Schema};
+use lasrust_algo::{Error, Mask, MetricSet, ReaderFilter, Sample, StageFilter};
+use lasrust_core::attribute::{Attribute, Scaling, StorageType, canonical};
+use lasrust_core::flags::Flag;
+use lasrust_core::{NODATA, PointCloud, Schema};
 
 use super::budget::{Budget, Meter};
 

@@ -7,5 +7,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::vpc::parse(data, lasr_fuzz::meter::peak);
+    lasrust_fuzz::vpc::parse(data, lasrust_fuzz::meter::peak);
 });

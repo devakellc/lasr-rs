@@ -1,0 +1,38 @@
+[package]
+name = "lasrust-cli"
+description = "Command line of lasrust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lasrust"
+path = "src/main.rs"
+
+[features]
+default = ["remote"]
+# Network access (AR-4), forwarded to lasrust-engine.
+remote = ["lasrust-engine/remote"]
+
+[dependencies]
+# Without its default features, so that `--no-default-features` turns
+# `remote` off in the whole graph.
+lasrust-engine = { path = "../lasrust-engine", default-features = false }
+# QR-12: the parser of the command line. It has no dependency of its own.
+lexopt = "0.3"
+
+[dev-dependencies]
+# The HTTPS side of the test server (crates/lasrust-io/tests/test_server, VF-6),
+# which the tests of remote sources include, as in lasrust-io.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
+# Reads the corpus, lasR's golden results and what the program prints, as in the
+# tests of lasrust-engine.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+# Reads the tiles of the rasters that the tests write; lasrust-io brings it.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+
+[lints]
+workspace = true

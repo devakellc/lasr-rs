@@ -11,7 +11,7 @@
 # global encoding, the number of records and the offset to the point data
 # [hag.laz#records, hag.laz#header:global_encoding,
 # hag.laz#header:number_of_vlrs, hag.laz#header:offset_to_point_data]; V93:
-# the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes,
+# the version, LAS 1.2 in lasR and 1.4 in lasrust, which defines extra bytes,
 # and with it the header size and the offset to the point data
 # [hag.laz#header:version, hag.laz#header:header_size,
 # hag.laz#header:offset_to_point_data]

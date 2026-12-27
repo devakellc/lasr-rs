@@ -58,7 +58,7 @@ test-cppapi.R	test1 works	builds
 test-cppapi.R	test2 works	builds		
 test-crs.R	Object are assigned a CRS	gpkg:pass		
 test-crs.R	an invalid CRS does not silence the GDAL error messages	skipped	a gap of the front end: messages of GDAL come to R only from lasR's own library	Reason: the GDAL errors raised by lasR are not reported to R
-test-crs.R	set_crs fails with invalid epsg	text	EPSG code 12 is not in the EPSG table	another text: error: stage 3, 'set_crs': EPSG code 12 is not in the EPSG table of lasr-rs, which has no vertical CRS: give the WKT of the CRS (the test wants 'crs not found')
+test-crs.R	set_crs fails with invalid epsg	text	EPSG code 12 is not in the EPSG table	another text: error: stage 3, 'set_crs': EPSG code 12 is not in the EPSG table of lasrust, which has no vertical CRS: give the WKT of the CRS (the test wants 'crs not found')
 test-crs.R	set_crs fails with invalid wkt	text	malformed WKT at byte 3	another text: error: stage 3, 'set_crs': malformed WKT at byte 3: an opening bracket was expected (the test wants 'WKT string')
 test-crs.R	set_crs works with epsg	differs	FX-9: `-keep_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-keep_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-crs.R	set_crs works with wkt	differs	FX-9: `-keep_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-keep_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
@@ -74,7 +74,7 @@ test-edit.R	Edit attribute works	pass
 test-ept.R	EPT depth filtering works	pass		
 test-ept.R	EPT local read matches LAS source	pass		
 test-ept.R	EPT pipeline integration works	pass	no value: that the file is there	
-test-ept.R	EPT reader detects non-laszip dataType	pass		error: cannot read <tmp>/ept-bad/ept.json: its dataType is 'binary', and lasr-rs reads EPT datasets of laszip tiles only
+test-ept.R	EPT reader detects non-laszip dataType	pass		error: cannot read <tmp>/ept-bad/ept.json: its dataType is 'binary', and lasrust reads EPT datasets of laszip tiles only
 test-ept.R	EPT spatial query fetches only needed tiles	differs	V2: lasR writes the points of the tiles that lie outside the query	quad$npoints (`actual`) not equal to 18806 (`expected`). `actual`: 16294 `expected`: 18806 | quad2$npoints (`actual`) not equal to 23306 (`expected`). `actual`: 20244 `expected`: 23306
 test-ept.R	Multiple EPT endpoints produce an error	text	an EPT dataset is given twice; several others are read in one run (P7-3)	another text: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/ept-test-multi/ept.json is given twice, and its points would count twice (the test wants 'single EPT')
 test-filter.R	Filters errors	builds		
@@ -137,7 +137,7 @@ test-parallel_read.R	parallel decoding reads only the intervals of a LAX index, 
 test-parallel_read.R	parallel decoding returns the same points in the same order (LAS with LAX)	aside		
 test-parallel_read.R	parallel decoding returns the same points in the same order (LAZ)	aside		
 test-parallel_read.R	parallel decoding works with several files and a buffer	pass		
-test-parallel_read.R	the reader uses threads with concurrent-points only	differs	it looks for a message of lasR on the threads that decode; lasr-rs says none	any(grepl("Decoding with 2 threads", x)) is not TRUE `actual`: FALSE `expected`: TRUE
+test-parallel_read.R	the reader uses threads with concurrent-points only	differs	it looks for a message of lasR on the threads that decode; lasrust says none	any(grepl("Decoding with 2 threads", x)) is not TRUE `actual`: FALSE `expected`: TRUE
 test-pipelines.R	buffer tiles	gpkg:pass		
 test-pipelines.R	independent_files processes overlapping files separately	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-pipelines.R	normalize & dtm	pass		

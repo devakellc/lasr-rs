@@ -2,13 +2,13 @@
 """Tries a release binary and packs it, for the workflow of the releases.
 
     tools/release/pack.py <directory>    of the workspace on this machine, after
-                                         `cargo build --release --locked -p lasr-cli`
+                                         `cargo build --release --locked -p lasrust-cli`
     tools/release/pack.py --version      the version of the workspace
 
-The binary is started as a user would: `lasr version`, `lasr info` and a small `lasr
+The binary is started as a user would: `lasrust version`, `lasrust info` and a small `lasrust
 run` on a fixture. What it needs of the system is looked up in the file: on Linux no
 glibc later than GLIBC, on Windows no runtime of Visual C++, which not every machine
-has. The archive, `lasr-<version>-<system>.tar.gz` or `.zip`, holds one directory of
+has. The archive, `lasrust-<version>-<system>.tar.gz` or `.zip`, holds one directory of
 that name with the program, its license, the changelog, the notices of what it holds,
 which it prints itself, and those of the standard library of Rust, which come with the
 toolchain. The changelog names the documents by their addresses at the tag of the version. The
@@ -49,7 +49,7 @@ def version():
         cwd=ROOT,
     )
     metadata = json.loads(metadata)
-    found = [p["version"] for p in metadata["packages"] if p["name"] == "lasr-cli"]
+    found = [p["version"] for p in metadata["packages"] if p["name"] == "lasrust-cli"]
     return found[0], Path(metadata["target_directory"])
 
 
@@ -62,10 +62,10 @@ def try_out(program, number):
     """Starts it with each command, and gives the notices that it prints."""
     said = output(program, "version")
     print(said, end="")
-    expect("its version", said.startswith(f"lasr {number} (remote: on)\n"))
+    expect("its version", said.startswith(f"lasrust {number} (remote: on)\n"))
     fixtures = ROOT / "tests/data/synthetic/pdrf6"
     info = json.loads(output(program, "info", fixtures / "dataset.copc.laz", "--json"))
-    expect("lasr info", info["catalog"]["point_count"] == 3002)
+    expect("lasrust info", info["catalog"]["point_count"] == 3002)
     with tempfile.TemporaryDirectory() as directory:
         pipeline = Path(directory, "pipeline.json")
         stages = [
@@ -75,7 +75,7 @@ def try_out(program, number):
         ]
         pipeline.write_text(json.dumps({"pipeline": stages}), encoding="utf-8")
         result = json.loads(output(program, "run", pipeline, "--no-progress"))
-    expect("lasr run", result[0]["summary"]["npoints"] == 3002)
+    expect("lasrust run", result[0]["summary"]["npoints"] == 3002)
     notices = output(program, "version", "--licenses")
     # D13: the text of the bundled root certificates goes with every binary.
     text = "Community Data License Agreement - Permissive - Version 2.0"
@@ -132,13 +132,13 @@ def main():
         return
     system = SYSTEMS[platform.system(), platform.machine()]
     suffix = ".exe" if sys.platform == "win32" else ""
-    program = target / "release" / f"lasr{suffix}"
+    program = target / "release" / f"lasrust{suffix}"
     notices = try_out(program, number)
     look_into(program)
     toolchain = Path(output("rustc", "--print", "sysroot", cwd=ROOT).strip())
-    name = f"lasr-{number}-{system}"
+    name = f"lasrust-{number}-{system}"
     files = [
-        (f"lasr{suffix}", program.read_bytes(), True),
+        (f"lasrust{suffix}", program.read_bytes(), True),
         ("LICENSE", (ROOT / "LICENSE").read_bytes(), False),
         ("CHANGELOG.md", changelog(number), False),
         ("THIRD-PARTY-NOTICES.txt", notices.encode("utf-8"), False),

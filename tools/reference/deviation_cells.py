@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the raster cells in which lasr-rs is expected to differ from lasR.
+"""List the raster cells in which lasrust is expected to differ from lasR.
 
 Runs inside the reference image (see run.sh), after run_corpus.py and before
 golden.py:

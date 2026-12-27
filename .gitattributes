@@ -4,8 +4,8 @@ tests/data/** -text
 tests/golden/** -text
 tests/corpus/** -text
 # The certificates of the test server and the script that makes them.
-crates/lasr-io/tests/test_server/tls/** -text
+crates/lasrust-io/tests/test_server/tls/** -text
 # The seeds of the fuzz targets that no fixture gives.
 fuzz/seeds/** -text
 # The licenses of the dependencies, as a script writes them and the program holds them.
-crates/lasr-cli/licenses/** -text
+crates/lasrust-cli/licenses/** -text

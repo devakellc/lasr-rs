@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes tests/golden/geotiff_read: GeoTIFF files made by GDAL in each layout
-and compression that the reader of lasr-rs reads (spec IO-59; plan P3a-3), some
+and compression that the reader of lasrust reads (spec IO-59; plan P3a-3), some
 that it refuses, and in gdal.json what GDAL reads from them.
 
 Run inside the reference image, through run.sh:
@@ -225,7 +225,7 @@ def made(out: Path) -> dict:
         ds.GetRasterBand(2).WriteArray(np.full((3, 3), 5.0), 20, 17)
     add("sparse_but_one", [*sparse, "COMPRESS=DEFLATE", "INTERLEAVE=BAND"],
         nodata=-9999.0, fill=False, finish=one)
-    # GDAL gives 0 there, and lasr-rs no data.
+    # GDAL gives 0 there, and lasrust no data.
     add("sparse_without_no_data", sparse, fill=False, bands=1)
     # Where the cells lie.
     add("oblong", place=(0.25, 0.1, 0.0, -7.3, 0.0, -0.3), bands=1)

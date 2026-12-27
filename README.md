@@ -1,7 +1,7 @@
-# lasr-rs
+# lasrust
 
 A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud processing
-engine in Rust.
+engine in Rust. Until version 0.1.0 it was called lasr-rs, and its program `lasr`.
 
 It reads tiles of points, as LAS, LAZ, COPC or EPT, on disk or from a server, and
 runs a pipeline of stages over them: find noise and the ground, make terrain and
@@ -16,7 +16,7 @@ lasR.
 A release has one archive for each platform: Linux on x86-64 and arm64, macOS on
 arm64 and Windows on x86-64. Take it from the
 [releases](https://github.com/devakellc/lasr-rs/releases), with the file
-`SHA256SUMS`, unpack it, and put `lasr` where your shell finds it. It is one
+`SHA256SUMS`, unpack it, and put `lasrust` where your shell finds it. It is one
 file that needs nothing else installed; on Linux it needs glibc 2.35 or later
 (Ubuntu 22.04, Debian 12). On an older Linux, such as RHEL 8 or 9 or Debian 11,
 build it from source there, as below; `ldd --version` prints the version of
@@ -24,11 +24,11 @@ glibc.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf lasr-VERSION-linux-x86_64.tar.gz
+tar -xzf lasrust-VERSION-linux-x86_64.tar.gz
 ```
 
 The programs are not signed. macOS refuses to start one that a browser fetched
-until `xattr -d com.apple.quarantine lasr` has removed its mark; Windows asks
+until `xattr -d com.apple.quarantine lasrust` has removed its mark; Windows asks
 once.
 
 ### From source
@@ -40,7 +40,7 @@ needs too):
 ```sh
 git clone https://github.com/devakellc/lasr-rs
 cd lasr-rs
-cargo build --release      # the program is target/release/lasr
+cargo build --release      # the program is target/release/lasrust
 ```
 
 `--no-default-features` builds it without network access and without the C
@@ -63,9 +63,9 @@ the ground points of a directory of LAS and LAZ files:
 ```
 
 ```sh
-lasr info tiles/                                # what the headers say
-lasr plan pipeline.json                         # what a run would read, and how
-lasr run pipeline.json --memory 4G > result.json
+lasrust info tiles/                                # what the headers say
+lasrust plan pipeline.json                         # what a run would read, and how
+lasrust run pipeline.json --memory 4G > result.json
 ```
 
 This one cuts the same files into chunks of 50 m and writes a LAZ file of each
@@ -88,17 +88,17 @@ warnings and errors go to standard error. The exit status is 0 when all went
 well, 1 when the run or a chunk failed, and 2 when the pipeline is refused.
 
 [docs/pipelines.md](docs/pipelines.md) is the guide: from a wish to the stages,
-recipes, what the warnings mean, and every stage with its keys. `lasr help`
+recipes, what the warnings mean, and every stage with its keys. `lasrust help`
 lists the options. `--memory` is what a run plans with, not a limit that holds:
 the process can take more, and says so at the end of the run when it did.
 
-`lasr info` prints the headers of LAS, LAZ and COPC files, of the files of
+`lasrust info` prints the headers of LAS, LAZ and COPC files, of the files of
 directories, virtual point clouds and EPT datasets, on this machine, over HTTP
 or on S3, with `--json` for scripts:
 
 ```sh
-lasr info tiles/ --json
-lasr info s3://bucket/tiles.vpc
+lasrust info tiles/ --json
+lasrust info s3://bucket/tiles.vpc
 ```
 
 A file or a directory that is missing or cannot be read is named on standard
@@ -109,7 +109,7 @@ error and does not hide the others; the exit status is then 1.
 - [Pipelines](docs/pipelines.md): how to write one, recipes, and every stage.
 - [Results](docs/results.md): the result and the report of a run, for programs
   that read them.
-- [C interface](docs/c-interface.md): lasr-rs as a library, for programs in C and
+- [C interface](docs/c-interface.md): lasrust as a library, for programs in C and
   in languages that call C.
 - [Changelog](CHANGELOG.md): what a release has, and what differs from lasR.
 - [Specification](docs/spec.md): what is built, as numbered requirements.
@@ -127,7 +127,7 @@ rustup installs it on first use, or with `rustup toolchain install` run in the
 repository. No system library is needed.
 
 ```sh
-cargo build --release          # the binary is target/release/lasr
+cargo build --release          # the binary is target/release/lasrust
 cargo test --workspace
 cargo test --workspace --no-default-features   # without network access
 cargo fmt --all --check
@@ -159,7 +159,7 @@ python3 tools/data/fetch.py                  # the large files, into data/
 
 ## License
 
-GPL-3, see [LICENSE](LICENSE). lasr-rs is a port of lasR, which is distributed
+GPL-3, see [LICENSE](LICENSE). lasrust is a port of lasR, which is distributed
 under the same license. [THIRD_PARTY.md](THIRD_PARTY.md) lists what was
-translated from other projects, and `lasr version --licenses` prints the
+translated from other projects, and `lasrust version --licenses` prints the
 licenses of the libraries that a program holds.

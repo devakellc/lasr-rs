@@ -9,14 +9,14 @@ a value, how many have one in one raster alone, how many differ by more than a p
 100,000, as the tests of the corpus allow, how many by more than 1 mm, which the exit
 of phase 3 counts for a DTM, and by how much at most; the bytes of each file; and the
 seconds of CPU that GDAL takes to write the cells of OURS as each of the two files is
-compressed, the median of three: lasr-rs writes Deflate, level 6, and lasR ZSTD, level 9.
+compressed, the median of three: lasrust writes Deflate, level 6, and lasR ZSTD, level 9.
 
 With the tiles of a `max` raster made file by file it also says how many of the cells
 that differ, by either measure, V21 of the specification does not explain. lasR moves a
 point on the south or the east edge of a file, when that is a line of the grid, into the
 last row or column of the file. So beside such an edge, and nowhere else, lasR's value
 may be the higher one before the line and the lower one behind it. This goes by place and
-by sign, not by size: a fault of lasr-rs there with the same sign would pass, so that the
+by sign, not by size: a fault of lasrust there with the same sign would pass, so that the
 rows beside an edge are to be held against the points themselves.
 """
 
