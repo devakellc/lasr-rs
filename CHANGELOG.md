@@ -12,6 +12,8 @@ when something that worked changes.
   under higher crowns too; and `random_walker`, another way to find crowns.
 - The `reader` takes polygons with holes, `aoi`, as the `reader_polygons` of that
   fork, and a `chunk` with them.
+- A run reads several EPT datasets, and EPT datasets together with LAS and LAZ
+  files.
 
 ## 0.1.0 (2026-12-26)
 

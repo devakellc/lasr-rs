@@ -1,8 +1,8 @@
 //! The catalog of the sources of a run (5.8, IO-43 to IO-47, DM-39): what is
 //! known of each source before a point is read.
 //!
-//! [`Catalog::build`] takes the inputs of a run, which are files and
-//! directories, or one `.vpc` file, or the `ept.json` of one EPT dataset. The
+//! [`Catalog::build`] takes the inputs of a run, which are files, directories
+//! and the `ept.json` of EPT datasets, or one `.vpc` file. The
 //! headers of files are read when the catalog is built; the files of a `.vpc`
 //! file are not opened, unless the VPC does not say where they are or how many
 //! points they hold, without which there is no catalog (lasR opens a file
@@ -66,10 +66,22 @@ pub struct Catalog {
     bounds: BoundingBox,
     point_count: Option<u64>,
     warnings: Mutex<Gathered>,
+    told: Mutex<Told>,
     /// The VPC the catalog was read from, when a redirect answered it.
     redirected: Option<String>,
     /// Whether the headers of the records of each file are kept.
     records: bool,
+}
+
+/// The warnings that [`Catalog::warnings`] gave, whose places stay: the datasets go on
+/// giving some while they are read.
+#[derive(Debug, Default)]
+struct Told {
+    all: Vec<Warning>,
+    /// How many of them are the catalog's own,
+    own: usize,
+    /// and how many of each dataset.
+    of_datasets: Vec<usize>,
 }
 
 /// What [`Catalog::build_with`] is told beside the inputs.
@@ -334,8 +346,8 @@ fn file_error(path: &Path, error: io::Error) -> Error {
 }
 
 impl Catalog {
-    /// The catalog of the inputs of a run (IO-43): files and directories, or
-    /// one `.vpc` file, or one `ept.json`. The headers of files are read; no
+    /// The catalog of the inputs of a run (IO-43): files, directories and
+    /// `ept.json`, or one `.vpc` file. The headers of files are read; no
     /// point is.
     ///
     /// The order is that of the inputs; the `.las` and `.laz` files of a
@@ -351,13 +363,14 @@ impl Catalog {
     ///
     /// # Errors
     ///
-    /// An input that does not exist or is of no known type; a `.vpc` file or
-    /// an `ept.json` with any other input; a source that cannot be read, whose
+    /// An input that does not exist or is of no known type; a `.vpc` file
+    /// with any other input; a source that cannot be read, whose
     /// error names it, or whose header declares bounds that are none; a
     /// `.vpc` file that is malformed; no source at all, or none with points.
     /// A remote directory. Those of [`EptDataset::open`]. Of
     /// several files at fault, the first in catalog order, whatever the order
-    /// in which remote ones answer; [`Error::Cancelled`] when the run is
+    /// in which remote ones answer, and only then of several datasets;
+    /// [`Error::Cancelled`] when the run is
     /// cancelled ([`ByteSources::cancel`]).
     ///
     /// Remote headers are waited for: a thread of the computation pool never
@@ -590,13 +603,25 @@ impl Catalog {
     /// ([`EptDataset::warnings`]) are among them, also those of the tiles
     /// read since.
     pub fn warnings(&self) -> Vec<Warning> {
-        let mut warnings = self.gathered().kept().to_vec();
-        // The catalog of a dataset has no other source, whose warnings could
-        // come before these later.
-        for dataset in self.sources.iter().filter_map(CatalogSource::ept) {
-            warnings.extend(dataset.kept_warnings());
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let Told {
+            all,
+            own,
+            of_datasets,
+        } = &mut *told;
+        let mut add = |from: &mut usize, kept: &[Warning]| {
+            all.extend(kept.iter().skip(*from).cloned());
+            *from = kept.len().max(*from);
+        };
+        add(own, self.gathered().kept());
+        let datasets = self.sources.iter().filter_map(CatalogSource::ept);
+        for (index, dataset) in datasets.enumerate() {
+            if of_datasets.len() == index {
+                of_datasets.push(0);
+            }
+            add(&mut of_datasets[index], &dataset.kept_warnings());
         }
-        warnings
+        all.clone()
     }
 
     /// What is counted over the sources known so far: for each kind of
@@ -1050,26 +1075,21 @@ impl Builder {
             errors.push(error);
         }
         let alone = |kind| kinds.contains(&kind) && inputs.len() > 1;
-        if alone(Input::Vpc) || alone(Input::Ept) {
+        if alone(Input::Vpc) {
             return Err(Error::Catalog {
-                reason: "a .vpc file or an ept.json is the only input of a run: it cannot be \
-                         mixed with files, directories or another one"
+                reason: "a .vpc file is the only input of a run: it cannot be mixed with files, \
+                         directories, EPT datasets or another one"
                     .into(),
             });
         }
-        match (inputs, &kinds[..]) {
-            ([location], [Input::Vpc]) => {
-                return Self::from_vpc(location, sources, options.records, goes_on);
-            }
-            ([location], [Input::Ept]) => {
-                return Self::from_ept(location, sources, options, goes_on);
-            }
-            _ => {}
+        if let ([location], [Input::Vpc]) = (inputs, &kinds[..]) {
+            return Self::from_vpc(location, sources, options.records, goes_on);
         }
         let mut files = Vec::new();
-        // The directories that are left out, each with the number of files
-        // that come before it.
-        let mut unlisted = Vec::new();
+        // The datasets, and the directories that are left out with their errors, each
+        // with the number of files that come before it.
+        let mut others = Vec::new();
+        let mut datasets = HashMap::new();
         // Those that a directory holds, whose names are no one's typing.
         let mut listed = HashSet::new();
         let mut beside_files = None;
@@ -1078,7 +1098,7 @@ impl Builder {
                 (Input::Directory, Location::Local(path)) => {
                     let found = match error.map_or_else(|| list(path), Err) {
                         Err(error) if goes_on => {
-                            unlisted.push((files.len(), location.clone(), error));
+                            others.push((files.len(), location.clone(), Some(error)));
                             continue;
                         }
                         found => found?,
@@ -1093,6 +1113,18 @@ impl Builder {
                     files.extend(found.map(|file| Location::Local(path.renamed(|_| file))));
                 }
                 (Input::File, _) => files.push(location.clone()),
+                (Input::Ept, _) => {
+                    // One that is not there says so when it is opened.
+                    if let Ok(identity) = header::identity(location)
+                        && let Some(first) = datasets.insert(identity, location)
+                    {
+                        return Err(Error::SameFile {
+                            first: first.to_string(),
+                            second: location.to_string(),
+                        });
+                    }
+                    others.push((files.len(), location.clone(), None));
+                }
                 _ => {}
             }
         }
@@ -1120,10 +1152,17 @@ impl Builder {
             ept: beside_files,
             ..Self::default()
         };
-        let mut unlisted = unlisted.into_iter().peekable();
+        let mut others = others.into_iter().peekable();
+        let other = |builder: &mut Self, location: Location, error| match error {
+            Some(error) => {
+                builder.leave_unread(location, error);
+                Ok(())
+            }
+            None => builder.add_ept(location, sources, options, goes_on),
+        };
         for (index, (location, header)) in files.into_iter().zip(headers).enumerate() {
-            while let Some((_, directory, error)) = unlisted.next_if(|(at, ..)| *at == index) {
-                builder.leave_unread(directory, error);
+            while let Some((_, location, error)) = others.next_if(|(at, ..)| *at == index) {
+                other(&mut builder, location, error)?;
             }
             let header = match header {
                 Some(Ok(header)) => header,
@@ -1148,58 +1187,58 @@ impl Builder {
                 })
             })?;
         }
-        for (_, directory, error) in unlisted {
-            builder.leave_unread(directory, error);
+        for (_, location, error) in others {
+            other(&mut builder, location, error)?;
         }
         Ok(builder)
     }
 
-    /// The catalog of an EPT dataset (IO-37): one source, with everything
+    /// Adds an EPT dataset (IO-37): one source, with everything
     /// known. Its bounds are those of IO-42, which hold no more than numbers
     /// in order once `ept.json` was read. A panic is an error that names the
     /// tile or the `ept.json` (EN-43).
-    fn from_ept(
-        location: &Location,
+    fn add_ept(
+        &mut self,
+        location: Location,
         sources: &ByteSources,
         options: CatalogOptions,
         goes_on: bool,
-    ) -> Result<Self, Error> {
-        let mut builder = Self::default();
-        let opened = guarded(location, || {
-            if let Location::Local(path) = location {
+    ) -> Result<(), Error> {
+        let opened = guarded(&location, || {
+            if let Location::Local(path) = &location {
                 header::regular(path)?;
             }
-            let dataset = EptDataset::open_unless_empty(sources, location, options.missing)?;
+            let dataset = EptDataset::open_unless_empty(sources, &location, options.missing)?;
             dataset
                 .map(|dataset| Ok((SourceHeader::of_ept(&dataset, options.records)?, dataset)))
                 .transpose()
         });
         let opened = match opened {
             Err(error) if goes_on && !error.ended_run() => {
-                builder.leave_unread(location.clone(), error);
-                return Ok(builder);
+                self.leave_unread(location, error);
+                return Ok(());
             }
             opened => opened?,
         };
         match opened {
-            None => builder.leave_out(location.clone()),
-            Some((header, dataset)) => {
-                builder.push(location.clone(), header.point_count, |location| {
-                    Ok(CatalogSource {
-                        bounds: header.horizontal(&location)?,
-                        location,
-                        point_count: header.point_count,
-                        is_counted: false,
-                        declared_z: None,
-                        declared_crs: None,
-                        declared_index: None,
-                        header: OnceLock::from(header),
-                        ept: Some(Box::new(dataset)),
-                    })
-                })?;
+            None => {
+                self.leave_out(location);
+                Ok(())
             }
+            Some((header, dataset)) => self.push(location, header.point_count, |location| {
+                Ok(CatalogSource {
+                    bounds: header.horizontal(&location)?,
+                    location,
+                    point_count: header.point_count,
+                    is_counted: false,
+                    declared_z: None,
+                    declared_crs: None,
+                    declared_index: None,
+                    header: OnceLock::from(header),
+                    ept: Some(Box::new(dataset)),
+                })
+            }),
         }
-        Ok(builder)
     }
 
     /// The catalog of a `.vpc` file (IO-46).
@@ -1444,6 +1483,7 @@ impl Builder {
             bounds,
             point_count,
             warnings: Mutex::new(self.warnings),
+            told: Mutex::default(),
             redirected: self.redirected,
             records,
         })

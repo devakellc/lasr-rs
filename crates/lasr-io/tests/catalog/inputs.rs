@@ -286,9 +286,8 @@ fn inputs_that_do_not_mix() {
         [&las, &vpc],
         [&vpc, &vpc],
         [&tiles, &vpc],
-        [&ept, &las],
-        [&ept, &ept],
         [&ept, &vpc],
+        [&vpc, &ept],
         [&bad, &vpc],
     ] {
         let message = refused(&inputs);

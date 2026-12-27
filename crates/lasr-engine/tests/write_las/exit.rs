@@ -244,7 +244,7 @@ fn the_files_of_a_run_have_the_same_bytes_from_every_kind_of_source() {
     let mut of_kinds = BTreeMap::new();
     for kind in KINDS {
         let directory = directory();
-        // A dataset is the only input of its run.
+        // The chunks of datasets have one name, which two files cannot share.
         let joined = [in_one(&data)];
         let data = if kind == Kind::Ept {
             &joined[..]
