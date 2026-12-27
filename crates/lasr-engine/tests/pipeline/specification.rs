@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-pub(super) const OF_LATER: [&str; 29] = [
+pub(super) const OF_LATER: [&str; 30] = [
     "write_cog",
     "hulls",
     "local_maximum",
@@ -62,6 +62,7 @@ pub(super) const OF_LATER: [&str; 29] = [
     "random_walker",
     "multichm",
     "transform_crs",
+    "write_vpc",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -74,6 +75,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "remove_attributes" => json!({"names": ["Intensity"]}),
         "keep_attributes" => json!({"keep": ["Intensity"]}),
         "set_crs" | "transform_crs" => json!({"epsg": 26917}),
+        "write_vpc" => json!({"output": "a.vpc"}),
         "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
         "rasterize" => json!({"res": 1, "method": "max"}),
         "write_las" => json!({"output": "a.las"}),
@@ -203,14 +205,14 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 48,
-        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5 and four of phase 7"
+        supported, 49,
+        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5 and five of phase 7"
     );
-    assert_eq!(refused.len(), 5, "{refused:?}");
+    assert_eq!(refused.len(), 4, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
-    for name in ["write_vpc", "write_pcd", "aggregate", "callback", "xptr"] {
+    for name in ["write_pcd", "aggregate", "callback", "xptr"] {
         assert!(refused.iter().any(|r| r == name), "{name}");
     }
 }
@@ -232,9 +234,8 @@ fn what_the_messages_of_unsupported_stages_say() {
         assert!(!message.contains("change every point"), "{message}");
     }
     assert_eq!(
-        refused(json!({"algoname": "write_vpc"})),
-        "stage 2, 'write_vpc' is not supported: it is deferred to a later version (it needs the \
-         footprints of the files in WGS 84)"
+        refused(json!({"algoname": "write_pcd"})),
+        "stage 2, 'write_pcd' is not supported: it is deferred to a later version (PCD files)"
     );
     assert_eq!(
         refused(json!({"algoname": "callback"})),
@@ -252,7 +253,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "write_vpc"}]))).contains("later version"));
+    assert!(refusal(&document(json!([{"algoname": "write_pcd"}]))).contains("later version"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are

@@ -1069,6 +1069,8 @@ pub(super) fn outputs(
                 OutputName::new(owner, output)?
             } else if is_points {
                 OutputName::of_las(owner, output)?
+            } else if matches!(stage.operation(), Operation::WriteVpc { .. }) {
+                OutputName::new(owner, output)?
             } else {
                 OutputName::of_vectors(owner, output)?
             };

@@ -443,6 +443,11 @@ impl Url {
         self.query.as_deref().is_some_and(|query| !query.is_empty())
     }
 
+    /// Whether the URL holds a name or a password before its host, which it never prints.
+    pub fn has_user_info(&self) -> bool {
+        self.userinfo.is_some()
+    }
+
     /// The URL of a redirect's `Location`, resolved against this URL as RFC
     /// 3986 section 5.2 says: it carries its own query string, or this URL's
     /// when it has neither path nor query string.

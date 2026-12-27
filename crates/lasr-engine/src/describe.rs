@@ -93,6 +93,8 @@ pub enum Product {
     Vectors(Files),
     /// A file of points: one for the run, or one for each chunk.
     Points(Files),
+    /// A file that lists those of the run (ST-43).
+    Catalog,
 }
 
 /// How the output of a stage is cut into files (EN-34).
@@ -792,6 +794,7 @@ fn sides(
         | Operation::Hulls
         | Operation::LocalMaximum { .. }
         | Operation::WriteCog { .. }
+        | Operation::WriteVpc { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
@@ -1205,6 +1208,10 @@ impl Description {
             Operation::WriteCog { .. } => {
                 d.product = Product::Raster(files);
                 d.result_key = Some("write_cog");
+            }
+            Operation::WriteVpc { .. } => {
+                d.product = Product::Catalog;
+                d.result_key = Some("write_vpc");
             }
             Operation::SamplingVoxel { res, .. } => {
                 // A random order is made of all three.

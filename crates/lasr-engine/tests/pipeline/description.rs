@@ -92,7 +92,7 @@ fn the_traits_are_those_of_the_specification() {
             }
         }
     }
-    assert_eq!(seen, 17);
+    assert_eq!(seen, 18);
 }
 
 /// EN-26: every stage of the table of 8.1, in the forms that matter. A new one has to
@@ -100,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 53] = [
+    let table: [(&str, Value, bool); 54] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("transform_crs", json!({"epsg": 4326}), true),
@@ -134,6 +134,7 @@ fn which_stages_lead_in_a_loaded_run() {
         ("load_raster", json!({}), true),
         // Done with before the chunks begin.
         ("write_lax", json!({}), true),
+        ("write_vpc", json!({}), true),
         ("focal", json!({}), false),
         ("pit_fill", json!({}), false),
         ("spikefree", json!({"res": 1}), false),

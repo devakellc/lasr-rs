@@ -955,6 +955,21 @@ pub fn write_lax(embedded: bool, overwrite: bool) -> Result {
     })
 }
 
+/// Lists the files of the run in a virtual point cloud, a `.vpc` file (ST-43): by their
+/// places from its directory or with `absolute_path` by their full ones, and with the date
+/// of their header or with `use_gpstime` that of their first point.
+///
+/// # Errors
+///
+/// No output, or one that is no `.vpc` or that has a tag.
+pub fn write_vpc(ofile: &str, absolute_path: bool, use_gpstime: bool) -> Result {
+    let operation = Operation::WriteVpc {
+        absolute_path,
+        use_gpstime,
+    };
+    Stage::new(operation, Vec::new(), ofile)
+}
+
 /// Does nothing but ask for points, for tests.
 ///
 /// # Errors

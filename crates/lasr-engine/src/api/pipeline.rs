@@ -243,6 +243,8 @@ pub enum Makes {
     Raster,
     /// Files of points.
     Points,
+    /// A list of the files of the run.
+    Catalog,
 }
 
 impl Makes {
@@ -258,6 +260,7 @@ impl Makes {
             Self::Features => "features",
             Self::Raster => "raster",
             Self::Points => "points",
+            Self::Catalog => "catalog",
         }
     }
 
@@ -273,6 +276,7 @@ impl Makes {
             Product::Vectors(files) => (Self::Features, files != Files::None),
             Product::Raster(files) => (Self::Raster, files != Files::None),
             Product::Points(files) => (Self::Points, files != Files::None),
+            Product::Catalog => (Self::Catalog, true),
         }
     }
 }

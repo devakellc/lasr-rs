@@ -1872,8 +1872,8 @@ sample files of lasR.
 | P7-3 | Several EPT datasets in one run, and EPT with files | IO-37, IO-43 | A run over two datasets that share a border has each point once, and is that over the same points in files. *Built* |
 | P7-4 | Runs that go on after a stop | EN-51 | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended. *Built* |
 | P7-5 | `transform_crs`, in Rust alone (D5) | FX-39, ST-42 | Places are those of PROJ within 1 mm for the projections that are supported, and any other is refused by name. Files, rasters and triangulations are those of the fork on its sample files, but for V491 to V494. *Built* |
-| P7-6 | `write_vpc` | | Answers OQ-12. GDAL and QGIS open the file |
-| P7-7 | The smaller changes of the fork, one by one | | Each is here, or has a reason not to be |
+| P7-6 | `write_vpc` | ST-43 | Answers OQ-12. GDAL opens the file, and the fork counts the points of the files in it. Boxes and places are those of the fork on its sample files, but for V491 and V495 to V497. *Built*; QGIS was not tried |
+| P7-7 | The smaller changes of the fork, one by one | DM-37 | Each is here, or has a reason not to be. New is a `wkt` of codes, such as `EPSG:26917+5703`. Runs of 2026-12-27 showed that the others were here before: a triangulation used after its points changed (#270), queries beside the data, metrics of no points and metrics named twice, extra bytes with an undeclared scale, missing attributes of `edit_attribute` (#243), ground points on a line or at one place (#267), a fractional `buffer` without `build_catalog`, names that `independent_files` would write twice. What concerns R, Python and `read_cloud` has no place in lasr-rs. *Built* |
 
 ## 12. Traceability
 
@@ -1970,6 +1970,7 @@ exits.
 | ST-21, ST-22 | P3b-3a: `focal_is_the_plain_one`, `pit_fill_is_the_plain_one` and `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`; the stages P3b-6: `chunks_give_what_the_kernel_makes_of_the_whole` in `rasters/filtered.rs` of `lasr-engine` |
 | ST-23 | P3c-1b: `the_random_order_is_that_of_the_run_and_the_stage`, `a_choice_that_depends_on_the_chunks_is_a_warning` and, for an attribute that is not there, `what_a_stage_on_cells_cannot_do_is_told` in `points/cells.rs` |
 | FX-39, ST-42 | P7-5: `transform.rs` of `lasr-core`, against tables made by PROJ 9.4.0; `motion.rs` of `lasr-algo`; `transform_crs.rs` of `lasr-cli` |
+| ST-43 | P7-6: `write_vpc.rs` of `lasr-cli` and of the stage |
 | ST-41 | P7-2: `pipeline/area.rs` and `random_areas_follow_the_rules_written_out` of `lasr-engine`, and its `engine/area.rs` |
 | AL-6 to AL-8 | P3b-2 |
 | AL-9 | P3b-3b |

@@ -228,7 +228,12 @@ impl Stage {
                 copc.get_or_insert_default();
             }
         }
-        if matches!(operation, Operation::WriteCog { .. }) {
+        let of_run: &[&str] = match operation {
+            Operation::WriteCog { .. } => &[".tif", ".tiff"],
+            Operation::WriteVpc { .. } => &[".vpc"],
+            _ => &[],
+        };
+        if !of_run.is_empty() {
             if output.is_empty() {
                 return Err(refused("`output`, the file to write, is missing".into()));
             }
@@ -236,8 +241,10 @@ impl Stage {
                 let reason = "`output` can hold no * and no tag: a run writes one file";
                 return Err(refused(reason.into()));
             }
-            if !ends_with(output, ".tif") && !ends_with(output, ".tiff") {
-                return Err(refused("`output` must end with `.tif` or `.tiff`".into()));
+            if !of_run.iter().any(|end| ends_with(output, end)) {
+                let ends: Vec<_> = of_run.iter().map(|end| format!("`{end}`")).collect();
+                let reason = format!("`output` must end with {}", ends.join(" or "));
+                return Err(refused(reason));
             }
         }
         Ok(Self {
@@ -564,6 +571,13 @@ pub enum Operation {
         /// Whether they are put in that order.
         spatial: bool,
     },
+    /// `write_vpc` (ST-43): the files of the run in a virtual point cloud.
+    WriteVpc {
+        /// Whether the files are listed by their full paths.
+        absolute_path: bool,
+        /// Whether the date of a file is that of its first point.
+        use_gpstime: bool,
+    },
     /// `write_lax` (ST-37): the spatial indexes of the files of the run.
     WriteLax {
         /// Whether that of a LAZ file goes into the file.
@@ -760,6 +774,7 @@ impl Operation {
             Self::KeepLatest { .. } => "keep_latest",
             Self::ClassifyWithIvf { .. } => "classify_with_ivf",
             Self::Sort { .. } => "sort",
+            Self::WriteVpc { .. } => "write_vpc",
             Self::WriteLax { .. } => "write_lax",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
@@ -793,6 +808,7 @@ impl Operation {
             | Self::SetCrs { .. }
             | Self::StopIf(_)
             | Self::WriteLax { .. }
+            | Self::WriteVpc { .. }
             | Self::Focal { .. }
             | Self::PitFill { .. }
             | Self::LoadRaster { .. }
@@ -849,6 +865,7 @@ impl Operation {
                 self,
                 Self::WriteLas { .. }
                     | Self::WriteCog { .. }
+                    | Self::WriteVpc { .. }
                     | Self::Hulls
                     | Self::Triangulate { .. }
                     | Self::LocalMaximum { .. }

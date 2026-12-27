@@ -329,6 +329,7 @@ fn may_go_on(plan: &ReadPlan<'_>) -> Result<(), String> {
             | Operation::ClassifyWithPtd { .. }
             | Operation::WriteLas { .. }
             | Operation::WriteCog { .. }
+            | Operation::WriteVpc { .. }
             | Operation::SamplingVoxel { .. }
             | Operation::SamplingPixel { .. }
             | Operation::SamplingPoisson { .. }

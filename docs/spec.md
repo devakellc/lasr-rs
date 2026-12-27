@@ -45,8 +45,7 @@ are not used.
 - R and Python bindings (section 13 keeps the door open).
 - GeoPackage and any other SQLite-based format.
 - Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
-  has come after 0.1.0 without them (D482). `write_vpc` waits for the footprint
-  of every file in WGS 84 (OQ-12); reading such files is in scope.
+  has come after 0.1.0 without them (D482), and with it `write_vpc` (ST-43).
 - Stages that run user code (`callback`, `aggregate`), the in-memory readers
   (R data frame, external pointer) and the Drawflow JSON dialect.
 - PCD files, Google Cloud Storage and Azure Blob Storage (deferred, not
@@ -1340,7 +1339,10 @@ coordinates as they are (D4).
   parsed, or is longer than is parsed (D75), is an error at plan time too, as
   lasR fails on one that GDAL cannot import. A code beside a WKT need not be in
   the table: it is the one reported, with the same warning when the root of the
-  WKT carries another (D209).
+  WKT carries another (D209). In the place of the WKT can stand `EPSG:26917`, the
+  same as the code, or `EPSG:26917+5703`, a horizontal code of the table and that
+  of the heights, as GDAL and lasR take them. The table can check of the second
+  only that it is not one of its own. This holds for `transform_crs` too.
 - **DM-38.** A writer that needs a WKT string (a LAS file of format 6 or more,
   a COPC file) when none is known MUST fail before reading with a message
   that says so and asks for `set_crs` with WKT. No WKT is known for a CRS
@@ -5886,7 +5888,7 @@ this document says otherwise.
 | `random_walker` | `random_walker` of the fork | 7 | Built |
 | `multichm` | `multichm` of the fork | 7 | Built |
 | `transform_crs` | `transform_crs` of the fork | 7 | Built; no grids, heights stay (D482) |
-| `write_vpc` | `write_vpc` | Deferred | Needs footprints in WGS 84 (OQ-12) |
+| `write_vpc` | `write_vpc` | 7 | Built; answers OQ-12 |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
 | `aggregate`, `callback`, `xptr`, data-frame reader | same | Not planned | They run R or Python code |
 
@@ -5909,6 +5911,7 @@ is an execution detail and does not change results.
 | `add_attribute`, `remove_attribute(s)`, `add_rgb`, `remove_rgb` | yes | yes | 0 | none |
 | `set_crs` | yes | no | 0 | none |
 | `transform_crs` | yes | yes | 0 | none |
+| `write_vpc` | yes | no | 0 | `write_vpc` |
 | `stop_if` | yes | no | 0 | none |
 | `nothing` | when `stream` is set and `loop` is not | when `read`, `stream` or `loop` is set | 0 | none |
 | `rasterize` | under FX-13 | yes | FX-15 when it cannot stream | `rasterize` |
@@ -7080,6 +7083,32 @@ The kernels are those of 7.8. None of these stages can stream.
     as wide in the coordinates that are read as the need of the stage is at most
     there. The area of `summarise` is that of the chunk times the change of area
     in its middle.
+- **ST-43.** `write_vpc` lists the sources of the run in a `.vpc` file, which
+  IO-46 reads. It is one file for the run, written after the last chunk, and needs
+  no points. What stages do to the points does not change it.
+  - *Each source* is an item of STAC 1.0.0 with the extensions pointcloud 2.0.0
+    and projection 1.1.0, in the order of the catalog, all of them, also those
+    that no chunk reads. `id` is the name of the file without `.las`, `.laz` or
+    `.copc.laz`. `pc:count`, `proj:bbox` (six numbers, as exact as `f64`) and
+    `index:indexed` are those of the catalog; with a `write_lax` in the pipeline
+    all are indexed.
+  - *CRS.* That of a `set_crs` before the stage, else that of each file:
+    `proj:wkt2` holds its WKT, of whichever version, and `proj:epsg` its code. Of
+    one known by two codes there is the horizontal one alone.
+  - *Places.* `geometry` is the four corners of the box in WGS 84 by FX-39, and
+    `bbox` the box of these with the heights in metres, which are not taken to the
+    ellipsoid. A file without points has a `geometry` of `null` and no box.
+  - *Names.* `href` is `./` and the way from the directory of the list, links of
+    directories followed; with `absolute_path`, between two drives and for a
+    remote file it is the full name.
+  - *Dates.* `datetime` is the day of the creation in the header, whose first is
+    1, and `0001-01-01` without a year. With `use_gpstime` it is the day of the GPS
+    time of the first point; where the times are of the week, or the first is 0,
+    that of the header, and a warning counts the files.
+  - *Errors before a point is read.* An EPT dataset; a source without a CRS, or
+    with one from which FX-39 has no way to WGS 84; a URL with a query or a
+    password (IO-4); a `transform_crs` before the stage, which the files know
+    nothing of; an `output` that does not end with `.vpc`, or has a tag.
 
 ## 9. Command line
 
@@ -7628,7 +7657,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V8 | A chunk overwrites the cells it shares with its neighbours, no-data included; with buffer 0 those cells miss points and depend on the order of writing | Shared cells are reduced or agree (DM-32) | A chunked run equals an unchunked one, but for what DM-32 names. A cell of several queries is lasR's last, here that of the earliest with a value, and without a buffer `max`, `min` and `count` take the points of all of them (D394, D403) |
 | V9 | The LAS reader accepts every LAStools flag; the EPT reader ignores all but `-depth`; other stages ignore flags | A documented subset, for every source; other uses are errors (7.2) | LASlib is not used |
 | V10 | The raster and vector formats of a fixed list of GDAL drivers | GeoTIFF, VRT, GeoJSON, FlatGeobuf | GDAL is not used |
-| V11 | CRS handled by GDAL and PROJ | Metadata only (4.7); no `write_vpc` | Decision D4 |
+| V11 | CRS handled by GDAL and PROJ | Metadata only (4.7), but for `transform_crs` and `write_vpc` (V491) | Decisions D4 and D482 |
 | V12 | An EPT dataset or a COPC file is one chunk unless `chunk` is set (`v0.23`) | Split along the octree above a point target (EN-12) | A whole dataset rarely fits in memory |
 | V13 | In by-file chunks a neighbour's point inside the closed box of the file is a core point of both chunks: points on shared tile edges are duplicated (`summarise_edges_tiles`: 242 points for 225; the four benchmark tiles, which touch along their edges: 195,852,101 for 195,851,148, 953 of them twice). Every file whose box meets the chunk's box is read, even with a buffer of 0, so files that overlap are counted once per overlap (`summarise_overlapping_files`: 11,665 points for 1,100) | A point is a core point of its own file only (DM-20); with a buffer of 0 no other file is read (DM-25) | Each point is processed once |
 | V14 | A tile or hierarchy page that cannot be read is skipped with a warning | An error, unless the user allows missing units (IO-17) | No silent holes |
@@ -7923,6 +7952,9 @@ The following are deviations from the fork (D475), by its code:
 | V492 | It takes the offsets of each chunk from the points of the chunk, a scale of 10⁻⁷ for degrees and of 0.01 from degrees to metres | One offset for the run, 10⁻⁸ and 0.001 where the data allow it (ST-42) | The coordinates do not depend on the chunks, and 10⁻⁷ degrees are a centimetre |
 | V493 | Rasters and stages with a buffer follow it in runs of several chunks | In a run of one chunk (D483, OQ-463) | As behind a matrix |
 | V494 | Files of several CRS are each taken from their own | An error that asks for a run for each CRS, or for a `set_crs` | A run has one CRS (DM-39), and points in a wrong one would be lost among the others |
+| V495 | `write_vpc` adds the day of the year of the header, which begins at 1, to 1 January: the date is a day late (`example.copc.laz`, day 343 of 2011, is listed as 10 December). Without a year it writes `0-01-01T00:00:00Z`, which is no date of RFC 3339 | The day itself, and `0001-01-01` (ST-43) | A date is a date |
+| V496 | `write_vpc` gives every file the CRS of the first, and its place on the globe by that | Each its own (ST-43) | A reader of the list takes it for the truth |
+| V497 | `write_vpc` writes `proj:bbox` with 3 decimals (V107) | As exact as it is known | A run over the list has the points at the edges |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8091,7 +8123,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? Measured in P3-0 on the four benchmark tiles: with a buffer of 20 m the neighbours of a file decode 16 to 23 % of its points again, once the boxes of its LAZ chunks are known (IO-49), and the strips hold 7.5 to 8.3 %. A tile of 45 million points decodes at 32 million points per second with 8 threads, so a cache saves about 0.3 s of a tile whose ground alone takes many seconds to triangulate. Options: (a) no cache; (b) the cache, its memory in the budget and its strips kept until the last neighbour has run. Recommendation: (a), and to look again only if the benchmark of the phase 3 exit shows decoding above a quarter of the time. Answered on 2026-12-24: (b), in the form of D301, which replaces D260: runs by file share the units of neighbours within the bound of IO-50 | Answered |
 | OQ-10 | Writing outputs directly to S3. Today such a name is refused before anything is read, with exit status 2: `cannot write 's3://bucket/out/a.tif': an output is a file of this machine, and this is a URL or a name for GDAL` (run). S3 has no names to give at the end: an object is there, whole, once its `PUT` or the completion of its multipart upload is answered, and each such step is atomic for one key and never for several (AWS documentation). So EN-37 would read: a file is made whole in the directory for scratch files, its parts are uploaded, and the completion takes the place of the rename; no file of a chunk, or of the run, is completed before the parts of all are there. D404 has nothing to do, since what S3 has answered is stored. A failure between two completions leaves some objects new and some old, as one between two renames does. EN-38 stays. EN-39: a run that fails or is cancelled aborts its uploads; one that is killed leaves parts that no listing of objects shows and that are billed until they are aborted or a lifecycle rule of the bucket removes them; and what `--keep-going` or an earlier chunk completed stays. EN-35 would compare buckets and keys as texts. Options: (a) a temporary file, then its upload by the client of lasr-rs: `PUT`, and a multipart upload above some size; the writers do not change, the disk needs room for the outputs that are open; (b) parts of 5 MiB or more sent while a writer runs, no more than 10,000 for an object: no disk, but headers that are written last (LAS, COPC, GeoTIFF) keep the first part back, and what waits counts as memory; (c) not in version 1: the user copies the files, with `aws s3 cp` for one. Recommendation: (c) for version 1, then (a), first for outputs of one file for each chunk, which can be removed from the disk once they are sent: row P5c-1 of the plan; S3 itself has not been read with real credentials yet (D189), and writing should not come before that. Answered on 2026-12-24 (D417), as recommended | Answered |
 | OQ-11 | AWS web identity tokens (EKS with IAM roles for service accounts), role profiles and single sign-on. Each is refused before any request, by name (IO-20): `lasr-rs does not support an AWS profile that sets role_arn` (or `sso_*`, `credential_process`; or `a role taken with a web identity token (AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE)`), and all of them go on with `: give keys in AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN, or set AWS_NO_SIGN_REQUEST=YES to read a public bucket` (run, 2026-12-24). That says what to do, but not how to come by such keys: the AWS command line prints them for any profile that it can use, `aws configure export-credentials --profile NAME --format env` (its documentation; not run). Keys so given are not renewed, and a run that outlives them fails. Options: (a) the text alone: that command in the message and in `docs/pipelines.md`; (b) also `credential_process`, a program that the profile names and whose JSON holds the keys and when they end: with the command above it covers single sign-on and roles, and renews them; no new dependency, but lasr-rs then starts a program that the user's own file names, with a time limit; and it changes D51 for such a profile; (c) also web identity tokens, one unsigned request to STS and an answer in XML, renewed as the keys of IO-19 are: what a pod on EKS with a role for its service account has, where no command line is at hand; (d) role profiles and single sign-on by lasr-rs itself. Recommendation: (a) before 0.1.0; (b) and (c) in version 1 or when the first deployment asks; (d) not, since (b) covers it. Answered on 2026-12-24 (D415): (a) is decided and built; (b) changes D51 for a profile that also holds keys, so the owner is asked before it is built; (c) when a deployment asks; (d) not. On 2026-12-26 the owner left (b) out of 0.1.0 (D466) | (a) answered and built; (b) not in 0.1.0 (D466) |
-| OQ-12 | `write_vpc`: a WGS 84 footprint needs the inverse projection of the CRS. Bring a small projection engine for this one purpose, or wait for reprojection | With the CRS scope of version 2 (D465) |
+| OQ-12 | `write_vpc`: a WGS 84 footprint needs the inverse projection of the CRS. Bring a small projection engine for this one purpose, or wait for reprojection. Answered with FX-39: by the engine of `transform_crs` (ST-43) | Answered |
 | OQ-13 | Default for unreadable tiles (IO-17): fail, as specified, or warn and continue, as lasR does. Answered on 2026-12-12: fail unless `--allow-missing` is given (D15) | Answered |
 | OQ-14 | EPT stored as `zstandard` or `binary`, and gzip hierarchies. Each is refused when the dataset is opened: `its dataType is 'zstandard', and lasr-rs reads EPT datasets of laszip tiles only`, the same for `binary`, and `its hierarchyType is 'gzip', and lasr-rs reads EPT hierarchies of json files only` (run against a local server, 2026-12-24). The message is complete: nothing in the setup of the user helps, and the way out is another copy of the data. Both decoders are there already: `ruzstd` and `miniz_oxide` (QR-12). What is missing is the reader of records laid out by the `schema` of the `ept.json`, with its types, scales and offsets, with tests against files that a tool of the format wrote, and for `gzip` a bound on what a page unpacks to. Both datasets of the benchmarks are `laszip`. Options: (a) when a dataset needs it; (b) `gzip` alone in version 1, the smallest of the three; (c) all three in phase 5b, where the plan has them as optional. Recommendation: (a). Answered on 2026-12-24 (D416), as recommended | Answered |
 | OQ-15 | Which chunks count in the `area` of `summarise`. lasR counts every chunk that was set up, emptied ones included (`summarise_metrics_empty_chunks`: the area of four tiles for 143 points in one), but not the chunks stopped by `stop_if` or flagged `noprocess` (`stop_if_outside`, `processing_noprocess`). Since v0.23 the rows of `summarise` metrics are those of the same chunks (D25). Options: (a) as lasR; (b) the chunks that hold core points; (c) every chunk of the plan. Recommendation: (a), the area of the regions processed, which reproduces lasR's result. Answered on 2026-12-24 (D192): (a) | Answered |
@@ -8524,7 +8556,7 @@ its stage's parameter needs (phase 3 onwards).
 | `beta`, `layer_thickness`, `dist_2d`, `dist_3d`, `depth_max`, `near_2d`, `zmin`, `zmin_surface`, `cover_min` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `embedded`, `overwrite`, `experimental_writer`, `use_max`, `lit_union` | boolean |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `embedded`, `overwrite`, `experimental_writer`, `use_max`, `lit_union`, `absolute_path`, `use_gpstime` | boolean |
 | `matrix`, `ws_lut`, `bbox` | array of numbers |
 | `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
 | `svd`, `neighborhood_metrics`: `r` | number |
@@ -11197,3 +11229,12 @@ Points in another CRS (2026-12-27):
 - New: FX-39, ST-42, D482 and D483, V491 to V494, OQ-463. Section 1.2, D4, section
   4.7 and DM-40 say that one stage transforms coordinates. Appendix B has
   `transform_crs`.
+
+Lists of files (2026-12-27):
+
+- New: ST-43, V495 to V497. OQ-12 is answered. Section 1.2, the tables of sections 8
+  and 8.1 and V11 say that `write_vpc` is there.
+
+Codes as text (2026-12-27):
+
+- DM-37: `wkt` can be `EPSG:26917` or `EPSG:26917+5703`.

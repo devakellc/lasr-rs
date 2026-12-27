@@ -67,11 +67,11 @@ gives:
 
 `write` is for a change of the tests or of the image: it asks lasR anew which tests
 pass there. The list belongs to the program of the commit it is in; it was last
-made with that of `c87277ee`.
+made with that of `855216b7`.
 
 What the check does not see:
 
-- a wrong value in a test that looks at none: 25 of those that pass want no
+- a wrong value in a test that looks at none: 26 of those that pass want no
   error, any error, a file that is there or a result of some shape. Their reason
   in the list begins with `no value` and says which. It is written by hand: a
   test that passes for the first time has to be read. The others see a wrong

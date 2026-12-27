@@ -141,6 +141,12 @@ pub enum Error {
         /// The code.
         code: u32,
     },
+    /// An EPSG code given for heights that the EPSG table holds, which has no vertical one
+    /// (DM-37).
+    EpsgNotVertical {
+        /// The code.
+        code: u32,
+    },
     /// Opaque extra bytes whose descriptor describes another number of
     /// bytes (DM-3).
     DescriptorWidth {
@@ -238,6 +244,9 @@ impl fmt::Display for Error {
                 crate::crs::MAX_PARSED_WKT
             ),
             Self::GeoKeys { reason } => write!(f, "malformed GeoTIFF key directory: {reason}"),
+            Self::EpsgNotVertical { code } => {
+                write!(f, "EPSG:{code}, given for the heights, is no vertical CRS")
+            }
             Self::EpsgNotInTable { code } => {
                 write!(
                     f,
@@ -281,6 +290,7 @@ mod tests {
                 "resolution -1.5",
             ),
             (Error::EpsgNotInTable { code: 5703 }, "EPSG code 5703"),
+            (Error::EpsgNotVertical { code: 4326 }, "EPSG:4326"),
             (
                 Error::ColumnStorage {
                     attribute: "Intensity".into(),
