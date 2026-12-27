@@ -277,6 +277,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::TransformWith { .. }
             | Operation::Hulls
             | Operation::RegionGrowing { .. }
+            | Operation::RandomWalker { .. }
     );
     if matches!(
         stage.operation(),
@@ -288,7 +289,10 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::WriteCog { .. }
     ) {
         assert_eq!(stage.connect(), Some(text("connect")));
-    } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
+    } else if matches!(
+        stage.operation(),
+        Operation::RegionGrowing { .. } | Operation::RandomWalker { .. }
+    ) {
         assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
         assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
     } else if matches!(
@@ -442,6 +446,40 @@ fn check(stage: &Stage, element: &Value) {
             );
             let of_cells = attribute == "Z" && !record && store_in.is_none();
             assert!(stage.connect().is_none() || (of_cells && filter.is_empty()));
+        }
+        Operation::RandomWalker { parameters } => {
+            assert_eq!(parameters.th_tree, number("th_tree", 2.0));
+            assert_eq!(parameters.th_cr, number("th_cr", 0.55));
+            assert_eq!(parameters.max_cr, number("max_cr", 20.0));
+            assert_eq!(parameters.beta, number("beta", 1.0));
+            assert!(parameters.max_cr > 0.0 && parameters.beta >= 0.0);
+        }
+        Operation::Multichm { res, parameters } => {
+            assert_eq!(*res, number("res", 1.0));
+            assert_eq!(parameters.min_height, number("min_height", 2.0));
+            assert_eq!(parameters.layer_thickness, number("layer_thickness", 0.5));
+            assert_eq!(parameters.dist_2d, number("dist_2d", 3.0));
+            assert_eq!(parameters.dist_3d, number("dist_3d", 5.0));
+            assert_eq!(parameters.use_max, boolean("use_max"));
+            let depth = &parameters.depth;
+            assert_eq!(depth.depth_max, number("depth_max", 0.0));
+            assert_eq!(depth.near_2d, number("near_2d", 0.0));
+            assert_eq!(depth.zmin, number("zmin", 0.0));
+            assert_eq!(depth.zmin_surface, number("zmin_surface", 0.0));
+            assert_eq!(depth.lit_union, boolean("lit_union"));
+            assert_eq!(depth.cover_min, number("cover_min", -1.0));
+            assert_eq!(depth.report_top, text("report") == "zrep");
+            assert!(parameters.reach().is_finite());
+        }
+        Operation::KeepLatest {
+            res,
+            window,
+            use_attribute,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(*window, number("window", 3600.0));
+            let expected = element["use_attribute"].as_str().unwrap_or("gpstime");
+            assert_eq!(use_attribute, expected);
         }
         Operation::RegionGrowing {
             th_tree,

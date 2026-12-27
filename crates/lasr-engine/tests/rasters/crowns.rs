@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use lasr_algo::cells::Cells;
 use lasr_algo::crowns::{NONE, Parameters, Seed, grow};
+use lasr_algo::walker;
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
@@ -1400,6 +1401,62 @@ fn an_interrupted_run_changes_no_file() {
             assert!(!changed && are_older, "{output}: {at} of {steps}");
         }
     }
+}
+
+/// ST-38: in one chunk the crowns of the kernel, with the numbers of the features, on any
+/// number of threads; in chunks next to no other cell, and a run says why there can be some.
+#[test]
+fn crowns_of_walkers_are_those_of_the_kernel() {
+    let grid = grid_of(&document(&json!({}), "a.tif"));
+    let tops = tops_of(bumps, &grid);
+    let parameters = walker::Parameters {
+        max_cr: MAX_CR,
+        beta: 20.0,
+        ..walker::Parameters::default()
+    };
+    let (rows, cols) = (grid.nrows(), grid.ncols());
+    let places = (0..rows).flat_map(|row| (0..cols).map(move |col| Cell { row, col }));
+    let values: Vec<f32> = places.map(|cell| bumps(grid.centre(cell))).collect();
+    let cells = Cells::new(&values, cols as usize, rows as usize, NODATA).unwrap();
+    let seeds = tops.iter().map(|&[x, y, height]| Seed {
+        x,
+        y,
+        height,
+        cell: grid.cell(x, y),
+    });
+    let seeds: Vec<_> = seeds.collect();
+    let walked = walker::walk(&cells, [RES; 2], &seeds, &parameters, &never).unwrap();
+
+    let run = |catalog: Value, way: Way| {
+        let dir = Dir::new();
+        let mut stages = stages(json!(dir.text("a.tif")));
+        stages[2]["algoname"] = "random_walker".into();
+        stages[2]["beta"] = 20.into();
+        let text = String::from_utf8(text(&tiles(), &catalog, &stages)).unwrap();
+        let mut of_tops = Vec::new();
+        let made = Runs::new(From::Function(bumps), &tops, way)
+            .with(&text, &dir, |chunks| of_tops = numbers(chunks, &tops))
+            .well();
+        let json: Value = serde_json::from_str(&to_json(&made.ended.results)).unwrap();
+        assert_eq!(json[0]["random_walker"].as_array().unwrap().len(), 1);
+        let told = warned(&made).into_iter().map(str::to_owned);
+        let (told, image) = (told.collect::<Vec<_>>(), made.image("a.tif"));
+        let of = |&label: &u32| match label {
+            NONE => NODATA,
+            label => of_tops[label as usize],
+        };
+        let expected: Vec<f32> = walked.labels.iter().map(of).collect();
+        let pairs = image.bands[0].1.iter().zip(&expected);
+        (pairs.filter(|(a, b)| a != b).count(), told)
+    };
+    assert!(walked.labels.iter().filter(|&&label| label != NONE).count() > 1000);
+    for way in FAR {
+        // One square over both files.
+        let (others, told) = run(json!({"chunk": 1000}), way);
+        assert_eq!((others, &told[..]), (0, &[][..]), "{way:?}");
+    }
+    let (others, _) = run(json!({"chunk": 33.3}), WAYS[2]);
+    assert!(others * 200 < values.len(), "{others} of {}", values.len());
 }
 
 /// The key of lasR, and nothing for a stage that writes nothing.

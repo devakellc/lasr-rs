@@ -27,9 +27,10 @@
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
 //! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18), and
 //! the shape that the neighbours of a point have by [`shape`] (FX-35).
-//! The crowns of trees grow in [`crowns`] (FX-33).
+//! The crowns of trees grow in [`crowns`] (FX-33), or random walkers find them
+//! ([`walker`], FX-37).
 //! The tops of trees, on points and on cells, are those of [`tops`] (FX-30 to
-//! FX-32).
+//! FX-32), and those in the layers of a canopy those of [`layers`] (FX-38).
 //!
 //! What a COPC file holds at each depth of its octree is decided in [`octree`]
 //! (IO-63 to IO-69).
@@ -48,6 +49,7 @@ pub mod focal;
 pub mod index;
 pub mod ipf;
 pub mod isolated;
+pub mod layers;
 pub mod lookup;
 pub mod mask;
 pub mod matrix;
@@ -66,6 +68,7 @@ pub mod sorting;
 pub mod spikefree;
 pub mod tops;
 mod voxels;
+pub mod walker;
 
 pub use attributes::{AttributeError, Change, Descriptors};
 pub use counts::{Bins, Counts, core_points};

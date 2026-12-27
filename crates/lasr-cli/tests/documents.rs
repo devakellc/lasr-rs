@@ -440,7 +440,7 @@ fn every_stage_has_its_place() {
             "ws": 5, "connect1": "r", "connect2": "t"});
         let catalog = json!({"algoname": "build_catalog", "files": "tiles"});
         let mut pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
-        if name == "region_growing" {
+        if matches!(name, "region_growing" | "random_walker") {
             // It is not refused as one that does not run before it has what it takes.
             let raster = json!({"algoname": "rasterize", "res": 1, "method": ["max"], "uid": "r"});
             let trees = json!({"algoname": "local_maximum", "ws": 5, "uid": "t"});

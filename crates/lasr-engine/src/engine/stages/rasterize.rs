@@ -64,7 +64,7 @@ pub(super) struct Rasterize<'p, 'c> {
     /// What a filter of cells or the crowns of trees need for a chunk beside what goes by
     /// its area.
     working: u64,
-    /// What each thread of the run needs for a filter of cells.
+    /// What each thread of the run needs for a filter of cells or for walkers.
     of_thread: u64,
     /// The raster of the run, when it has a file or a `write_cog` takes it.
     merged: Option<Box<Merged>>,
@@ -89,7 +89,7 @@ enum Makes<'c> {
     Surface(Spikefree<'c>),
     /// `focal` and `pit_fill`, from the raster that the stage takes.
     Filtered(Filtered),
-    /// `region_growing`: the numbers of trees (ST-32).
+    /// `region_growing` and `random_walker`: the numbers of trees (ST-32, ST-38).
     Crowns(Box<Crowns>),
 }
 
@@ -168,7 +168,7 @@ struct Mosaic {
 /// which they grow (ST-32), those included that lie in the region of no chunk (D142, D356).
 fn cells_of(pipeline: &Pipeline, stage: usize) -> usize {
     match pipeline.stages()[stage].operation() {
-        Operation::RegionGrowing { .. } => {
+        Operation::RegionGrowing { .. } | Operation::RandomWalker { .. } => {
             let raster = pipeline.connection(stage, ConnectKey::Connect1);
             raster.unwrap_or(stage)
         }
@@ -337,7 +337,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         };
         let [working, of_thread] = match &makes {
             Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
-            Makes::Crowns(crowns) => [crowns.memory(chunks, &of_run()?)?, 0],
+            Makes::Crowns(crowns) => crowns.memory(chunks, &of_run()?)?,
             _ => [0; 2],
         };
         let own = plan.outputs().of_run(index);
@@ -1595,7 +1595,7 @@ impl Execute for Rasterize<'_, '_> {
             Makes::Metrics(..) | Makes::Triangles(_) => StageResult::Rasterize(sum.names),
             Makes::Surface(_) => StageResult::Spikefree(sum.names),
             Makes::Filtered(filtered) => filtered.result(sum.names),
-            Makes::Crowns(_) => StageResult::RegionGrowing(sum.names),
+            Makes::Crowns(crowns) => crowns.result(sum.names),
         }))
     }
 }

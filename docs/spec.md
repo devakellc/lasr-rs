@@ -507,6 +507,9 @@ with evidence; the step is named.
 | D470 | The defaults of the I/O scheduler after the runs on real hosts (OQ-6) | They stay, by the condition of D464: neither S3 nor the host of the AHN refused one of some 125,000 requests. Not shown: what the host of the AHN does with more than 26 connections, which the read never opened, and whether one failure in twenty (D80) is the right share, since nothing was refused. Seen: a single failure at the start of a burst halves the limit, which is back in the next burst, some 11 s later; the third refinement of the plan's note on P2b-4b would cure it, and is not built. Answers OQ-6 (`docs/benchmarks.md`, "What the hosts gave") | By the condition of D464, 2026-12-26 |
 | D471 | More than 26 connections to the host of the AHN | Not measured before 0.1.0: the gap of D470 is accepted. The owner was told that the AHN never saw more than 26 connections, and that reading the headers of a few thousand of its tiles, up to 150 MB, would close it; the recommendation was to accept it | User, 2026-12-26 |
 | D473 | The memory of `local_maximum` on points (OQ-461) | The partition gets only the points that can still exclude a candidate: those near one, and as high as the lowest one there. What held the difference was a partition of every point above `min_height`. The tops are the same. On a benchmark tile it holds 671 and 689 MiB on 1 and 8 threads, 0.39 of lasR's, where it held 2,221 and 2,237 (`docs/benchmarks.md`, "The tops and the loading again"). The gain is that of a cloud whose points lie together: a few at the far ends of what can be stored undo most of it. What the plan reserves is unchanged: it is the most that some points can take | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
+| D475 | The features of the fork `devakellc/lasR` | lasr-rs gets those that the fork has beyond lasR: `keep_latest`, `random_walker` and `multichm`; queries by polygons; several EPT datasets, and these together with files; runs that go on after a stop; `transform_crs`, and with it `write_vpc`. The JSON is that of the fork, whose commit `8c038488` is the reference, and phase 7 of the plan has the order. They come after 0.1.0 | User, 2026-12-27; the order is a proposal |
+| D476 | Where the fork and lasr-rs could differ | As for lasR: the result does not depend on the threads, nor on the chunks as far as the method allows it, and what the fork does otherwise is a deviation of section 12 | Proposed, 2026-12-27 |
+| D477 | `keep_latest` with `independent_files` | An error at plan time: it compares files that overlap, and none sees the points of another then | Proposed, 2026-12-27 |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -5720,6 +5723,56 @@ stages are in 8.6.
     eigenvalues, their sum and omnivariance are 0, and all else is not a number
     (D368, D384, V396, V445).
 
+### 7.8 Kernels of the fork
+
+These three are not in lasR but in a fork of it, `devakellc/lasR` (D475). They
+are ported from its commit `8c038488`, and "the fork" is always that one.
+
+- **FX-36.** *The last acquisition.* `keep_latest` works on the cells of FX-17.
+  Of the points of a cell that the filter matches, those stay whose time is at
+  most `window` less than the largest of the cell. A time that is not a number
+  counts for no other point, and a point with it stays. So do the points that
+  the filter does not match. The buffer need is that of FX-17.
+- **FX-37.** *Crowns by random walkers*, after Grady (2006). The canopy is the
+  cells with data of at least `th_tree`. Their heights are put between 0 and 1,
+  the lowest and the highest of the raster that is given, and a step between two
+  cells that share a side has the weight exp(−`beta` × *d*²) + 10⁻⁶, *d* being the
+  difference of these. For each seed the probability that a walker from a cell
+  comes to it before any other seed is found in the window of the cells no
+  farther than half of `max_cr` from its own, by successive over-relaxation in at
+  most 200 sweeps; no walker comes back from beyond the window. A cell goes to
+  the seed with the highest probability, of equal ones to that whose cell comes
+  first, row by row, and to none when it is lower than `th_cr` × the height of
+  that seed. Of two seeds in one cell the higher has the crown, of equal ones
+  the first, as in FX-33 (V480). The result is that of FX-33, a label for each
+  cell and the seeds without a region, and does not depend on the threads.
+- **FX-38.** *Tops in the layers of a canopy*, after Eysn and others (2015).
+  The height of a cell is the 95th percentile of the heights of its points,
+  between the two next to it, or with `use_max` the highest. The first layer has
+  all points. Of each cell the points no more than `layer_thickness` below its
+  height go, and those that are left make the next layer, until no cell is as
+  high as `min_height`. In each layer a cell is a candidate when no cell within
+  half of the window of its height (FX-31) is higher, and none as high is a
+  candidate already; a cell is one only once.
+  - From the highest candidate on, of equal ones by X and then Y, each is a tree
+    unless a tree is nearer than `dist_2d` in X and Y, or nearer than `dist_3d`
+    in space. Distances in X and Y are those of the cells, by their numbers.
+  - The rules by depth look at the column of points around a candidate. Its
+    radius holds 8 first returns on average, by their density in the core region
+    of the chunk, and is from 1 to 3. The *depth* is how far the highest point of
+    the column is above the candidate. A candidate below the first layer goes
+    when it is below `zmin`, and in a closed stand when `depth_max` is above 0
+    and it is deeper than that; with `lit_union` it stays when it is at most 5
+    deep and three quarters of the returns within 1 of it are first ones. One of
+    the first layer goes when it is below `zmin_surface`.
+  - A stand is closed when at least `cover_min` of its first returns are above
+    2; with a `cover_min` of 0 always, and below 0 never. In a closed stand
+    `near_2d` above 0 takes the place of both distances, and without it every
+    candidate of the first layer is a tree.
+  - With `report` `zrep` the height of a tree is where the column ends that goes
+    up from it without a gap of more than 1.5.
+  - These lengths are in the unit of the coordinates, as in the fork.
+
 ## 8. Stage catalogue
 
 The phase is the one of the plan in which the stage is delivered. Parameters
@@ -5765,6 +5818,9 @@ this document says otherwise.
 | `write_las` with `.copc.laz` | `write_copc` | 5 | |
 | `write_cog` | `write_cog` | 5 | Built |
 | `write_lax` | `write_lax` | 5 | Built |
+| `keep_latest` | `keep_latest` of the fork (D475) | 7 | Built |
+| `random_walker` | `random_walker` of the fork | 7 | Built |
+| `multichm` | `multichm` of the fork | 7 | Built |
 | `write_vpc` | `write_vpc` | Deferred | Needs footprints in WGS 84 (OQ-12) |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
 | `aggregate`, `callback`, `xptr`, data-frame reader | same | Not planned | They run R or Python code |
@@ -6849,6 +6905,56 @@ vectors (DM-34, IO-61).
     there twice: a feature cannot have two attributes of one name. Without an
     `output` the stage does nothing.
 
+### 8.7 Phase 7 stages: those of the fork
+
+The kernels are those of 7.8. None of these stages can stream.
+
+| Stage | Need of the buffer | Takes | Makes |
+|---|---|---|---|
+| `random_walker` | `max_cr` | `connect1` a raster, `connect2` trees | a raster, as `region_growing` |
+| `multichm` | twice the largest of `dist_2d`, `dist_3d` and `near_2d`, half of the largest window, or 3 with a rule by depth if that is more, and the diagonal of a cell | nothing | trees |
+| `keep_latest` | `res`, whole cells | nothing | fewer points |
+
+- **ST-38.** `random_walker`. All of ST-32 holds for it but how the cells are
+  found: the files, the numbers of the trees, who can take the raster, and the
+  warnings, of which that of trees without a crown also counts those whose cell
+  is below `th_tree`. `beta` is 0 or more and `max_cr` above 0. The result has
+  the key `random_walker`. The heights are put between those of the raster of
+  the chunk, so that crowns can differ a little with the chunks: in squares of
+  37 m 0 to 46 cells of two clouds were others. A run says so when the automatic
+  split cuts a chunk (EN-12). Each thread holds one window at a time, which the
+  estimate counts.
+- **ST-39.** `multichm`. The cells are on the grid that a `rasterize` of the same
+  `res` has. A tree is at the centre of its cell, with the height of FX-38, is
+  owned by the chunk whose cell that is, and has the row and the column as its
+  key (ST-30). The features and their files are those of `local_maximum` without
+  recorded attributes, under the key `multichm`. All stages that take trees take
+  these; for the crowns of ST-32 and ST-38 they are trees of the raster, without
+  a warning that they are not.
+  - `ws` and `ws_lut` are those of ST-31. The defaults of the fork are `res` 1,
+    `min_height` 2, `layer_thickness` 0.5, `dist_2d` 3, `dist_3d` 5, no `use_max`,
+    0 for `depth_max`, `near_2d`, `zmin` and `zmin_surface`, no `lit_union`, a
+    `cover_min` of −1, and `report` `z`. With these there is no rule by depth,
+    and no return number is read. Without `ReturnNumber` no return is a first
+    one: the radius of a column is 3 then, no stand is closed by its cover, and
+    no candidate is lit.
+  - A tree excludes another, which would have excluded a third, and so on
+    without a bound, so that no buffer is enough for every cloud. With the need
+    above the trees in squares of 37 m were those of one chunk in five of six
+    cases on real clouds, and at random points 1 of 850 was another. With the
+    rules by depth the density and the cover are those of the chunk, and trees
+    differ: 271 in the sixth case. A run says so when the automatic split cuts a
+    chunk.
+  - Lengths are not converted from metres. `dist_3d` measures in space, so that
+    geographic coordinates are an error at plan time, and heights of two known
+    units give a warning, both as in ST-19 (D343).
+- **ST-40.** `keep_latest`. `window` is 3600 and `use_attribute` `gpstime` when
+  they are not given; both numbers are above 0. An attribute that no point has
+  is 0 (DM-6), so that all points stay, with the warning of that. GPS week times
+  begin anew each week: with several sources whose headers say that they have
+  these, a plan warns that the later in the week counts as the last. With
+  `independent_files` the stage is refused (D477).
+
 ## 9. Command line
 
 ```text
@@ -7672,6 +7778,15 @@ v0.23 did not change how lasR reads EPT tiles.
 | V481 | With `independent_files` a raster from `load_raster` ends at the edge of the file of points: `Engine::need_buffer` gives 0 and `Raster::set_chunk` cuts the raster to the box of the chunk (read). A `focal` of 250 m over cells of 10 m then has only a part of its window there: 852 of 900 cells are not those of the same run without `independent_files` (`focal_load_raster_independent` against `focal_load_raster`, run in the reference image) | The raster goes on beside the file, as in a run over that file alone (D457): the cells of `focal_load_raster` in both | A raster that the user loads is no neighbouring file, and values from a part of a window are the worse ones |
 | V482 | The raster of a `focal` or `pit_fill` behind a `load_raster` has the extent of the whole loaded file, without data beyond the region of the points: 58 by 58 cells with values in 30 by 30 (`focal_load_raster`, run in the reference image) | The extent of the region alone (D431), 30 by 30 cells there, with the same values | The cells beyond never have data, and a loaded raster can be much larger than the files of points |
 
+The following are deviations from the fork (D475), by its code:
+
+| ID | The fork | lasr-rs | Why |
+|---|---|---|---|
+| V480 | `random_walker`: of several seeds in one cell the first in the list has the crown, and equal probabilities go by the order of the list | The highest of a cell, and the seed whose cell comes first (FX-37) | The order of a list differs between chunks, and `region_growing` has the highest too (V389) |
+| V483 | `multichm` loses the points on the outermost cells whose centre is beyond the box of the points, and with them their trees: 9 to 26 of `Megaplot.las`, in eight ways to run it. All other trees were the same, their heights within 1 mm | They are there | A tree at the edge is a tree |
+| V484 | `multichm`: whether a cell at just `min_height` is looked at depends on whether another one is higher | It is always looked at | A tree does not depend on cells far away |
+| V485 | `multichm`: the first returns around a query with a disc are related to the area of the square around it, and the radius of the column has no upper end | The area of the disc, and at most 3, as for points without first returns | The density is that of the points, and the buffer has the column |
+
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
 
@@ -8223,11 +8338,14 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `pit_fill` | `connect`, `lap_size`, `thr_lap`, `thr_spk`, `med_size`, `dil_radius` |
 | `rasterize` | `res`, and either `window`, `method`, [`default_value`] or `connect` |
 | `region_growing` | `connect1` (raster), `connect2` (seeds), `th_tree`, `th_seed`, `th_cr`, `max_cr` |
+| `random_walker` | `connect1` (raster), `connect2` (seeds), `th_tree`, `th_cr`, `max_cr`, `beta` |
+| `multichm` | `ws`, [`ws_lut`, `ws_lut_min`, `ws_lut_step`], `res`, `min_height`, `layer_thickness`, `dist_2d`, `dist_3d`, `use_max`, `depth_max`, `near_2d`, `zmin`, `zmin_surface`, `lit_union`, `cover_min`, `report` |
 | `remove_attribute` | `name` |
 | `remove_attributes`, `keep_attributes` | `names` or `keep`. lasR's builder writes `keep_attributes()` as `remove_attributes` with `keep`; its parser also accepts the algoname `keep_attributes` |
 | `sampling_voxel` | `res`, `method`, `shuffle_size` |
 | `sampling_pixel` | `res`, `method`, `use_attribute`, `shuffle_size` |
 | `sampling_poisson` | `distance`, `shuffle_size` |
+| `keep_latest` | `res`, [`window`, `use_attribute`] |
 | `set_crs` | `epsg`, `wkt`. lasR's builders write both; `epsg` 0 and `wkt` `""` mean absent |
 | `sort` | `spatial` |
 | `spikefree` | `res`, `freeze_distance`, `height_buffer` |
@@ -8263,13 +8381,14 @@ its stage's parameter needs (phase 3 onwards).
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
 | `connect`, `operator`, `fun`, `file`, `resampling`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
+| `beta`, `layer_thickness`, `dist_2d`, `dist_3d`, `depth_max`, `near_2d`, `zmin`, `zmin_surface`, `cover_min` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `embedded`, `overwrite`, `experimental_writer` | boolean |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map`, `embedded`, `overwrite`, `experimental_writer`, `use_max`, `lit_union` | boolean |
 | `matrix`, `ws_lut`, `bbox` | array of numbers |
 | `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
 | `svd`, `neighborhood_metrics`: `r` | number |
-| `connect1`, `connect2`, `features` | string |
+| `connect1`, `connect2`, `features`, `report` | string |
 
 ## Appendix C. Changes since draft 1
 
@@ -10914,3 +11033,8 @@ The tops and the loading again (2026-12-26):
 
 - New: D473 and D474, which answer OQ-461 and OQ-462. QR-2 names what the engine
   reaches.
+
+The first stages of the fork (2026-12-27):
+
+- New: D475 to D477, section 7.8 with FX-36 to FX-38, section 8.7 with ST-38 to
+  ST-40, V480 and V483 to V485. Appendix B has the keys of the three stages.

@@ -11,13 +11,15 @@
 //! (GPL-3.0, THIRD_PARTY.md), but where the specification says otherwise.
 
 use std::collections::BTreeSet;
+use std::f64::consts::SQRT_2;
 use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
 use lasr_algo::focal::Window;
 use lasr_algo::lookup::PER_CELL;
-use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, spikefree, tops};
+use lasr_algo::{Function, MetricSet, Operand};
+use lasr_algo::{csf, ipf, layers, ptd, shape, sor, spikefree, tops};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, BoundingBox, Grid, Schema, StorageType, TILE_CELLS};
 
@@ -312,7 +314,12 @@ pub(crate) fn needs_one_chunk(
     }
     let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
     let mut taken = pipeline.connections(stage).iter();
-    if is_raster(stage) || taken.any(|&(_, from)| is_raster(from)) {
+    // The cells of a `multichm` are on a grid of the run too.
+    let has_cells = matches!(
+        pipeline.stages()[stage].operation(),
+        Operation::Multichm { .. }
+    );
+    if is_raster(stage) || has_cells || taken.any(|&(_, from)| is_raster(from)) {
         return before.next().map(|(at, _)| (at, OneChunk::Raster));
     }
     all[stage].buffer?;
@@ -337,6 +344,12 @@ pub enum OnePerChunk {
     /// A triangulation, whose cells begin at the box of its points (ST-19), or in which
     /// the points beyond the buffer do not take part (ST-16).
     Triangulation,
+    /// The range of the heights of its raster, between which the walkers of a
+    /// `random_walker` weigh a step (ST-38).
+    Heights,
+    /// The density of its first returns, by which a `multichm` with rules by depth looks
+    /// above a top, and the share of these in the canopy (ST-39).
+    Returns,
 }
 
 impl fmt::Display for OnePerChunk {
@@ -345,6 +358,8 @@ impl fmt::Display for OnePerChunk {
             Self::Cloth => "a cloth",
             Self::Threshold => "a threshold",
             Self::Triangulation => "a triangulation",
+            Self::Heights => "a range of heights",
+            Self::Returns => "a density of first returns",
         })
     }
 }
@@ -520,9 +535,7 @@ pub fn describe_with(
                 description.memory.product_per_area = (CELL + SURE) / (res * res);
                 description.memory.per_area += SURE / (res * res);
             }
-            if let (true, Operation::RegionGrowing { .. }) =
-                (pipeline.is_taken(index), stage.operation())
-            {
+            if pipeline.is_taken(index) && stage.operation().makes_crowns() {
                 let res = cell(pipeline, index, &cell_of).unwrap_or(f64::INFINITY);
                 description.memory.product_per_area = CELL / (res * res);
                 description.keeps_chunks.get_or_insert(KeepsChunks::Taken);
@@ -731,9 +744,10 @@ fn sides(
         | Operation::Spikefree { res, .. } => Some([*res; 2]),
         Operation::LoadRaster { .. } => cell_of(maker),
         // Of the raster that they take, whose stage is the one looked at.
-        Operation::Focal { .. } | Operation::PitFill { .. } | Operation::RegionGrowing { .. } => {
-            None
-        }
+        Operation::Focal { .. }
+        | Operation::PitFill { .. }
+        | Operation::RegionGrowing { .. }
+        | Operation::RandomWalker { .. } => None,
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -760,6 +774,8 @@ fn sides(
         | Operation::SamplingPixel { .. }
         | Operation::SamplingPoisson { .. }
         | Operation::FilterGrid { .. }
+        | Operation::KeepLatest { .. }
+        | Operation::Multichm { .. }
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
         | Operation::WriteLax { .. }
@@ -1065,6 +1081,39 @@ impl Description {
                 d.loads = Some(Loads::Connection);
                 d.buffer = Some(BufferNeed::of(*max_cr));
             }
+            Operation::RandomWalker { parameters } => {
+                let files = Files::of(stage.output(), true);
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("random_walker");
+                d.loads = Some(Loads::Connection);
+                // Whether a tree reaches a cell goes by those around the window of the tree
+                // too, but hardly: half of it is for the tree, half for its walkers.
+                d.buffer = Some(BufferNeed::of(parameters.max_cr));
+                d.one_per_chunk = Some(OnePerChunk::Heights);
+            }
+            Operation::Multichm { res, parameters } => {
+                let returns = canonical::RETURN_NUMBER;
+                let mut read = XYZ.to_vec();
+                if parameters.depth.is_used() {
+                    read.push(returns.name());
+                    // Which are first returns, and which are of the core.
+                    d.memory.per_point += VALUE + 2.0 * MASK;
+                    d.one_per_chunk = Some(OnePerChunk::Returns);
+                }
+                d.attributes.reads = filtered(&read);
+                d.product = Product::Trees;
+                d.result_key = (files != Files::None).then_some("multichm");
+                d.measures_space = true;
+                d.loads = Some(Loads::Neighbours);
+                // Whole cells, whatever their place around a query.
+                d.buffer = Some(BufferNeed {
+                    cell: *res,
+                    ..BufferNeed::of(parameters.reach() + SQRT_2 * res)
+                });
+                let depth = &parameters.depth;
+                d.memory.per_point += for_each(|n| layers::bytes(n, 0, depth));
+                d.memory.per_area = for_each(|n| layers::bytes(0, n, depth)) / (res * res);
+            }
             Operation::Hulls => {
                 let files = Files::of(stage.output(), false);
                 d.product = Product::Vectors(files);
@@ -1179,6 +1228,17 @@ impl Description {
             Operation::FilterGrid { res, .. } => {
                 d.attributes.reads = filtered(&XYZ);
                 goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::KeepLatest {
+                res, use_attribute, ..
+            } => {
+                let time = Operand::parse(use_attribute);
+                // Every pipeline has one.
+                let time = time.as_ref().map_or(XYZ[0], |time| time.name());
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], time]);
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.per_point += VALUE;
                 d.memory.compacts = true;
             }
             Operation::ClassifyWithIvf { res, .. } => {

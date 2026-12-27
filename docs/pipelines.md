@@ -130,7 +130,9 @@ why it ended.
 | Terrain, canopy and trees together | [The recipe](#terrain-heights-and-trees-in-one-run) |
 | A canopy model without holes or pits | [`spikefree`](#spikefree); for dense points also [`rasterize`](#rasterize) and [`pit_fill`](#pit_fill) |
 | Density, intensity or any other metric as a raster | [`rasterize`](#rasterize) with a [metric](#metrics) |
-| Trees and their crowns, as a raster or polygons | [The recipe](#terrain-heights-and-trees-in-one-run), with [`local_maximum`](#local_maximum) and [`region_growing`](#region_growing) |
+| Trees and their crowns, as a raster or polygons | [The recipe](#terrain-heights-and-trees-in-one-run), with [`local_maximum`](#local_maximum) and [`region_growing`](#region_growing) or [`random_walker`](#random_walker) |
+| Trees under the crowns of others | [`multichm`](#multichm) |
+| Only the last flight where several overlap | [`keep_latest`](#keep_latest) |
 | The number of its tree for each point | [The recipe](#points-that-know-their-tree) |
 | What the points around each tree are like | [`neighborhood_metrics`](#neighborhood_metrics) |
 | Cut out plots | [The recipe](#cut-out-plots): the discs or rectangles of the [`reader`](#reader), and [`write_las`](#write_las) |
@@ -474,8 +476,9 @@ these, all optional:
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
   the matrix of a `load_matrix`, the triangles of a `triangulate`, the trees of
-  a `local_maximum`, the crowns of a `region_growing`, or the raster of a
-  `rasterize`, a `spikefree`, a `focal`, a `pit_fill` or a `load_raster`.
+  a `local_maximum` or a `multichm`, the crowns of a `region_growing` or a
+  `random_walker`, or the raster of a `rasterize`, a `spikefree`, a `focal`, a
+  `pit_fill` or a `load_raster`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -573,6 +576,8 @@ With it most stages give the same whatever the chunks are. These do not:
 | `transform_with` a raster | Points far from a cell with data. A warning counts them | A `buffer` wider than the gaps in the points and in the raster |
 | `svd`, `neighborhood_metrics` | Neighbours that lie beyond the buffer. A warning counts them | A larger `buffer`; the warning names one when it can |
 | `spikefree`, `region_growing` | A few cells near the edges | A larger `buffer`; a `max_cr` that is not below the size of the crowns |
+| `random_walker` | A few cells, since each chunk has its own range of heights | No `chunk` |
+| `multichm` | A few trees near the edges; more with the rules by depth, which go by the returns of each chunk | A larger `buffer`; no `chunk` with these rules |
 | `sampling_poisson` | A few points near the edges, many with a `shuffle_size` of 0 | A random order |
 | Rasters with [a file for each chunk](#rasterize) | Points on an edge can count in two files, or in none | One file |
 
@@ -580,7 +585,8 @@ With it most stages give the same whatever the chunks are. These do not:
 
 They are cut further, along the octree in which they hold their points, when
 `chunk` is 0 and no stage gives something for each chunk. The result is the
-same, but for the three stages that classify in the table and `spikefree`, which
+same, but for the three stages that classify in the table, `spikefree`, `random_walker` and
+`multichm` with rules by depth, which
 a warning then names: give a `chunk`, and nothing is cut. `sampling_poisson` can
 keep a few other points at the new edges.
 
@@ -1245,6 +1251,40 @@ A name that no source has nor a stage before it adds is told in a warning.
 }
 ```
 
+### `keep_latest`
+
+Where several flights overlap, keeps the points of the last one: of each cell the
+points that are at most `window` older than its newest one. The others are
+deleted. It is a stage of the fork
+[devakellc/lasR](https://github.com/devakellc/lasR), not of lasR.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the cells, in the units of the coordinates |
+| `window` | 3600 | How much older than the newest of its cell a point can be, in the unit of `use_attribute`: seconds for `gpstime` |
+| `use_attribute` | `"gpstime"` | The attribute that says which point is newer |
+| `filter` | none | The points that are compared; those that do not match stay |
+
+The cells lie on whole multiples of `res`, and the stage reads a buffer of `res`
+by itself. A `window` is longer than one flight takes over a cell, its strips
+side by side included, and shorter than the time between two flights.
+
+Two files can only be compared when their times are: standard GPS time goes on,
+while GPS week time begins at 0 each week. A warning says when several files have
+the second. With `independent_files` no file sees another, and the stage is
+refused.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "keep_latest", "res": 5, "window": 86400},
+    {"algoname": "write_las", "output": "latest.laz"}
+  ]
+}
+```
+
 ### `load_matrix`
 
 Gives a matrix to a later [`transform_with`](#transform_with), which moves the
@@ -1406,6 +1446,74 @@ the attribute `id` is there, where lasR has the number of a feature alone;
 and `filter` with `connect` is an error, where lasR filters the cells by X, Y
 and Z.
 
+### `multichm`
+
+Finds the tops of trees in the layers of a canopy, so that trees under the crowns
+of higher ones are found too, where [`local_maximum`](#local_maximum) finds only
+what is highest. Each layer is a raster of heights; the points near its surface
+are taken away, and the next layer is that of the points below. It is a stage of
+the fork [devakellc/lasR](https://github.com/devakellc/lasR), not of lasR, after
+Eysn and others (2015).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ws` | none | The diameter of the window in which a top is the highest cell. Required without `ws_lut` |
+| `ws_lut` | none | Windows that depend on the height, as for [`local_maximum`](#local_maximum) |
+| `ws_lut_min`, `ws_lut_step` | `0`, `0.5` | The height of the first window of the table, and how far apart the heights are |
+| `res` | 1 | The side of the cells |
+| `min_height` | 2 | Nothing lower is a top |
+| `layer_thickness` | 0.5 | How far below the height of its cell a point is still of the layer, and goes with it |
+| `dist_2d` | 3 | No tree has a higher one nearer than this in X and Y, |
+| `dist_3d` | 5 | nor nearer than this in space |
+| `use_max` | `false` | Whether the height of a cell is that of its highest point, and not the 95th percentile |
+| `depth_max` | 0 | In a closed stand, the largest depth of a tree below the first layer; 0 for any |
+| `near_2d` | 0 | In a closed stand, the distance in X and Y between any two trees, in the place of `dist_2d` and `dist_3d`. With 0 all tops of the first layer are trees there |
+| `cover_min` | -1 | A stand is closed when at least this share of its first returns is above 2; 0 is always, -1 never. It goes by the whole chunk |
+| `zmin`, `zmin_surface` | 0 | The least height of a tree below the first layer, and of one in it |
+| `lit_union` | `false` | Whether a tree that is too deep, but by at most 5, stays when three quarters of the returns around it are first returns |
+| `report` | `"z"` | The height of a tree: `z` is that of its layer, `zrep` that of the points above it without a gap of more than 1.5 |
+| `filter` | none | The points looked at |
+| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` [one for each chunk](#names-of-the-outputs) |
+
+Heights are those above the ground: [normalize](#transform_with) the points
+before. Coordinates in degrees are refused. The tops are at the centres of cells,
+and can be the `connect2` of [`region_growing`](#region_growing) and
+[`random_walker`](#random_walker) and the `connect` of
+[`neighborhood_metrics`](#neighborhood_metrics). Of two trees in one cell of a
+raster only the higher gets a crown.
+
+The keys from `depth_max` on leave out candidates that lie too deep to be sure
+of, and are off by default. The *depth* is how far the highest point in a column
+of 1 to 3 around a candidate, with some 8 first returns, is above it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "multichm", "res": 0.5, "ws": 3, "min_height": 5,
+     "output": "trees.geojson"}
+  ]
+}
+```
+
+With wider windows for higher trees and the rules for closed stands:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "multichm", "res": 0.5, "ws_lut": [2, 5], "ws_lut_min": 5,
+     "ws_lut_step": 25, "depth_max": 8, "near_2d": 2, "cover_min": 0.6,
+     "output": "trees.geojson"}
+  ]
+}
+```
+
+Unlike the fork: trees in cells whose centre is beyond the box of the points are
+there.
+
 ### `neighborhood_metrics`
 
 Computes metrics of the points around each tree that a `local_maximum` found,
@@ -1510,6 +1618,44 @@ pits or spikes and lose their value. With a `dil_radius` more of them do: with
 
 Unlike lasR: the buffer holds all the cells that a pit is filled from, so that a
 run in chunks has no seam.
+
+### `random_walker`
+
+Finds the crowns of trees as [`region_growing`](#region_growing) does, but in
+another way: a cell belongs to the tree that a walker from it most likely comes to
+first, who steps rather to a cell of nearly the same height than up or down. Edges
+between crowns so lie in the valleys. It is a stage of the fork
+[devakellc/lasR](https://github.com/devakellc/lasR), not of lasR.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect1` | required | The `uid` of the stage with the raster of heights, as for `region_growing` |
+| `connect2` | required | The `uid` of the `local_maximum` or the [`multichm`](#multichm) with the trees |
+| `th_tree` | 2 | Walkers take no cell lower than this |
+| `th_cr` | 0.55 | A cell of a crown is not lower than this times the top |
+| `max_cr` | 20 | The largest diameter of a crown |
+| `beta` | 1 | How much a step up or down is avoided; 0 for not at all. The heights are taken between 0 and 1, the lowest and the highest of the raster, so that values of 10 to 1,000 make a difference |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt`, as for [`rasterize`](#rasterize) |
+
+The raster, its numbers and who can take it are those of
+[`region_growing`](#region_growing). The time goes with the square of `max_cr`
+for each tree.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "heights", "res": 5, "method": "max"},
+    {"algoname": "local_maximum", "uid": "trees", "connect": "heights",
+     "ws": 15},
+    {"algoname": "random_walker", "connect1": "heights", "connect2": "trees",
+     "max_cr": 30, "beta": 100, "output": "crowns.tif"}
+  ]
+}
+```
+
+Unlike the fork: of two trees in one cell the higher has the crown.
 
 ### `rasterize`
 
@@ -1651,7 +1797,7 @@ no-data.
 | Key | Default | Meaning |
 |---|---|---|
 | `connect1` | required | The `uid` of the stage with the raster of heights: a [`rasterize`](#rasterize), `spikefree`, `focal`, `pit_fill` or `load_raster`; its first band counts |
-| `connect2` | required | The `uid` of the `local_maximum` with the trees |
+| `connect2` | required | The `uid` of the `local_maximum` or the [`multichm`](#multichm) with the trees |
 | `th_tree` | 2 | A cell of a crown is above this height |
 | `th_seed`, `th_cr` | 0.45, 0.55 | A cell of a crown is above one of two heights at least: `th_seed` times that of the top, or `th_cr` times the mean of the crown so far |
 | `max_cr` | 20 | The largest diameter of a crown: the centre of its cells is nearer to the top than half of it |
@@ -2579,8 +2725,8 @@ one in tiles needs the least.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `focal`, `hulls`, `load_matrix`,
-`local_maximum`, `neighborhood_metrics`, `pit_fill`, `rasterize`,
-`region_growing`, `spikefree`, `summarise`, `triangulate`, `write_cog` and
+`local_maximum`, `multichm`, `neighborhood_metrics`, `pit_fill`,
+`random_walker`, `rasterize`, `region_growing`, `spikefree`, `summarise`, `triangulate`, `write_cog` and
 `write_las`. One that writes files gives their names, and nothing without an
 `output`. A pipeline without such a stage gives `[]`. Progress, warnings, errors
 and the text of `info` go to standard error. Of the warnings the first 1,000 are
@@ -2674,6 +2820,7 @@ number and the name of the stage that they are about, counted from 1 with
 | `it reads as 0` | A filter or a metric names an attribute that the points do not have | The stage [`info`](#info) lists the names |
 | `it runs alone and may exceed the budget` | A chunk needs more than the memory | A `chunk`, or a smaller one, or more `--memory` |
 | `the process held up to` | The run took more memory than its budget. The files are right | Fewer `--threads`, or a larger `--memory` if the machine has it |
+| `begin anew each week` | The files of a [`keep_latest`](#keep_latest) have times that start at 0 each week, so that the later flight can have the earlier times | Files with standard GPS time, or an attribute that numbers the flights in `use_attribute` |
 | `nothing is converted` | A raster and the points have different CRS | Bring one to that of the other with another program |
 | `are read and unpacked again` | A compressed raster of `load_raster` does not fit in its part of the memory. The result is right, but takes longer | The `--memory` that the warning names |
 | `it seems to be cut short, as by a broken download` | The LAZ file is damaged | Fetch it again |

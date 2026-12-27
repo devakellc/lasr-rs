@@ -392,8 +392,8 @@ pub(crate) fn buffer_before(pipeline: &Pipeline, descriptions: &[Description]) -
 /// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
 /// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
 /// none. They do not go by the buffer, and are the same when a chunk is split. A filter in
-/// whose raster `local_maximum` finds the tops of trees, or `region_growing` lets crowns
-/// grow, counts as one that is written.
+/// whose raster `local_maximum` finds the tops of trees, or `region_growing` or
+/// `random_walker` the crowns, counts as one that is written.
 fn cells_beyond(
     pipeline: &Pipeline,
     catalog: &Catalog,
@@ -412,7 +412,9 @@ fn cells_beyond(
         let has_trees = pipeline.stages().iter().enumerate().any(|(taker, stage)| {
             let key = match stage.operation() {
                 Operation::LocalMaximum { .. } => ConnectKey::Connect,
-                Operation::RegionGrowing { .. } => ConnectKey::Connect1,
+                Operation::RegionGrowing { .. } | Operation::RandomWalker { .. } => {
+                    ConnectKey::Connect1
+                }
                 _ => return false,
             };
             pipeline.connection(taker, key) == Some(index)
@@ -886,6 +888,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::Hulls
             | Operation::LocalMaximum { .. }
             | Operation::RegionGrowing { .. }
+            | Operation::RandomWalker { .. }
+            | Operation::Multichm { .. }
             | Operation::WriteCog { .. }
             | Operation::Spikefree { .. }
             | Operation::Focal { .. }
@@ -909,6 +913,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::SamplingPixel { .. }
             | Operation::SamplingPoisson { .. }
             | Operation::FilterGrid { .. }
+            | Operation::KeepLatest { .. }
             | Operation::ClassifyWithIvf { .. }
             | Operation::Sort { spatial: false }
             | Operation::WriteLax { .. }

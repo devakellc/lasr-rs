@@ -1,5 +1,5 @@
-//! `region_growing` (ST-32): the crowns of the trees of an earlier stage in the raster of
-//! another, of which `rasterize` writes the cells.
+//! `region_growing` (ST-32) and `random_walker` (ST-38): the crowns of the trees of an
+//! earlier stage in the raster of another, of which `rasterize` writes the cells.
 //!
 //! The number of a tree is known when all chunks have ended (ST-30). Until then cells hold
 //! provisional numbers, in the store of the raster of the run or in a scratch file, and
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lasr_algo::cells::Cells;
 use lasr_algo::crowns::{self, Parameters, Seed, grow};
+use lasr_algo::walker;
 use lasr_core::{Cell, Grid, NODATA, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
 use rayon::prelude::*;
 
@@ -19,6 +20,7 @@ use crate::output::{OutputError, OutputFiles, OutputPath, ScratchFile};
 use crate::pipeline::{ConnectKey, Operation};
 use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
+use crate::result::StageResult;
 use crate::runner::Error;
 use crate::trees::{Finals, MOST_TREES, Numbers, Owners, TooManyTrees, Tree, TreeKey, Trees};
 
@@ -34,9 +36,17 @@ const NO_HEIGHT: u32 = crowns::NONE - 1;
 
 type Refusal = Box<dyn std::error::Error + Send + Sync>;
 
+/// How the cells of a crown are found.
+enum By {
+    /// By `region_growing`.
+    Growth(Parameters),
+    /// By `random_walker`, in cells with this width and height.
+    Walkers(walker::Parameters, [f64; 2]),
+}
+
 /// What makes the cells.
 pub(super) struct Crowns {
-    parameters: Parameters,
+    by: By,
     /// The name of the band, that of the raster in which they grow, as in lasR.
     name: Vec<String>,
     /// Which chunks can own the same tree.
@@ -70,29 +80,49 @@ impl Crowns {
         setup: &Setup<'_, '_>,
         warnings: &mut Vec<String>,
     ) -> Result<Option<Self>, Refusal> {
-        let &Operation::RegionGrowing {
-            th_tree,
-            th_seed,
-            th_cr,
-            max_cr,
-        } = setup.stage().operation()
-        else {
+        let operation = setup.stage().operation();
+        if !operation.makes_crowns() {
             return Ok(None);
-        };
+        }
         let pipeline = setup.plan().pipeline();
         let from = |key| pipeline.connection(setup.index(), key);
         let (Some(maker), Some(seeds)) = (from(ConnectKey::Connect1), from(ConnectKey::Connect2))
         else {
             return Err(Error::Misused("crowns without a raster or without trees").into());
         };
-        let parameters = Parameters {
-            th_tree,
-            th_seed,
-            th_cr,
-            max_cr,
+        // Those of a file are on a grid of the run, as the plan has checked.
+        let Some(res) = setup.plan().cell(setup.index()) else {
+            return Err(Error::Misused("a raster without cells").into());
         };
-        parameters.check()?;
+        let by = match *operation {
+            Operation::RegionGrowing {
+                th_tree,
+                th_seed,
+                th_cr,
+                max_cr,
+            } => {
+                let parameters = Parameters {
+                    th_tree,
+                    th_seed,
+                    th_cr,
+                    max_cr,
+                };
+                parameters.check()?;
+                By::Growth(parameters)
+            }
+            Operation::RandomWalker { parameters } => {
+                parameters.check()?;
+                By::Walkers(parameters, [res; 2])
+            }
+            _ => return Ok(None),
+        };
+        let is_of_layers = matches!(
+            pipeline.stages()[seeds].operation(),
+            Operation::Multichm { .. }
+        );
         let of = match pipeline.connection(seeds, ConnectKey::Connect) {
+            // They are of cells, and there is no raster of these.
+            None if is_of_layers => None,
             None => Some("the points"),
             Some(of) if of != maker => Some("another raster"),
             Some(_) => None,
@@ -104,12 +134,8 @@ impl Crowns {
                 setup.name()
             ));
         }
-        // Those of a file are on a grid of the run, as the plan has checked.
-        if setup.plan().cell(setup.index()).is_none() {
-            return Err(Error::Misused("a raster without cells").into());
-        }
         Ok(Some(Self {
-            parameters,
+            by,
             name: pipeline.bands(setup.index()),
             owners: Owners::of(setup.plan()),
             waiting: None,
@@ -120,23 +146,43 @@ impl Crowns {
         &self.name
     }
 
+    pub(super) fn result(&self, files: Vec<String>) -> StageResult {
+        match self.by {
+            By::Growth(_) => StageResult::RegionGrowing(files),
+            By::Walkers(..) => StageResult::RandomWalker(files),
+        }
+    }
+
+    /// The bytes that these cells and trees need, and beside them each thread.
+    fn bytes(&self, [ncols, nrows]: [usize; 2], trees: usize) -> [u64; 2] {
+        match &self.by {
+            By::Growth(_) => [crowns::bytes(ncols.saturating_mul(nrows), trees), 0],
+            By::Walkers(parameters, size) => {
+                walker::bytes([ncols, nrows], *size, trees, parameters)
+            }
+        }
+    }
+
     /// The bytes that a chunk needs for the cells of its window, those around its region
-    /// included: their heights, what [`grow`] takes, and what the chunk gives. What goes by
-    /// the trees is added when they are known.
+    /// included: their heights, what finds the crowns takes, and what the chunk gives; and
+    /// those of each thread. What goes by the trees is added when they are known.
     pub(super) fn memory(
         &self,
         chunks: &Chunks,
         windows: &MergedCells,
-    ) -> Result<u64, lasr_core::Error> {
-        let mut most = 0;
+    ) -> Result<[u64; 2], lasr_core::Error> {
+        let mut most = [0; 2];
         for chunk in chunks.iter() {
-            most = most.max(windows.around(&chunk)?.block().len());
+            let cells = windows.around(&chunk)?;
+            let block = cells.block();
+            let [all, of_thread] = self.bytes([block.cols.len(), block.rows.len()], 0);
+            let given = block.len().saturating_mul(2 * size_of::<f32>() as u64);
+            most = [
+                most[0].max(all.saturating_add(given)),
+                most[1].max(of_thread),
+            ];
         }
-        let cells = usize::try_from(most).unwrap_or(usize::MAX);
-        Ok(
-            crowns::bytes(cells, 0)
-                .saturating_add(most.saturating_mul(2 * size_of::<f32>() as u64)),
-        )
+        Ok(most)
     }
 
     /// Creates the file in which cells wait, beside one of the outputs.
@@ -163,15 +209,11 @@ impl Crowns {
         let trees: &Trees = chunk.connected(ConnectKey::Connect2)?;
         let trees = trees.all();
         let runner = chunk.runner();
-        let cells = raster.rows().len() * raster.cols().len();
-        let of_trees = crowns::bytes(cells, trees.len()) - crowns::bytes(cells, 0);
-        runner.needs_more(of_trees);
+        let cells = [raster.cols().len(), raster.rows().len()];
+        let [with, without] = [trees.len(), 0].map(|trees| self.bytes(cells, trees)[0]);
+        runner.needs_more(with - without);
         let stop = || runner.is_stopped();
-        let grown = runner.compute(|| self.grow(raster, trees, &stop))?;
-        let crowns = grown.map_err(|error| match error {
-            crowns::Error::Stopped => Error::Stopped,
-            error => Error::Stage(Box::new(error)),
-        })?;
+        let crowns = runner.compute(|| self.grow(raster, trees, &stop))??;
         Ok(Grown {
             raster,
             trees,
@@ -188,7 +230,7 @@ impl Crowns {
         raster: &dyn RasterView,
         trees: &[Tree],
         stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<crowns::Crowns, crowns::Error> {
+    ) -> Result<crowns::Crowns, Error> {
         let (rows, cols) = (raster.rows(), raster.cols());
         let mut heights = vec![NODATA; rows.len() * cols.len()];
         raster.copy_block(0, rows.clone(), cols.clone(), &mut heights);
@@ -219,7 +261,22 @@ impl Crowns {
             }
         });
         let seeds: Vec<_> = seeds.collect();
-        let mut crowns = grow(&cells, [&x, &y], &seeds, &self.parameters, stop)?;
+        let mut crowns = match &self.by {
+            By::Growth(parameters) => {
+                let crowns = grow(&cells, [&x, &y], &seeds, parameters, stop);
+                crowns.map_err(|error| match error {
+                    crowns::Error::Stopped => Error::Stopped,
+                    error => Error::Stage(Box::new(error)),
+                })?
+            }
+            By::Walkers(parameters, size) => {
+                let crowns = walker::walk(&cells, *size, &seeds, parameters, stop);
+                crowns.map_err(|error| match error {
+                    walker::Error::Stopped => Error::Stopped,
+                    error => Error::Stage(Box::new(error)),
+                })?
+            }
+        };
         let labels = crowns.labels.par_iter_mut().zip(&heights);
         labels.for_each(|(label, &height)| {
             if height.is_nan() || height == NODATA {
@@ -269,9 +326,13 @@ impl Crowns {
             1 => ("1 tree has".to_owned(), "its"),
             count => (format!("{count} trees have"), "their"),
         };
+        let lower = match self.by {
+            By::Growth(_) => "",
+            By::Walkers(..) => " or is too low for one",
+        };
         Some(format!(
             "{trees} no crown, because a higher one has {their} cell of the raster, or it has no \
-             data"
+             data{lower}"
         ))
     }
 }

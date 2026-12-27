@@ -226,6 +226,24 @@ fn model(stage: &Stage, place: u32, seed: u64, cloud: &mut PointCloud) {
                 Extreme::Highest => best(&points, of, |a, b| at[a][2] > at[b][2]),
             }
         }
+        Operation::KeepLatest {
+            res,
+            window,
+            use_attribute,
+        } => {
+            let mut times = vec![0.0; cloud.len()];
+            if let Some(id) = cloud.schema().find(use_attribute) {
+                cloud.read_f64(id, 0, &mut times).unwrap();
+            }
+            let of = |p: usize| square(at[p], *res);
+            let mut last: HashMap<[i64; 3], f64> = HashMap::new();
+            for &p in &points {
+                let last = last.entry(of(p)).or_insert(times[p]);
+                *last = last.max(times[p]);
+            }
+            let is_late = |&p: &usize| times[p] >= last[&of(p)] - window;
+            points.iter().copied().filter(is_late).collect()
+        }
         Operation::ClassifyWithIvf { res, n, class } => {
             let mut counts: HashMap<[i64; 3], u32> = HashMap::new();
             for &p in &points {
@@ -315,7 +333,8 @@ fn on_cells(r: &mut Rng) -> Value {
         true => json!([]),
         false => pruning::filter(r),
     };
-    match r.below(12) {
+    let window = [0.5, 40.0, 3000.0][r.below(3)];
+    match r.below(13) {
         0 | 1 => json!({"algoname": "sampling_voxel", "res": res, "shuffle_size": size,
                         "filter": filter}),
         2 => json!({"algoname": "sampling_pixel", "res": res, "shuffle_size": size,
@@ -329,6 +348,9 @@ fn on_cells(r: &mut Rng) -> Value {
                         "operator": r.of(&["min", "max"])}),
         8..=10 => json!({"algoname": "classify_with_ivf", "res_x": res, "res_y": res * 0.8,
                          "res_z": 3, "n": r.below(9), "class": 30, "filter": filter}),
+        11 => json!({"algoname": "keep_latest", "res": res, "filter": filter,
+                     "window": window,
+                     "use_attribute": r.of(&["gpstime", "Z", "Intensity", "nothing"])}),
         _ => json!({"algoname": "sort", "spatial": r.below(5) != 0}),
     }
 }
@@ -446,6 +468,7 @@ fn check(seeds: std::ops::Range<u64>, threads: &[usize]) {
         "sampling_pixel",
         "sampling_poisson",
         "filter_grid",
+        "keep_latest",
         "classify_with_ivf",
         "sort",
     ];
@@ -457,7 +480,8 @@ fn check(seeds: std::ops::Range<u64>, threads: &[usize]) {
 
 /// Whether a stage is one on voxels or cells.
 fn on_names(name: &str) -> bool {
-    name.starts_with("sampling_") || matches!(name, "filter_grid" | "classify_with_ivf")
+    name.starts_with("sampling_")
+        || matches!(name, "filter_grid" | "keep_latest" | "classify_with_ivf")
 }
 
 #[test]
@@ -810,6 +834,7 @@ fn what_a_stage_on_cells_cannot_do_is_told() {
         "sampling_voxel",
         "sampling_pixel",
         "filter_grid",
+        "keep_latest",
         "classify_with_ivf",
     ] {
         let fine = json!({"algoname": name, "res": 1e-7});
@@ -840,6 +865,52 @@ fn what_a_stage_on_cells_cannot_do_is_told() {
     let by = |attribute| core(&run(&all, &[of("min", attribute)], HOW).points);
     assert!(by("i") == by("Intensity") && by("i") != by("Z"));
     assert!(by("|angle|") != by("angle"));
+}
+
+/// ST-40: acquisitions cannot be told apart within one file alone, nor by times that begin
+/// again each week.
+#[test]
+fn what_the_last_acquisition_needs_is_told() {
+    let latest = |more: Value| {
+        let mut stage = json!({"algoname": "keep_latest", "res": 5});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        stage
+    };
+    let mut alone = files(&TILES, 0.0);
+    alone["independent_files"] = true.into();
+    let error = try_run(&alone, &[latest(json!({}))], HOW).err().unwrap();
+    assert!(
+        error.contains("no file sees the points of another"),
+        "{error}"
+    );
+
+    // The tiles with their times as those of a week: bit 0 of the global encoding.
+    let dir = std::env::temp_dir().join(format!("lasr_rs_weeks_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut weeks = Vec::new();
+    for (number, name) in TILES.iter().enumerate() {
+        let mut bytes = std::fs::read(golden::path(&format!("tests/data/{name}"))).unwrap();
+        bytes[6] &= !1;
+        let file = dir.join(format!("{number}.las"));
+        std::fs::write(&file, bytes).unwrap();
+        weeks.push(file.to_str().unwrap().to_owned());
+    }
+    let of = |names: &[String], more: Value| {
+        let catalog = json!({"algoname": "build_catalog", "files": names});
+        run(&catalog, &[latest(more)], HOW).warnings
+    };
+    let told = of(&weeks, json!({}));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("begin anew each week"), "{told:?}");
+    // One file, another attribute, or times of the standard.
+    assert_eq!(of(&weeks[..1], json!({})), [""; 0]);
+    assert_eq!(of(&weeks, json!({"use_attribute": "Z"})), [""; 0]);
+    assert_eq!(
+        run(&files(&TILES, 0.0), &[latest(json!({}))], HOW).warnings,
+        [""; 0]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// No point left, by a filter that no point matches: `filter_grid` deletes all of them,

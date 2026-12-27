@@ -22,6 +22,8 @@ pub enum StageResult {
     Rasterize(Vec<String>),
     /// Of `region_growing`: as `rasterize`.
     RegionGrowing(Vec<String>),
+    /// Of `random_walker`: as `rasterize`.
+    RandomWalker(Vec<String>),
     /// Of a stage that writes vector files: these, in chunk order.
     Vectors {
         /// The key of the result, the
@@ -160,6 +162,7 @@ pub fn to_json(results: &[StageResult]) -> String {
             StageResult::WriteLas(files) => ("write_las", files.as_slice().into()),
             StageResult::Rasterize(files) => ("rasterize", files.as_slice().into()),
             StageResult::RegionGrowing(files) => ("region_growing", files.as_slice().into()),
+            StageResult::RandomWalker(files) => ("random_walker", files.as_slice().into()),
             StageResult::Vectors { key, files } => (*key, files.as_slice().into()),
             StageResult::Spikefree(files) => ("spikefree", files.as_slice().into()),
             StageResult::Focal(files) => ("focal", files.as_slice().into()),

@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-pub(super) const OF_LATER: [&str; 25] = [
+pub(super) const OF_LATER: [&str; 28] = [
     "write_cog",
     "hulls",
     "local_maximum",
@@ -58,6 +58,9 @@ pub(super) const OF_LATER: [&str; 25] = [
     "rasterize",
     "neighborhood_metrics",
     "write_lax",
+    "keep_latest",
+    "random_walker",
+    "multichm",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -73,7 +76,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
         "rasterize" => json!({"res": 1, "method": "max"}),
         "write_las" => json!({"output": "a.las"}),
-        "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
+        "sampling_voxel" | "sampling_pixel" | "filter_grid" | "keep_latest" => json!({"res": 1}),
         "sampling_poisson" => json!({"distance": 1}),
         "load_raster" => json!({"file": "a.tif"}),
         "svd" => json!({"k": 8}),
@@ -82,8 +85,8 @@ pub(super) fn least(algoname: &str) -> Value {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
         "transform_with" | "pit_fill" => json!({"connect": "m"}),
-        "local_maximum" => json!({"ws": 5}),
-        "region_growing" => json!({"connect1": "r", "connect2": "t"}),
+        "local_maximum" | "multichm" => json!({"ws": 5}),
+        "region_growing" | "random_walker" => json!({"connect1": "r", "connect2": "t"}),
         "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         "focal" => json!({"connect": "m", "size": 3}),
         "write_cog" => json!({"connect": "m", "output": "a.tif"}),
@@ -107,7 +110,7 @@ pub(super) fn with(stage: Value) -> Value {
             maker["uid"] = "m".into();
             document(json!([{"algoname": "reader"}, maker, stage]))
         }
-        "region_growing" => {
+        "region_growing" | "random_walker" => {
             let of = |algoname, uid: &str| {
                 let mut stage = least(algoname);
                 stage["uid"] = uid.into();
@@ -199,8 +202,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 44,
-        "of phase 2, eighteen of phase 3, five of phase 4 and three of phase 5"
+        supported, 47,
+        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5 and three of phase 7"
     );
     assert_eq!(refused.len(), 5, "{refused:?}");
 
@@ -336,6 +339,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                     true => expected.replace("stage 2", "stage 3"),
                     false => expected
                         .replace("2, 'region", "4, 'region")
+                        .replace("2, 'random", "4, 'random")
                         .replace("2, 'neighborhood", "3, 'neighborhood"),
                 };
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");

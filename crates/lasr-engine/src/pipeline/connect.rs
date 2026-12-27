@@ -188,23 +188,9 @@ pub(super) const LINKS: &[(&str, Links)] = {
                 ..makes(Trees)
             },
         ),
-        (
-            "region_growing",
-            Links {
-                takes: &[
-                    Takes {
-                        key: ConnectKey::Connect1,
-                        kinds: &[Raster],
-                    },
-                    Takes {
-                        key: ConnectKey::Connect2,
-                        kinds: &[Trees],
-                    },
-                ],
-                alone: false,
-                ..makes(Raster)
-            },
-        ),
+        ("multichm", makes(Trees)),
+        ("region_growing", CROWNS),
+        ("random_walker", CROWNS),
         (
             "neighborhood_metrics",
             Links {
@@ -214,6 +200,21 @@ pub(super) const LINKS: &[(&str, Links)] = {
             },
         ),
     ]
+};
+
+const CROWNS: Links = Links {
+    takes: &[
+        Takes {
+            key: ConnectKey::Connect1,
+            kinds: &[ProductKind::Raster],
+        },
+        Takes {
+            key: ConnectKey::Connect2,
+            kinds: &[ProductKind::Trees],
+        },
+    ],
+    alone: false,
+    ..makes(ProductKind::Raster)
 };
 
 const FILTER_OF_CELLS: Links = Links {
@@ -341,7 +342,7 @@ impl Resolver<'_> {
         }
         // Its cells hold the numbers of trees, which nothing can be computed with (D387,
         // D435).
-        if matches!(self.stages[from].operation, Operation::RegionGrowing { .. })
+        if self.stages[from].operation.makes_crowns()
             && !matches!(
                 self.stages[place].operation,
                 Operation::TransformWith {
@@ -467,9 +468,13 @@ mod tests {
             "| Stage | Buffer need | `connect` names | Product |",
             "| Stage | Need of the buffer | Takes | Makes |",
         ] {
-            let table = spec.split(start).nth(1).expect("a table");
-            let lines = table.lines().skip(2);
-            for line in lines.take_while(|line| line.starts_with('|')) {
+            // Those of phases 4 and 7 have the same heads.
+            let tables = spec.split(start).skip(1);
+            let lines = tables.flat_map(|table| {
+                let lines = table.lines().skip(2);
+                lines.take_while(|line| line.starts_with('|'))
+            });
+            for line in lines {
                 let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
                 let [stages, _, takes, makes] = cells[..] else {
                     panic!("{line}")

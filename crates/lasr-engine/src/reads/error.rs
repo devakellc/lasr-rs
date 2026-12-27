@@ -89,7 +89,7 @@ pub enum ReadError {
         /// How many there are.
         chunks: usize,
     },
-    /// A stage that takes the crowns of a `region_growing`, in a run of several chunks
+    /// A stage that takes the crowns of a `region_growing` or a `random_walker`, in a run of several chunks
     /// (D387).
     Crowns {
         /// The stage.
@@ -431,6 +431,15 @@ pub enum ReadWarning {
         /// The sources with times of each.
         sources: GpsSources,
     },
+    /// A `keep_latest` by GPS times that begin anew each week (FX-36).
+    WeekTimes {
+        /// The stage.
+        stage: StageName,
+        /// How many sources have such times.
+        sources: usize,
+        /// The first of them.
+        first: String,
+    },
     /// A `sampling_poisson` that takes the points in their order in a run of several
     /// chunks, and keeps other points than in a run of one (D272).
     DependsOnChunks {
@@ -556,6 +565,16 @@ impl fmt::Display for ReadWarning {
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
+            ),
+            Self::WeekTimes {
+                stage,
+                sources,
+                first,
+            } => write!(
+                f,
+                "{stage} compares GPS week times, of {sources} sources (the first {first}), \
+                 which begin anew each week: of two acquisitions the one that was flown later \
+                 in its week counts as the last"
             ),
             Self::DependsOnChunks { stage } => write!(
                 f,

@@ -100,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 49] = [
+    let table: [(&str, Value, bool); 52] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("stop_if", json!({}), true),
@@ -152,6 +152,9 @@ fn which_stages_lead_in_a_loaded_run() {
         ("svd", json!({}), true),
         ("local_maximum", json!({}), false),
         ("region_growing", json!({}), false),
+        ("random_walker", json!({}), false),
+        ("multichm", json!({}), false),
+        ("keep_latest", json!({}), false),
         ("neighborhood_metrics", json!({}), false),
         // It reads no point: the box of a chunk is known.
         ("hulls", json!({}), true),
@@ -494,6 +497,12 @@ fn stages_on_voxels_and_cells() {
         ),
         ("filter_grid", json!({"res": 3}), names(&xyz), 3.0),
         (
+            "keep_latest",
+            json!({"res": 3}),
+            names(&["X", "Y", "gpstime"]),
+            3.0,
+        ),
+        (
             "classify_with_ivf",
             json!({"res_x": 2, "res_y": 3, "res_z": 9}),
             plus(&[class]),
@@ -722,6 +731,29 @@ fn the_tops_of_trees() {
     assert_eq!(found.buffer, Some(need));
     assert!(!found.needs_order && found.attributes.reads == names(&[]));
     assert!(found.memory.per_area > 0.0 && found.memory.per_point == 0.0);
+}
+
+/// ST-39: what the rules by depth ask for beside the points, and how far it looks.
+#[test]
+fn the_tops_of_layers() {
+    let found = form("multichm", json!({"ws_lut": [2, 9, 5], "res": 0.5}));
+    let need = |reach: f64| BufferNeed {
+        cell: 0.5,
+        ..BufferNeed::of(reach + std::f64::consts::SQRT_2 * 0.5)
+    };
+    // Two trees that exclude each other in space, and half of the largest window.
+    assert_eq!(found.buffer, Some(need(10.0 + 4.5)));
+    assert_eq!(found.attributes.reads, names(&["X", "Y", "Z"]));
+    assert_eq!((found.product, found.result_key), (Product::Trees, None));
+    assert_eq!(found.one_per_chunk, None);
+    let deep = json!({"ws": 2, "res": 0.5, "depth_max": 8, "near_2d": 6, "cover_min": 0.5,
+        "filter": ["UserData > 1"], "output": "a.geojson"});
+    let found = form("multichm", deep);
+    assert_eq!(found.buffer, Some(need(12.0 + 3.0)));
+    let expected = names(&["X", "Y", "Z", "ReturnNumber", "UserData"]);
+    assert_eq!(found.attributes.reads, expected);
+    assert_eq!(found.result_key, Some("multichm"));
+    assert!(found.one_per_chunk.is_some());
 }
 
 #[test]

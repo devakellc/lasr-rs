@@ -64,9 +64,9 @@ the places.
 | Stage | Key | Value |
 |---|---|---|
 | `write_las`, for LAS, LAZ and COPC | `write_las` | [Files](#files) |
-| `rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing` | the name of the stage | Files, those of rasters |
+| `rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `random_walker` | the name of the stage | Files, those of rasters |
 | `write_cog` | `write_cog` | Files: the one that it wrote |
-| `local_maximum`, `neighborhood_metrics`, `hulls`, `triangulate` | the name of the stage | Files, GeoJSON or FlatGeobuf |
+| `local_maximum`, `multichm`, `neighborhood_metrics`, `hulls`, `triangulate` | the name of the stage | Files, GeoJSON or FlatGeobuf |
 | `summarise` | `summary` | [A summary](#a-summary) |
 | `load_matrix` | none | [A matrix](#a-matrix) |
 | all others | | No element |

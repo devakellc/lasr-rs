@@ -1140,13 +1140,13 @@ impl ChunkCells {
     }
 
     /// Whether these are the cells of the window of a query.
-    pub(super) fn has_region(&self) -> bool {
+    pub(crate) fn has_region(&self) -> bool {
         self.whole.is_some()
     }
 
     /// Whether a cell of a window is one of the aligned region of the query; so is every
     /// one without a query.
-    pub(super) fn is_of_region(&self, cell: Cell) -> bool {
+    pub(crate) fn is_of_region(&self, cell: Cell) -> bool {
         self.whole
             .as_ref()
             .is_none_or(|(_, whole)| whole.contains(cell))
