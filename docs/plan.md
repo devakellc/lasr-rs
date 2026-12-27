@@ -1868,7 +1868,8 @@ sample files of lasR.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P7-1 | `keep_latest`, `random_walker`, `multichm` | FX-36 to FX-38, ST-38 to ST-40 | Points, crowns and trees are those of the fork on three clouds, but for V480 and V483 to V485. The kernels are those of plain models, on any number of threads. *Built* |
-| P7-2 | `reader_polygons` | | Points and buffers are those of the fork, for polygons with holes and of several parts; of COPC and EPT only the nodes that a polygon touches are fetched |
+| ST-41 | P7-2: `pipeline/area.rs` and `random_areas_follow_the_rules_written_out` of `lasr-engine`, and its `engine/area.rs` |
+| P7-2 | `reader_polygons` | ST-41 | Points and buffers are those of the fork, for polygons with holes and of several parts; of COPC and EPT only the nodes that a polygon touches are fetched. *Built* |
 | P7-3 | Several EPT datasets in one run, and EPT with files | | A run over two datasets that share a border has each point once, and is that over the same points in files |
 | P7-4 | Runs that go on after a stop | | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended |
 | P7-5 | `transform_crs`, in Rust alone (D5) | | Places are those of PROJ within 1 mm for the projections that are supported, and any other is refused by name |

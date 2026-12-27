@@ -16,6 +16,7 @@
 //! `src/LASRapi/api.cpp` and the `set_parameters` of each stage, in lasR at
 //! `c16f7aa9` (GPL-3.0, THIRD_PARTY.md).
 
+mod area;
 mod catalogue;
 mod connect;
 mod error;
@@ -37,6 +38,7 @@ use lasr_io::geotiff::Resampling;
 
 use crate::output::has_tag;
 
+pub use area::{Area, Queries};
 pub use catalogue::Unsupported;
 pub use connect::{ConnectKey, Links, ProductKind, Takes};
 pub use error::{PipelineError, PipelineWarning, StageName};
@@ -332,8 +334,8 @@ fn ends_with(name: &str, extension: &str) -> bool {
 #[non_exhaustive]
 pub enum Operation {
     /// `reader`, also written `reader_las` (ST-1): the queries, circles first
-    /// (DM-19), none for the whole catalog.
-    Reader(Vec<Query>),
+    /// (DM-19), none for the whole catalog, and the area that clips them (ST-41).
+    Reader(Queries),
     /// `info` (ST-2).
     Info,
     /// `summarise` (ST-3).
@@ -852,7 +854,7 @@ impl Operation {
         };
         match self {
             Self::Reader(queries) => {
-                for (number, query) in (1..).zip(queries) {
+                for (number, query) in (1..).zip(queries.iter()) {
                     if let Query::Circle { x, y, radius } = query {
                         if !(x.is_finite() && y.is_finite()) {
                             return Err(format!("the centre of circle {number} is not a point"));

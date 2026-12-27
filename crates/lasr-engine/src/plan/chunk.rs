@@ -1,14 +1,15 @@
 //! One chunk: its name, its regions, its sources, and the test of a point.
 
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use lasr_core::{BoundingBox, Scaling};
 use lasr_io::las::Region;
 
 use super::boxes::{Edges, edges, grown, touch};
-use super::owner::{Cell, Part, PointTest, boxed};
+use super::owner::{Cell, Part, PointTest, Within, boxed};
 use super::{Chunks, Cut, Entry};
-use crate::pipeline::Query;
+use crate::pipeline::{Area, Query};
 
 /// The core region of a chunk (4.4): what `summarise` takes its area from
 /// (ST-3), and a raster its window (DM-30). Points outside it can be core
@@ -101,6 +102,31 @@ impl Share {
     }
 }
 
+/// The area that clips a chunk, and how far around it the chunk has all points.
+#[derive(Clone, Debug)]
+pub(crate) struct Clip {
+    pub(crate) area: Arc<Area>,
+    reach: f64,
+}
+
+impl Clip {
+    /// The same for the points no farther than this from the area.
+    pub(crate) fn with_reach(self, reach: f64) -> Self {
+        Self { reach, ..self }
+    }
+
+    /// Whether no point of a disc was left out; it can say no though none was.
+    pub(crate) fn holds(&self, centre: [f64; 2], radius: f64) -> bool {
+        self.area.holds(centre, radius, self.reach)
+    }
+
+    /// The same of a box.
+    pub(crate) fn holds_box(&self, [west, south, east, north]: [f64; 4]) -> bool {
+        let centre = [f64::midpoint(west, east), f64::midpoint(south, north)];
+        self.holds(centre, (east - centre[0]).hypot(north - centre[1]))
+    }
+}
+
 /// A chunk of a run, or a piece of one that was split.
 #[derive(Clone, Debug)]
 pub struct Chunk {
@@ -121,6 +147,8 @@ pub struct Chunk {
     /// The core region grown by the buffer (DM-23).
     kept: Option<Region>,
     reach: f64,
+    /// The area that clips its query, and the rectangles that have some of it before.
+    within: Option<(Arc<Area>, Vec<BoundingBox>)>,
 }
 
 impl Chunk {
@@ -147,7 +175,24 @@ impl Chunk {
         &self.name
     }
 
-    /// Its core region.
+    /// How large it is: the core region, or what the area of the reader has of it (ST-41).
+    pub fn area(&self) -> f64 {
+        match (&self.within, self.core.bounds()) {
+            (Some((area, _)), Some(core)) => area.within(edges(&core)),
+            _ => self.core.area(),
+        }
+    }
+
+    /// The area that clips it, when the reader has one.
+    pub(crate) fn clip(&self) -> Option<Clip> {
+        let area = self.within.as_ref();
+        area.map(|(area, _)| Clip {
+            area: Arc::clone(area),
+            reach: self.reach,
+        })
+    }
+
+    /// Its core region, which can be larger than what the area of the reader leaves of it.
     pub fn core(&self) -> Core {
         self.core
     }
@@ -255,7 +300,22 @@ impl Chunk {
             scaling,
             core: of_shape.of_cell(&self.cell, scaling),
             kept,
+            within: self.within.as_ref().map(|(area, claimed)| Within {
+                area: Arc::clone(area),
+                claimed: claimed.clone(),
+                reach: self.reach,
+            }),
         }
+    }
+
+    /// Whether a point in this box can be one of the chunk, as far as its area says it:
+    /// `[xmin, ymin, xmax, ymax]`.
+    pub(crate) fn may_have(&self, of: [f64; 4]) -> bool {
+        // The edges of a cube and the stored points are rounded.
+        let largest = of.iter().fold(0.0_f64, |most, v| most.max(v.abs()));
+        let by = self.reach + 1e-9 * largest;
+        let area = self.within.as_ref();
+        area.is_none_or(|(area, _)| area.touches(grown(of, by)))
     }
 }
 
@@ -482,6 +542,7 @@ impl Chunks {
             cell: Cell::ALL,
             kept: None,
             reach,
+            within: None,
         };
         match &self.cut {
             Cut::File { .. } => {
@@ -503,6 +564,8 @@ impl Chunks {
             Cut::Query { queries, .. } => {
                 let query = queries[index];
                 chunk.query = Some(query);
+                let claimed = || self.claimed(entry.index);
+                chunk.within = self.area.as_ref().map(|area| (Arc::clone(area), claimed()));
                 if let Some(area) = box_of(&query) {
                     let centre = match query {
                         Query::Circle { x, y, .. } => [x, y],

@@ -508,6 +508,10 @@ impl<'c> OpenSource<'c> {
                     None => None,
                 };
                 for node in self.nodes(file, region)? {
+                    let cube = node.cube();
+                    if !chunk.may_have([cube[0], cube[1], cube[3], cube[4]]) {
+                        continue;
+                    }
                     let bytes = node.bytes();
                     let bytes = bytes.end - bytes.start;
                     let share = share(footprint(node.cube(), self.bounds), region.as_ref());
@@ -532,6 +536,10 @@ impl<'c> OpenSource<'c> {
                 };
                 let cube = dataset.info().cube();
                 for node in self.tiles(dataset, sources, region.as_ref())? {
+                    let of = node.key().cube(cube);
+                    if !chunk.may_have([of[0], of[1], of[3], of[4]]) {
+                        continue;
+                    }
                     let bytes = dataset.estimated_bytes(&node);
                     let of = footprint(node.key().cube(cube), self.bounds);
                     out.estimate

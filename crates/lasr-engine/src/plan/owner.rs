@@ -14,10 +14,13 @@
 //! condition to check, unlike for the cells of a raster
 //! ([`lasr_core::IntegerGrid`]). A disc is tested on the coordinates.
 
+use std::sync::Arc;
+
 use lasr_core::{BoundingBox, Scaling};
 use lasr_io::las::Region;
 
 use super::boxes::Edges;
+use crate::pipeline::Area;
 
 /// What a chunk makes of a point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -212,18 +215,46 @@ impl Part {
 /// that the source stores, before any conversion ([`Chunk::test`]).
 ///
 /// [`Chunk::test`]: super::Chunk::test
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct PointTest {
     pub(super) scaling: [Scaling; 2],
     pub(super) core: Part,
     pub(super) kept: Part,
+    pub(super) within: Option<Within>,
+}
+
+/// The area that clips a chunk (ST-41).
+#[derive(Clone, Debug)]
+pub(super) struct Within {
+    pub(super) area: Arc<Area>,
+    /// The rectangles whose places are of other chunks.
+    pub(super) claimed: Vec<BoundingBox>,
+    /// How far around the area the buffer goes.
+    pub(super) reach: f64,
+}
+
+impl Within {
+    fn place(&self, x: f64, y: f64, of_query: Place) -> Place {
+        if of_query == Place::Core && self.area.contains(x, y) {
+            let holds =
+                |b: &BoundingBox| b.xmin() <= x && x <= b.xmax() && b.ymin() <= y && y <= b.ymax();
+            return match self.claimed.iter().any(holds) {
+                true => Place::Buffer,
+                false => Place::Core,
+            };
+        }
+        match of_query != Place::Dropped && self.area.is_near(x, y, self.reach) {
+            true => Place::Buffer,
+            false => Place::Dropped,
+        }
+    }
 }
 
 impl PointTest {
     /// Whether every point is a core point, whatever its coordinates, as those
     /// of the source of a by-file chunk are (DM-20): nothing needs testing.
     pub fn is_all_core(&self) -> bool {
-        self.core == Part::ALL
+        self.core == Part::ALL && self.within.is_none()
     }
 
     /// The places of points, from the columns of their stored X and Y.
@@ -275,6 +306,14 @@ impl PointTest {
             ) => {
                 let (core, kept) = (self.near(cx, cy, radius), self.near(kx, ky, reach));
                 fill(x, y, places, core, kept);
+            }
+        }
+        if let Some(within) = &self.within {
+            let [of_x, of_y] = self.scaling;
+            for ((place, &x), &y) in places.iter_mut().zip(x).zip(y) {
+                if *place != Place::Dropped {
+                    *place = within.place(of_x.coordinate(x), of_y.coordinate(y), *place);
+                }
             }
         }
     }

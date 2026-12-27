@@ -1374,3 +1374,133 @@ fn hostile_numbers_end_soon() {
         assert_eq!(chunks.len(), 1);
     }
 }
+
+/// Runs clipped to an area, in chunks by its boxes, by squares and by pieces: a point of
+/// the area has one owner, however the boxes touch, and each chunk keeps what lies in its
+/// region and no farther than the buffer from the area.
+#[test]
+fn random_areas_follow_the_rules_written_out() {
+    let mut random = Random::new(7);
+    let mut seen = [0; 6];
+    for _ in 0..500 {
+        let mut boxes = some_boxes(&mut random);
+        if random.below(4) == 0 {
+            boxes.push([-20.0, -20.0, 60.0, 60.0]);
+        }
+        // Corners on whole numbers, as most points are, so that many lie on the sides.
+        let polygons: Vec<String> = (0..1 + random.below(4))
+            .map(|_| {
+                let mut at = || (random.below(60) as i32 - 20, random.below(60) as i32 - 20);
+                let (a, b, c) = (at(), at(), at());
+                format!(
+                    "(({} {},{} {},{} {},{} {}))",
+                    a.0, a.1, b.0, b.1, c.0, c.1, a.0, a.1
+                )
+            })
+            .collect();
+        let wkt = format!("MULTIPOLYGON ({})", polygons.join(","));
+        // Three places in a line are a polygon too, of which nothing is inside.
+        let Ok(area) = Area::from_wkt(&wkt) else {
+            continue;
+        };
+        let area = Arc::new(area);
+        let mut queries: Vec<Query> = (area.boxes().iter().copied())
+            .map(Query::Rectangle)
+            .collect();
+        let is_whole = random.below(3) > 0;
+        if !is_whole {
+            // Those of the user, which overlap.
+            queries = some_queries(&mut random);
+            queries.retain(|query| matches!(query, Query::Rectangle(_)));
+        }
+        if queries.is_empty() {
+            continue;
+        }
+        let cutting = Cutting {
+            chunk: random.pick(&[0.0, 0.0, 5.0, 7.3, 100.0]),
+            queries: &queries,
+            buffer: Buffer::new(random.pick(&[0.0, 1.0, 4.5]), []).unwrap(),
+            ..Cutting::default()
+        };
+        let what = || format!("{boxes:?} {wkt} {cutting:?}");
+        let Ok(mut chunks) = Chunks::within(sources(&boxes), &cutting, Some(&area)) else {
+            panic!("{}", what());
+        };
+        let whole = chunks.len();
+        if random.below(2) == 0 {
+            let split = Split {
+                target: 1,
+                max_depth: 4,
+            };
+            let root = |_: usize| Some(bounds([-32.0, -32.0, 96.0, 96.0]));
+            let many = |_: usize, _: &BoundingBox| Ok::<_, PlanError>(9);
+            chunks.split(&split, root, many).unwrap();
+        }
+        seen[4] += usize::from(chunks.len() > whole);
+        let reach = cutting.buffer.reach();
+        for (source, b) in boxes.iter().enumerate() {
+            let points = Points::some(&mut random, 40);
+            let mut owners = vec![0; points.x.len()];
+            for chunk in chunks.iter() {
+                if !chunk.sources().iter().any(|s| s.index == source) {
+                    continue;
+                }
+                for (i, place) in points.places(&chunk, source).into_iter().enumerate() {
+                    let [x, y] = points.at(i);
+                    let is_near = area.is_near(x, y, reach);
+                    let read = chunk.region(source).is_none_or(|r| r.contains(x, y));
+                    if place == Place::Dropped {
+                        // A piece is cut from the plane and not from the region.
+                        let kept = chunk.kept().is_some_and(|kept| kept.contains(x, y));
+                        assert!(!(is_near && kept), "{x} {y} {}", what());
+                        continue;
+                    }
+                    assert!(is_near && read, "{x} {y} {}", what());
+                    assert!(chunk.may_have([x, y, x, y]), "{x} {y} {}", what());
+                    seen[usize::from(place == Place::Core)] += 1;
+                    owners[i] += usize::from(place == Place::Core);
+                }
+            }
+            for (i, &owners) in owners.iter().enumerate() {
+                let [x, y] = points.at(i);
+                let shapes = queries.iter().map(chunk::shape_of);
+                let of = shapes.filter(|shape| shape.contains(x, y)).count();
+                let asked = of > 0 && area.contains(x, y);
+                let standing = chunks.standing(source, x, y);
+                assert!(
+                    owners <= usize::from(asked),
+                    "{owners} of {x} {y} {}",
+                    what()
+                );
+                assert_eq!(
+                    standing == Standing::Owned,
+                    owners == 1,
+                    "{x} {y} {}",
+                    what()
+                );
+                assert_eq!(standing == Standing::NotAsked, !asked, "{x} {y} {}", what());
+                let declared = b[0] <= x && x <= b[2] && b[1] <= y && y <= b[3];
+                assert!(
+                    !(declared && standing == Standing::Lost),
+                    "{x} {y} {}",
+                    what()
+                );
+                seen[2] += usize::from(asked && of > 1);
+                seen[3] += usize::from(of > 0 && !asked);
+            }
+        }
+        // What the chunks have of the area adds up to it, where the catalog holds it. Where
+        // polygons overlap nothing is inside.
+        let is_inside = boxes.iter().any(|b| {
+            let of = edges(&area.bounds());
+            b[0] <= of[0] && b[1] <= of[1] && of[2] <= b[2] && of[3] <= b[3]
+        });
+        if is_inside && is_whole && polygons.len() == 1 {
+            let sum: f64 = chunks.iter().map(|chunk| chunk.area()).sum();
+            let all = area.within([-1e3, -1e3, 1e3, 1e3]);
+            assert!((sum - all).abs() < 1e-6, "{sum} of {all} {}", what());
+            seen[5] += 1;
+        }
+    }
+    assert!(seen.iter().all(|&count| count > 10), "{seen:?}");
+}

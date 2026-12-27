@@ -510,6 +510,7 @@ with evidence; the step is named.
 | D475 | The features of the fork `devakellc/lasR` | lasr-rs gets those that the fork has beyond lasR: `keep_latest`, `random_walker` and `multichm`; queries by polygons; several EPT datasets, and these together with files; runs that go on after a stop; `transform_crs`, and with it `write_vpc`. The JSON is that of the fork, whose commit `8c038488` is the reference, and phase 7 of the plan has the order. They come after 0.1.0 | User, 2026-12-27; the order is a proposal |
 | D476 | Where the fork and lasr-rs could differ | As for lasR: the result does not depend on the threads, nor on the chunks as far as the method allows it, and what the fork does otherwise is a deviation of section 12 | Proposed, 2026-12-27 |
 | D477 | `keep_latest` with `independent_files` | An error at plan time: it compares files that overlap, and none sees the points of another then | Proposed, 2026-12-27 |
+| D478 | Rectangles of a reader with an `aoi` that share places | The first has them, where queries without one each own their points (DM-22): the rectangles only cut the area into chunks, and the boxes of the polygons share sides | Proposed, 2026-12-27 |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -888,7 +889,8 @@ The chunks of a run are made in one of three ways, as in lasR
   its core region is empty when the box of the query lies outside the catalog
   box, and holds no source when it lies in a gap between sources; its area still
   counts in `summarise` (ST-3). Names follow the rule of DM-18, and `noprocess`
-  is ignored. Combining `chunk` with queries is an error, as in lasR.
+  is ignored. Combining `chunk` with queries is an error, as in lasR, but for
+  the rectangles of a reader with polygons, which it cuts (ST-41).
 
 Ownership decides which chunk a point is a core point of.
 
@@ -6954,6 +6956,38 @@ The kernels are those of 7.8. None of these stages can stream.
   begin anew each week: with several sources whose headers say that they have
   these, a plan warns that the later in the week counts as the last. With
   `independent_files` the stage is refused (D477).
+- **ST-41.** `reader` with polygons, the `reader_polygons` of the fork. `aoi`
+  is the WKT of a `POLYGON` or a `MULTIPOLYGON`, the area of the run; an empty
+  text is none. Heights and measures in it are left out. Any other geometry is
+  an error, and so are a ring that does not end where it begins or has fewer
+  than 4 places, a coordinate that is not finite, and an area without a polygon.
+  With circles or `independent_files` it is refused.
+  - *Inside.* A place is in the area when a line from it to the east crosses an
+    odd number of sides, of all rings together: `(Ay > y) ≠ (By > y)` and
+    `x < Ax + (y − Ay)(Bx − Ax) / (By − Ay)`. Holes are not in it, nor is what
+    two polygons share, which no valid `MULTIPOLYGON` has. Of two polygons that
+    share a side a place on it is in one.
+  - *Queries.* The rectangles of the reader are queries as those of DM-19, of
+    which the area clips the points. Without any they are the boxes of the
+    polygons, in their order, each cut into rectangles around those before it,
+    at most 20,000 in all; those that the area does not touch are left out. A
+    place that two rectangles hold is of the first alone, so that no point is
+    owned twice (D478). `chunk` cuts each rectangle along its multiples, from
+    north to south and then from west to east, without the squares that the area
+    does not touch.
+  - *Points.* A core point of a query is one of the chunk when it is in the area.
+    Any other point that DM-23 keeps is one of the buffer when it is in the area
+    or no farther from a side than the buffer, and is dropped otherwise. All of
+    it goes by the coordinates of the source (D136).
+  - *Reading.* Of an octree the nodes whose box, grown by the buffer, the area
+    does not touch are not read.
+  - *Products.* Where the buffer has a cell, a raster has no data in the cells
+    whose centres are not in the area, as with the mask of DM-31, and a tree of a
+    raster is one of the chunk when its cell is. The raster that later stages see
+    is not blanked (DM-30). Which cells are complete, and what a triangulation
+    and the shape of the neighbourhood know, goes by the area grown by the
+    buffer. The area of `summarise` is that of the polygons within the core
+    region (V486).
 
 ## 9. Command line
 
@@ -7786,6 +7820,9 @@ The following are deviations from the fork (D475), by its code:
 | V483 | `multichm` loses the points on the outermost cells whose centre is beyond the box of the points, and with them their trees: 9 to 26 of `Megaplot.las`, in eight ways to run it. All other trees were the same, their heights within 1 mm | They are there | A tree at the edge is a tree |
 | V484 | `multichm`: whether a cell at just `min_height` is looked at depends on whether another one is higher | It is always looked at | A tree does not depend on cells far away |
 | V485 | `multichm`: the first returns around a query with a disc are related to the area of the square around it, and the radius of the column has no upper end | The area of the disc, and at most 3, as for points without first returns | The density is that of the points, and the buffer has the column |
+| V486 | A reader with an `aoi`: `summarise` counts the area of the boxes of the polygons, so that the density of a narrow polygon is far too low | The area of the polygons (ST-41) | The density is that of the points |
+| V487 | With an `aoi` and a `chunk`, a point on a side that two boxes or squares share is in both: one of 5,351 points of `MixedConifer.las` was written twice | It is in the first (ST-41) | A point is one point |
+| V488 | An `aoi` without rectangles in the reader ends in an error when a merged raster is written: "Access window out of range in RasterIO()" | The boxes of the polygons are the queries (ST-41) | The raster has the extent of the area |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8316,7 +8353,7 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `algoname` | Keys |
 |---|---|
 | `build_catalog` | `files`, `buffer`, [`chunk`], [`independent_files`], [`noprocess`]. Read only: [`type`] |
-| `reader` | [`xcenter`, `ycenter`, `radius`] and [`xmin`, `xmax`, `ymin`, `ymax`], all arrays. A depth limit is the filter `-depth N`. lasR's builders write one of the two kinds of query, never both (ST-1) |
+| `reader` | [`xcenter`, `ycenter`, `radius`] and [`xmin`, `xmax`, `ymin`, `ymax`], all arrays. A depth limit is the filter `-depth N`. `aoi`, a WKT, is of the fork (ST-41). lasR's builders write one of the two kinds of query, never both (ST-1) |
 | `add_attribute` | `data_type`, `name`, `description`, `scale`, `offset` |
 | `add_rgb`, `remove_rgb`, `info` | none |
 | `classify_with_sor` | `k`, `m`, `class` |
@@ -8378,6 +8415,7 @@ its stage's parameter needs (phase 3 onwards).
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
 | `epsg`, `index`, `version`, `pdrf`, `density`, `max_depth`, `max_extra_depth`, `max_points_per_chunk` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
+| `reader`: `aoi` | string |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
 | `connect`, `operator`, `fun`, `file`, `resampling`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
@@ -11038,3 +11076,7 @@ The first stages of the fork (2026-12-27):
 
 - New: D475 to D477, section 7.8 with FX-36 to FX-38, section 8.7 with ST-38 to
   ST-40, V480 and V483 to V485. Appendix B has the keys of the three stages.
+
+Polygons in the reader (2026-12-27):
+
+- New: D478, ST-41 and V486 to V488. Appendix B has `aoi`.

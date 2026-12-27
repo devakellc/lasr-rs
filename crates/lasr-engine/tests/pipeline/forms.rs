@@ -1265,3 +1265,43 @@ fn the_keys_of_copc_files() {
         "{told:?}"
     );
 }
+
+/// ST-41: the area of a reader, and what goes with it.
+#[test]
+fn areas_of_a_reader() {
+    let square = "POLYGON ((0 0, 9 0, 9 9, 0 9, 0 0))";
+    let reader = |more: Value| {
+        let mut reader = json!({"algoname": "reader", "aoi": square});
+        let more = more.as_object().unwrap().clone();
+        reader.as_object_mut().unwrap().extend(more);
+        document(json!([reader]))
+    };
+    let queries = |document: &Value| {
+        let pipeline = pipeline(document);
+        let Operation::Reader(queries) = pipeline.stages()[0].operation() else {
+            panic!("no reader");
+        };
+        (queries.len(), queries.area().is_some())
+    };
+    assert_eq!(queries(&reader(json!({}))), (1, true));
+    assert_eq!(queries(&reader(json!({"aoi": ""}))), (0, false));
+    let two = json!({"xmin": [0, 5], "ymin": [0, 0], "xmax": [5, 9], "ymax": [9, 9]});
+    assert_eq!(queries(&reader(two)), (2, true));
+    // Two that overlap are three rectangles.
+    let both = "MULTIPOLYGON (((0 0, 9 0, 9 9, 0 9, 0 0)), ((5 5, 12 5, 12 12, 5 12, 5 5)))";
+    assert_eq!(queries(&reader(json!({"aoi": both}))), (3, true));
+    for (more, expected) in [
+        (
+            json!({"aoi": "POINT (1 2)"}),
+            "`aoi`: it must be a POLYGON or a MULTIPOLYGON in WKT",
+        ),
+        (json!({"aoi": 5}), "`aoi`"),
+        (
+            json!({"xcenter": [1], "ycenter": [1], "radius": [1]}),
+            "`aoi` clips rectangles, and cannot be combined with circles",
+        ),
+    ] {
+        let found = refusal(&reader(more));
+        assert!(found.contains(expected), "{found}");
+    }
+}

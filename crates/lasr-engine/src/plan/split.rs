@@ -186,7 +186,12 @@ impl Chunks {
 
 /// The parts of a side from `low` to `high` between the multiples of `side` strictly
 /// inside it, without end on the outside; no more than `most`.
-fn strips(side: f64, low: f64, high: f64, most: usize) -> Result<Vec<[Option<f64>; 2]>, PlanError> {
+pub(super) fn strips(
+    side: f64,
+    low: f64,
+    high: f64,
+    most: usize,
+) -> Result<Vec<[Option<f64>; 2]>, PlanError> {
     // As many as a number of this kind tells apart.
     let farthest = low.abs().max(high.abs()) / side;
     if !(farthest < 2_f64.powi(52) && (high - low) / side < most as f64) {

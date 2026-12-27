@@ -8,7 +8,7 @@ use lasr_core::BoundingBox;
 use lasr_io::las::Region;
 
 use super::boxes::{Edges, edges};
-use super::{Chunk, Chunks};
+use super::{Chunk, Chunks, Clip};
 
 /// Which shapes in the plane are *covered* for a chunk: the part of them that lies in
 /// the box of the catalog lies in the region that the chunk read, its core with the
@@ -32,6 +32,8 @@ use super::{Chunk, Chunks};
 #[derive(Clone, Debug)]
 pub struct Known {
     missing: Missing,
+    /// The area beside which the chunk read no points either.
+    clip: Option<Clip>,
     moved: Option<Moved>,
     /// How much a shape is grown, in its coordinates.
     by: f64,
@@ -115,13 +117,15 @@ impl Known {
                     stretched: (STRETCHED * each.len() as f64).max(1.001 * product),
                 })
             });
-            if moved.is_none() && !matches!(missing, Missing::Nothing) {
+            let is_all = matches!(missing, Missing::Nothing) && chunk.clip().is_none();
+            if moved.is_none() && !is_all {
                 missing = Missing::Any;
             }
             moved
         });
         Self {
             missing,
+            clip: chunk.clip(),
             moved,
             by,
             judged,
@@ -133,6 +137,7 @@ impl Known {
     pub(crate) fn everything() -> Self {
         Self {
             missing: Missing::Nothing,
+            clip: None,
             moved: None,
             by: 0.0,
             judged: 0.0,
@@ -141,7 +146,7 @@ impl Known {
 
     /// Whether the whole box of the catalog is covered, and so any shape.
     pub fn is_everything(&self) -> bool {
-        matches!(self.missing, Missing::Nothing)
+        matches!(self.missing, Missing::Nothing) && self.clip.is_none()
     }
 
     /// Whether every point that the chunk has is one of all points of the run: not where
@@ -168,6 +173,9 @@ impl Known {
             + self.judged
             + rounding(centre)
             + rounding([x, y]);
+        if self.clip.as_ref().is_some_and(|c| !c.holds(centre, radius)) {
+            return false;
+        }
         match &self.missing {
             Missing::Nothing => true,
             Missing::Any => false,
@@ -229,6 +237,10 @@ impl Known {
     pub fn covers_left(&self, [from, to]: [[f64; 2]; 2]) -> bool {
         if self.is_everything() {
             return true;
+        }
+        if self.clip.is_some() {
+            // There can be points on either side of an area.
+            return false;
         }
         let along = [to[0] - from[0], to[1] - from[1]];
         let length = along[0].hypot(along[1]);

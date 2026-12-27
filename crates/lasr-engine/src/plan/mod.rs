@@ -27,15 +27,15 @@ mod split;
 mod squares;
 mod whose;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use lasr_core::BoundingBox;
 use lasr_io::{CatalogSource, Location};
 
-use crate::pipeline::Query;
+use crate::pipeline::{Area, Query};
 pub(crate) use boxes::Boxes;
 use boxes::{Edges, edges, grown, touch};
-pub(crate) use chunk::Share;
+pub(crate) use chunk::{Clip, Share};
 use owner::Cell;
 use squares::{Lattice, Square};
 
@@ -130,6 +130,8 @@ pub struct Chunks {
     boxes: Boxes,
     /// The box of the catalog.
     catalog: BoundingBox,
+    /// What the queries are clipped to.
+    area: Option<Arc<Area>>,
     buffer: Buffer,
     /// That of the pieces of files that are run alone, in their own file.
     of_pieces: Option<Buffer>,
@@ -217,6 +219,51 @@ impl Earlier {
     }
 }
 
+/// The rectangles of an area cut along the multiples of the `chunk` option, without those
+/// that the area does not touch: each from north to south, then from west to east.
+fn in_squares(
+    cutting: &Cutting<'_>,
+    catalog: BoundingBox,
+    area: &Area,
+) -> Result<Vec<Query>, PlanError> {
+    // As it is checked for the squares of a run by grid.
+    Lattice::new(&catalog, cutting.chunk)?;
+    let mut all = Vec::new();
+    for query in cutting.queries {
+        let Query::Rectangle(b) = query else {
+            return Err(PlanError::ChunkWithQueries);
+        };
+        let (of, most) = (edges(b), MAX_CHUNKS - all.len());
+        let c = edges(&catalog);
+        let [low, high] =
+            [[0, 1], [2, 3]].map(|at| at.map(|i| of[i].max(c[i % 2]).min(c[i % 2 + 2])));
+        // Without end where the rectangle does not end inside the catalog.
+        let cols = split::strips(cutting.chunk, low[0], high[0], most)?;
+        let rows = split::strips(cutting.chunk, low[1], high[1], most)?;
+        if rows.len().saturating_mul(cols.len()) > most {
+            return Err(PlanError::TooMany);
+        }
+        let before = all.len();
+        for [south, north] in rows.iter().rev() {
+            for [west, east] in &cols {
+                let square = [
+                    west.unwrap_or(of[0]),
+                    south.unwrap_or(of[1]),
+                    east.unwrap_or(of[2]),
+                    north.unwrap_or(of[3]),
+                ];
+                if area.touches(square) {
+                    all.extend(owner::boxed(square).map(Query::Rectangle));
+                }
+            }
+        }
+        if all.len() == before {
+            all.push(*query);
+        }
+    }
+    Ok(all)
+}
+
 /// Whether the chunks of a run own a point ([`Chunks::standing`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Standing {
@@ -242,6 +289,20 @@ impl Chunks {
     /// grid over the catalog or more than [`MAX_CHUNKS`] chunks; a circle that
     /// is no disc.
     pub fn new(sources: Vec<Source>, cutting: &Cutting<'_>) -> Result<Self, PlanError> {
+        Self::within(sources, cutting, None)
+    }
+
+    /// The same with the points of an area alone (ST-41). A place that two rectangles
+    /// have is of the first; and a `chunk` cuts them into squares.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`new`](Self::new).
+    pub fn within(
+        sources: Vec<Source>,
+        cutting: &Cutting<'_>,
+        area: Option<&Arc<Area>>,
+    ) -> Result<Self, PlanError> {
         let count = u32::try_from(sources.len()).map_err(|_| PlanError::TooMany)?;
         let catalog = sources.iter().map(|s| edges(&s.bounds)).reduce(|a, b| {
             [
@@ -264,11 +325,13 @@ impl Chunks {
         let whole = |index| Entry { index, piece: None };
         let mut missed = Vec::new();
         let (cut, entries) = if !cutting.queries.is_empty() {
-            if cutting.chunk != 0.0 {
-                return Err(PlanError::ChunkWithQueries);
-            }
+            let queries = match area {
+                _ if cutting.chunk == 0.0 => cutting.queries.to_vec(),
+                Some(area) => in_squares(cutting, catalog, area)?,
+                None => return Err(PlanError::ChunkWithQueries),
+            };
             let mut entries = Vec::new();
-            for (index, query) in (0..).zip(cutting.queries) {
+            for (index, query) in (0..).zip(&queries) {
                 chunk::box_of(query).ok_or(PlanError::Query { index })?;
                 let around = chunk::reach_of(query, cutting.buffer.width());
                 if boxes.any(around, |_| true) {
@@ -278,7 +341,6 @@ impl Chunks {
                     missed.push(QueryMissed { index, query });
                 }
             }
-            let queries = cutting.queries.to_vec();
             let boxes = OnceLock::new();
             (Cut::Query { queries, boxes }, entries)
         } else if cutting.chunk != 0.0 {
@@ -296,6 +358,7 @@ impl Chunks {
             sources,
             boxes,
             catalog,
+            area: area.cloned(),
             buffer: cutting.buffer,
             of_pieces: None,
             cut,
@@ -464,7 +527,7 @@ impl Chunks {
                 let mut asked = false;
                 let owned = boxes.any([x, y, x, y], |index| {
                     let query = &queries[index as usize];
-                    let holds = chunk::shape_of(query).contains(x, y);
+                    let holds = self.query_has(index, [x, y]);
                     asked |= holds;
                     holds && self.query_reads(query, bounds)
                 });
@@ -485,6 +548,10 @@ impl Chunks {
         let (Cut::Query { queries, boxes }, Some(query)) = (&self.cut, chunk.query()) else {
             return Earlier::default();
         };
+        if self.area.is_some() {
+            // No point is of two.
+            return Earlier::default();
+        }
         let boxes = boxes_of(queries, boxes);
         let meeting = boxes.all(chunk::reach_of(&query, 0.0)).into_iter();
         let earlier = meeting.map(|index| index as usize);
@@ -514,7 +581,39 @@ impl Chunks {
             return false;
         };
         let query = &queries[index as usize];
-        chunk::shape_of(query).contains(x, y) && self.query_reads(query, bounds)
+        self.query_has(index, [x, y]) && self.query_reads(query, bounds)
+    }
+
+    /// Whether a query, by its number, holds a place: in an area a rectangle has none that
+    /// an earlier one has.
+    fn query_has(&self, index: u32, [x, y]: [f64; 2]) -> bool {
+        let Cut::Query { queries, .. } = &self.cut else {
+            return false;
+        };
+        chunk::shape_of(&queries[index as usize]).contains(x, y)
+            && self.area.as_ref().is_none_or(|area| {
+                area.contains(x, y)
+                    && !self
+                        .claimed(index)
+                        .iter()
+                        .any(|b| b.xmin() <= x && x <= b.xmax() && b.ymin() <= y && y <= b.ymax())
+            })
+    }
+
+    /// The rectangles before a query, by its number, that touch it, and so have the places
+    /// that they share; none without an area.
+    fn claimed(&self, index: u32) -> Vec<BoundingBox> {
+        let (Cut::Query { queries, boxes }, Some(_)) = (&self.cut, &self.area) else {
+            return Vec::new();
+        };
+        let around = chunk::reach_of(&queries[index as usize], 0.0);
+        let touching = boxes_of(queries, boxes).all(around).into_iter();
+        let earlier = touching.filter(|&i| i < index && self.place_of(i).is_some());
+        let rectangle = |i: u32| match queries[i as usize] {
+            Query::Rectangle(b) => Some(b),
+            Query::Circle { .. } => None,
+        };
+        earlier.filter_map(rectangle).collect()
     }
 
     /// Whether the chunk of a query reads a source of this box.

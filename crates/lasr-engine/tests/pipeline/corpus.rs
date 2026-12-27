@@ -653,7 +653,7 @@ fn constructors_check_their_arguments() {
     let circle = |x, y| Query::Circle { x, y, radius: 5.0 };
     assert_eq!(
         *reader.operation(),
-        Operation::Reader(vec![circle(1.0, 3.0), circle(2.0, 4.0)])
+        Operation::Reader(vec![circle(1.0, 3.0), circle(2.0, 4.0)].into())
     );
     assert_eq!(reader.filter().texts(), ["Z > 1", "-depth 3"]);
     assert_eq!(reader.uid(), None);

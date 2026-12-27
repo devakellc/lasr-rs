@@ -10,6 +10,8 @@ when something that worked changes.
   `keep_latest`, which keeps the last acquisition where several overlap;
   `multichm`, which finds the tops of trees in the layers of a canopy, those
   under higher crowns too; and `random_walker`, another way to find crowns.
+- The `reader` takes polygons with holes, `aoi`, as the `reader_polygons` of that
+  fork, and a `chunk` with them.
 
 ## 0.1.0 (2026-12-26)
 

@@ -1,6 +1,7 @@
 //! Pipelines on the engine: the calls that a stage gets, how a run ends, and what it
 //! leaves and tells.
 //!
+//! - `area`: runs clipped to polygons;
 //! - `contract`: the order of the calls, chunks that are stopped or empty;
 //! - `copc`: `write_las` to COPC files;
 //! - `ending`: the files that a run writes and leaves, its result, report, progress and
@@ -30,6 +31,7 @@ mod copc_check;
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
 
+mod area;
 mod contract;
 mod copc;
 mod ending;
