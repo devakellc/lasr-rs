@@ -401,6 +401,7 @@ fn constructors_make_what_the_reader_reads() {
                 progress_file: file("progress_file").map(Into::into),
                 log_file: file("log_file").map(Into::into),
                 profile_file: file("profile_file").map(Into::into),
+                ..Options::default()
             },
             elements.iter().map(construct).collect(),
         );

@@ -12,6 +12,7 @@ use lasr_core::{PointCloud, RasterView};
 use super::contract::{OfRun, OfTrees, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
+use crate::checkpoint::Checkpoint;
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{ConnectKey, StageName};
 use crate::platform::Signal;
@@ -260,6 +261,8 @@ pub(super) struct Work<'e, 'c, 's> {
     /// their places, each with the number of stages that it came to.
     pub(super) ended: Mutex<BTreeMap<usize, usize>>,
     pub(super) telling: &'e Telling<'e, 'c>,
+    /// Where a chunk that is done is noted (EN-51).
+    pub(super) checkpoint: Option<&'e Checkpoint>,
 }
 
 /// A chunk while it runs.
@@ -313,7 +316,7 @@ impl<'e> Work<'e, '_, '_> {
     /// How many stages the chunk comes to.
     fn until(&self, chunk: &RunningChunk<'_>) -> usize {
         let all = self.stages.len();
-        self.plan.stopped_at(chunk.plan()).unwrap_or(all).min(all)
+        self.plan.runs_to(chunk.plan()).unwrap_or(all).min(all)
     }
 
     /// The stages that get the batches of a chunk, by their places. The first of the
@@ -728,6 +731,15 @@ impl<'e> Stages for Work<'e, '_, '_> {
         }
         let made = OfChunk::new(outputs, held, owned, counted, warnings);
         chunk.runner().push(self.joined, made)?;
+        if let Some(checkpoint) = self.checkpoint
+            && !self.plan.done_before().contains_key(&place)
+        {
+            let files = (0..until)
+                .filter_map(|stage| Some((stage, self.plan.outputs().of_chunk(stage, place)?)));
+            let named = files.filter(|(_, file)| self.files.is_named(file));
+            let added = checkpoint.add(place, named);
+            added.map_err(|error| Error::Run(Box::new(error)))?;
+        }
         self.settle(place, until);
         Ok(())
     }

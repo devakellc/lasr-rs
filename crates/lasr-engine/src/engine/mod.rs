@@ -30,6 +30,7 @@ pub use ended::{Ended, FailedChunk};
 pub use outlook::{Outlook, split_to_fit};
 pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
+use crate::checkpoint::Checkpoint;
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::ProductKind;
 use crate::platform::Signal;
@@ -101,6 +102,9 @@ pub struct Settings<'a> {
     pub result_file: Option<&'a OutputPath>,
     /// `--report`: the file that takes the report (EN-49).
     pub report_file: Option<&'a OutputPath>,
+    /// Where the chunks that are done are noted (EN-51): that of the plan, which has the
+    /// chunks that it knows as done.
+    pub checkpoint: Option<&'a Checkpoint>,
     /// What the user was warned of before the run, for the report: of the pipeline,
     /// the settings, the catalog ([`Catalog::warnings`](lasr_io::Catalog::warnings))
     /// the plan ([`ReadPlan::warnings`]) and the stages ([`Engine::warnings`]). The
@@ -129,6 +133,7 @@ impl<'a> Settings<'a> {
             profile_file: None,
             result_file: None,
             report_file: None,
+            checkpoint: None,
             warnings: Vec::new(),
         }
     }
@@ -232,6 +237,11 @@ impl<'p, 'c> Engine<'p, 'c> {
             {
                 return Some(of_run(of_output(error)));
             }
+        }
+        if let Some(checkpoint) = settings.checkpoint
+            && let Err(error) = checkpoint.begin()
+        {
+            return Some(of_run(of_output(error)));
         }
         let threads = settings.pool.threads().get();
         let mut needs = Needs::default();
@@ -367,6 +377,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 sinks: &sinks,
                 ended: std::sync::Mutex::default(),
                 telling,
+                checkpoint: settings.checkpoint,
             };
             run(plan, &runner, reading, &sinks, &work)
         };

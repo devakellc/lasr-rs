@@ -44,6 +44,24 @@ pub enum StageResult {
     Matrix([[f64; 4]; 4]),
 }
 
+impl StageResult {
+    /// The files that it lists; `None` when it is no list of files.
+    pub(crate) fn files_mut(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Self::WriteLas(files)
+            | Self::Rasterize(files)
+            | Self::RegionGrowing(files)
+            | Self::RandomWalker(files)
+            | Self::Vectors { files, .. }
+            | Self::Spikefree(files)
+            | Self::Focal(files)
+            | Self::PitFill(files)
+            | Self::WriteCog(files) => Some(files),
+            Self::Summary(_) | Self::Matrix(_) => None,
+        }
+    }
+}
+
 /// The result of `summarise` (ST-3), but for what is computed from the rest:
 /// the densities.
 #[derive(Clone, Debug, Default, PartialEq)]

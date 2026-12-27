@@ -27,6 +27,7 @@ const VALUED: &[&str] = &[
     "--temp-dir",
     "--report",
     "--result",
+    "--checkpoint",
 ];
 
 /// The arguments of `lasr run` and `lasr plan`, in any order.
@@ -50,6 +51,7 @@ pub(crate) fn parse(parser: &mut Parser, is_plan: bool) -> Result<Command, Failu
                 "--allow-missing" => options.allow_missing = true,
                 "--keep-going" => options.keep_going = true,
                 "--keep-partial" => options.keep_partial = true,
+                "--resume" => options.resume = true,
                 "--progress" | "--no-progress" => {
                     let shown = option == "--progress";
                     if progress.is_some_and(|before| before != shown) {

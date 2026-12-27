@@ -278,6 +278,7 @@ fn run(
     of_run.profile_file = texts.profile.as_ref();
     of_run.result_file = texts.result.as_ref().filter(|text| !text.in_place());
     of_run.report_file = texts.report.as_ref().filter(|text| !text.in_place());
+    of_run.checkpoint = planned.checkpoint.as_ref();
     of_run.warnings = mem::take(&mut told.warnings);
     let mut ran = engine.run(of_run);
     // Whoever reads one of them to its end may read the result after it.

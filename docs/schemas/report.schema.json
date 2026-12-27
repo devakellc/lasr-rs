@@ -111,6 +111,7 @@
         "buffer",
         "buffer_of_pieces",
         "chunks",
+        "chunks_done_before",
         "estimated",
         "measured",
         "squares",
@@ -118,6 +119,11 @@
       ],
       "properties": {
         "chunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunks_done_before": {
+          "description": "Those that an earlier run had done, with a checkpoint.",
           "type": "integer",
           "minimum": 0
         },

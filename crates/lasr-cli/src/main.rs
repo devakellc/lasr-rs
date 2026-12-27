@@ -58,6 +58,8 @@ Options of `run` and `plan`:
                         COPC that are missing, not files of a VPC
   --keep-going          go on after a chunk that failed
   --keep-partial        keep incomplete outputs after a failure
+  --checkpoint FILE     note in this file which chunks are done
+  --resume              go on with the checkpoint of a run that was stopped
   --report FILE         write a report of the run, as JSON
   --result FILE         write the result to a file, not to standard output
   --progress, --no-progress
@@ -252,6 +254,7 @@ const OPTIONS: &[&str] = &[
     "--allow-missing",
     "--keep-going",
     "--keep-partial",
+    "--resume",
     "--progress",
     "--no-progress",
 ];
@@ -553,7 +556,7 @@ mod tests {
     #[test]
     fn options_of_a_run() {
         type Set = fn(&mut Options, &mut Option<bool>);
-        let cases: [(&[&str], Set); 13] = [
+        let cases: [(&[&str], Set); 15] = [
             (&[], |_, _| {}),
             (&["--threads", "4"], |o, _| o.threads = Some(4)),
             (&["--threads=0"], |o, _| o.threads = Some(0)),
@@ -565,6 +568,10 @@ mod tests {
             (&["--allow-missing"], |o, _| o.allow_missing = true),
             (&["--keep-going"], |o, _| o.keep_going = true),
             (&["--keep-partial"], |o, _| o.keep_partial = true),
+            (&["--checkpoint", "c"], |o, _| {
+                o.checkpoint = Some("c".into())
+            }),
+            (&["--resume"], |o, _| o.resume = true),
             // One that starts with a dash.
             (&["--report=-r"], |o, _| o.report = Some("-r".into())),
             (&["--result", "a b"], |o, _| o.result = Some("a b".into())),

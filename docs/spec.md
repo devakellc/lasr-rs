@@ -512,6 +512,8 @@ with evidence; the step is named.
 | D477 | `keep_latest` with `independent_files` | An error at plan time: it compares files that overlap, and none sees the points of another then | Proposed, 2026-12-27 |
 | D478 | Rectangles of a reader with an `aoi` that share places | The first has them, where queries without one each own their points (DM-22): the rectangles only cut the area into chunks, and the boxes of the polygons share sides | Proposed, 2026-12-27 |
 | D479 | Several EPT datasets in one run, and EPT datasets with files | Read, as in the fork `devakellc/lasR`: each is a source like a file, with the rules of DM-9, DM-14 and DM-16 for what they share. An `ept.json` in a VPC stays refused (D152), since the fork refuses it as well | Proposed, 2026-12-27 |
+| D480 | How a run goes on after a stop (EN-51) | By one file that the user names, `checkpoint`, with a line for each chunk that is done, and `resume` to go on with it. The fork `devakellc/lasR` has a directory with a file for each chunk, and refuses remote sources, EPT datasets, stages that draw at random and rasters read from files; here these go on, since a draw depends on the chunk alone and what the servers say of a source is compared | Proposed, 2026-12-27 |
+| D481 | What shows that a file is as it was, for EN-51 | Its size and the time of its last change. The fork reads every source and output again for a checksum, which for a large catalog takes about as long as the reading of the run; a file that changed and kept both is not noticed | Proposed, 2026-12-27 |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -4259,6 +4261,7 @@ and optional connections to earlier stages by identifier.
 | `independent_files` | Each file is processed alone: no buffer, no neighbours. Requires `buffer` 0 and `chunk` 0 |
 | `progress`, `verbose` | As in lasR; `progress` defaults to true |
 | `progress_file`, `log_file`, `profile_file` | As in lasR: a percentage, a log, per-stage timings |
+| `checkpoint`, `resume` | Not in lasR: the file that says which chunks are done, and whether the run goes on with it (EN-51) |
 
 - **EN-7.** Keys of `build_catalog`: `files`; `buffer`, the buffer asked by
   the user; `chunk`, the size of by-grid chunks, 0 for none; `noprocess`, one
@@ -5219,6 +5222,36 @@ pub trait Execute: Sync {
   stopped chunk, so they write nothing for it. In streaming mode lasR
   crashes where lasr-rs writes the raster of the chunk kept and no file for
   the others (`stop_if_streaming_rasterize`).
+
+- **EN-51.** A run can note which of its chunks are done, and a later one go on
+  where it was (D480). `processing.checkpoint`, or `--checkpoint`, names the
+  file; `processing.resume`, or `--resume`, goes on with it.
+  - The file is JSON in lines. The first says of what run it is: the version of
+    lasr-rs and the platform, the stages without their `uid`, the buffer, the
+    chunks and their places, the names of the outputs, and each source and each
+    raster of `load_raster`, a local one with its size and the time of its last
+    change (D481), any other with the bounds and the number of points that it
+    declares. One line follows for each chunk, once all its files have
+    their names (EN-39), with their sizes and times. It is on the disk before
+    the chunk counts as done. A last line without its end is ignored; of two
+    lines of a chunk the later one holds.
+  - A run that goes on reads nothing for the chunks that are done. Its files and
+    its result are those of a run that was not stopped. The report counts these
+    chunks, and nothing else in it tells of them. A chunk of which a file
+    is gone or has changed runs again, with a warning. A chunk that failed is
+    not noted, so it runs again too.
+  - Refused before anything is read or written: a file that is there, without
+    `resume`; one that is not there, with it; one of another run, with what
+    differs; one that another run holds; `resume` without a file; and
+    `--allow-missing`, since what an earlier run left out would not be told.
+    The number of threads can differ. So can the memory budget, unless it cuts
+    other chunks (EN-12).
+  - A pipeline goes on only when all that a chunk leaves is in its own files.
+    So one is refused with `summarise` or `info`; with a stage that numbers trees
+    through the run (`local_maximum`, `multichm`, `region_growing`,
+    `random_walker`, `neighborhood_metrics`); with one file for the run, or a
+    VRT; with a `write_lax` that changes the sources; and one that writes no
+    file for a chunk.
 
 ### 6.10 Progress, logs and the run report
 
@@ -7016,6 +7049,8 @@ Options common to `run` and `plan`:
 | `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |
 | `--keep-going` | Continue after a failed chunk (EN-44) |
 | `--keep-partial` | Keep incomplete outputs after a failure (EN-39) |
+| `--checkpoint FILE` | Note in this file which chunks are done, instead of the one that the pipeline names (EN-51). Excludes `--allow-missing` |
+| `--resume` | Go on with the checkpoint of a run that was stopped (EN-51) |
 | `--report FILE` | Write the run report (EN-49) |
 | `--result FILE` | Write the result JSON to a file instead of standard output |
 | `--progress`, `--no-progress` | Override the pipeline's setting |
@@ -8418,8 +8453,8 @@ its stage's parameter needs (phase 3 onwards).
 | `sampling_voxel`, `sampling_pixel`: `method` | string |
 | `buffer`, `chunk`, `res`, `window`, `default_value`, `zwbin`, `iwbin`, `scale`, `offset`, `value` | number |
 | `noprocess` | array of booleans |
-| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose` | boolean |
-| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type` | string |
+| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose`, `resume` | boolean |
+| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `checkpoint`, `gps_time_type` | string |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
 | `epsg`, `index`, `version`, `pdrf`, `density`, `max_depth`, `max_extra_depth`, `max_points_per_chunk` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
@@ -11092,3 +11127,8 @@ Polygons in the reader (2026-12-27):
 Several EPT datasets, and datasets with files (2026-12-27):
 
 - New: D479, V489 and V490. IO-37, IO-43 and DM-17 say what holds for several.
+
+Runs that go on after a stop (2026-12-27):
+
+- New: EN-51, D480 and D481. EN-6, section 9 and appendix B have `checkpoint` and
+  `resume`.

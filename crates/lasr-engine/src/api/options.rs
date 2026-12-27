@@ -34,10 +34,15 @@ pub struct Options {
     pub report: Option<PathBuf>,
     /// A file for the result, likewise.
     pub result: Option<PathBuf>,
+    /// The file that says which chunks are done, instead of what the pipeline says: a run
+    /// that is stopped goes on with it.
+    pub checkpoint: Option<PathBuf>,
+    /// Go on with the checkpoint of a run that was stopped.
+    pub resume: bool,
 }
 
 /// The keys of the options as JSON, the long names of the command line.
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 11] = [
     "threads",
     "memory",
     "io-concurrency",
@@ -47,6 +52,8 @@ const KEYS: [&str; 9] = [
     "keep-partial",
     "report",
     "result",
+    "checkpoint",
+    "resume",
 ];
 
 /// The options of the command line that are of the program and not of a run.
@@ -105,6 +112,7 @@ impl Options {
                 "allow-missing" => Some(&mut options.allow_missing),
                 "keep-going" => Some(&mut options.keep_going),
                 "keep-partial" => Some(&mut options.keep_partial),
+                "resume" => Some(&mut options.resume),
                 _ => None,
             };
             if let Some(flag) = is_flag {
@@ -149,6 +157,7 @@ impl Options {
             _ if value.is_empty() => return Err("the name of a file".into()),
             "temp-dir" => self.temp_dir = Some(value.into()),
             "report" => self.report = Some(value.into()),
+            "checkpoint" => self.checkpoint = Some(value.into()),
             _ => self.result = Some(value.into()),
         }
         Ok(())
@@ -177,6 +186,8 @@ impl Options {
             keep_partial: self.keep_partial,
             report: self.report.clone(),
             result: self.result.clone(),
+            checkpoint: self.checkpoint.clone(),
+            resume: self.resume,
             // The caller shows it.
             progress: Some(false),
         })
@@ -299,7 +310,7 @@ mod tests {
     fn every_option_by_its_key() {
         let all = r#"{"threads": 0, "memory": "2G", "io-concurrency": 3, "temp-dir": "t",
             "allow-missing": true, "keep-going": true, "keep-partial": true,
-            "report": "r.json", "result": "o.json"}"#;
+            "report": "r.json", "result": "o.json", "checkpoint": "c", "resume": true}"#;
         let expected = Options {
             threads: Some(0),
             memory: Some(2 << 30),
@@ -310,6 +321,8 @@ mod tests {
             keep_partial: true,
             report: Some("r.json".into()),
             result: Some("o.json".into()),
+            checkpoint: Some("c".into()),
+            resume: true,
         };
         assert_eq!(read(all), Ok(expected));
         let bytes = Options {

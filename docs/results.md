@@ -309,7 +309,9 @@ the program at once, and then there may be no report at all.
 A *list* is an object with `listed`, an array with the first 1,000 entries, and
 `others`, the number of those that are left out.
 
-`plan` holds the number of `chunks`; `streaming`, whether points went through
+`plan` holds the number of `chunks`; `chunks_done_before`, those of them that an
+earlier run had done and noted in the checkpoint, of which nothing else in the
+report tells; `streaming`, whether points went through
 batch by batch; the `buffer` around a chunk, in units of the CRS;
 `buffer_of_pieces`, that of the pieces of the files that `independent_files` runs
 alone, of points of their own file, `null` when none was split; `squares`, the
@@ -359,6 +361,7 @@ the disk:
   "memory": {"budget": 4294967296, "peak": 25571328},
   "plan": {
     "chunks": 2,
+    "chunks_done_before": 0,
     "streaming": false,
     "buffer": 0.0,
     "buffer_of_pieces": null,

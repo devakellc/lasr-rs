@@ -138,7 +138,7 @@ fn options(processing: &mut Object<'_>) -> Result<Options, String> {
         Ok(name.filter(|name| !name.is_empty()).map(PathBuf::from))
     };
     let (progress_file, log_file) = (file("progress_file")?, file("log_file")?);
-    let profile_file = file("profile_file")?;
+    let (profile_file, checkpoint) = (file("profile_file")?, file("checkpoint")?);
     Ok(Options {
         // OpenMP takes 0 for all the threads there are.
         ncores: NonZeroUsize::new(ncores),
@@ -147,6 +147,8 @@ fn options(processing: &mut Object<'_>) -> Result<Options, String> {
         progress_file,
         log_file,
         profile_file,
+        checkpoint,
+        resume: processing.boolean("resume")?.unwrap_or(false),
     })
 }
 

@@ -49,6 +49,7 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
+use crate::checkpoint::Done;
 use crate::describe::{
     self, Description, Files, KeepsChunks, Loads, Memory, Product, describe_with,
 };
@@ -269,6 +270,8 @@ pub struct ReadPlan<'c> {
     outputs: Outputs,
     claims: Mutex<Claims>,
     warnings: Vec<ReadWarning>,
+    /// The chunks that an earlier run has done (EN-51).
+    done: Done,
     /// Those of the sources opened since, by their place in the catalog.
     late: Mutex<Vec<(usize, ReadWarning)>>,
 }
@@ -675,6 +678,7 @@ impl<'c> ReadPlan<'c> {
             slots: catalog.sources().iter().map(|_| Mutex::default()).collect(),
             claims: Mutex::new(Claims::new([])?),
             outputs: Outputs::default(),
+            done: Done::new(),
             late: Mutex::default(),
             warnings: Vec::new(),
             whole: None,
@@ -1415,6 +1419,25 @@ impl<'c> ReadPlan<'c> {
         })
     }
 
+    /// Takes the chunks that an earlier run has done, which do nothing in this one.
+    pub(crate) fn set_done(&mut self, done: Done) {
+        self.done = done;
+    }
+
+    /// The chunks that an earlier run has done.
+    pub(crate) fn done_before(&self) -> &Done {
+        &self.done
+    }
+
+    /// The stage up to which a chunk runs in this run: that of
+    /// [`stopped_at`](Self::stopped_at), and none for one that is done.
+    pub(crate) fn runs_to(&self, chunk: &Chunk) -> Option<usize> {
+        match self.done.contains_key(&chunk.place()) {
+            true => Some(0),
+            false => self.stopped_at(chunk),
+        }
+    }
+
     /// Whether the chunk of this place gets to a stage and is not stopped before it.
     pub(crate) fn gets_to(&self, place: usize, stage: usize) -> bool {
         let chunk = self.chunks.get(place);
@@ -1425,7 +1448,7 @@ impl<'c> ReadPlan<'c> {
     /// that stops the chunk (EN-16, EN-47).
     pub fn reads(&self, chunk: &Chunk) -> bool {
         let stages = self.pipeline.stages().iter().zip(&self.descriptions);
-        let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
+        let mut before = stages.take(self.runs_to(chunk).unwrap_or(usize::MAX));
         self.mode != Mode::NoPoints
             && before.any(|(stage, d)| {
                 d.reads_points && !matches!(stage.operation(), Operation::Reader(_))
@@ -1738,7 +1761,7 @@ impl<'c> ReadPlan<'c> {
     /// The bytes that the estimate of a chunk has for its cloths (ST-18): those of the
     /// largest, since each goes with its stage.
     pub(crate) fn cloth_memory(&self, chunk: &Chunk) -> u64 {
-        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stopped = self.runs_to(chunk).unwrap_or(usize::MAX);
         let all = self.descriptions.iter().enumerate().take(stopped);
         let cloths = all.filter_map(|(stage, d)| Some(self.cloth(stage, chunk, &d.memory.cloth?)));
         cloths.max().unwrap_or(0)
@@ -1891,7 +1914,7 @@ impl<'c> ReadPlan<'c> {
 
     /// What a chunk takes that reads no point: its cells (D433).
     pub(crate) fn without_points(&self, chunk: &Chunk) -> ChunkEstimate {
-        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stopped = self.runs_to(chunk).unwrap_or(usize::MAX);
         let stages = 0..self.descriptions.len().min(stopped);
         let cells: f64 = stages.map(|stage| self.cells_of(stage, chunk)).sum();
         ChunkEstimate {
@@ -1976,7 +1999,7 @@ impl<'c> ReadPlan<'c> {
         let beside = places + owners;
         let schema = of_chunk.schema;
         let schemas = checks::schemas(self.pipeline, schema.schema());
-        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stopped = self.runs_to(chunk).unwrap_or(usize::MAX);
         let stages = schemas.iter().zip(&self.descriptions).take(stopped);
         let with_stage =
             |(schema, d): (&Schema, &Description)| width(schema) + d.memory.for_schema(schema);

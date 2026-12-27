@@ -313,6 +313,8 @@ pub enum ChunkEnd<'a> {
     Empty,
     /// A `stop_if` stopped it (EN-47).
     Stopped,
+    /// An earlier run has done it (EN-51).
+    DoneBefore,
     /// It failed, with this error.
     Failed(&'a str),
 }
@@ -373,6 +375,7 @@ impl LogFile {
             ChunkEnd::Completed => "completed".into(),
             ChunkEnd::Empty => "completed without points".into(),
             ChunkEnd::Stopped => "stopped".into(),
+            ChunkEnd::DoneBefore => "done before".into(),
             ChunkEnd::Failed(error) => format!("ERROR: {}", without_secrets(error)),
         };
         let line = format!(
