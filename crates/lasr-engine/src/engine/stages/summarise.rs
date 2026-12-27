@@ -35,7 +35,7 @@ impl<'p> Summary<'p> {
 
     /// The area of a chunk where the stage is.
     fn area(&self, chunk: &plan::Chunk) -> f64 {
-        self.scale * chunk.core().area()
+        self.scale * chunk.area()
     }
 }
 

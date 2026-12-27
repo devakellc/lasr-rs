@@ -24,9 +24,9 @@ use lasr_algo::{csf, layers, octree, walker};
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
-    CatalogOptions, CopcOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator,
-    Options, Pipeline, PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName,
-    StopCondition, Tops, UNUSED_FILTER, Windows, WindowsError, as_single, single,
+    Area, CatalogOptions, CopcOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation,
+    Operator, Options, Pipeline, PipelineError, PipelineWarning, PixelMethod, Queries, Query,
+    Stage, StageName, StopCondition, Tops, UNUSED_FILTER, Windows, WindowsError, as_single, single,
 };
 
 /// What a document holds.
@@ -906,8 +906,8 @@ fn copc(object: &mut Object<'_>) -> Result<Option<Box<CopcOptions>>, Fault> {
     Ok(Some(Box::new(options)))
 }
 
-/// The queries of a reader, circles first (DM-19).
-fn queries(object: &mut Object<'_>) -> Result<Vec<Query>, Fault> {
+/// The queries of a reader, circles first (DM-19), and its area (ST-41).
+fn queries(object: &mut Object<'_>) -> Result<Queries, Fault> {
     let mut queries = Vec::new();
     if let Some([x, y, radius]) = columns(object, ["xcenter", "ycenter", "radius"])? {
         queries.reserve_exact(x.len());
@@ -924,7 +924,20 @@ fn queries(object: &mut Object<'_>) -> Result<Vec<Query>, Fault> {
             queries.push(Query::Rectangle(query.ok_or_else(inside_out)?));
         }
     }
-    Ok(queries)
+    let Some(wkt) = object.text("aoi")?.filter(|wkt| !wkt.is_empty()) else {
+        return Ok(queries.into());
+    };
+    let area = Area::from_wkt(&wkt).map_err(|error| format!("`aoi`: {error}"))?;
+    if queries
+        .iter()
+        .any(|query| matches!(query, Query::Circle { .. }))
+    {
+        return Err("`aoi` clips rectangles, and cannot be combined with circles".into());
+    }
+    if queries.is_empty() {
+        queries.extend(area.boxes().iter().copied().map(Query::Rectangle));
+    }
+    Ok(Queries::within(queries, area))
 }
 
 /// The lists that describe the queries of one kind, of one length; `None` when

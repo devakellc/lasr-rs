@@ -54,7 +54,8 @@ use crate::describe::{
 };
 use crate::output::Claims;
 use crate::pipeline::{
-    ConnectKey, Matrix, Operation, Pipeline, ProductKind, Query, Stage, StageName, StopCondition,
+    ConnectKey, Matrix, Operation, Pipeline, ProductKind, Queries, Query, Stage, StageName,
+    StopCondition,
 };
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Owners, Source, Split, add_up};
 use crate::raster::MergedCells;
@@ -316,14 +317,18 @@ fn open_rasters(
     all.collect()
 }
 
-/// The queries of a pipeline.
-fn queries(pipeline: &Pipeline) -> &[Query] {
+/// Whether the reader of a pipeline has queries.
+fn has_queries(pipeline: &Pipeline) -> bool {
+    queries(pipeline).is_some_and(|queries| !queries.is_empty())
+}
+
+/// The queries of a pipeline, `None` without a reader.
+fn queries(pipeline: &Pipeline) -> Option<&Queries> {
     let mut stages = pipeline.stages().iter();
-    let found = stages.find_map(|stage| match stage.operation() {
-        Operation::Reader(queries) => Some(&queries[..]),
+    stages.find_map(|stage| match stage.operation() {
+        Operation::Reader(queries) => Some(queries),
         _ => None,
-    });
-    found.unwrap_or_default()
+    })
 }
 
 /// The buffer that each stage needs, with that of the stages that it reads from, and of
@@ -337,7 +342,7 @@ fn needs(
     latitude: f64,
     descriptions: &[Description],
 ) -> (Vec<Need>, Vec<f64>) {
-    let by_area = queries(pipeline).is_empty();
+    let by_area = !has_queries(pipeline);
     let all = crs_of_stages(pipeline, crs).into_iter().zip(descriptions);
     let mut own = Vec::with_capacity(descriptions.len());
     for (index, (crs, description)) in all.enumerate() {
@@ -617,7 +622,8 @@ impl<'c> ReadPlan<'c> {
             Mode::Loaded
         };
         let options = pipeline.catalog();
-        let queries = queries(pipeline);
+        let asked = queries(pipeline);
+        let queries = asked.map_or(&[][..], |queries| queries);
         // A VPC may leave the CRS to the file (DM-39).
         if goes_by_the_crs(pipeline, &descriptions) {
             catalog.fill_those(sources, |index| index == 0)?;
@@ -657,7 +663,9 @@ impl<'c> ReadPlan<'c> {
                 false => buffer,
             },
         };
-        let mut chunks = Chunks::new(catalog.sources().iter().map(Source::of).collect(), &cutting)?;
+        let area = asked.and_then(Queries::area);
+        let boxes = catalog.sources().iter().map(Source::of).collect();
+        let mut chunks = Chunks::within(boxes, &cutting, area)?;
         if options.independent_files {
             chunks = chunks.with_buffer_of_pieces(buffer);
         }
@@ -782,7 +790,7 @@ impl<'c> ReadPlan<'c> {
         let areas = chunks.filter_map(|chunk| self.raster_area(stage, &chunk));
         let windows = areas.map(|area| file.grid().window(area));
         let (mut count, mut rows, mut west, mut east) = (0, 0, u32::MAX, 0);
-        let is_grid = self.pipeline.catalog().chunk > 0.0 && queries(self.pipeline).is_empty();
+        let is_grid = self.pipeline.catalog().chunk > 0.0 && !has_queries(self.pipeline);
         let mut read = Vec::new();
         for window in windows.filter(|window| !window[0].is_empty()) {
             let [down, across] = &window;
@@ -1151,7 +1159,7 @@ impl<'c> ReadPlan<'c> {
         let catalog = self.pipeline.catalog();
         if let Some((stage, why)) = keeps {
             NoSquares::Stage(checks::name(self.pipeline, stage), why)
-        } else if !queries(self.pipeline).is_empty() {
+        } else if has_queries(self.pipeline) {
             NoSquares::Queries
         } else if catalog.independent_files {
             NoSquares::IndependentFiles
@@ -1171,7 +1179,7 @@ impl<'c> ReadPlan<'c> {
         self.mode == Mode::NoPoints
             && !is_moved
             && !self.pipeline.catalog().independent_files
-            && queries(self.pipeline).is_empty()
+            && !has_queries(self.pipeline)
     }
 
     /// The same plan with its chunks split so, or whole.

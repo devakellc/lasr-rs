@@ -2,13 +2,14 @@
 //! DM-29 to DM-31, DM-33, FX-15).
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use lasr_core::{BoundingBox, Cell, Error, Grid};
 use lasr_io::las::Region;
 
 use super::complete::Complete;
 
-use crate::pipeline::{Matrix, Query};
+use crate::pipeline::{Area, Matrix, Query};
 use crate::plan::{Buffer, Chunk, Chunks, Core, Earlier, Share};
 
 use super::gaps;
@@ -652,9 +653,10 @@ impl MergedCells {
             }
             open = [is_in_disc(edges(&of), disc); 4];
         }
+        let clip = chunk.clip();
         if self.moved.is_some() {
             // The region is no box along the rows.
-            let is_known = open == [true; 4] && unread.is_empty();
+            let is_known = open == [true; 4] && unread.is_empty() && clip.is_none();
             return Ok(Complete::from(&if is_known {
                 all
             } else {
@@ -690,6 +692,11 @@ impl MergedCells {
             rows: within(rows, [open[3], open[1]], &all.rows),
             cols: within(cols, [open[0], open[2]], &all.cols),
         };
+        if let Some(clip) = clip {
+            // The files that a query touches are all read.
+            let clip = clip.with_reach(width);
+            return Ok(Complete::in_area(block, &grid, around, of, clip));
+        }
         Ok(Complete::beside(block, &grid, around, self.catalog, unread))
     }
 
@@ -1044,9 +1051,9 @@ impl ChunkCells {
         self.parts.aligned.contains(cell)
     }
 
-    /// Whether the mask of a circle blanks a cell (DM-31).
+    /// Whether the mask of a circle or of an area blanks a cell (DM-31).
     pub fn is_blank(&self, cell: Cell) -> bool {
-        self.mask.is_some_and(|mask| mask.blanks(cell))
+        self.mask.as_ref().is_some_and(|mask| mask.blanks(cell))
     }
 
     /// The cell that a point counts in, without a window (DM-29), by the
@@ -1338,9 +1345,38 @@ fn region(query: &Query) -> Region {
     }
 }
 
-/// The mask of a circle (DM-31).
+/// The mask of a query (DM-31).
+#[derive(Clone, Debug)]
+enum Mask {
+    Disc(DiscMask),
+    /// The cells of a grid whose centres lie beside an area (ST-41).
+    Area(Arc<Area>, Grid),
+}
+
+impl Mask {
+    /// That of a chunk; `None` for one that has none, or whose buffer has no cell.
+    fn of(chunk: &Chunk, buffer: Buffer, grid: &Grid) -> Result<Option<Self>, Error> {
+        if let Some(clip) = chunk.clip() {
+            let has_buffer = margin(buffer, grid.resolution()) > 0;
+            return Ok(has_buffer.then_some(Self::Area(clip.area, *grid)));
+        }
+        Ok(DiscMask::of(chunk, buffer, grid)?.map(Self::Disc))
+    }
+
+    fn blanks(&self, cell: Cell) -> bool {
+        match self {
+            Self::Disc(disc) => disc.blanks(cell),
+            Self::Area(area, grid) => {
+                let [x, y] = grid.centre(cell);
+                !area.contains(x, y)
+            }
+        }
+    }
+}
+
+/// The mask of a circle.
 #[derive(Clone, Copy, Debug)]
-struct Mask {
+struct DiscMask {
     /// Where the window of the whole circle, without its buffer, begins in the
     /// grid.
     row: i64,
@@ -1349,7 +1385,7 @@ struct Mask {
     ncols: u32,
 }
 
-impl Mask {
+impl DiscMask {
     /// That of a chunk; `None` for one that has no circle, whose circle is a
     /// rectangle (DM-19), or whose buffer has no cell.
     fn of(chunk: &Chunk, buffer: Buffer, grid: &Grid) -> Result<Option<Self>, Error> {

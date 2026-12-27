@@ -70,7 +70,8 @@ impl<'c> Owners<'c> {
             pieces.extend(near.map(|piece| (piece.number, piece.cell)));
         }
         let overlaps = match &chunks.cut {
-            Cut::Query { queries, boxes } => {
+            // In an area no point is of two (ST-41).
+            Cut::Query { queries, boxes } if chunks.area.is_none() => {
                 let around = chunk::reach_of(&queries[of.index()], 0.0);
                 boxes_of(queries, boxes).any(around, |other| other < index)
             }

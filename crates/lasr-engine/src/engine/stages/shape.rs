@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::pipeline::Pipeline;
-use crate::plan::{self, LargerBuffer};
+use crate::plan::{self, Clip, LargerBuffer};
 use crate::reads;
 use crate::result::StageResult;
 use crate::runner::{self, Error};
@@ -139,6 +139,7 @@ impl Beyond {
         };
         Some(Known {
             region: chunk.kept()?,
+            clip: chunk.clip(),
             all: match self.is_alone {
                 // A whole file has no points beyond its edge.
                 true => self.all.and(chunk.piece())?.whole,
@@ -170,6 +171,8 @@ impl Beyond {
 pub(super) struct Known {
     /// Where it has all points.
     region: Region,
+    /// The area beside which it has none all the same.
+    clip: Option<Clip>,
     /// Where there are points at all.
     all: BoundingBox,
     /// The matrix from the coordinates of the points to those of both.
@@ -213,9 +216,9 @@ impl Known {
             _ => distance,
         };
         match self.region {
-            Region::Rectangle(_) => distance,
+            Region::Rectangle(_) if self.clip.is_none() => distance,
             // The corners of the square around the place.
-            Region::Circle { .. } => distance * std::f64::consts::SQRT_2,
+            _ => distance * std::f64::consts::SQRT_2,
         }
     }
 
@@ -230,6 +233,8 @@ impl Known {
             || xs
                 .iter()
                 .all(|&x| ys.iter().all(|&y| self.region.contains(x, y)))
+                && (self.clip.as_ref())
+                    .is_none_or(|clip| clip.holds_box([xs[0], ys[0], xs[1], ys[1]]))
     }
 }
 
@@ -388,6 +393,7 @@ mod tests {
         let bounds = |a, b, c, d| BoundingBox::new(a, b, c, d).unwrap();
         let known = |region, back| Known {
             region,
+            clip: None,
             all: bounds(0.0, 0.0, 100.0, 100.0),
             back,
             judged: 0.0,

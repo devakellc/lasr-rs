@@ -329,6 +329,15 @@ fn check(stage: &Stage, element: &Value) {
         Operation::Reader(queries) => {
             let circles = list(&element["xcenter"]).len();
             let rectangles = list(&element["xmin"]).len();
+            if let Some(area) = queries.area() {
+                assert_eq!(circles, 0, "an area with circles");
+                assert!(!area.boxes().is_empty() || rectangles > 0);
+                if rectangles == 0 {
+                    // Those of its polygons.
+                    assert_eq!(queries.len(), area.boxes().len());
+                    return;
+                }
+            }
             assert_eq!(queries.len(), circles + rectangles, "queries");
             for (i, query) in queries.iter().enumerate() {
                 let at = |key: &str, i: usize| list(&element[key])[i].as_f64();

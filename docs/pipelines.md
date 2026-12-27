@@ -788,11 +788,29 @@ name.
 |---|---|---|
 | `xcenter`, `ycenter`, `radius` | none | Discs: three arrays of one length |
 | `xmin`, `ymin`, `xmax`, `ymax` | none | Rectangles: four arrays of one length |
+| `aoi` | none | An area: a `POLYGON` or a `MULTIPOLYGON` as WKT, in the coordinates of the points |
 | `filter` | none | The points to keep: conditions, flags and `head n` |
 
 Each query is a chunk of its own, the discs first. Queries exclude `chunk` and
 `independent_files`. One that lies outside all sources gives a warning and no
 chunk.
+
+With an `aoi` the run has the points in its polygons, without those in their
+holes, and the buffer goes around them. Each polygon is a chunk, of its box, and
+`chunk` cuts large ones. Rectangles in the same reader cut out of the area; discs
+cannot be combined with it. Where two polygons overlap no point is taken, so
+merge them first.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader", "aoi":
+     "POLYGON ((500005 4400005, 500040 4400005, 500020 4400030, 500005 4400005))"},
+    {"algoname": "rasterize", "res": 1, "method": ["max"], "output": "area.tif"}
+  ]
+}
+```
 
 ```json
 {
@@ -2900,7 +2918,7 @@ The other 60:
 |---|---|
 | `exec`, `set_exec_options`, `unset_exec_option` | [`build_catalog`](#the-sources) and [`processing`](#processing) |
 | `sequential`, `concurrent_points`, `concurrent_files`, `nested`, `ncores`, `half_cores`, `set_parallel_strategy`, `unset_parallel_strategy`, `get_parallel_strategy`, `has_omp_support` | `ncores` and `strategy` of [`processing`](#processing) |
-| `reader_las`, `reader_coverage`, `reader_circles`, `reader_rectangles`, `reader_las_coverage`, `reader_las_circles`, `reader_las_rectangles` | [`reader`](#reader); `depth = 3` is `"-depth 3"` in its `filter` |
+| `reader_las`, `reader_coverage`, `reader_circles`, `reader_rectangles`, `reader_las_coverage`, `reader_las_circles`, `reader_las_rectangles`, `reader_polygons` of the fork | [`reader`](#reader); `depth = 3` is `"-depth 3"` in its `filter` |
 | `keep_first`, `keep_class`, `keep_ground`, `keep_ground_and_water`, `keep_noise`, `keep_z_above`, `keep_z_below`, `keep_z_between`, `drop_first`, `drop_class`, `drop_ground`, `drop_noise`, `drop_z_above`, `drop_z_below`, `drop_z_between` | [Conditions](#filters), such as `ReturnNumber == 1` and `Classification %out% 7 18` |
 | `drop_duplicates` | Refused |
 | `delete_points`, `delete_noise`, `delete_ground` | [`filter`](#filter) |

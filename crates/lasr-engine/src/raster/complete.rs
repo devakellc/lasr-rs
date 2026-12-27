@@ -5,6 +5,7 @@ use lasr_core::{BoundingBox, Cell, Grid};
 
 use super::Block;
 use super::cells::is_in_disc;
+use crate::plan::Clip;
 
 /// How near to a line of cells a point is on it, as a part of their side (DM-29).
 const NEAR: f64 = 1e-6;
@@ -40,6 +41,8 @@ struct Test {
 enum Read {
     /// In a disc.
     Disc([f64; 3]),
+    /// Around the area of the reader.
+    Area(Clip),
     /// Not in the files with these boxes.
     Beside(Vec<BoundingBox>),
 }
@@ -88,6 +91,17 @@ impl Complete {
         disc: [f64; 3],
     ) -> Self {
         Self::tested(within, grid, around, of, Read::Disc(disc))
+    }
+
+    /// Of some cells those that lie where the area of the reader left no point out.
+    pub(super) fn in_area(
+        within: Block,
+        grid: &Grid,
+        around: f64,
+        of: BoundingBox,
+        area: Clip,
+    ) -> Self {
+        Self::tested(within, grid, around, of, Read::Area(area))
     }
 
     /// Of some cells those that are beside files which were not read.
@@ -190,6 +204,7 @@ impl Test {
         };
         match &self.read {
             Read::Disc(disc) => shared(&self.of).is_none_or(|shared| is_in_disc(shared, *disc)),
+            Read::Area(area) => shared(&self.of).is_none_or(|shared| area.holds_box(shared)),
             Read::Beside(unread) => unread.iter().all(|b| shared(b).is_none()),
         }
     }

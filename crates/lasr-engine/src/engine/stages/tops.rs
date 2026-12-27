@@ -27,7 +27,7 @@ use super::triangulate::Values;
 use crate::describe::RECORDED;
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
-use crate::pipeline::{ConnectKey, Operation, Stage};
+use crate::pipeline::{Area, ConnectKey, Operation, Stage};
 use crate::plan::{self, Core};
 use crate::raster::{ChunkCells, MergedCells};
 use crate::reads::{self, ReadPlan};
@@ -494,6 +494,7 @@ impl<'p> Raster<'p> {
                 let others = others.transpose()?.unwrap_or_default();
                 Owner::Nearest {
                     core: (chunk.place(), chunk.core()),
+                    area: chunk.clip().map(|clip| clip.area),
                     others: others.iter().map(|c| (c.place(), c.core())).collect(),
                     half: self.size.map(|side| side / 2.0),
                     back: self.moved.as_ref().and_then(Matrix::inverse),
@@ -612,7 +613,7 @@ impl<'p> Layers<'p> {
             let first = (of_returns.as_ref()).map(|(are, core)| layers::FirstReturns {
                 are: are.as_ref(),
                 core,
-                area: chunk.plan().core().area() * self.stretch(),
+                area: chunk.plan().area() * self.stretch(),
             });
             let coordinates = Coordinates::of(cloud);
             let tops = layers::find(
@@ -686,6 +687,8 @@ enum Owner {
     /// centre, or else of the first whose region touches it.
     Nearest {
         core: (usize, Core),
+        /// The area of the reader, in which the centre lies then.
+        area: Option<Arc<Area>>,
         others: Vec<(usize, Core)>,
         half: [f64; 2],
         back: Option<Matrix>,
@@ -733,6 +736,7 @@ impl Owner {
             }
             Self::Nearest {
                 core,
+                area,
                 others,
                 half,
                 back,
@@ -750,6 +754,12 @@ impl Owner {
                     }
                     None => ([x, y], *half),
                 };
+                if area
+                    .as_ref()
+                    .is_some_and(|area| !area.contains(centre[0], centre[1]))
+                {
+                    return false;
+                }
                 let rank = |(place, core): &(usize, Core)| {
                     let away = beside(core, centre, half)?;
                     Some((away, *place))

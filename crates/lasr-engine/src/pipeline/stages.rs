@@ -35,8 +35,9 @@ use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
-    Cloth, ConnectKey, CopcOptions, Densification, Extreme, Matrix, Metrics, Operation, Operator,
-    PipelineError, PixelMethod, Query, Stage, StageName, StopCondition, Tops, Windows,
+    Area, Cloth, ConnectKey, CopcOptions, Densification, Extreme, Matrix, Metrics, Operation,
+    Operator, PipelineError, PixelMethod, Queries, Query, Stage, StageName, StopCondition, Tops,
+    Windows,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -296,6 +297,21 @@ pub fn reader_rectangles(
     some_queries(queries, filter, depth)
 }
 
+/// Reads the points in polygons, a `POLYGON` or a `MULTIPOLYGON` in WKT (ST-41), one chunk
+/// for each box of [`Area::boxes`]: a reader of a fork of lasR.
+///
+/// # Errors
+///
+/// A WKT that is none of these, a filter that cannot be read.
+pub fn reader_polygons(aoi: &str, filter: &[&str], depth: Option<u32>) -> Result {
+    let area = Area::from_wkt(aoi).map_err(|error| refused("reader", format!("`aoi`: {error}")))?;
+    let boxes = area.boxes().iter().copied().map(Query::Rectangle);
+    let queries = Queries::within(boxes.collect(), area);
+    let mut filter = owned(filter);
+    filter.extend(depth.map(|depth| format!("-depth {depth}")));
+    Stage::new(Operation::Reader(queries), filter, "")
+}
+
 fn some_queries(queries: Vec<Query>, filter: &[&str], depth: Option<u32>) -> Result {
     if queries.is_empty() {
         return Err(refused("reader", "it is given no query"));
@@ -306,7 +322,7 @@ fn some_queries(queries: Vec<Query>, filter: &[&str], depth: Option<u32>) -> Res
 fn reader(queries: Vec<Query>, filter: &[&str], depth: Option<u32>) -> Result {
     let mut filter = owned(filter);
     filter.extend(depth.map(|depth| format!("-depth {depth}")));
-    Stage::new(Operation::Reader(queries), filter, "")
+    Stage::new(Operation::Reader(queries.into()), filter, "")
 }
 
 /// Removes an attribute (ST-6).
