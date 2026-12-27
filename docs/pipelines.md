@@ -651,6 +651,8 @@ Every key of `processing` is optional.
 | `progress_file` | none | A file that holds the percentage done, rewritten as the run goes on; 100 once all files are there |
 | `log_file` | none | A file with the options of the run and a line for each chunk |
 | `profile_file` | none | A file with the times of each stage for each chunk |
+| `checkpoint` | none | A file that says which chunks are done, so that the run can [go on after a stop](#going-on-after-a-stop) |
+| `resume` | `false` | Goes on with the `checkpoint` that is there |
 | `files`, `buffer`, `independent_files` | none | Those of `build_catalog`, for a pipeline without one |
 
 ```json
@@ -2697,6 +2699,8 @@ file. `lasr info tiles/` prints what the headers of the sources say. `run` and
 | `--allow-missing` | off | Leaves out, with a warning, parts of COPC files and EPT datasets that are missing or damaged |
 | `--keep-going` | off | Goes on after a chunk that failed. A file that cannot be written ends the run, that of a chunk too; the files that are there stay |
 | `--keep-partial` | off | Keeps incomplete outputs after a failure |
+| `--checkpoint FILE` | what the pipeline says | Notes in this file which chunks are done, so that the run can [go on after a stop](#going-on-after-a-stop) |
+| `--resume` | what the pipeline says | Goes on with that file |
 | `--report FILE` | none | Writes a report of the run, as JSON |
 | `--result FILE` | standard output | Writes the result to a file |
 | `--progress`, `--no-progress` | what the pipeline says | Shows the progress or not |
@@ -2815,6 +2819,48 @@ runs at once. This comes from the system, and happens without lasr-rs too.
 again, which woke the reader each time that it was tried. A file in the place of
 the pipe does not have this.
 
+### Going on after a stop
+
+A long run that writes files for each chunk can note which chunks are done, and
+go on from there when it was stopped, by a failure, a signal or a power cut. This
+one writes a raster for each square:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "tops/*.tif"}
+  ]
+}
+```
+
+```sh
+lasr run pipeline.json --checkpoint run.ckpt --memory 4G
+lasr run pipeline.json --checkpoint run.ckpt --memory 4G --resume
+```
+
+The second command leaves out the chunks that are done, and gives the files and
+the result of a run that was never stopped. A chunk of which a file is gone or
+has changed runs again, with a warning, and so does one that failed. The report
+says how many were done before, under `chunks_done_before` of `plan`; its times
+and points are those of the chunks that this run did, and warnings of the
+earlier run are not repeated.
+
+The pipeline, its sources, the names of its outputs and the version of `lasr`
+have to be the same, else the run is refused and says what differs. A file is
+taken for the same by its size and the time of its last change, one on a server
+by what its header says. The number of threads may differ. Where the program
+cuts chunks by itself, their size depends on the memory: give `--memory`, as
+above. Delete the file to begin anew.
+
+It works when all that a chunk gives is in files of its own, so every output
+needs a `*` in its name. A pipeline is refused with `summarise`, `info`, one
+file for the whole run, a VRT, or a stage that numbers trees through the run
+(`local_maximum`, `multichm`, `region_growing`, `random_walker`,
+`neighborhood_metrics`), and so is `--allow-missing`. A process that was killed
+can leave files that end in `.part` beside the outputs, which can be deleted.
+
 ## What the warnings mean
 
 A warning does not end the run, and the files are written. Most begin with the
@@ -2842,6 +2888,7 @@ number and the name of the stage that they are about, counted from 1 with
 | `has no effect` | A key is there that changes nothing in this pipeline | Remove it |
 | `it reads as 0` | A filter or a metric names an attribute that the points do not have | The stage [`info`](#info) lists the names |
 | `it runs alone and may exceed the budget` | A chunk needs more than the memory | A `chunk`, or a smaller one, or more `--memory` |
+| `chunks that were done and run again` | With `--resume`: files that an earlier run wrote for these chunks have changed or are gone, and are written again | Nothing, unless you changed them on purpose |
 | `the process held up to` | The run took more memory than its budget. The files are right | Fewer `--threads`, or a larger `--memory` if the machine has it |
 | `begin anew each week` | The files of a [`keep_latest`](#keep_latest) have times that start at 0 each week, so that the later flight can have the earlier times | Files with standard GPS time, or an attribute that numbers the flights in `use_attribute` |
 | `nothing is converted` | A raster and the points have different CRS | Bring one to that of the other with another program |

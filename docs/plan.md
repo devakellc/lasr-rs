@@ -1870,7 +1870,7 @@ sample files of lasR.
 | P7-1 | `keep_latest`, `random_walker`, `multichm` | FX-36 to FX-38, ST-38 to ST-40 | Points, crowns and trees are those of the fork on three clouds, but for V480 and V483 to V485. The kernels are those of plain models, on any number of threads. *Built* |
 | P7-2 | `reader_polygons` | ST-41 | Points and buffers are those of the fork, for polygons with holes and of several parts; of COPC and EPT only the nodes that a polygon touches are fetched. *Built* |
 | P7-3 | Several EPT datasets in one run, and EPT with files | IO-37, IO-43 | A run over two datasets that share a border has each point once, and is that over the same points in files. *Built* |
-| P7-4 | Runs that go on after a stop | | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended |
+| P7-4 | Runs that go on after a stop | EN-51 | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended. *Built* |
 | P7-5 | `transform_crs`, in Rust alone (D5) | | Places are those of PROJ within 1 mm for the projections that are supported, and any other is refused by name |
 | P7-6 | `write_vpc` | | Answers OQ-12. GDAL and QGIS open the file |
 | P7-7 | The smaller changes of the fork, one by one | | Each is here, or has a reason not to be |
@@ -1930,6 +1930,7 @@ exits.
 | EN-18 to EN-28 | P2a-4 |
 | EN-29 to EN-31, EN-34 to EN-49 | P2a-5; what EN-44 says of a misplaced COPC node: P1-7d |
 | EN-32 | P3a-2 |
+| EN-51 | P7-4 |
 | EN-33 | P3a-4 |
 | FX-1 to FX-12, FX-16 | P2a-2 |
 | FX-13 to FX-15 | P2b-3 |

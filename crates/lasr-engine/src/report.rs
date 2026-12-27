@@ -149,6 +149,8 @@ pub struct RunReport {
     pub peak_memory: Option<u64>,
     /// The number of chunks.
     pub chunks: usize,
+    /// Those of them that an earlier run had done (EN-51).
+    pub chunks_done_before: usize,
     /// Whether the stages ran in streaming mode (EN-16).
     pub is_streaming: bool,
     /// The buffer of the run (EN-15).
@@ -368,6 +370,7 @@ impl RunReport {
             "memory": { "budget": self.memory_budget, "peak": self.peak_memory },
             "plan": {
                 "chunks": self.chunks,
+                "chunks_done_before": self.chunks_done_before,
                 "streaming": self.is_streaming,
                 "buffer": self.buffer,
                 "buffer_of_pieces": self.buffer_of_pieces,

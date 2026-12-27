@@ -128,6 +128,10 @@ pub struct Options {
     pub log_file: Option<PathBuf>,
     /// The file of the timings of the stages (EN-48).
     pub profile_file: Option<PathBuf>,
+    /// The file that says which chunks are done (EN-51).
+    pub checkpoint: Option<PathBuf>,
+    /// Whether the run goes on with that file.
+    pub resume: bool,
 }
 
 impl Default for Options {
@@ -140,6 +144,8 @@ impl Default for Options {
             progress_file: None,
             log_file: None,
             profile_file: None,
+            checkpoint: None,
+            resume: false,
         }
     }
 }
@@ -1253,6 +1259,21 @@ impl PartialEq for Pipeline {
 }
 
 impl Pipeline {
+    /// What a stage does, whatever the identifiers of the stages are: the same for the same
+    /// stage, in one version of lasr-rs.
+    pub(crate) fn identity(&self, index: usize) -> impl std::fmt::Debug + '_ {
+        let Stage {
+            uid: _,
+            filter,
+            output,
+            connections,
+            operation,
+        } = &self.stages[index];
+        let connections = connections.iter();
+        let connections = connections.map(|(key, _)| (*key, self.connection(index, *key)));
+        (filter, output, connections.collect::<Vec<_>>(), operation)
+    }
+
     /// The same with this value of the option `chunk`.
     pub(crate) fn with_chunk(&self, chunk: f64) -> Self {
         let mut pipeline = self.clone();

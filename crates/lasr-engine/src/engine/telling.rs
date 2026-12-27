@@ -47,6 +47,7 @@ pub(super) fn begun(plan: &ReadPlan<'_>, settings: &Settings<'_>) -> RunReport {
     report.threads = settings.pool.threads().get();
     report.memory_budget = settings.budget;
     report.chunks = plan.chunks().len();
+    report.chunks_done_before = plan.done_before().len();
     report.is_streaming = plan.mode() == Mode::Streaming;
     report.squares = plan.squares();
     report.buffer = plan.chunks().buffer().width();
@@ -261,6 +262,7 @@ impl<'t, 'c> Telling<'t, 'c> {
         let is_empty = running.stages.last().is_some_and(|s| s.points_out == 0);
         let end = match &text {
             Err(error) => ChunkEnd::Failed(error),
+            Ok(()) if self.plan.done_before().contains_key(&place) => ChunkEnd::DoneBefore,
             Ok(()) if self.plan.stopped_at(&chunk).is_some() => ChunkEnd::Stopped,
             Ok(()) if is_empty && self.plan.mode() != Mode::NoPoints => ChunkEnd::Empty,
             Ok(()) => ChunkEnd::Completed,

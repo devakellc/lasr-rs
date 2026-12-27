@@ -1,5 +1,7 @@
 //! What the chunks give, joined in their order while the run goes on (EN-31).
 
+use std::collections::HashSet;
+
 use lasr_core::Crs;
 
 use super::chunk::{Counted, OfChunk, Slot, named, partly_named};
@@ -95,6 +97,26 @@ impl<'e, 'c> Joined<'e, 'c> {
         }
     }
 
+    /// Puts the files of the chunks that an earlier run has done (EN-51) among those that
+    /// a stage wrote in this one, in the order of the chunks.
+    fn with_done(&self, stage: usize, files: &mut Vec<String>) {
+        let done = self.plan.done_before();
+        if done.is_empty() {
+            return;
+        }
+        let new: HashSet<String> = files.drain(..).collect();
+        for place in 0..self.plan.chunks().len() {
+            let Some(file) = self.plan.outputs().of_chunk(stage, place) else {
+                continue;
+            };
+            let is_there = match done.get(&place) {
+                Some(stages) => stages.contains(&stage),
+                None => new.contains(file.name()),
+            };
+            files.extend(is_there.then(|| file.name().to_owned()));
+        }
+    }
+
     /// Ends the stages after the last chunk, and gives their results. `check` says
     /// whether the run is to stop, until the first file of the run gets its name.
     pub(super) fn finish(
@@ -135,7 +157,12 @@ impl<'e, 'c> Joined<'e, 'c> {
         for stage in 0..self.sums.len() {
             let run = self.of(stage);
             if let Some(sum) = self.sums[stage].take() {
-                let result = sum.result(&run);
+                let result = sum.result(&run).map(|mut result| {
+                    if let Some(files) = result.as_mut().and_then(StageResult::files_mut) {
+                        self.with_done(stage, files);
+                    }
+                    result
+                });
                 results.extend(result.map_err(|error| {
                     let error = named(error, || name(pipeline, stage));
                     let files = (0..self.sums.len()).flat_map(|k| outputs.at_the_end(k));
@@ -160,7 +187,7 @@ impl Commit<OfChunk> for Joined<'_, '_> {
         }
         let chunk = self.plan.chunks().get(place);
         let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
-        let until = self.plan.stopped_at(&chunk).unwrap_or(usize::MAX);
+        let until = self.plan.runs_to(&chunk).unwrap_or(usize::MAX);
         let mut outputs = Vec::new();
         if let Some(held) = held {
             for (sum, counted) in self.counted.iter_mut().zip(&held.counted) {

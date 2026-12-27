@@ -16,7 +16,8 @@
 //! is wrong with a run before it reads, and `runner` runs them; `summarise`
 //! makes the result of that stage from the parts of the chunks, `raster` merges
 //! the cells of the chunks, and `result` writes what a run returns; `output` names, writes
-//! and removes its files; `progress` and `report` say what it did; `platform` asks the
+//! and removes its files; `progress` and `report` say what it did, and
+//! `checkpoint` which chunks are done, for a run that goes on; `platform` asks the
 //! operating system; `prepare` makes the plan of a run from its options, `listing` prints
 //! it, and `ending` gives the exit status. The order of a run, from the first check to
 //! the last file, is in `api/work.rs`.
@@ -30,6 +31,8 @@
 pub mod platform;
 
 pub mod api;
+#[cfg_attr(not(lasr_all_docs), doc(hidden))]
+pub mod checkpoint;
 #[cfg_attr(not(lasr_all_docs), doc(hidden))]
 pub mod describe;
 #[cfg_attr(not(lasr_all_docs), doc(hidden))]

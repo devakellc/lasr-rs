@@ -14,6 +14,9 @@ when something that worked changes.
   fork, and a `chunk` with them.
 - A run reads several EPT datasets, and EPT datasets together with LAS and LAZ
   files.
+- A run that was stopped goes on where it was: `--checkpoint FILE` notes which
+  chunks are done, and `--resume` leaves them out. It is for pipelines that write
+  files for each chunk.
 
 ## 0.1.0 (2026-12-26)
 

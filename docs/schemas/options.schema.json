@@ -43,6 +43,14 @@
     "result": {
       "description": "A file for the result, which the outcome gives in any case.",
       "type": ["string", "null"]
+    },
+    "checkpoint": {
+      "description": "The file that says which chunks are done, instead of what the pipeline says.",
+      "type": ["string", "null"]
+    },
+    "resume": {
+      "description": "Go on with the checkpoint of a run that was stopped.",
+      "type": ["boolean", "null"]
     }
   },
   "additionalProperties": false

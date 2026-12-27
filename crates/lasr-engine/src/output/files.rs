@@ -1152,6 +1152,18 @@ pub fn held_open(output: &OutputPath) -> Result<File, OutputError> {
     })
 }
 
+/// Creates a text that lines are added to and read again, which must not be there, and the
+/// directories that are missing.
+pub(crate) fn create_text(output: &OutputPath) -> Result<File, OutputError> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    open_in_dir(output.target(), &options, &mut Vec::new()).map_err(|error| OutputError::File {
+        doing: "create",
+        name: output.shown(),
+        error,
+    })
+}
+
 /// Writes a whole text, such as the report or the result of a run, that is there
 /// complete or not at all; a terminal, a pipe or a device is written to.
 ///

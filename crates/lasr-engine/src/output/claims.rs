@@ -48,7 +48,7 @@ impl OutputPath {
     }
 
     /// The name for a message about a file that may not be there.
-    pub(super) fn shown(&self) -> String {
+    pub(crate) fn shown(&self) -> String {
         shown(Path::new(&self.name))
     }
 }

@@ -31,6 +31,8 @@ options.rs
   pub struct Options: pub keep_partial: bool
   pub struct Options: pub report: Option<PathBuf>
   pub struct Options: pub result: Option<PathBuf>
+  pub struct Options: pub checkpoint: Option<PathBuf>
+  pub struct Options: pub resume: bool
   impl Options: pub fn from_json(text: &str) -> Result<Self, InputError>
 
 pipeline.rs

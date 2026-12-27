@@ -27,6 +27,7 @@ use std::thread;
 use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings, Location};
 
+use crate::checkpoint::Checkpoint;
 use crate::engine::{RunKind, split_to_fit};
 use crate::listing::size;
 use crate::output::{OutputError, OutputFiles, OutputPath};
@@ -72,6 +73,10 @@ pub struct RunOptions {
     pub report: Option<PathBuf>,
     /// `--result`: the file of the result (EN-9), instead of standard output.
     pub result: Option<PathBuf>,
+    /// `--checkpoint` (EN-51), instead of the file that the pipeline names.
+    pub checkpoint: Option<PathBuf>,
+    /// `--resume`: as if the pipeline said it.
+    pub resume: bool,
     /// `--progress` and `--no-progress`, instead of what the pipeline says.
     pub progress: Option<bool>,
 }
@@ -196,6 +201,8 @@ pub enum Refused {
     Plan(ReadError),
     /// A file that an option names cannot be written.
     Output(OutputError),
+    /// The run has no checkpoint, or cannot go on with it.
+    Checkpoint(String),
 }
 
 impl fmt::Display for Refused {
@@ -210,6 +217,7 @@ impl fmt::Display for Refused {
             Self::Pipeline(error) => error.fmt(f),
             Self::Plan(error) => error.fmt(f),
             Self::Output(error) => error.fmt(f),
+            Self::Checkpoint(error) => write!(f, "checkpoint: {error}"),
         }
     }
 }
@@ -218,7 +226,7 @@ impl std::error::Error for Refused {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Source(error) => Some(error),
-            Self::PipelineTooLong => None,
+            Self::PipelineTooLong | Self::Checkpoint(_) => None,
             Self::Pipeline(error) => Some(error),
             Self::Plan(error) => Some(error),
             Self::Output(error) => Some(error),
@@ -375,7 +383,7 @@ impl Prepared {
             settings,
             &self.inputs,
         )?;
-        let reads = split_to_fit(
+        let mut reads = split_to_fit(
             reads,
             RunKind {
                 budget: self.settings.memory,
@@ -385,25 +393,47 @@ impl Prepared {
             &self.inputs,
         )?;
         let of_run = self.pipeline.options();
-        let texts = {
+        let checkpoint = (self.options.checkpoint.as_ref()).or(of_run.checkpoint.as_ref());
+        let resume = self.options.resume || of_run.resume;
+        let (texts, checkpoint) = {
             let mut claims = reads.claims();
             let mut claim = |owner: &str, path: &Option<PathBuf>| {
                 let path = path.as_ref();
                 path.map(|p| claims.claim_text(owner, p)).transpose()
             };
-            Texts {
+            let texts = Texts {
                 progress: claim("progress_file", &of_run.progress_file)?,
                 log: claim("log_file", &of_run.log_file)?,
                 profile: claim("profile_file", &of_run.profile_file)?,
                 report: claim("--report", &self.options.report)?,
                 result: claim("--result", &self.options.result)?,
+            };
+            (texts, claim("checkpoint", &checkpoint.cloned())?)
+        };
+        let checkpoint = match checkpoint {
+            None if resume => {
+                return Err(Refused::Checkpoint("`resume` needs the file of one".into()));
+            }
+            // What was left out for want of a tile is not done.
+            Some(_) if self.options.allow_missing => {
+                let why = "it excludes `--allow-missing`".into();
+                return Err(Refused::Checkpoint(why));
+            }
+            None => None,
+            Some(file) => {
+                let checkpoint = Checkpoint::new(&reads, self.settings.memory, file, resume);
+                Some(checkpoint.map_err(Refused::Checkpoint)?)
             }
         };
+        if let Some(checkpoint) = &checkpoint {
+            reads.set_done(checkpoint.done().clone());
+        }
         Ok(Planned {
             prepared: self,
             catalog,
             reads,
             texts,
+            checkpoint,
         })
     }
 }
@@ -462,6 +492,8 @@ pub struct Planned<'c> {
     pub reads: ReadPlan<'c>,
     /// The other files that it writes.
     pub texts: Texts,
+    /// Its checkpoint.
+    pub checkpoint: Option<Checkpoint>,
 }
 
 /// How many of the warnings of the catalog were told.
@@ -474,6 +506,7 @@ impl Planned<'_> {
         let of_catalog = self.catalog.warnings();
         let mut all: Vec<String> = of_catalog.iter().map(ToString::to_string).collect();
         all.extend(self.reads.warnings().iter().map(ToString::to_string));
+        all.extend(self.checkpoint.as_ref().and_then(Checkpoint::warning));
         (all, Told(of_catalog.len()))
     }
 
