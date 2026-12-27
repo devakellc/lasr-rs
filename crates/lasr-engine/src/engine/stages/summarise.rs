@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lasr_algo::{Counts, Sample};
+use lasr_algo::{Counts, Motion, Sample};
 use lasr_core::PointCloud;
 
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
@@ -16,26 +16,31 @@ pub(super) struct Summary<'p> {
     stage: Summarise<'p>,
     /// Whether it has metrics, for which a chunk comes at once.
     has_metrics: bool,
-    /// How many times as large an area is where the stage is: a matrix before it may
-    /// have scaled it (D324).
-    scale: f64,
+    /// What a matrix or another CRS made of the places, and of the areas (D324).
+    moved: Option<Motion>,
 }
 
 impl<'p> Summary<'p> {
     /// `None` for a stage that is none.
     pub(super) fn new<'c: 'p>(setup: &Setup<'p, 'c>) -> Option<Self> {
         let stage = Summarise::of(setup.stage())?;
-        let moved = setup.moved();
         Some(Self {
             has_metrics: stage.has_metrics(),
             stage,
-            scale: moved.map_or(1.0, |matrix| matrix.area()),
+            moved: setup.moved().cloned(),
         })
     }
 
     /// The area of a chunk where the stage is.
     fn area(&self, chunk: &plan::Chunk) -> f64 {
-        self.scale * chunk.area()
+        let (Some(moved), Some(b)) = (&self.moved, chunk.core().bounds()) else {
+            return chunk.area();
+        };
+        let middle = [
+            f64::midpoint(b.xmin(), b.xmax()),
+            f64::midpoint(b.ymin(), b.ymax()),
+        ];
+        moved.area(middle) * chunk.area()
     }
 }
 

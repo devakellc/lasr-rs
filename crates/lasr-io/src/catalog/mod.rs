@@ -641,7 +641,7 @@ impl Catalog {
     /// The warning of DM-39: how many of the sources whose CRS is known have
     /// another than the first source, none being another than any, as in
     /// lasR. Nothing is said while that of the first is not known.
-    fn mixed_crs(&self) -> Option<Warning> {
+    pub fn mixed_crs(&self) -> Option<Warning> {
         let first = self.sources.first().filter(|s| s.is_crs_known())?;
         let mut others = self
             .sources

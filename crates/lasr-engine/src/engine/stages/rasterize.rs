@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use lasr_algo::spikefree::{Parameters, Surface};
-use lasr_algo::{Matrix, StageFilter};
+use lasr_algo::{Motion, StageFilter};
 use lasr_core::{Crs, Grid, PointCloud, ReadTiles};
 use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan};
@@ -82,9 +82,9 @@ pub(super) struct Rasterize<'p, 'c> {
 enum Makes<'c> {
     /// `rasterize`: metrics, of the points that the filter has.
     Metrics(Metrics, Option<&'c StageFilter>),
-    /// `rasterize` with `connect`: the values of a triangulation (ST-12), behind these
-    /// matrices.
-    Triangles(Option<Matrix>),
+    /// `rasterize` with `connect`: the values of a triangulation (ST-12), behind this
+    /// motion.
+    Triangles(Option<Motion>),
     /// `spikefree`.
     Surface(Spikefree<'c>),
     /// `focal` and `pit_fill`, from the raster that the stage takes.
@@ -290,7 +290,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let moved = moved.as_ref();
                 Makes::Surface(Spikefree::new(setup, parameters, moved)?)
             }
-            Operation::RasterizeTriangulation { .. } => Makes::Triangles(setup.moved()),
+            Operation::RasterizeTriangulation { .. } => Makes::Triangles(setup.moved().cloned()),
             _ => match (filtered, crowns) {
                 (Some(filtered), _) => Makes::Filtered(filtered),
                 (_, Some(crowns)) => Makes::Crowns(Box::new(crowns)),
@@ -309,7 +309,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
             Ok(file)
         };
-        let of_run = || cells_of_run(plan, index, (res, window), moved);
+        let of_run = || cells_of_run(plan, index, (res, window), moved.clone());
         let independent = plan.pipeline().catalog().independent_files;
         let windows = match setup.is_taken() {
             true => {
@@ -364,7 +364,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 aux: aux.transpose().map_err(|error| error.of_owner())?,
             }))
         } else {
-            let cells = FileCells::new(chunks.buffer(), res, window).behind(moved);
+            let cells = FileCells::new(chunks.buffer(), res, window).behind(moved.clone());
             // Whether a raster can be written goes by its sides and its tiles.
             let mut widest: Option<(u32, OutputPath, Grid)> = None;
             let mut largest: Option<(u64, OutputPath, Grid)> = None;
@@ -600,7 +600,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
 
     /// What the triangulation of a chunk gives to the cells that it writes, and to the
     /// window for later stages.
-    fn interpolated(&self, chunk: &StageChunk<'_>, moved: Option<&Matrix>) -> Result<Part, Error> {
+    fn interpolated(&self, chunk: &StageChunk<'_>, moved: Option<&Motion>) -> Result<Part, Error> {
         let made: &Triangulation = chunk.connected(ConnectKey::Connect)?;
         let check = || chunk.runner().check();
         let mut part = Part::default();
@@ -850,9 +850,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     }
 }
 
-/// How a matrix has moved the points that come to the stage.
+/// How stages have moved the points that come to the stage.
 pub(super) fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refusal> {
-    let Some(matrix) = setup.moved() else {
+    let Some(motion) = setup.moved() else {
         return Ok(None);
     };
     let sources = setup.plan().catalog().sources().iter();
@@ -861,10 +861,8 @@ pub(super) fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refus
         let ([a0, a1], [b0, b1]) = (a?, b?);
         Some([a0.min(b0), a1.max(b1)])
     });
-    let rows = matrix.rows();
-    let tilts = rows[0][2] != 0.0 || rows[1][2] != 0.0;
     let heights = match all.flatten() {
-        None if tilts => {
+        None if motion.tilts() => {
             return Err(
                 "the heights of the sources are not known before the run, so nor is the \
                         place of a raster behind a matrix that tilts them"
@@ -874,22 +872,19 @@ pub(super) fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refus
         heights => heights.unwrap_or_default(),
     };
     let pipeline = setup.plan().pipeline();
-    let times = (0..setup.index()).filter(|&before| pipeline.moves_by(before).is_some());
-    // The steps stay what they are.
+    let times = (0..setup.index()).filter(|&before| setup.plan().moves().by(before).is_some());
     let mut step = 0.0_f64;
     for chunk in setup.plan().chunks().iter() {
         if setup.plan().reads(&chunk) {
-            let [x, y, _] = setup
-                .plan()
-                .chunk_schema(&chunk)?
-                .schema
-                .schema()
-                .coordinates();
+            let read = setup.plan().chunk_schema(&chunk)?;
+            // Behind matrices alone the steps stay what they are.
+            let schemas = reads::schemas(pipeline, setup.plan().moves(), read.schema.schema());
+            let [x, y, _] = schemas[setup.index()].coordinates();
             step = step.max(x.scale()).max(y.scale());
         }
     }
     Ok(Some(Moved::new(
-        matrix,
+        motion.clone(),
         heights,
         step * times.count() as f64,
     )))

@@ -25,6 +25,7 @@ mod stops;
 mod summarise;
 mod tops;
 mod transform;
+mod transform_crs;
 mod triangulate;
 #[cfg(test)]
 mod vector_ends;
@@ -143,6 +144,7 @@ pub(super) fn made<'p, 'c: 'p>(
         }
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
         Operation::LoadRaster { .. } => some(load_raster::Load::new(setup)),
+        Operation::TransformCrs { .. } => transform_crs::TransformCrs::new(setup).and_then(some),
         Operation::TransformWith { .. }
             if setup.connection(ConnectKey::Connect).map(|from| from.kind)
                 == Some(ProductKind::Matrix) =>

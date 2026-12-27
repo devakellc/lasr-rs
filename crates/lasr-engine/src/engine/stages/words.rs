@@ -78,7 +78,9 @@ impl Root {
         let sees_all = match pipeline.stages()[first].operation() {
             Operation::Triangulate { max_edge, .. } => {
                 let is_within = *max_edge > 0.0 && *max_edge <= plan.chunks().larger_buffer().than;
-                is_within && plan.judged(first) == 0.0 && pipeline.moved_before(first).is_none()
+                is_within
+                    && plan.judged(first) == 0.0
+                    && setup.plan().moves().before(first).is_none()
             }
             _ => false,
         };

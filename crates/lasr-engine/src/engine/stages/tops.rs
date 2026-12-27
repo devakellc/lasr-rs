@@ -13,7 +13,7 @@ use std::sync::Arc;
 use lasr_algo::attributes::edit_attribute;
 use lasr_algo::cells::Cells;
 use lasr_algo::tops::{self, Tops};
-use lasr_algo::{Coordinates, Mask, Matrix, layers};
+use lasr_algo::{Coordinates, Mask, Motion, layers};
 use lasr_core::attribute::canonical;
 use lasr_core::flags::BUFFERED;
 use lasr_core::vector::{Feature, Field, FieldType, FieldValue, Geometry, GeometryType, Layer};
@@ -318,7 +318,7 @@ fn recorded(plan: &ReadPlan<'_>, stage: usize, attribute: &str) -> Result<Vec<Re
             continue;
         }
         let read = plan.chunk_schema(&chunk)?;
-        let schemas = reads::schemas(plan.pipeline(), read.schema.schema());
+        let schemas = reads::schemas(plan.pipeline(), plan.moves(), read.schema.schema());
         let Some(schema) = schemas.get(stage) else {
             continue;
         };
@@ -351,7 +351,7 @@ struct Raster<'p> {
     /// The chunks around a chunk that share its trees, when there are several.
     neighbours: Option<Neighbours>,
     chunks: &'p plan::Chunks,
-    moved: Option<Matrix>,
+    moved: Option<Motion>,
 }
 
 /// Whose cells they are.
@@ -420,7 +420,7 @@ impl<'p> Raster<'p> {
                 |place| plan.gets_to(place, setup.index()),
             ),
             chunks: plan.chunks(),
-            moved: setup.moved(),
+            moved: setup.moved().cloned(),
         })
     }
 
@@ -485,7 +485,7 @@ impl<'p> Raster<'p> {
                     )),
                     others: others.transpose()?.unwrap_or_default(),
                     is_interpolated: *is_interpolated,
-                    moved: self.moved,
+                    moved: self.moved.clone(),
                 }
             }
             Of::File => {
@@ -497,7 +497,7 @@ impl<'p> Raster<'p> {
                     area: chunk.clip().map(|clip| clip.area),
                     others: others.iter().map(|c| (c.place(), c.core())).collect(),
                     half: self.size.map(|side| side / 2.0),
-                    back: self.moved.as_ref().and_then(Matrix::inverse),
+                    back: self.moved.as_ref().and_then(Motion::inverse),
                 }
             }
         })
@@ -538,7 +538,7 @@ impl<'p> Layers<'p> {
                     plan.gets_to(place, setup.index())
                 }),
                 chunks: plan.chunks(),
-                moved: setup.moved(),
+                moved: setup.moved().cloned(),
             },
             goes_by_sources: setup.moved().is_none(),
         })
@@ -613,7 +613,7 @@ impl<'p> Layers<'p> {
             let first = (of_returns.as_ref()).map(|(are, core)| layers::FirstReturns {
                 are: are.as_ref(),
                 core,
-                area: chunk.plan().area() * self.stretch(),
+                area: chunk.plan().area() * self.stretch(chunk.plan()),
             });
             let coordinates = Coordinates::of(cloud);
             let tops = layers::find(
@@ -652,12 +652,15 @@ impl<'p> Layers<'p> {
         })?
     }
 
-    /// By how much the matrix before the stage stretches an area in x and y.
-    fn stretch(&self) -> f64 {
-        self.raster.moved.map_or(1.0, |matrix| {
-            let [x, y, ..] = matrix.rows();
-            (x[0] * y[1] - x[1] * y[0]).abs()
-        })
+    /// By how much what moved the points before the stage stretches an area in x and y.
+    fn stretch(&self, chunk: &plan::Chunk) -> f64 {
+        let (Some(moved), Some(b)) = (&self.raster.moved, chunk.core().bounds()) else {
+            return 1.0;
+        };
+        moved.area([
+            f64::midpoint(b.xmin(), b.xmax()),
+            f64::midpoint(b.ymin(), b.ymax()),
+        ])
     }
 }
 
@@ -681,7 +684,7 @@ enum Owner {
         writer: Box<Writer>,
         others: Vec<Writer>,
         is_interpolated: bool,
-        moved: Option<Matrix>,
+        moved: Option<Motion>,
     },
     /// Nobody writes the cells. One is that of the first chunk whose core region holds its
     /// centre, or else of the first whose region touches it.
@@ -691,7 +694,7 @@ enum Owner {
         area: Option<Arc<Area>>,
         others: Vec<(usize, Core)>,
         half: [f64; 2],
-        back: Option<Matrix>,
+        back: Option<Motion>,
     },
 }
 
@@ -745,12 +748,21 @@ impl Owner {
                     // The run has one chunk. A cell that was turned back lies in the square
                     // around its corners.
                     Some(back) => {
-                        let [x, y, _] = back.point([x, y, 0.0]);
-                        let rows = back.rows();
-                        let half = [0, 1].map(|axis: usize| {
-                            rows[axis][0].abs() * half[0] + rows[axis][1].abs() * half[1]
-                        });
-                        ([x, y], half)
+                        let Some([a, b, _]) = back.point([x, y, 0.0]) else {
+                            return false;
+                        };
+                        let mut around = [0.0_f64; 2];
+                        for [dx, dy] in [[half[0], half[1]], [half[0], -half[1]]] {
+                            for by in [-1.0, 1.0] {
+                                let corner = [x + by * dx, y + by * dy, 0.0];
+                                let Some([c, d, _]) = back.point(corner) else {
+                                    return false;
+                                };
+                                around[0] = around[0].max((c - a).abs());
+                                around[1] = around[1].max((d - b).abs());
+                            }
+                        }
+                        ([a, b], around)
                     }
                     None => ([x, y], *half),
                 };

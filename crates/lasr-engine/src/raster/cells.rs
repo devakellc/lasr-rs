@@ -9,7 +9,9 @@ use lasr_io::las::Region;
 
 use super::complete::Complete;
 
-use crate::pipeline::{Area, Matrix, Query};
+use lasr_algo::Motion;
+
+use crate::pipeline::{Area, Query};
 use crate::plan::{Buffer, Chunk, Chunks, Core, Earlier, Share};
 
 use super::gaps;
@@ -129,25 +131,25 @@ pub enum Rank {
     Edge,
 }
 
-/// Where a matrix has moved the points before they come to a raster (ST-14).
+/// Where stages have moved the points before they come to a raster (ST-14, ST-42).
 ///
 /// Such a raster is made in a run of one chunk alone (D251). Its grid is that over the
 /// box around the moved region, and only cells with a point of the core are written:
 /// the box holds places beside the region, where points of the buffer lie.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Moved {
-    matrix: Matrix,
+    motion: Motion,
     heights: [f64; 2],
     rounded: f64,
 }
 
 impl Moved {
-    /// By this matrix, with the lowest and the highest Z of the points before, which
+    /// By this motion, with the lowest and the highest Z of the points before, which
     /// matter where it tilts them. `rounded` is how far the rounding to the steps of the
     /// coordinates may have moved a point besides, out of the box around the others.
-    pub fn new(matrix: Matrix, heights: [f64; 2], rounded: f64) -> Self {
+    pub fn new(motion: impl Into<Motion>, heights: [f64; 2], rounded: f64) -> Self {
         Self {
-            matrix,
+            motion: motion.into(),
             heights,
             rounded,
         }
@@ -167,7 +169,7 @@ impl Moved {
     pub fn around(&self, b: &BoundingBox) -> Result<BoundingBox, Error> {
         let [z0, z1] = self.heights;
         let [low, high] = self
-            .matrix
+            .motion
             .bounds([b.xmin(), b.ymin(), z0], [b.xmax(), b.ymax(), z1]);
         BoundingBox::new(low[0], low[1], high[0], high[1])
     }
@@ -763,7 +765,7 @@ pub enum Beyond {
 }
 
 /// The cells of rasters that are written one file per chunk (DM-33).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct FileCells {
     moved: Option<Moved>,
     res: f64,

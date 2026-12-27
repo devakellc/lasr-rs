@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use lasr_algo::{AttributeError, CellError, Unread, quote};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
-use lasr_core::crs::CodeDisagreement;
+use lasr_core::crs::{Change, CodeDisagreement};
 use lasr_io::{Error, Location, Warning};
 
 use super::FarSource;
@@ -47,6 +47,13 @@ pub enum ReadError {
         stage: StageName,
         /// Why.
         error: lasr_core::Error,
+    },
+    /// A `transform_crs` that cannot take the points to its CRS (ST-42).
+    Transform {
+        /// The stage.
+        stage: StageName,
+        /// Why.
+        reason: String,
     },
     /// A stage whose voxels or cells are too fine for the points of a source (FX-17).
     Cells {
@@ -273,15 +280,12 @@ impl fmt::Display for ReadError {
                 reason,
                 chunks,
             } => {
-                write!(
-                    f,
-                    "{stage}: {moved} moves the points by a matrix, after which "
-                )?;
+                write!(f, "{stage}: {moved} moves the points, after which ")?;
                 f.write_str(match reason {
                     OneChunk::Raster => "a stage that makes or reads a raster",
                     OneChunk::Buffer => {
-                        "a stage that needs a buffer, since the matrix changes distances in x \
-                         and y,"
+                        "a stage that needs a buffer, since distances in x and y are others \
+                         then,"
                     }
                 })?;
                 write!(f, " runs over one chunk alone, and this run has {chunks}")
@@ -322,7 +326,9 @@ impl fmt::Display for ReadError {
                      a run have one grid"
                 )
             }
-            Self::Index { stage, reason } => write!(f, "{stage}: {reason}"),
+            Self::Index { stage, reason } | Self::Transform { stage, reason } => {
+                write!(f, "{stage}: {reason}")
+            }
             Self::Output(error) => error.fmt(f),
         }
     }
@@ -379,6 +385,18 @@ pub enum ReadWarning {
         stage: StageName,
         /// How they differ.
         disagreement: CodeDisagreement,
+    },
+    /// A `transform_crs` between two datums that lie some way apart (ST-42).
+    Datum {
+        /// The stage.
+        stage: StageName,
+        /// How the datum changes.
+        change: Change,
+    },
+    /// A `transform_crs` after which the CRS cannot say any more what the heights are.
+    HeightsNotNamed {
+        /// The stage.
+        stage: StageName,
     },
     /// A stage that takes the unit of the heights from the first source, where another
     /// has a known one that differs (D342).
@@ -511,6 +529,26 @@ impl fmt::Display for ReadWarning {
                 stage,
                 disagreement,
             } => write!(f, "{stage}: {disagreement}"),
+            Self::Datum { stage, change } => match change {
+                Change::None => write!(f, "{stage}: the datum stays"),
+                Change::Ignored { from, to } => write!(
+                    f,
+                    "{stage}: the datums `{from}` and `{to}` are taken for the same, as PROJ \
+                     does without a grid; they can lie a metre or two apart"
+                ),
+                Change::Parameters { from, to } => write!(
+                    f,
+                    "{stage}: from the datum `{from}` to `{to}` the points go by the parameters \
+                     of the CRS, which are right to a metre or some; a grid would be better, and \
+                     lasr-rs uses none"
+                ),
+            },
+            Self::HeightsNotNamed { stage } => write!(
+                f,
+                "{stage}: the heights stay as they are, but the new CRS does not say what they \
+                 are: they lie above an ellipsoid, or are not in metres, or its WKT is of \
+                 another version than that of the points"
+            ),
             Self::Heights {
                 stage,
                 first: (first, unit),

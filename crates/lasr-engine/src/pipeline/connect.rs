@@ -366,9 +366,10 @@ impl Resolver<'_> {
                 self.name(from)
             ));
         }
-        // A stage in between that takes a matrix moves the points (OQ-321).
+        // A stage in between that takes a matrix moves the points (OQ-321), and so does one
+        // that takes them to another CRS.
         let at_end = self.stages[place].operation.links().at_end;
-        let mut between = (from + 1..place).filter(|&at| self.takes_a_matrix(at));
+        let mut between = (from + 1..place).filter(|&at| self.moves(at));
         if let Some(moves) = between.next().filter(|_| !made.of_file && !at_end) {
             let have = if kind == ProductKind::Trees {
                 "have"
@@ -377,7 +378,7 @@ impl Resolver<'_> {
             };
             return Err(format!(
                 "`{key}` names {}, whose {kind} {have} the coordinates that the points had \
-                 before {} moved them by a matrix",
+                 before {} moved them",
                 self.name(from),
                 self.name(moves)
             ));
@@ -385,7 +386,10 @@ impl Resolver<'_> {
         Ok(from)
     }
 
-    fn takes_a_matrix(&self, place: usize) -> bool {
+    fn moves(&self, place: usize) -> bool {
+        if matches!(self.stages[place].operation, Operation::TransformCrs { .. }) {
+            return true;
+        }
         let mut named = self.stages[place].connections.iter();
         named.any(|(_, uid)| {
             let maker = self.all.get(&**uid);

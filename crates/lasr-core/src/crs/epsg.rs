@@ -5,8 +5,7 @@
 //! The table holds 6,184 codes from 2000 to 32766, each with a WKT string;
 //! 8 strings are empty. A code with a non-empty string gives that string and
 //! its kind, the kind of its root object; every other code, vertical codes
-//! included, is absent. The table gives text only: no coordinate is ever
-//! transformed (D4).
+//! included, is absent. The table gives text only.
 
 use super::{CrsKind, wkt};
 use crate::Error;

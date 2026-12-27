@@ -298,11 +298,13 @@ pub enum OneChunk {
 }
 
 /// Whether a stage asks for a run of one chunk because of a matrix before it, and the
-/// stage that moves the points by it.
+/// stage that moves the points by it, or takes them to another CRS, of which it is one that
+/// `moves` them.
 pub(crate) fn needs_one_chunk(
     pipeline: &Pipeline,
     all: &[Description],
     stage: usize,
+    moves: impl Fn(usize) -> bool,
 ) -> Option<(usize, OneChunk)> {
     let is_raster = |of: usize| {
         let makes = pipeline.stages()[of].operation().links().makes;
@@ -312,7 +314,7 @@ pub(crate) fn needs_one_chunk(
         // Whoever makes the raster asks for it.
         return None;
     }
-    let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
+    let mut before = (0..stage).filter(|&at| moves(at));
     let mut taken = pipeline.connections(stage).iter();
     // The cells of a `multichm` are on a grid of the run too.
     let has_cells = matches!(
@@ -320,10 +322,16 @@ pub(crate) fn needs_one_chunk(
         Operation::Multichm { .. }
     );
     if is_raster(stage) || has_cells || taken.any(|&(_, from)| is_raster(from)) {
-        return before.next().map(|(at, _)| (at, OneChunk::Raster));
+        return before.next().map(|at| (at, OneChunk::Raster));
     }
     all[stage].buffer?;
-    let (at, _) = before.find(|(_, matrix)| !matrix.keeps_distances())?;
+    // Another CRS never keeps distances.
+    let keeps = |at: usize| {
+        pipeline
+            .moves_by(at)
+            .is_some_and(crate::pipeline::Matrix::keeps_distances)
+    };
+    let at = before.find(|&at| !keeps(at))?;
     Some((at, OneChunk::Buffer))
 }
 
@@ -636,7 +644,7 @@ pub fn describe_with(
         })
         .collect();
     for index in 0..all.len() {
-        if needs_one_chunk(pipeline, &all, index).is_some() {
+        if needs_one_chunk(pipeline, &all, index, |at| pipeline.may_move(at)).is_some() {
             all[index].keeps_chunks.get_or_insert(KeepsChunks::Moved);
         }
     }
@@ -760,6 +768,7 @@ fn sides(
         | Operation::AddRgb
         | Operation::RemoveRgb
         | Operation::SetCrs { .. }
+        | Operation::TransformCrs { .. }
         | Operation::StopIf(_)
         | Operation::Nothing { .. }
         | Operation::Triangulate { .. }
@@ -948,6 +957,12 @@ impl Description {
             }
             Operation::DeletePoints => {
                 d.attributes.reads = filtered(&[]);
+                d.memory.compacts = true;
+            }
+            Operation::TransformCrs { .. } => {
+                d.attributes.reads = Names::these([canonical::X, canonical::Y]);
+                d.attributes.writes = set([canonical::X, canonical::Y]);
+                // A point without a place there goes.
                 d.memory.compacts = true;
             }
             Operation::EditAttribute { attribute, .. } => {

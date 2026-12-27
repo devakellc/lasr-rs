@@ -54,6 +54,7 @@ pub mod lookup;
 pub mod mask;
 pub mod matrix;
 pub mod metric;
+pub mod motion;
 mod number;
 pub mod octree;
 pub mod operand;
@@ -77,6 +78,7 @@ pub use filter::{Condition, Head, ReaderFilter, StageFilter};
 pub use mask::Mask;
 pub use matrix::{Matrix, MatrixError};
 pub use metric::{Function, Metric, MetricSet, Sample};
+pub use motion::{Dropped, Motion, Reprojection, Step};
 pub use operand::{Operand, Unread, UnreadOnce};
 pub use voxels::{CellError, Coordinates, check_between};
 

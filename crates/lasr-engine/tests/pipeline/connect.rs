@@ -109,8 +109,7 @@ fn a_connection_that_cannot_be_is_refused() {
         (
             vec![raster("a"), matrix("m"), transform("m"), transform("a")],
             "stage 5, 'transform_with': `connect` names stage 2, 'rasterize', whose raster has \
-             the coordinates that the points had before stage 4, 'transform_with' moved them by a \
-             matrix"
+             the coordinates that the points had before stage 4, 'transform_with' moved them"
                 .into(),
         ),
         (
@@ -255,7 +254,7 @@ fn each_of_two_connections_is_checked() {
                 both("a", "t"),
             ],
             "`connect1` names stage 2, 'rasterize', whose raster has the coordinates that the \
-             points had before stage 4, 'transform_with' moved them by a matrix",
+             points had before stage 4, 'transform_with' moved them",
         ),
     ] {
         let message = refusal(&after_reader(&stages));

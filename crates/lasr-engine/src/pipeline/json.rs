@@ -400,15 +400,17 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
         }
         "add_rgb" => Operation::AddRgb,
         "remove_rgb" => Operation::RemoveRgb,
-        "set_crs" => {
+        "set_crs" | "transform_crs" => {
             let epsg = object.integer("epsg")?.unwrap_or(0);
             let epsg = u32::try_from(epsg)
                 .ok()
                 .filter(|&code| code <= i32::MAX as u32);
             let epsg = epsg.ok_or("`epsg` is not an EPSG code")?;
-            Operation::SetCrs {
-                epsg: Some(epsg).filter(|&code| code != 0),
-                wkt: object.text("wkt")?.filter(|wkt| !wkt.is_empty()),
+            let epsg = Some(epsg).filter(|&code| code != 0);
+            let wkt = object.text("wkt")?.filter(|wkt| !wkt.is_empty());
+            match name {
+                "transform_crs" => Operation::TransformCrs { epsg, wkt },
+                _ => Operation::SetCrs { epsg, wkt },
             }
         }
         "stop_if" => {

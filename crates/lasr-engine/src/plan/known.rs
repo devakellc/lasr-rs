@@ -132,6 +132,22 @@ impl Known {
         }
     }
 
+    /// What it knows for shapes in the coordinates of another CRS than that which was read:
+    /// all, or nothing.
+    pub(crate) fn reprojected(chunks: &Chunks, chunk: &Chunk, judged: f64) -> Self {
+        let missing = chunk
+            .kept()
+            .map(|region| Missing::of(&region, &chunks.bounds_of(chunk)));
+        let is_all = matches!(missing, Some(Missing::Nothing)) && chunk.clip().is_none();
+        Self {
+            missing: missing.filter(|_| is_all).unwrap_or(Missing::Any),
+            clip: chunk.clip(),
+            moved: None,
+            by: 0.0,
+            judged,
+        }
+    }
+
     /// For a chunk that is a run of its own, as each file is with `independent_files` that
     /// was not split: nothing is that it did not read.
     pub(crate) fn everything() -> Self {
