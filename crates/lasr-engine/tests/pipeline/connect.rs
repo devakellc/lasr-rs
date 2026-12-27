@@ -130,9 +130,14 @@ fn a_connection_that_cannot_be_is_refused() {
 /// to compute with (D387).
 #[test]
 fn crowns_are_taken_as_labels_alone() {
+    for name in ["region_growing", "random_walker"] {
+        labels_alone(name);
+    }
+}
+
+fn labels_alone(name: &str) {
     let trees = json!({"algoname": "local_maximum", "ws": 3, "connect": "a", "uid": "s"});
-    let crowns =
-        json!({"algoname": "region_growing", "connect1": "a", "connect2": "s", "uid": "c"});
+    let crowns = json!({"algoname": name, "connect1": "a", "connect2": "s", "uid": "c"});
     let with = |last: Value| after_reader(&[raster("a"), trees.clone(), crowns.clone(), last]);
     let label = json!({"algoname": "transform_with", "connect": "c", "operator": "=",
         "store_in_attribute": "tree", "bilinear": false});
@@ -149,8 +154,9 @@ fn crowns_are_taken_as_labels_alone() {
     ] {
         let message = refusal(&with(stage));
         assert!(
-            message
-                .contains("names stage 4, 'region_growing', whose cells hold the numbers of trees"),
+            message.contains(&format!(
+                "names stage 4, '{name}', whose cells hold the numbers of trees"
+            )),
             "{message}"
         );
         assert!(message.ends_with("alone can take them"), "{message}");
@@ -159,9 +165,11 @@ fn crowns_are_taken_as_labels_alone() {
     let cog = json!({"algoname": "write_cog", "connect": "c", "output": "c.tif"});
     assert_eq!(
         refusal(&with(cog)),
-        "stage 5, 'write_cog': `connect` names stage 4, 'region_growing', whose cells hold the \
-         numbers of trees, which are known when the run ends: its own `output` writes them as a \
-         GeoTIFF, and no COG can be made of them yet"
+        format!(
+            "stage 5, 'write_cog': `connect` names stage 4, '{name}', whose cells hold the \
+             numbers of trees, which are known when the run ends: its own `output` writes them \
+             as a GeoTIFF, and no COG can be made of them yet"
+        )
     );
 }
 

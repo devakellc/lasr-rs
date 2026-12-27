@@ -52,6 +52,11 @@ fn typed(element: &Value) -> StageResult {
         "focal" => StageResult::Focal(files()),
         "pit_fill" => StageResult::PitFill(files()),
         "region_growing" => StageResult::RegionGrowing(files()),
+        "random_walker" => StageResult::RandomWalker(files()),
+        "multichm" => StageResult::Vectors {
+            key: "multichm",
+            files: files(),
+        },
         "local_maximum" => StageResult::Vectors {
             key: "local_maximum",
             files: files(),

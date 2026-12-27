@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lasr_algo::shape::{Features, Near};
-use lasr_algo::{Operand, csf, focal, octree, pit_fill, ptd};
+use lasr_algo::{Operand, csf, focal, layers, octree, pit_fill, ptd, walker};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -52,6 +52,10 @@ pub use lasr_algo::ptd::Parameters as Densification;
 pub use lasr_algo::sampling::Extreme;
 // The parameters of the cloth of `classify_with_csf`.
 pub use lasr_algo::csf::Parameters as Cloth;
+// The parameters of `random_walker`.
+pub use lasr_algo::walker::Parameters as Walk;
+// Those of `multichm`, and its rules by depth.
+pub use lasr_algo::layers::{Depth, Parameters as Layers};
 /// The windows of a `local_maximum` (FX-31), as `lasr-algo` has them.
 pub use lasr_algo::tops::{Tops, Windows, WindowsError};
 
@@ -518,6 +522,17 @@ pub enum Operation {
         /// Which point stays.
         operator: Extreme,
     },
+    /// `keep_latest` (FX-36), of a fork of lasR: the points of the last acquisition of
+    /// each cell.
+    KeepLatest {
+        /// The side of a cell.
+        res: f64,
+        /// How much older than the last of its cell a point can be, in the unit of the
+        /// attribute.
+        window: f64,
+        /// The attribute that says when a point was measured.
+        use_attribute: String,
+    },
     /// `classify_with_ivf` (FX-21): a class for the points of voxels with few others
     /// around.
     ClassifyWithIvf {
@@ -606,6 +621,20 @@ pub enum Operation {
         th_cr: f64,
         /// The largest diameter of a crown.
         max_cr: f64,
+    },
+    /// `random_walker` (ST-38), of a fork of lasR, which takes what a `region_growing`
+    /// does.
+    RandomWalker {
+        /// Those of the walk.
+        parameters: walker::Parameters,
+    },
+    /// `multichm` (ST-39), of a fork of lasR: the tops of trees in the layers of the
+    /// canopy, among the points.
+    Multichm {
+        /// The side of a cell.
+        res: f64,
+        /// Those of the search.
+        parameters: Box<layers::Parameters>,
     },
     /// `neighborhood_metrics` (ST-36): the metrics of the points around each tree of the
     /// stage that `connect` names.
@@ -712,6 +741,7 @@ impl Operation {
             Self::SamplingPixel { .. } => "sampling_pixel",
             Self::SamplingPoisson { .. } => "sampling_poisson",
             Self::FilterGrid { .. } => "filter_grid",
+            Self::KeepLatest { .. } => "keep_latest",
             Self::ClassifyWithIvf { .. } => "classify_with_ivf",
             Self::Sort { .. } => "sort",
             Self::WriteLax { .. } => "write_lax",
@@ -720,6 +750,8 @@ impl Operation {
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
             Self::LocalMaximum { .. } => "local_maximum",
             Self::RegionGrowing { .. } => "region_growing",
+            Self::RandomWalker { .. } => "random_walker",
+            Self::Multichm { .. } => "multichm",
             Self::Svd { .. } => "svd",
             Self::NeighborhoodMetrics { .. } => "neighborhood_metrics",
         }
@@ -777,14 +809,21 @@ impl Operation {
                 | Self::SamplingPixel { .. }
                 | Self::SamplingPoisson { .. }
                 | Self::FilterGrid { .. }
+                | Self::KeepLatest { .. }
                 | Self::ClassifyWithIvf { .. }
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
                 | Self::LocalMaximum { .. }
+                | Self::Multichm { .. }
                 | Self::Svd { .. }
                 | Self::NeighborhoodMetrics { .. }
         )
+    }
+
+    /// Whether the cells of its raster hold the numbers of trees.
+    pub(crate) fn makes_crowns(&self) -> bool {
+        matches!(self, Self::RegionGrowing { .. } | Self::RandomWalker { .. })
     }
 
     /// Whether the stage writes to its output.
@@ -797,6 +836,7 @@ impl Operation {
                     | Self::Hulls
                     | Self::Triangulate { .. }
                     | Self::LocalMaximum { .. }
+                    | Self::Multichm { .. }
                     | Self::NeighborhoodMetrics { .. }
             )
     }
@@ -955,6 +995,18 @@ impl Operation {
                 }
                 Ok(())
             }
+            Self::KeepLatest {
+                res,
+                window,
+                use_attribute,
+            } => {
+                positive("res", *res)?;
+                positive("window", *window)?;
+                if Operand::parse(use_attribute).is_none() {
+                    return Err("`use_attribute` names no attribute".into());
+                }
+                Ok(())
+            }
             Self::SamplingPoisson { distance, .. } => {
                 positive("distance", *distance)?;
                 // Squares are compared.
@@ -1034,6 +1086,16 @@ impl Operation {
                     }
                 }
                 positive("max_cr", *max_cr)
+            }
+            Self::RandomWalker { parameters } => parameters.check().map_err(|error| match error {
+                walker::Error::Parameter {
+                    parameter, needs, ..
+                } => format!("`{parameter}` must be {needs}"),
+                error => error.to_string(),
+            }),
+            Self::Multichm { res, parameters } => {
+                positive("res", *res)?;
+                parameters.check().map_err(|error| error.to_string())
             }
             Self::Svd { k, r, .. } => match Near::of(*k, *r) {
                 Ok(Some(_)) if r.is_finite() => Ok(()),
@@ -1234,6 +1296,13 @@ impl Pipeline {
                     reason: reason.into(),
                 })
             };
+            if catalog.independent_files && matches!(stage.operation, Operation::KeepLatest { .. })
+            {
+                return refused(
+                    "it compares the acquisitions that overlap, and with `independent_files` \
+                     no file sees the points of another",
+                );
+            }
             if let Operation::Reader(queries) = &stage.operation {
                 if has_reader {
                     return refused("the pipeline has a reader already, and can have only one");
@@ -1335,7 +1404,7 @@ impl Pipeline {
     /// The names of the bands of the raster that the stage at a place makes, in their
     /// order, an empty one for a band without a name; none for a stage that makes no
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
-    /// out of another those of that one, as in lasR, and for `region_growing` the first of
+    /// out of another those of that one, as in lasR, and for the crowns of trees the first of
     /// them; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
         if self.band_count(index) == 0 {
@@ -1355,7 +1424,7 @@ impl Pipeline {
         if operation.links().makes != Some(ProductKind::Raster) {
             return 0;
         }
-        if matches!(operation, Operation::RegionGrowing { .. }) {
+        if operation.makes_crowns() {
             return 1;
         }
         match self.stages[self.maker(index)].operation() {

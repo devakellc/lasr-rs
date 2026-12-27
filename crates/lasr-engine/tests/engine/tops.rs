@@ -272,6 +272,41 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
     }
 }
 
+fn layers(more: &Value) -> Value {
+    with(json!({"algoname": "multichm", "ws": 3, "res": 1.5}), more)
+}
+
+/// ST-39: a tree can exclude one that would exclude the next, and so on, further than any
+/// buffer: next to no tree differs in chunks, and none with a buffer that holds the chains.
+/// The rules that go by the returns of a chunk are left out.
+#[test]
+fn tops_of_layers_are_those_of_one_chunk() {
+    let (_dir, files) = file(&wood(12_000, 0.01, |_| true));
+    for more in [
+        json!({}),
+        json!({"use_max": true, "dist_2d": 2, "dist_3d": 4, "layer_thickness": 2}),
+        json!({"ws": 0, "ws_lut": [2, 3, 6], "ws_lut_min": 5, "ws_lut_step": 7.5,
+            "filter": "Intensity > 60", "min_height": 10}),
+    ] {
+        let stages = [raster(&json!({})), layers(&more)];
+        let of = |chunk: i32, buffer: i32, threads| {
+            let catalog = json!({"chunk": chunk, "buffer": buffer});
+            let trees = owned(&trees(&files, &catalog, &stages, threads));
+            let place = |tree: &Tree| (tree.key, tree.place, tree.height);
+            trees.iter().map(place).collect::<Vec<_>>()
+        };
+        let expected = of(0, 0, 4);
+        assert!(expected.len() > 100, "{} {more}", expected.len());
+        assert!(of(0, 0, 1) == expected, "{more}");
+        for (chunk, threads) in [(37, 1), (50, 8)] {
+            assert!(of(chunk, 40, threads) == expected, "{chunk} {more}");
+            let found = of(chunk, 0, threads);
+            let others = found.iter().filter(|tree| !expected.contains(tree)).count();
+            assert!(others * 100 < expected.len(), "{others} {chunk} {more}");
+        }
+    }
+}
+
 /// On each side of the lines between chunks a tree stands beside one, and a higher one in the
 /// next chunk just within its window: only a chunk that sees as far as the window reaches
 /// knows that the first is no top.
@@ -865,6 +900,53 @@ fn kinds(dir: &Dir, files: &[String]) -> [(Vec<Value>, Value); 3] {
         (vec![raster(&json!({}))], connected.clone()),
         (vec![load], connected),
     ]
+}
+
+/// The features of a `multichm` are its trees, at the centres of cells, under the key of the
+/// stage; queries that share trees number them once, and each has those that it has alone.
+#[test]
+fn the_features_of_layers() {
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
+    let catalog = json!({"files": files});
+    let written = |output: &str, x: &[f64]| {
+        let reader = json!({"xcenter": x, "ycenter": vec![60; x.len()],
+            "radius": vec![25; x.len()]});
+        let last = layers(&json!({"output": dir.text(output)}));
+        written(&dir, &catalog, &reader, &[], last)
+    };
+    let one = written("one.geojson", &[60.0, 80.0]).concat();
+    for (number, feature) in one.iter().enumerate() {
+        assert_eq!(feature["id"], number);
+        assert_eq!(feature["properties"], json!({"id": number}));
+        let place = feature["geometry"]["coordinates"].as_array().unwrap();
+        for at in &place[..2] {
+            assert_eq!((at.as_f64().unwrap() / 1.5).fract(), 0.5);
+        }
+    }
+    let each = written("*_t.geojson", &[60.0, 80.0]);
+    assert_eq!(each.len(), 2);
+    let mut ids = std::collections::BTreeSet::new();
+    for (each, x) in each.iter().zip([60.0, 80.0]) {
+        let alone = written("alone.geojson", &[x]).concat();
+        assert_eq!(places(each), places(&alone), "{x}");
+        ids.extend(each.iter().map(|feature| feature["id"].as_u64().unwrap()));
+    }
+    assert!(ids.into_iter().eq(0..one.len() as u64));
+    assert!(each[0].len() + each[1].len() > one.len());
+
+    let input = Input::new(
+        &files,
+        &json!({}),
+        &json!([layers(&json!({"output":
+        dir.text("a.geojson")}))]),
+    );
+    let plan = input.plan();
+    let (threads, to) = (pool(2), no_files());
+    let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
+    let Some(StageResult::Vectors { key, .. }) = ended.results.last() else {
+        panic!("{:?}", ended.results);
+    };
+    assert_eq!(*key, "multichm");
 }
 
 /// The features without their numbers.

@@ -4,6 +4,13 @@ What each version of lasr-rs has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
 when something that worked changes.
 
+## Not published yet
+
+- Three stages of the fork [devakellc/lasR](https://github.com/devakellc/lasR):
+  `keep_latest`, which keeps the last acquisition where several overlap;
+  `multichm`, which finds the tops of trees in the layers of a canopy, those
+  under higher crowns too; and `random_walker`, another way to find crowns.
+
 ## 0.1.0 (2026-12-26)
 
 The first version of lasr-rs, a rewrite of lasR in Rust: pipelines of lasR, run

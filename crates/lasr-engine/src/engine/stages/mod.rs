@@ -132,7 +132,8 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::Spikefree { .. }
         | Operation::Focal { .. }
         | Operation::PitFill { .. }
-        | Operation::RegionGrowing { .. } => {
+        | Operation::RegionGrowing { .. }
+        | Operation::RandomWalker { .. } => {
             let stage = rasterize::Rasterize::new(setup, making);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
@@ -189,7 +190,8 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::SamplingVoxel { .. }
         | Operation::SamplingPixel { .. }
         | Operation::SamplingPoisson { .. }
-        | Operation::FilterGrid { .. } => some(cells::keep(setup)),
+        | Operation::FilterGrid { .. }
+        | Operation::KeepLatest { .. } => some(cells::keep(setup)),
         Operation::ClassifyWithIvf { res, n, class } => {
             some(cells::isolated(setup, *res, *n, *class))
         }
@@ -221,7 +223,7 @@ pub(super) fn made<'p, 'c: 'p>(
             })?;
             stage.and_then(some)
         }
-        Operation::LocalMaximum { .. } => {
+        Operation::LocalMaximum { .. } | Operation::Multichm { .. } => {
             let stage = tops::LocalMaximum::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),

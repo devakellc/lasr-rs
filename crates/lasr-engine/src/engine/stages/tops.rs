@@ -1,5 +1,6 @@
 //! `local_maximum` (ST-31): the tops of trees among the points of a chunk, or among the
-//! cells of a raster, as the product that later stages take (ST-30) and as features.
+//! cells of a raster, as the product that later stages take (ST-30) and as features; and
+//! `multichm` (ST-39), which finds them in the layers of the canopy.
 //!
 //! The tops of the buffer are found like those of the core, so that a stage after this
 //! one sees the trees of its neighbours. Which of them the chunk owns is said by the point
@@ -12,12 +13,13 @@ use std::sync::Arc;
 use lasr_algo::attributes::edit_attribute;
 use lasr_algo::cells::Cells;
 use lasr_algo::tops::{self, Tops};
-use lasr_algo::{Mask, Matrix};
+use lasr_algo::{Coordinates, Mask, Matrix, layers};
 use lasr_core::attribute::canonical;
 use lasr_core::flags::BUFFERED;
 use lasr_core::vector::{Feature, Field, FieldType, FieldValue, Geometry, GeometryType, Layer};
 use lasr_core::vector::{Position, shortest};
 use lasr_core::{Attribute, AttributeId, Cell, NODATA, PointCloud, Scaling, StorageType};
+use rayon::prelude::*;
 
 use super::interpolate::{Neighbours, Writer, Writes};
 use super::rasterize::moved_before;
@@ -54,7 +56,6 @@ fn of_tops(found: Result<Option<Mask>, tops::Error>) -> Result<Mask, Error> {
 /// The stage.
 pub(super) struct LocalMaximum<'p> {
     stage: &'p Stage,
-    tops: &'p Tops,
     of: Among<'p>,
     /// The files of the features, when it has an `output`.
     vectors: Option<VectorOutput>,
@@ -119,6 +120,7 @@ impl Kind {
 /// What the tops are looked for among.
 enum Among<'p> {
     Points {
+        tops: &'p Tops,
         /// The attribute that is the highest at a top.
         attribute: &'p str,
         /// Those that a tree has of its point, which some points of the run have.
@@ -128,7 +130,8 @@ enum Among<'p> {
         /// Whether the points lie where their sources have them, and no matrix moved them.
         goes_by_sources: bool,
     },
-    Cells(Box<Raster<'p>>),
+    Cells(&'p Tops, Box<Raster<'p>>),
+    Layers(Box<Layers<'p>>),
 }
 
 impl<'p> LocalMaximum<'p> {
@@ -138,30 +141,33 @@ impl<'p> LocalMaximum<'p> {
         warnings: &mut Vec<String>,
     ) -> Result<Option<Self>, Refusal> {
         let stage = setup.stage();
-        let Operation::LocalMaximum {
-            tops,
-            attribute,
-            record,
-            store_in,
-        } = stage.operation()
-        else {
-            return Ok(None);
-        };
-        let of = match setup.connection(ConnectKey::Connect) {
-            Some(raster) => Among::Cells(Box::new(Raster::new(setup, raster.stage)?)),
-            None => Among::Points {
+        let of = match stage.operation() {
+            Operation::Multichm { res, parameters } => {
+                Among::Layers(Box::new(Layers::new(setup, *res, parameters)?))
+            }
+            Operation::LocalMaximum {
+                tops,
                 attribute,
-                recorded: match record {
-                    true => recorded(setup.plan(), setup.index(), attribute)?,
-                    false => Vec::new(),
+                record,
+                store_in,
+            } => match setup.connection(ConnectKey::Connect) {
+                Some(raster) => Among::Cells(tops, Box::new(Raster::new(setup, raster.stage)?)),
+                None => Among::Points {
+                    tops,
+                    attribute,
+                    recorded: match record {
+                        true => recorded(setup.plan(), setup.index(), attribute)?,
+                        false => Vec::new(),
+                    },
+                    store_in: store_in.as_deref(),
+                    goes_by_sources: setup.moved().is_none(),
                 },
-                store_in: store_in.as_deref(),
-                goes_by_sources: setup.moved().is_none(),
             },
+            _ => return Ok(None),
         };
         let fields = match &of {
             Among::Points { recorded, .. } => recorded.as_slice(),
-            Among::Cells(_) => &[],
+            Among::Cells(..) | Among::Layers(_) => &[],
         };
         let fields = fields
             .iter()
@@ -174,7 +180,6 @@ impl<'p> LocalMaximum<'p> {
         warnings.extend(told.map(|text| format!("{}: {text}", setup.name())));
         Ok(Some(Self {
             stage,
-            tops,
             of,
             vectors,
             key: setup.description().result_key,
@@ -187,6 +192,7 @@ impl<'p> LocalMaximum<'p> {
         &self,
         chunk: &StageChunk<'_>,
         cloud: &PointCloud,
+        tops: &Tops,
         attribute: &str,
         recorded: &[Recorded],
     ) -> Result<(Trees, Mask), Error> {
@@ -195,10 +201,10 @@ impl<'p> LocalMaximum<'p> {
         let values = Values::new(cloud, attribute);
         let z = cloud.schema().coordinates()[2];
         let top = match attribute {
-            canonical::Z => self.search(chunk, cloud, matched.as_ref(), |point| {
+            canonical::Z => search(chunk, cloud, tops, matched.as_ref(), |point| {
                 z.coordinate(cloud.z()[point])
             }),
-            _ => self.search(chunk, cloud, matched.as_ref(), |point| {
+            _ => search(chunk, cloud, tops, matched.as_ref(), |point| {
                 values.of(point as u32)
             }),
         }?;
@@ -234,19 +240,6 @@ impl<'p> LocalMaximum<'p> {
         Ok((Trees::with_recorded(trees, recorded, columns.len()), top))
     }
 
-    fn search(
-        &self,
-        chunk: &StageChunk<'_>,
-        cloud: &PointCloud,
-        matched: Option<&Mask>,
-        value: impl Fn(usize) -> f64 + Sync,
-    ) -> Result<Mask, Error> {
-        let [x, y, _] = cloud.schema().coordinates();
-        let columns = [cloud.x(), cloud.y()];
-        let go_on = || !chunk.runner().is_stopped();
-        of_tops((self.tops).of_points_while(columns, [x, y], matched, value, go_on))
-    }
-
     /// Counts trees that are about to be written, each with so many recorded values: the
     /// plan cannot know how many there are. Those that are given are counted there too.
     fn count(&self, chunk: &StageChunk<'_>, trees: usize, values: usize) {
@@ -264,7 +257,8 @@ impl<'p> LocalMaximum<'p> {
                 let values = recorded.iter().zip(trees.recorded(index));
                 (z, values.map(|(of, &value)| of.of.value(value)).collect())
             }
-            Among::Cells(_) => (shortest(z as f32), Vec::new()),
+            Among::Cells(..) => (shortest(z as f32), Vec::new()),
+            Among::Layers(_) => (z, Vec::new()),
         };
         Feature {
             id: None,
@@ -293,6 +287,19 @@ impl<'p> LocalMaximum<'p> {
         }
         vectors.end(chunk, state)
     }
+}
+
+fn search(
+    chunk: &StageChunk<'_>,
+    cloud: &PointCloud,
+    tops: &Tops,
+    matched: Option<&Mask>,
+    value: impl Fn(usize) -> f64 + Sync,
+) -> Result<Mask, Error> {
+    let [x, y, _] = cloud.schema().coordinates();
+    let columns = [cloud.x(), cloud.y()];
+    let go_on = || !chunk.runner().is_stopped();
+    of_tops(tops.of_points_while(columns, [x, y], matched, value, go_on))
 }
 
 /// The attributes that `record_attributes` gives a tree: of the usual ones those that the
@@ -496,6 +503,175 @@ impl<'p> Raster<'p> {
     }
 }
 
+/// The cells in which a `multichm` finds layers.
+struct Layers<'p> {
+    parameters: &'p layers::Parameters,
+    /// As those of a `rasterize` of the points, so that each is one chunk's.
+    raster: Raster<'p>,
+    /// Whether the points lie where their sources have them, and no matrix moved them.
+    goes_by_sources: bool,
+}
+
+impl<'p> Layers<'p> {
+    fn new(
+        setup: &Setup<'p, '_>,
+        res: f64,
+        parameters: &'p layers::Parameters,
+    ) -> Result<Self, Refusal> {
+        let plan = setup.plan();
+        let independent = plan.pipeline().catalog().independent_files;
+        let moved = moved_before(setup)?;
+        let cells = MergedCells::behind(plan.chunks(), moved, res, res, independent)?;
+        cells.window_grid()?;
+        let of = Of::Run {
+            cells: Box::new(cells),
+            is_interpolated: false,
+            beside: None,
+        };
+        Ok(Self {
+            parameters,
+            raster: Raster {
+                cells: of,
+                size: [res; 2],
+                neighbours: Neighbours::of_trees(plan.chunks(), independent, |place| {
+                    plan.gets_to(place, setup.index())
+                }),
+                chunks: plan.chunks(),
+                moved: setup.moved(),
+            },
+            goes_by_sources: setup.moved().is_none(),
+        })
+    }
+
+    /// The trees in the cells that a chunk has, its buffer included. `count` is told how
+    /// many, before they are there.
+    fn trees(
+        &self,
+        chunk: &StageChunk<'_>,
+        cloud: &PointCloud,
+        matched: Option<Mask>,
+        count: impl Fn(usize) + Sync,
+    ) -> Result<Trees, Error> {
+        if self.goes_by_sources && chunk.keeps_places() && cloud.source_places().is_none() {
+            return Err(Error::Misused("points without the places of their sources"));
+        }
+        let Of::Run { cells, .. } = &self.raster.cells else {
+            return Err(Error::Misused("layers in the cells of a file"));
+        };
+        let cells = cells.around(chunk.plan()).map_err(failed)?;
+        let (block, grid) = (cells.block(), cells.grid());
+        if block.is_empty() {
+            return Ok(Trees::default());
+        }
+        if block.len() >= u64::from(layers::BESIDE) {
+            return Err(Error::Stage(
+                "its cells are too many: a larger `res` has less".into(),
+            ));
+        }
+        let owner = self.raster.owner(chunk.plan())?;
+        let frame = layers::Frame {
+            corner: [grid.xmin(), grid.ymax()],
+            res: grid.resolution(),
+            first: [block.rows.start, block.cols.start],
+            ncols: block.cols.len(),
+            nrows: block.rows.len(),
+        };
+        let is_core = |point: usize| cloud.flags()[point] & BUFFERED == 0;
+        let stop = || chunk.runner().is_stopped();
+        chunk.runner().compute(|| {
+            const POINTS: usize = 1 << 16;
+            let mut of_points = vec![layers::BESIDE; cloud.len()];
+            // The cells beyond the region of a query that are its own (DM-29).
+            let of_block = |(at, to): (usize, &mut [u32])| {
+                let first = at * POINTS;
+                let mut own = Vec::new();
+                cloud.for_each_place(first..first + to.len(), |point, x, y| {
+                    let cell = cells.cell(x, y).filter(|&cell| block.contains(cell));
+                    let Some(cell) = cell else { return };
+                    let row = (cell.row - block.rows.start) as usize;
+                    let col = (cell.col - block.cols.start) as usize;
+                    to[point - first] = (row * frame.ncols + col) as u32;
+                    if is_core(point) && !cells.is_of_region(cell) {
+                        own.push(TreeKey::of_cell(cell));
+                    }
+                });
+                own.sort_unstable();
+                own.dedup();
+                own
+            };
+            let own = of_points.par_chunks_mut(POINTS).enumerate();
+            let own: BTreeSet<TreeKey> = own.map(of_block).flatten_iter().collect();
+
+            let points = matched.unwrap_or_else(|| Mask::all(cloud.len()));
+            let is_used = self.parameters.depth.is_used();
+            let of_returns = is_used.then(|| -> Result<_, Error> {
+                let core = Mask::from_fn(cloud.len(), is_core);
+                Ok((first_returns(cloud)?, core))
+            });
+            let of_returns = of_returns.transpose()?;
+            let first = (of_returns.as_ref()).map(|(are, core)| layers::FirstReturns {
+                are: are.as_ref(),
+                core,
+                area: chunk.plan().core().area() * self.stretch(),
+            });
+            let coordinates = Coordinates::of(cloud);
+            let tops = layers::find(
+                &coordinates,
+                &points,
+                first,
+                &frame,
+                of_points,
+                self.parameters,
+                &stop,
+            );
+            let tops = tops.map_err(|error| match error {
+                layers::Error::Stopped => Error::Stopped,
+                error => failed(error),
+            })?;
+            count(tops.len());
+            let tree = |top: &layers::Top| {
+                let at = top.cell as usize;
+                let cell = Cell {
+                    row: block.rows.start + (at / frame.ncols) as u32,
+                    col: block.cols.start + (at % frame.ncols) as u32,
+                };
+                let [x, y] = grid.centre(cell);
+                let key = TreeKey::of_cell(cell);
+                Tree {
+                    key,
+                    place: [x, y, top.height],
+                    height: top.height,
+                    is_owned: match cells.has_region() && !cells.is_of_region(cell) {
+                        true => own.contains(&key) && owner.is_nearest([x, y]),
+                        false => owner.has([x, y]),
+                    },
+                }
+            };
+            Ok(Trees::new(tops.iter().map(tree).collect()))
+        })?
+    }
+
+    /// By how much the matrix before the stage stretches an area in x and y.
+    fn stretch(&self) -> f64 {
+        self.raster.moved.map_or(1.0, |matrix| {
+            let [x, y, ..] = matrix.rows();
+            (x[0] * y[1] - x[1] * y[0]).abs()
+        })
+    }
+}
+
+/// Which points are first returns; `None` when they do not say.
+fn first_returns(cloud: &PointCloud) -> Result<Option<Mask>, Error> {
+    let Some(number) = cloud.schema().find(canonical::RETURN_NUMBER.name()) else {
+        return Ok(None);
+    };
+    let mut values = vec![0.0; cloud.len()];
+    cloud.read_f64(number, 0, &mut values).map_err(failed)?;
+    Ok(Some(Mask::from_fn(cloud.len(), |point| {
+        values[point] == 1.0
+    })))
+}
+
 /// Which cells are those of a chunk: each is one chunk's, or one of each query and of
 /// each file that is run alone.
 enum Owner {
@@ -626,7 +802,7 @@ impl Execute for LocalMaximum<'_> {
             // Those that are made at a time.
             let values = match &self.of {
                 Among::Points { recorded, .. } => recorded.len(),
-                Among::Cells(_) => 0,
+                Among::Cells(..) | Among::Layers(_) => 0,
             };
             let each = size_of::<(TreeKey, Feature)>() + values * size_of::<FieldValue>();
             needs.chunk += (FEATURES * each) as u64;
@@ -651,14 +827,20 @@ impl Execute for LocalMaximum<'_> {
     }
 
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Trees, Error> {
-        let Among::Points {
-            attribute,
-            recorded,
-            store_in,
-            goes_by_sources,
-        } = &self.of
-        else {
-            return Ok(Trees::default());
+        let (tops, attribute, recorded, store_in, goes_by_sources) = match &self.of {
+            Among::Points {
+                tops,
+                attribute,
+                recorded,
+                store_in,
+                goes_by_sources,
+            } => (tops, attribute, recorded, store_in, goes_by_sources),
+            Among::Layers(layers) if self.is_taken || self.vectors.is_some() => {
+                let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
+                let matched = filter.map(|filter| filter.evaluate(points));
+                return layers.trees(chunk, points, matched, |trees| self.count(chunk, trees, 0));
+            }
+            Among::Cells(..) | Among::Layers(_) => return Ok(Trees::default()),
         };
         if !self.is_taken && store_in.is_none() && self.vectors.is_none() {
             return Ok(Trees::default());
@@ -666,7 +848,7 @@ impl Execute for LocalMaximum<'_> {
         if *goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
             return Err(Error::Misused("points without the places of their sources"));
         }
-        let (trees, top) = self.among_points(chunk, points, attribute, recorded)?;
+        let (trees, top) = self.among_points(chunk, points, tops, attribute, recorded)?;
         if let Some(name) = store_in {
             let cloud = Arc::make_mut(points);
             edit_attribute(cloud, name, 0.0, None).map_err(failed)?;
@@ -686,9 +868,9 @@ impl Execute for LocalMaximum<'_> {
             return Ok(VectorsOfChunk::default());
         }
         let trees = match &self.of {
-            Among::Points { .. } => state,
-            Among::Cells(raster) => {
-                raster.trees(chunk, self.tops, |trees| self.count(chunk, trees, 0))?
+            Among::Points { .. } | Among::Layers(_) => state,
+            Among::Cells(tops, raster) => {
+                raster.trees(chunk, tops, |trees| self.count(chunk, trees, 0))?
             }
         };
         let written = match &self.vectors {

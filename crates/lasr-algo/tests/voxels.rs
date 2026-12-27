@@ -232,6 +232,42 @@ fn one_point_of_each_voxel_and_cell() {
     }
 }
 
+/// Those of a cell that are not older than its last by more than the window (FX-36).
+#[test]
+fn the_latest_points_of_each_cell() {
+    for (name, cloud, size) in clouds() {
+        let coordinates = cloud.coordinates();
+        let value = |i: usize| match i * 7 % 11 {
+            0 => f64::NAN,
+            1 if i.is_multiple_of(2) => f64::NEG_INFINITY,
+            k => 3e8 + 100.0 * k as f64,
+        };
+        let values: Vec<f64> = (0..cloud.len()).map(value).collect();
+        for points in masks(cloud.len()) {
+            for window in [50.0, 100.0, 450.0, 1e9] {
+                let gone = on_threads(|| {
+                    sampling::latest(&coordinates, &points, size, &values, window).unwrap()
+                });
+                let mut last: BTreeMap<[i64; 2], f64> = BTreeMap::new();
+                for point in points.iter().filter(|&point| !values[point].is_nan()) {
+                    let of = last.entry(cell(coordinates.at(point), size));
+                    let of = of.or_insert(f64::NEG_INFINITY);
+                    *of = of.max(values[point]);
+                }
+                let stays = |&point: &usize| {
+                    let last = last.get(&cell(coordinates.at(point), size));
+                    values[point].is_nan()
+                        || last.is_some_and(|last| {
+                            *last == f64::NEG_INFINITY || values[point] >= last - window
+                        })
+                };
+                let expected: Vec<_> = points.iter().filter(stays).collect();
+                assert_eq!(left(&points, &gone), expected, "{name} {window}");
+            }
+        }
+    }
+}
+
 /// One point after the other, against all that are kept.
 fn plain_poisson(coordinates: &Coordinates, order: &[usize], distance: f64) -> Vec<usize> {
     let mut kept: Vec<usize> = Vec::new();

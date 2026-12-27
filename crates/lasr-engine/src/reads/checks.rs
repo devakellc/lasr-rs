@@ -128,9 +128,9 @@ fn depends_on_chunks(operation: &Operation) -> bool {
 fn cells(operation: &Operation) -> Option<[Option<f64>; 3]> {
     match operation {
         Operation::SamplingVoxel { res, .. } => Some([Some(*res); 3]),
-        Operation::SamplingPixel { res, .. } | Operation::FilterGrid { res, .. } => {
-            Some([Some(*res), Some(*res), None])
-        }
+        Operation::SamplingPixel { res, .. }
+        | Operation::FilterGrid { res, .. }
+        | Operation::KeepLatest { res, .. } => Some([Some(*res), Some(*res), None]),
         Operation::ClassifyWithIvf { res, .. } => Some(res.map(Some)),
         _ => None,
     }
@@ -171,14 +171,15 @@ fn too_fine(
     Ok(())
 }
 
-/// The value by which a `sampling_pixel` chooses.
+/// The value by which a stage chooses among points.
 fn compared(operation: &Operation) -> Option<Operand> {
     match operation {
         Operation::SamplingPixel {
             method: PixelMethod::Min | PixelMethod::Max,
             use_attribute,
             ..
-        } => Operand::parse(use_attribute),
+        }
+        | Operation::KeepLatest { use_attribute, .. } => Operand::parse(use_attribute),
         Operation::Triangulate { attribute, .. } | Operation::LocalMaximum { attribute, .. } => {
             Some(Operand::canonical(attribute))
         }
@@ -271,8 +272,7 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
 pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     let chunks = plan.chunks.len();
     let stages = plan.pipeline.stages().iter().enumerate();
-    let mut crowns =
-        stages.filter(|(_, stage)| matches!(stage.operation(), Operation::RegionGrowing { .. }));
+    let mut crowns = stages.filter(|(_, stage)| stage.operation().makes_crowns());
     let taken = crowns.find_map(|(maker, _)| Some((plan.pipeline.takers(maker).next()?, maker)));
     match taken {
         Some((stage, maker)) if chunks > 1 => Err(ReadError::Crowns {
@@ -572,6 +572,13 @@ impl Timed {
         let (week, adjusted) = (Some(of(&self.week)?), Some(of(&self.adjusted)?));
         Some(GpsSources { week, adjusted })
     }
+
+    /// The first of several sources of week times, when no other are there.
+    fn weeks(&self, plan: &ReadPlan<'_>) -> Option<(usize, String)> {
+        let first = plan.catalog.sources()[*self.week.first()?].location();
+        let is_told = self.week.len() > 1 && self.adjusted.is_empty();
+        is_told.then(|| (self.week.len(), first.to_string()))
+    }
 }
 
 /// A `write_las` whose files may keep the GPS times of the sources.
@@ -738,6 +745,18 @@ pub(super) fn chunks(
         warnings.push(ReadWarning::GpsTimes {
             stage: name(plan.pipeline, stage),
             sources,
+        });
+    }
+    let latest = plan.pipeline.stages().iter().position(|stage| {
+        matches!(stage.operation(), Operation::KeepLatest { use_attribute, .. }
+            if Operand::parse(use_attribute)
+                .is_some_and(|time| time.name() == canonical::GPS_TIME.name()))
+    });
+    if let (Some(stage), Some((sources, first))) = (latest, read.weeks(plan)) {
+        warnings.push(ReadWarning::WeekTimes {
+            stage: name(plan.pipeline, stage),
+            sources,
+            first,
         });
     }
     let several = depending.into_iter().filter(|&(_, chunks)| chunks > 1);

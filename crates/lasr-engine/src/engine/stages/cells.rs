@@ -1,5 +1,6 @@
 //! The stages on voxels and cells: `sampling_voxel`, `sampling_pixel`,
-//! `sampling_poisson`, `filter_grid`, `classify_with_ivf` and `sort` (FX-17 to FX-22).
+//! `sampling_poisson`, `filter_grid`, `classify_with_ivf` and `sort` (FX-17 to FX-22),
+//! and `keep_latest` (FX-36).
 //!
 //! What they do to a point goes by those around it, those of the buffer included, so
 //! that they need a chunk loaded and a buffer (EN-15). The points of the buffer are
@@ -51,7 +52,7 @@ fn values(cloud: &PointCloud, attribute: &str) -> Vec<f64> {
 }
 
 /// The stages that keep some points of those that their filter matches: `sampling_*`,
-/// and `filter_grid`, which deletes the others too (EN-29).
+/// `keep_latest`, and `filter_grid`, which deletes the others too (EN-29).
 pub(super) fn keep<'p>(setup: &Setup<'p, '_>) -> impl Execute + use<'p> {
     let stage: &'p Stage = setup.stage();
     Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
@@ -90,6 +91,14 @@ pub(super) fn keep<'p>(setup: &Setup<'p, '_>) -> impl Execute + use<'p> {
             }
             Operation::FilterGrid { res, operator } => {
                 sampling::grid(&coordinates, &points, *res, *operator)
+            }
+            Operation::KeepLatest {
+                res,
+                window,
+                use_attribute,
+            } => {
+                let times = values(cloud, use_attribute);
+                sampling::latest(&coordinates, &points, *res, &times, *window)
             }
             _ => return Err(Error::Misused("a stage that keeps no points of cells")),
         };

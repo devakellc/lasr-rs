@@ -1,6 +1,7 @@
 //! One point of each voxel or cell: the stages `sampling_voxel`,
 //! `sampling_pixel` and `filter_grid`; and points that keep a distance:
-//! `sampling_poisson` ([`poisson()`]).
+//! `sampling_poisson` ([`poisson()`]); and the latest points of each cell:
+//! `keep_latest`.
 //!
 //! Each function takes the points that the filter of the stage matches, and
 //! gives those that go, for [`mark_removed`](crate::removal::mark_removed).
@@ -14,6 +15,9 @@
 //! `LASRfiltergrid` of `src/LASRstages/filter.cpp`, but neither their
 //! registries of all the voxels of a box nor their random numbers (see
 //! `THIRD_PARTY.md`).
+//!
+//! [`latest`] is the stage `keep_latest` of a fork of lasR, `devakellc/lasR` at the
+//! commit `8c038488` (GPL-3.0): `LASRkeeplatest` of `src/LASRstages/keeplatest.cpp`.
 
 mod poisson;
 
@@ -251,6 +255,50 @@ pub fn grid(
     let cells = Cells::of(&Lattice::cells(res)?, coordinates, points)?;
     let z = |point: u32| coordinates.along(2, point as usize);
     Ok(extreme(&cells, points, keep, z))
+}
+
+/// The points of `points` that go because a cell has later ones: the stage
+/// `keep_latest` (FX-36). A point goes when its value, a time, is more than `window`
+/// below the highest of the points of its cell. One that is not a number stays, and
+/// counts for none of the others.
+///
+/// The cells are those of [`pixels`], and so is the buffer.
+///
+/// # Errors
+///
+/// As [`voxels`].
+///
+/// # Panics
+///
+/// When the mask or the values are not of as many points as the coordinates.
+pub fn latest(
+    coordinates: &Coordinates,
+    points: &Mask,
+    res: f64,
+    values: &[f64],
+    window: f64,
+) -> Result<Mask, CellError> {
+    assert_eq!(values.len(), coordinates.len(), "values of another cloud");
+    let cells = Cells::of(&Lattice::cells(res)?, coordinates, points)?;
+    let kept: Vec<Vec<u32>> = (0..cells.len())
+        .into_par_iter()
+        .with_min_len(CELLS)
+        .fold(Vec::new, |mut kept, cell| {
+            let of = &cells.points[cells.range(cell)];
+            let value = |point: u32| values[point as usize];
+            // `max` passes over what is not a number.
+            let last = of.iter().map(|&point| value(point));
+            let last = last.fold(f64::NEG_INFINITY, f64::max);
+            let is_old = |&point: &u32| last - value(point) > window;
+            kept.extend(of.iter().copied().filter(|point| !is_old(point)));
+            kept
+        })
+        .collect();
+    let mut gone = points.clone();
+    kept.iter()
+        .flatten()
+        .for_each(|&point| gone.remove(point as usize));
+    Ok(gone)
 }
 
 fn first(cells: &Cells, coordinates: &Coordinates, points: &Mask, order: Order) -> Mask {

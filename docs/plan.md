@@ -179,6 +179,7 @@ GitHub Actions on `devakellc/lasr-rs`.
 | 5a | COPC writer, COG | 5,000 | Phase 2b; beside phases 3 and 4 if there is capacity |
 | 5b | FlatGeobuf, optional formats | 1,500 | Phase 4 |
 | 6 | Ready for bindings: stable API, C entry point | 1,000 | Phase 4 |
+| 7 | The features of the fork `devakellc/lasR` (D475) | 8,000 | The first release |
 
 Total: about 46,000 lines, against about 24,000 lines of C++ in lasR plus the
 parts of LASlib, LASzip and GDAL that are replaced.
@@ -1857,6 +1858,23 @@ deviations of section 12 of the specification, other texts of errors, and gaps
 of the front end itself: what lasR's R code makes of a result, which the shim
 does not, such as the bin 0 of a histogram without points.
 
+## 11a. Phase 7: the features of the fork
+
+**Goal.** What the fork `devakellc/lasR` can do beyond lasR, lasr-rs can do with
+the same JSON (D475; User, 2026-12-27). The reference is commit `8c038488`. It
+builds as a Python module, and what a package gives is compared with it on the
+sample files of lasR.
+
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P7-1 | `keep_latest`, `random_walker`, `multichm` | FX-36 to FX-38, ST-38 to ST-40 | Points, crowns and trees are those of the fork on three clouds, but for V480 and V483 to V485. The kernels are those of plain models, on any number of threads. *Built* |
+| P7-2 | `reader_polygons` | | Points and buffers are those of the fork, for polygons with holes and of several parts; of COPC and EPT only the nodes that a polygon touches are fetched |
+| P7-3 | Several EPT datasets in one run, and EPT with files | | A run over two datasets that share a border has each point once, and is that over the same points in files |
+| P7-4 | Runs that go on after a stop | | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended |
+| P7-5 | `transform_crs`, in Rust alone (D5) | | Places are those of PROJ within 1 mm for the projections that are supported, and any other is refused by name |
+| P7-6 | `write_vpc` | | Answers OQ-12. GDAL and QGIS open the file |
+| P7-7 | The smaller changes of the fork, one by one | | Each is here, or has a reason not to be |
+
 ## 12. Traceability
 
 Each requirement of the specification is delivered by one work package or
@@ -1938,6 +1956,7 @@ exits.
 | ST-35 | P4c-4 |
 | ST-36 | P4c-5 |
 | ST-37 | P5b-2: `every_file_gets_an_index`, `an_index_goes_into_a_laz_file`, `what_is_refused` and the others of `engine/indexes.rs` in `lasr-engine` |
+| FX-36 to FX-38, ST-38 to ST-40 | P7-1: `voxels.rs`, `walker.rs` and `layers.rs` of `lasr-algo`; `points/cells.rs`, `rasters/crowns.rs` and `engine/tops.rs` of `lasr-engine` |
 | AL-1 to AL-5 | P3b-1 |
 | ST-10, ST-14 | P3a-2 |
 | ST-11, ST-12 | P3b-4 |

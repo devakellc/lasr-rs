@@ -423,6 +423,34 @@ fn values_that_are_refused() {
             "`iwbin` must be a number above 0",
         ),
         (
+            json!({"algoname": "keep_latest", "res": 0}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "keep_latest", "res": 1, "window": 0}),
+            "`window` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "keep_latest", "res": 1, "use_attribute": ""}),
+            "`use_attribute` names no attribute",
+        ),
+        (
+            json!({"algoname": "multichm", "ws": 3, "report": "top"}),
+            "`report` must be `z` or `zrep`, and is 'top'",
+        ),
+        (
+            json!({"algoname": "multichm", "ws": 3, "layer_thickness": 0}),
+            "`layer_thickness` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "multichm", "ws": 3, "cover_min": -2}),
+            "`cover_min` must be a number from -1",
+        ),
+        (
+            json!({"algoname": "multichm", "ws": 3, "res": 0}),
+            "`res` must be a number above 0",
+        ),
+        (
             json!({"algoname": "classify_with_ptd", "distance": 0}),
             "`distance` must be a number above 0",
         ),

@@ -38,7 +38,13 @@
           "local_maximum": {
             "$ref": "#/$defs/files"
           },
+          "multichm": {
+            "$ref": "#/$defs/files"
+          },
           "neighborhood_metrics": {
+            "$ref": "#/$defs/files"
+          },
+          "random_walker": {
             "$ref": "#/$defs/files"
           },
           "region_growing": {

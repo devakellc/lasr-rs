@@ -19,7 +19,7 @@ use lasr_io::geotiff::Resampling;
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
-use lasr_algo::{csf, octree};
+use lasr_algo::{csf, layers, octree, walker};
 
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
@@ -646,6 +646,13 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 }
             },
         },
+        "keep_latest" => Operation::KeepLatest {
+            res: object.required("res", Object::number)?,
+            window: object.number("window")?.unwrap_or(3600.0),
+            use_attribute: object
+                .text("use_attribute")?
+                .unwrap_or_else(|| canonical::GPS_TIME.name().into()),
+        },
         "classify_with_ivf" => {
             let all = object.number("res")?.unwrap_or(5.0);
             let mut side = |key| object.number(key).map(|side| side.unwrap_or(all));
@@ -732,6 +739,19 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             th_cr: object.number("th_cr")?.unwrap_or(0.55),
             max_cr: object.number("max_cr")?.unwrap_or(20.0),
         },
+        "random_walker" => {
+            let of = walker::Parameters::default();
+            let mut number = |key, absent| object.number(key).map(|v| v.unwrap_or(absent));
+            Operation::RandomWalker {
+                parameters: walker::Parameters {
+                    th_tree: number("th_tree", of.th_tree)?,
+                    th_cr: number("th_cr", of.th_cr)?,
+                    max_cr: number("max_cr", of.max_cr)?,
+                    beta: number("beta", of.beta)?,
+                },
+            }
+        }
+        "multichm" => multichm(object)?,
         "svd" => Operation::Svd {
             k: count(object, "k", 0, "neighbours from 0")?,
             r: object.number("r")?.unwrap_or(0.0),
@@ -782,7 +802,44 @@ fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Resul
     Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
 }
 
-/// The windows of a `local_maximum`: those of a table when it gives one, whatever `ws`
+/// A `multichm`, whose defaults are those of the fork that has it.
+fn multichm(object: &mut Object<'_>) -> Result<Operation, Fault> {
+    let windows = windows(object)?;
+    let report_top = match object.text("report")?.as_deref() {
+        None | Some("" | "z") => false,
+        Some("zrep") => true,
+        Some(other) => {
+            let reason = format!("`report` must be `z` or `zrep`, and is '{}'", quote(other));
+            return Err(reason.into());
+        }
+    };
+    let use_max = object.boolean("use_max")?.unwrap_or(false);
+    let lit_union = object.boolean("lit_union")?.unwrap_or(false);
+    let mut number = |key, absent| object.number(key).map(|v| v.unwrap_or(absent));
+    let of = layers::Depth::default();
+    Ok(Operation::Multichm {
+        res: number("res", 1.0)?,
+        parameters: Box::new(layers::Parameters {
+            windows,
+            min_height: number("min_height", 2.0)?,
+            layer_thickness: number("layer_thickness", 0.5)?,
+            dist_2d: number("dist_2d", 3.0)?,
+            dist_3d: number("dist_3d", 5.0)?,
+            use_max,
+            depth: layers::Depth {
+                depth_max: number("depth_max", of.depth_max)?,
+                near_2d: number("near_2d", of.near_2d)?,
+                zmin: number("zmin", of.zmin)?,
+                zmin_surface: number("zmin_surface", of.zmin_surface)?,
+                lit_union,
+                cover_min: number("cover_min", of.cover_min)?,
+                report_top,
+            },
+        }),
+    })
+}
+
+/// The windows of a `local_maximum` or a `multichm`: those of a table when it gives one, whatever `ws`
 /// says, as in lasR (FX-31).
 fn windows(object: &mut Object<'_>) -> Result<Windows, Fault> {
     let table = object.list("ws_lut", NUMBERS, number)?;

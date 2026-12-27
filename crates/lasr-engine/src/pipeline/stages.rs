@@ -28,6 +28,7 @@
 
 use lasr_algo::focal::Function;
 use lasr_algo::pit_fill::Parameters;
+use lasr_algo::{layers, walker};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -620,6 +621,23 @@ pub fn filter_with_grid(res: f64, operation: Extreme, filter: &[&str]) -> Result
     Stage::new(operation, owned(filter), "")
 }
 
+/// Keeps of each cell the points that are at most `window` older than its last (FX-36):
+/// the last acquisition where several overlap. A stage of a fork of lasR, whose `res` is
+/// 5 in R, its `window` 3600 and its `use_attribute` `gpstime`. The points that do not
+/// match the filter stay.
+///
+/// # Errors
+///
+/// A `res` or a `window` that is not above 0, a `use_attribute` that names no attribute.
+pub fn keep_latest(res: f64, window: f64, use_attribute: &str, filter: &[&str]) -> Result {
+    let operation = Operation::KeepLatest {
+        res,
+        window,
+        use_attribute: use_attribute.to_owned(),
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
 /// Gives a class to the points with few others around (FX-21). `res` holds the side of
 /// a voxel, or three; lasR's are 5, its `n` is 6 and its class 18.
 ///
@@ -842,6 +860,37 @@ pub fn region_growing(
     let stage = Stage::new(operation, Vec::new(), ofile)?;
     let stage = stage.with_connection(ConnectKey::Connect1, raster);
     Ok(stage.with_connection(ConnectKey::Connect2, seeds))
+}
+
+/// Finds the crowns of trees by random walkers (ST-38) in the raster of the stage whose
+/// identifier is `raster`, from the tops of that whose identifier is `seeds`. A stage of a
+/// fork of lasR, whose parameters are the default.
+///
+/// # Errors
+///
+/// A number that is not finite, a `max_cr` that is not above 0, a `beta` below 0.
+pub fn random_walker(
+    raster: &str,
+    seeds: &str,
+    parameters: walker::Parameters,
+    ofile: &str,
+) -> Result {
+    let stage = Stage::new(Operation::RandomWalker { parameters }, Vec::new(), ofile)?;
+    let stage = stage.with_connection(ConnectKey::Connect1, raster);
+    Ok(stage.with_connection(ConnectKey::Connect2, seeds))
+}
+
+/// Finds the tops of trees in the layers of the canopy (ST-39), on cells of `res`. A stage
+/// of a fork of lasR.
+///
+/// # Errors
+///
+/// A `res` that is not above 0, parameters that make no sense, a filter that cannot be
+/// read.
+pub fn multichm(res: f64, parameters: layers::Parameters, filter: &[&str], ofile: &str) -> Result {
+    let parameters = Box::new(parameters);
+    let operation = Operation::Multichm { res, parameters };
+    Stage::new(operation, owned(filter), ofile)
 }
 
 /// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's
