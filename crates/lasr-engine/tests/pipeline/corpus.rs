@@ -597,6 +597,10 @@ fn absent_keys_take_the_defaults_of_lasr() {
             json!({"algoname": "write_lax"}),
             stages::write_lax(false, false),
         ),
+        (
+            json!({"algoname": "write_vpc", "output": "a.vpc", "use_gpstime": true}),
+            stages::write_vpc("a.vpc", false, true),
+        ),
     ] {
         assert_eq!(of(stage.clone()), second(made.unwrap()), "{stage}");
     }

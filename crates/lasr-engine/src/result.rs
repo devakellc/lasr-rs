@@ -40,6 +40,8 @@ pub enum StageResult {
     PitFill(Vec<String>),
     /// Of `write_cog`: the file, or none when it was not written.
     WriteCog(Vec<String>),
+    /// Of `write_vpc`: the file.
+    WriteVpc(Vec<String>),
     /// Of `load_matrix`: its four rows.
     Matrix([[f64; 4]; 4]),
 }
@@ -56,7 +58,8 @@ impl StageResult {
             | Self::Spikefree(files)
             | Self::Focal(files)
             | Self::PitFill(files)
-            | Self::WriteCog(files) => Some(files),
+            | Self::WriteCog(files)
+            | Self::WriteVpc(files) => Some(files),
             Self::Summary(_) | Self::Matrix(_) => None,
         }
     }
@@ -186,6 +189,7 @@ pub fn to_json(results: &[StageResult]) -> String {
             StageResult::Focal(files) => ("focal", files.as_slice().into()),
             StageResult::PitFill(files) => ("pit_fill", files.as_slice().into()),
             StageResult::WriteCog(files) => ("write_cog", files.as_slice().into()),
+            StageResult::WriteVpc(files) => ("write_vpc", files.as_slice().into()),
             StageResult::Matrix(rows) => {
                 // Bare, as in lasR (D303).
                 elements.push(rows.iter().map(|row| Value::from(row.to_vec())).collect());

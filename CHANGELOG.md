@@ -20,6 +20,8 @@ when something that worked changes.
 - `transform_crs`, a stage of the same fork, takes points to another CRS, for the
   codes of the EPSG table and for WKT. It needs no other library, uses no grids
   and leaves heights as they are. Rasters after it need a run of one chunk.
+- `write_vpc` lists the files of a run in a virtual point cloud, for QGIS, PDAL
+  and `lasr` itself.
 
 ## 0.1.0 (2026-12-26)
 

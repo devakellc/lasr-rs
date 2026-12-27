@@ -146,6 +146,7 @@ why it ended.
 | Smooth a raster | [`focal`](#focal) |
 | A raster for a web map | [`write_cog`](#write_cog) |
 | The outline of the data, or an index of the tiles | [`hulls`](#hulls): [the recipe](#an-index-of-the-tiles) |
+| One file that stands for all tiles, as for QGIS | [`write_vpc`](#write_vpc) |
 | Read from a server, a bucket or an EPT dataset | [The recipe](#data-on-a-server) |
 | Quicker queries of LAS and LAZ files | [`write_lax`](#write_lax) |
 
@@ -2683,6 +2684,47 @@ the tiles are compressed with Deflate, not with Zstandard; each band has tiles
 of its own; a cell that holds NaN does not spread through the overviews; and an
 old `.ovr` beside the file is removed.
 
+### `write_vpc`
+
+Lists the files of `build_catalog` in a virtual point cloud, a `.vpc` file, which
+QGIS, PDAL and `lasr` open in place of the files: with the box, the CRS and the
+number of points of each, and its place on the globe.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `output` | required | The file, whose name ends with `.vpc` and has no `*` |
+| `absolute_path` | `false` | `true` lists the files by their full paths; otherwise by the way from the directory of the `.vpc`, so that both can be moved together |
+| `use_gpstime` | `false` | `true` gives each file the date of its first point, for files with adjusted standard GPS times; otherwise it is the date in the header, which is often that of the processing |
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "set_crs", "epsg": 26917},
+    {"algoname": "write_vpc", "output": "tiles.vpc"}
+  ]
+}
+```
+
+The `set_crs` is for files that do not name their CRS; leave it out for others.
+
+It reads no points and lists the files that the run reads, not those that it
+writes, whatever the stages before it do. To list new files, run it over them.
+
+Each file is listed with its own CRS, or all with that of a `set_crs` before the
+stage. A file without a CRS is an error, and so is one whose CRS
+`lasr` cannot take to WGS 84: see [`transform_crs`](#transform_crs), which also
+says how sure the places on the globe are. The boxes with the heights are in the
+coordinates of the files, and exact.
+
+EPT datasets are an error, since a virtual point cloud lists files, and so are
+URLs with a query, such as signed ones, which everybody could read in the list.
+
+Unlike lasR: each file has its own CRS, not all that of the first; dates from
+the headers are not a day late; and a list of files whose CRS is known by a
+horizontal and a vertical code alone has the first, of which a run over it warns.
+
 ### `write_lax`
 
 Makes the spatial index (LAX) of every LAS and LAZ file of `build_catalog`, with
@@ -2949,6 +2991,7 @@ number and the name of the stage that they are about, counted from 1 with
 | `chunks that were done and run again` | With `--resume`: files that an earlier run wrote for these chunks have changed or are gone, and are written again | Nothing, unless you changed them on purpose |
 | `the process held up to` | The run took more memory than its budget. The files are right | Fewer `--threads`, or a larger `--memory` if the machine has it |
 | `begin anew each week` | The files of a [`keep_latest`](#keep_latest) have times that start at 0 each week, so that the later flight can have the earlier times | Files with standard GPS time, or an attribute that numbers the flights in `use_attribute` |
+| `have no adjusted standard GPS times` or `have a first point without a GPS time` | A [`write_vpc`](#write_vpc) with `use_gpstime` lists files with the date of their header | Nothing |
 | `are taken for the same, as PROJ does` | A [`transform_crs`](#transform_crs) goes from a datum such as NAD83 to one such as WGS 84, and the points can be off by a metre or two | A CRS on the datum of the points, such as EPSG:26917 rather than 32617 |
 | `go by the parameters of the CRS` | The same between other datums, right to some metres | The same, or a program with grids for a place to the centimetre |
 | `outside the area of one of the two CRS` | A `transform_crs` deleted points for which the new CRS has no place: most often the files name a wrong CRS | A [`set_crs`](#set_crs) with the right one before it |
@@ -3058,7 +3101,7 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `write_pcd`, `write_vpc` | left to a later version |
+| `write_pcd` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 
 ## Differences from lasR

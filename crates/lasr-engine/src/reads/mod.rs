@@ -485,7 +485,7 @@ fn metres_of_unit(crs: Option<&Crs>, latitude: f64) -> f64 {
 
 /// The metres in one unit of the heights: that of the vertical CRS where it is known,
 /// else that of the coordinates, else 1 (D342).
-fn metres_of_height(crs: Option<&Crs>) -> f64 {
+pub(crate) fn metres_of_height(crs: Option<&Crs>) -> f64 {
     let info = crs.map(Crs::info);
     let unit = info.and_then(|info| info.vertical_unit.as_ref().or(info.linear_unit.as_ref()));
     unit.map_or(1.0, |unit| unit.factor)
@@ -932,6 +932,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::RandomWalker { .. }
             | Operation::Multichm { .. }
             | Operation::WriteCog { .. }
+            | Operation::WriteVpc { .. }
             | Operation::Spikefree { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }

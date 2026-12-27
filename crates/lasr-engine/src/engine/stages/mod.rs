@@ -32,6 +32,7 @@ mod vector_ends;
 mod words;
 mod write_cog;
 mod write_las;
+mod write_vpc;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -165,6 +166,13 @@ pub(super) fn made<'p, 'c: 'p>(
                 files, warnings, ..
             } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
+        }
+        Operation::WriteVpc { .. } => {
+            let stage = write_vpc::WriteVpc::new(setup);
+            some(stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?)
         }
         Operation::WriteCog { .. } => {
             let stage = write_cog::WriteCog::new(setup, &mut making.warnings);

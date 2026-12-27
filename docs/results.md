@@ -67,6 +67,7 @@ the places.
 | `rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `random_walker` | the name of the stage | Files, those of rasters |
 | `write_cog` | `write_cog` | Files: the one that it wrote |
 | `local_maximum`, `multichm`, `neighborhood_metrics`, `hulls`, `triangulate` | the name of the stage | Files, GeoJSON or FlatGeobuf |
+| `write_vpc` | `write_vpc` | Files: the one that it wrote |
 | `summarise` | `summary` | [A summary](#a-summary) |
 | `load_matrix` | none | [A matrix](#a-matrix) |
 | all others | | No element |
