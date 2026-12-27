@@ -1873,7 +1873,7 @@ sample files of lasR.
 | P7-4 | Runs that go on after a stop | EN-51 | A run that is killed at any moment and started again gives the files of one that was not, and reads no chunk again that had ended. *Built* |
 | P7-5 | `transform_crs`, in Rust alone (D5) | FX-39, ST-42 | Places are those of PROJ within 1 mm for the projections that are supported, and any other is refused by name. Files, rasters and triangulations are those of the fork on its sample files, but for V491 to V494. *Built* |
 | P7-6 | `write_vpc` | ST-43 | Answers OQ-12. GDAL opens the file, and the fork counts the points of the files in it. Boxes and places are those of the fork on its sample files, but for V491 and V495 to V497. *Built*; QGIS was not tried |
-| P7-7 | The smaller changes of the fork, one by one | | Each is here, or has a reason not to be |
+| P7-7 | The smaller changes of the fork, one by one | DM-37 | Each is here, or has a reason not to be. New is a `wkt` of codes, such as `EPSG:26917+5703`. Runs of 2026-12-27 showed that the others were here before: a triangulation used after its points changed (#270), queries beside the data, metrics of no points and metrics named twice, extra bytes with an undeclared scale, missing attributes of `edit_attribute` (#243), ground points on a line or at one place (#267), a fractional `buffer` without `build_catalog`, names that `independent_files` would write twice. What concerns R, Python and `read_cloud` has no place in lasr-rs. *Built* |
 
 ## 12. Traceability
 

@@ -1339,7 +1339,10 @@ coordinates as they are (D4).
   parsed, or is longer than is parsed (D75), is an error at plan time too, as
   lasR fails on one that GDAL cannot import. A code beside a WKT need not be in
   the table: it is the one reported, with the same warning when the root of the
-  WKT carries another (D209).
+  WKT carries another (D209). In the place of the WKT can stand `EPSG:26917`, the
+  same as the code, or `EPSG:26917+5703`, a horizontal code of the table and that
+  of the heights, as GDAL and lasR take them. The table can check of the second
+  only that it is not one of its own. This holds for `transform_crs` too.
 - **DM-38.** A writer that needs a WKT string (a LAS file of format 6 or more,
   a COPC file) when none is known MUST fail before reading with a message
   that says so and asks for `set_crs` with WKT. No WKT is known for a CRS
@@ -11231,3 +11234,7 @@ Lists of files (2026-12-27):
 
 - New: ST-43, V495 to V497. OQ-12 is answered. Section 1.2, the tables of sections 8
   and 8.1 and V11 say that `write_vpc` is there.
+
+Codes as text (2026-12-27):
+
+- DM-37: `wkt` can be `EPSG:26917` or `EPSG:26917+5703`.

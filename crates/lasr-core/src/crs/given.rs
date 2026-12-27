@@ -52,6 +52,10 @@ impl Crs {
     /// the errors of [`parse_wkt`] for a WKT that cannot be read: nobody has
     /// read this one from a file that must be processed as it is. A code beside
     /// a WKT need not be in the table, which has nothing to add to the WKT.
+    ///
+    /// The WKT can also be `EPSG:26917`, or `EPSG:26917+5703` with the code of the heights,
+    /// as GDAL and lasR take them. [`Error::EpsgNotVertical`] for a second code that the
+    /// table has: it holds no vertical one.
     pub fn given(code: Option<u32>, wkt: Option<&str>) -> Result<Option<Given>, Error> {
         let code = code.filter(|&code| code != 0);
         let wkt = wkt.filter(|wkt| !wkt.is_empty());
@@ -62,8 +66,19 @@ impl Crs {
                 disagreement: None,
             }));
         };
-        parse_wkt(wkt.as_bytes())?;
-        let mut crs = Self::from_wkt(wkt);
+        let mut crs = match codes(wkt) {
+            Some((horizontal, vertical)) => {
+                epsg::require(horizontal)?;
+                if let Some(code) = vertical.filter(|&code| epsg::lookup(code).is_some()) {
+                    return Err(Error::EpsgNotVertical { code });
+                }
+                Self::from_codes(Some(horizontal), vertical)
+            }
+            None => {
+                parse_wkt(wkt.as_bytes())?;
+                Self::from_wkt(wkt)
+            }
+        };
         let mut disagreement = None;
         if let Some(given) = code {
             let info = &mut crs.info;
@@ -85,6 +100,25 @@ impl Crs {
         }
         Ok(Some(Given { crs, disagreement }))
     }
+}
+
+/// The horizontal and the vertical code of a text that is no WKT but names these.
+fn codes(text: &str) -> Option<(u32, Option<u32>)> {
+    let text = text.trim();
+    let (name, codes) = text.split_at_checked(5)?;
+    if !name.eq_ignore_ascii_case("EPSG:") {
+        return None;
+    }
+    let number = |text: &str| {
+        let is_number = text.bytes().all(|b| b.is_ascii_digit());
+        text.parse()
+            .ok()
+            .filter(|&code: &u32| is_number && code != 0)
+    };
+    Some(match codes.split_once('+') {
+        Some((horizontal, vertical)) => (number(horizontal)?, Some(number(vertical)?)),
+        None => (number(codes)?, None),
+    })
 }
 
 #[cfg(test)]
@@ -118,6 +152,32 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn codes_as_text() {
+        let of = |text| Crs::given(None, Some(text));
+        assert_eq!(given(None, Some("EPSG:26917")), given(Some(26917), None));
+        let both = given(None, Some(" epsg:26917+5703 ")).crs;
+        assert_eq!(both, Crs::from_codes(Some(26917), Some(5703)));
+        assert_eq!(of("EPSG:5713"), Err(Error::EpsgNotInTable { code: 5713 }));
+        let error = of("EPSG:26917+4326").unwrap_err();
+        assert_eq!(error, Error::EpsgNotVertical { code: 4326 });
+        assert!(error.to_string().contains("EPSG:4326"), "{error}");
+        for text in [
+            "EPSG:",
+            "EPSG:0",
+            "EPSG:+1",
+            "EPSG:1+",
+            "EPSG:26917+5703+1",
+            "ESRI:102008",
+        ] {
+            assert!(matches!(of(text), Err(Error::Wkt { .. })), "{text}");
+        }
+        // A code beside it is the one reported, as beside a WKT.
+        let found = given(Some(32617), Some("EPSG:26917"));
+        let (given, root) = (32617, Some(26917));
+        assert_eq!(found.disagreement, Some(CodeDisagreement { given, root }));
     }
 
     #[test]

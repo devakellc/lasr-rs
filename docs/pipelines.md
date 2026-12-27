@@ -2027,7 +2027,7 @@ it is for points whose files name a wrong CRS or none.
 | Key | Default | Meaning |
 |---|---|---|
 | `epsg` | 0 | An EPSG code; 0 for none |
-| `wkt` | `""` | A WKT; empty for none |
+| `wkt` | `""` | A WKT, or codes as text, `EPSG:26917` or with that of the heights `EPSG:26917+5703`; empty for none |
 
 It takes one of the two, or both, and then the WKT counts. It needs no points.
 
@@ -2293,7 +2293,7 @@ later stages write is in it. Z stays as it is. It is a stage of
 | Key | Default | Meaning |
 |---|---|---|
 | `epsg` | 0 | The EPSG code of the new CRS; 0 for none |
-| `wkt` | `""` | Its WKT; empty for none |
+| `wkt` | `""` | Its WKT, or its codes as text, as in [`set_crs`](#set_crs); empty for none |
 
 It takes one of the two, or both, and then the WKT counts. The points must have
 a CRS: give it with a [`set_crs`](#set_crs) before the stage when the files do
