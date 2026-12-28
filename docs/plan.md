@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Draft 5: phase 1 ended on 2026-12-24, phase 2b on 2026-12-26 with version 0.1.0. Phase 7 is built and goes into version 0.2.0. What the exits of the phases 2a to 5 still wait for stands under each |
-| Date | 2026-12-27 |
+| Status | Draft 5: phase 1 ended on 2026-12-24, phase 2b on 2026-12-26 with version 0.1.0. Phase 7 ended on 2026-12-28 with version 0.2.0. What the exits of the phases 2a to 5 still wait for stands under each |
+| Date | 2026-12-28 |
 | Companion document | [spec.md](spec.md) |
 
 This plan says in which order the specification is built and how each step is
@@ -132,7 +132,7 @@ Reference tooling under `tools/reference/` (its README gives the commands):
 
 ### 2.5 Continuous integration
 
-GitHub Actions on `devakellc/lasr-rs`.
+GitHub Actions on `devakellc/lasrust`.
 
 - On every push to a pull request, drafts included, and to `main`: format, lints,
   the documentation of the code (`cargo doc`, private items included, a warning
@@ -1876,8 +1876,10 @@ sample files of lasR.
 | P7-7 | The smaller changes of the fork, one by one | DM-37 | Each is here, or has a reason not to be. New is a `wkt` of codes, such as `EPSG:26917+5703`. Runs of 2026-12-27 showed that the others were here before: a triangulation used after its points changed (#270), queries beside the data, metrics of no points and metrics named twice, extra bytes with an undeclared scale, missing attributes of `edit_attribute` (#243), ground points on a line or at one place (#267), a fractional `buffer` without `build_catalog`, names that `independent_files` would write twice. What concerns R, Python and `read_cloud` has no place in lasrust. *Built* |
 
 **Exit.** Every package is built, the nightly run passes, and version 0.2.0 has
-them. The version and the changelog are of 2026-12-27; the owner publishes the
-draft that the tag `v0.2.0` makes.
+them.
+
+Met on 2026-12-28, when the owner published version 0.2.0 from the tag `v0.2.0`. The
+nightly run passed on commit `1956f9ea`, whose files are those of the tag.
 
 ## 12. Traceability
 
