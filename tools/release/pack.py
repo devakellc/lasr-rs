@@ -86,7 +86,7 @@ def try_out(program, number):
 def changelog(number):
     """The changelog, whose links to files of the repository lead to the tag."""
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    at = f"https://github.com/devakellc/lasr-rs/blob/v{number}/"
+    at = f"https://github.com/devakellc/lasrust/blob/v{number}/"
     text = re.sub(r"\]\((?!https?:)([^)#]+)", lambda link: f"]({at}{link[1]}", text)
     return text.encode("utf-8")
 

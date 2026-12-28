@@ -1,7 +1,7 @@
 # lasrust
 
 A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud processing
-engine in Rust. 
+engine in Rust.
 
 It reads tiles of points, as LAS, LAZ, COPC or EPT, on disk or from a server, and
 runs a pipeline of stages over them: find noise and the ground, make terrain and
@@ -15,7 +15,7 @@ lasR.
 
 A release has one archive for each platform: Linux on x86-64 and arm64, macOS on
 arm64 and Windows on x86-64. Take it from the
-[releases](https://github.com/devakellc/lasr-rs/releases), with the file
+[releases](https://github.com/devakellc/lasrust/releases), with the file
 `SHA256SUMS`, unpack it, and put `lasrust` where your shell finds it. It is one
 file that needs nothing else installed; on Linux it needs glibc 2.35 or later
 (Ubuntu 22.04, Debian 12). On an older Linux, such as RHEL 8 or 9 or Debian 11,
@@ -38,8 +38,8 @@ library needs (on Windows that of the Visual Studio Build Tools, which Rust
 needs too):
 
 ```sh
-git clone https://github.com/devakellc/lasr-rs
-cd lasr-rs
+git clone https://github.com/devakellc/lasrust
+cd lasrust
 cargo build --release      # the program is target/release/lasrust
 ```
 
