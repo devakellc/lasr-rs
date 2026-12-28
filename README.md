@@ -1,7 +1,7 @@
 # lasrust
 
 A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud processing
-engine in Rust. Until version 0.1.0 it was called lasr-rs, and its program `lasr`.
+engine in Rust. 
 
 It reads tiles of points, as LAS, LAZ, COPC or EPT, on disk or from a server, and
 runs a pipeline of stages over them: find noise and the ground, make terrain and
