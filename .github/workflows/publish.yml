@@ -1,0 +1,41 @@
+# Sends the Python wheels of a release to PyPI (P8-4 of the plan), when an owner publishes
+# it on GitHub. They are the files of the release: nothing is built here.
+#
+# PyPI trusts this workflow by its name and that of its environment, `pypi`, and there is no
+# password. When it failed before PyPI took a file, `Re-run jobs` tries again.
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  pypi:
+    name: Wheels to PyPI
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/lasrust/
+    permissions:
+      contents: read
+      # What PyPI knows this workflow by.
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Fetch the wheels of the release and check them
+        run: |
+          gh release download "$TAG" --dir dist --pattern '*.whl' --pattern SHA256SUMS
+          cd dist
+          sha256sum --check --ignore-missing SHA256SUMS
+          rm SHA256SUMS
+          ls
+          [ "$(ls "lasrust-${TAG#v}-py3-none-"*.whl | wc -l)" = 4 ]
+          [ "$(ls | wc -l)" = 4 ]
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

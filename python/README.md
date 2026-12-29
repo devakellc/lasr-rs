@@ -5,6 +5,8 @@ canopy models, finds trees and their crowns, thins, cuts and writes points. It r
 LAS, LAZ, COPC and EPT, from disk, over HTTP and from S3. The engine is written in Rust
 and is inside the wheel; nothing else needs to be installed.
 
+    pip install lasrust
+
 ```python
 import lasrust
 
@@ -44,8 +46,9 @@ lasrust.plan("pipeline.json")  # what a run would read, and how
 lasrust.info("tiles/")  # what the headers say
 ```
 
-The [guide](https://github.com/devakellc/lasrust/blob/main/docs/pipelines.md) lists the
-stages, and [Results](https://github.com/devakellc/lasrust/blob/main/docs/results.md)
+The [guide for Python](https://github.com/devakellc/lasrust/blob/main/docs/python.md) goes on
+from here. [Pipelines](https://github.com/devakellc/lasrust/blob/main/docs/pipelines.md)
+lists the stages, and [Results](https://github.com/devakellc/lasrust/blob/main/docs/results.md)
 says what comes back. `help(lasrust.run)` has the options, the events and the errors.
 
 lasrust is a rewrite of [lasR](https://github.com/r-lidar/lasR), under the same license,

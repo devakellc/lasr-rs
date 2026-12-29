@@ -164,22 +164,9 @@ jobs:
           ruff check python
           ruff format --check python
           cd python && mypy
-      # In the image of the oldest glibc that is supported, with the toolchain of this
-      # machine, which runs there.
-      - name: Build the wheel in manylinux_2_28
-        if: runner.os == 'Linux'
-        run: |
-          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:$PWD" --workdir "$PWD" \
-            --volume "$HOME/.cargo:$HOME/.cargo" --volume "$HOME/.rustup:$HOME/.rustup" \
-            --env HOME --env CARGO_INCREMENTAL --env "CARGO_TARGET_DIR=$PWD/target/manylinux" \
-            --env "PATH=$HOME/.cargo/bin:/opt/rh/gcc-toolset-14/root/usr/bin:/usr/local/bin:/usr/bin:/bin" \
-            quay.io/pypa/manylinux_2_28_x86_64@sha256:277f0f39fe27975b3e40beaab66f459089f574bd0429b84baa319052a9fada8a \
-            /opt/python/cp313-cp313/bin/python -m pip wheel --no-deps ./python --wheel-dir wheel
-          # The build reads from the library which glibc it needs, and names the wheel by it.
-          ls wheel | grep --extended-regexp 'manylinux_2_(1[7-9]|2[0-8])_x86_64'
       - name: Build the wheel
-        if: runner.os != 'Linux'
-        run: python -m pip wheel --no-deps ./python --wheel-dir wheel
+        shell: bash
+        run: tools/release/wheel.sh wheel
       - name: Test it on both versions of Python
         shell: bash
         env:
