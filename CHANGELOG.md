@@ -6,8 +6,10 @@ when something that worked changes, or when a version brings new features.
 
 ## Unreleased
 
-- A Python package, in `python/`: `lasrust.run`, `lasrust.plan` and `lasrust.info`. It
-  is not on PyPI yet: `pip install ./python` in a clone builds it.
+- A Python package, in `python/`: a function for each stage and a
+  `Pipeline`, by the names and with the defaults of pylasr, and `run`, `plan` and
+  `info` for pipelines as JSON. `pip install lasrust` gets it, and
+  [lasrust from Python](docs/python.md) is its guide.
 
 ## 0.2.0 (2026-12-27)
 

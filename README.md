@@ -31,6 +31,17 @@ The programs are not signed. macOS refuses to start one that a browser fetched
 until `xattr -d com.apple.quarantine lasrust` has removed its mark; Windows asks
 once.
 
+### For Python
+
+From version 0.3.0 on there is a package for Python 3.10 or later, for the same platforms, on
+Linux with glibc 2.28 or later. It has the engine in it:
+
+```sh
+pip install lasrust
+```
+
+[lasrust from Python](docs/python.md) says how to use it.
+
 ### From source
 
 With [rustup](https://rustup.rs) and a C compiler, which the TLS
@@ -111,7 +122,7 @@ error and does not hide the others; the exit status is then 1.
   that read them.
 - [C interface](docs/c-interface.md): lasrust as a library, for programs in C and
   in languages that call C.
-- [Python package](python/README.md): lasrust from Python.
+- [Python package](docs/python.md): lasrust from Python.
 - [Changelog](CHANGELOG.md): what a release has, and what differs from lasR.
 - [Specification](docs/spec.md): what is built, as numbered requirements.
 - [Implementation plan](docs/plan.md): in which order, and how each step is

@@ -1,5 +1,6 @@
-# The archives of a release (P2b-4a of the plan), for a tag `v*`. It ends in a
-# draft, which nobody but the owners sees: they read it and publish it by hand.
+# The archives and the Python wheels of a release (P2b-4a and P8-4 of the plan), for a tag `v*`. It ends in a
+# draft, which nobody but the owners sees: they read it and publish it by hand, and
+# publish.yml then sends the wheels to PyPI.
 #
 # By hand for a branch, which makes and tries the archives and no draft:
 #   gh workflow run release.yml --ref <branch>
@@ -56,6 +57,17 @@ jobs:
       - run: python3 tools/release/pack.py dist
         env:
           PYTHONUTF8: '1'
+      - name: Build the wheel of the Python package and try it
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          tools/release/wheel.sh wheel
+          python3 -m venv trial
+          python=$(ls trial/bin/python trial/Scripts/python.exe 2>/dev/null || true)
+          "$python" -m pip install --no-index wheel/*.whl
+          "$python" -m unittest discover python/tests
+          mv wheel/*.whl dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archive-${{ matrix.name }}
@@ -82,7 +94,10 @@ jobs:
           mkdir release
           mv archives/*/* release/
           cd release
-          [ "$(ls | wc -l)" = 4 ]
+          ls
+          [ "$(ls lasrust-*.tar.gz lasrust-*.zip | wc -l)" = 4 ]
+          [ "$(ls lasrust-*.whl | wc -l)" = 4 ]
+          [ "$(ls | wc -l)" = 8 ]
           sha256sum -- * > ../SHA256SUMS
           mv ../SHA256SUMS .
           cat SHA256SUMS

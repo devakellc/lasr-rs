@@ -53,6 +53,7 @@ for _name, _gives, *_takes in (
     ("lasrust_pipeline_error_line", c_uint64, c_void_p),
     ("lasrust_pipeline_error_column", c_uint64, c_void_p),
     ("lasrust_pipeline_error_stage", c_uint64, c_void_p),
+    ("lasrust_pipeline_describe", c_char_p, c_void_p),
     ("lasrust_pipeline_free", None, c_void_p),
     ("lasrust_run_start", Run, c_void_p, c_char_p),
     ("lasrust_run_plan", Run, c_void_p, c_char_p),

@@ -8120,8 +8120,11 @@ cheap. What lasR's own front ends need was read in its sources and tried
   is incomplete is one too, unless the caller asked for `keep_going`. Events come on
   the thread of the caller; without a function for them warnings are Python's own, and
   the texts of stages are printed. Ctrl-C, or an exception of the caller's function,
-  stops the run, and it has removed what it had begun when the caller sees it. A wheel
-  holds the library with the notices of D13, and names in its tag the glibc that the
+  stops the run, and it has removed what it had begun when the caller sees it. For each stage there is a function that gives a
+  `Pipeline`, and `+` puts these together: the names, the arguments, the defaults and
+  the JSON are those of pylasr, or of its fork (D475) for the stages of 8.7. Keys that
+  pylasr cannot give come behind its arguments. `rigidness` is written, which pylasr
+  forgets. A wheel holds the library with the notices of D13, and names in its tag the glibc that the
   library needs, 2.28 at most for Linux.
 
 ## 14. Open questions
