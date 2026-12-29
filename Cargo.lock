@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "lasrust-algo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lasrust-core",
  "peak_alloc",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "lasrust-capi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cc",
  "lasrust-engine",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "lasrust-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lasrust-engine",
  "lexopt",
@@ -346,14 +346,14 @@ dependencies = [
 
 [[package]]
 name = "lasrust-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crs-definitions",
 ]
 
 [[package]]
 name = "lasrust-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lasrust-algo",
  "lasrust-core",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "lasrust-io"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "copc-reader",
  "lasrust-core",

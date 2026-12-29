@@ -4,12 +4,19 @@ What each version of lasrust has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
 when something that worked changes, or when a version brings new features.
 
-## Unreleased
+## 0.3.0 (2026-12-29)
 
-- A Python package, in `python/`: a function for each stage and a
-  `Pipeline`, by the names and with the defaults of pylasr, and `run`, `plan` and
-  `info` for pipelines as JSON. `pip install lasrust` gets it, and
-  [lasrust from Python](docs/python.md) is its guide.
+lasrust can be used from Python: `pip install lasrust`.
+[lasrust from Python](docs/python.md) is the guide.
+
+- The package has a function for each stage and a `Pipeline`, by the names and with
+  the defaults of pylasr, lasR's Python module, so that most scripts of pylasr run
+  with `import lasrust as pylasr`. The guide lists what is not the same.
+- `run`, `plan` and `info` take pipelines as JSON, as the program does.
+- It needs Python 3.10 or later, on the platforms of the program; on Linux glibc 2.28
+  is enough. The points themselves do not come to Python yet.
+
+The program, the JSON of pipelines and the C interface are those of 0.2.0.
 
 ## 0.2.0 (2026-12-27)
 

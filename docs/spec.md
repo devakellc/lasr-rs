@@ -43,7 +43,7 @@ are not used.
 ### 1.2 Out of scope for version 1
 
 - R and Python bindings (section 13 keeps the door open). A Python package has come
-  after 0.2.0 (BN-10).
+  with 0.3.0 (BN-10).
 - GeoPackage and any other SQLite-based format.
 - Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
   has come after 0.1.0 without them (D482), and with it `write_vpc` (ST-43).
