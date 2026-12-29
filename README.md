@@ -111,6 +111,7 @@ error and does not hide the others; the exit status is then 1.
   that read them.
 - [C interface](docs/c-interface.md): lasrust as a library, for programs in C and
   in languages that call C.
+- [Python package](python/README.md): lasrust from Python.
 - [Changelog](CHANGELOG.md): what a release has, and what differs from lasR.
 - [Specification](docs/spec.md): what is built, as numbered requirements.
 - [Implementation plan](docs/plan.md): in which order, and how each step is

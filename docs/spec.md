@@ -42,7 +42,8 @@ are not used.
 
 ### 1.2 Out of scope for version 1
 
-- R and Python bindings (section 13 keeps the door open).
+- R and Python bindings (section 13 keeps the door open). A Python package has come
+  after 0.2.0 (BN-10).
 - GeoPackage and any other SQLite-based format.
 - Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
   has come after 0.1.0 without them (D482), and with it `write_vpc` (ST-43).
@@ -516,6 +517,7 @@ with evidence; the step is named.
 | D482 | How coordinates go to another CRS | By code of lasrust alone, for the 14 methods of 5,187 of the 5,202 projected codes in the EPSG table, without PROJ, its database or grids: a native library is against D5, and a grid is a download. What has no exact way is told or refused, never guessed: datums that PROJ too takes for the same, and those with parameters, with a warning; those without, and every change of heights, as an error. It supersedes D4 for `transform_crs` | Proposed, 2026-12-27 |
 | D483 | What may follow a `transform_crs` | What may follow a matrix that does not keep distances (D251): stages of points in any run, those with a buffer or a raster in a run of one chunk. The fork makes them in chunks. Whether lasrust should is OQ-463 | Proposed, 2026-12-27 |
 | D484 | The name, again | `lasrust`, from 0.2.0 on: the project, the crates (`lasrust-core` and so on), the program, the C interface (`lasrust_capi`, `lasrust.h`, `lasrust_`, `LASRUST_`), the key of the version in the report, the generating software of LAS files and the environment variables of the tests (`LASRUST_DATA`). There is no `lasr` beside it for those who had 0.1.0: the changelog says what changed. The old name stays where a record has it: the logs of measurements and their keys, the golden files and fixtures with their bytes, and the tags of the images of the reference (`lasr-rs-reference`). The owner renamed the repository on GitHub too, to `devakellc/lasrust`, and GitHub leads the old address there. `lasrust` was free on crates.io and PyPI on 2026-12-27 | The name: User, 2026-12-27; what it covers: main session, 2026-12-27 |
+| D485 | A Python package | `lasrust` on PyPI, in `python/` of this repository, with the version of the program (BN-10). It has the names and the defaults of pylasr, lasR's Python module, where that has a function, so that its scripts keep their meaning; calls the C interface by `ctypes`, so that one wheel for each platform serves every Python and no crate or `unsafe` is added; needs Python 3.10; and comes for the four platforms of a release. Points as arrays wait for a later version (D398). Answers OQ-409 for Python | User, 2026-12-29 |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -7962,7 +7964,8 @@ reproduced, and raised as an open question, not silently changed.
 
 ## 13. Bindings later
 
-Version 1 has no bindings. This section says what the engine gives to a program
+Version 1 has no bindings but the Python package of BN-10. This section says what the
+engine gives to a program
 that has it inside, so that front ends in R, Python or another language stay
 cheap. What lasR's own front ends need was read in its sources and tried
 (`docs/benchmarks.md`, P6-0).
@@ -8108,6 +8111,18 @@ cheap. What lasR's own front ends need was read in its sources and tried
   pass over keys and kinds that it does not know. The texts of messages,
   `log_file`, `profile_file` and what `--report` measures are no part of it.
   Before 1.0 the second number goes up with a break.
+- **BN-10.** *The Python package* (D485) is in `python/`, and has no code of the
+  engine: it calls the C interface by `ctypes`. `run` takes a pipeline as a file or a
+  dict, the options of BN-1 by their names with `_`, and gives a dict with `success`,
+  `json_config` and `data`, as pylasr does, and the `report`. `plan` and `info` give the
+  JSON of theirs as a dict. All that stands in the way is an exception, a `ValueError`
+  as in pylasr, which says the place in the pipeline or how the run ended; a run that
+  is incomplete is one too, unless the caller asked for `keep_going`. Events come on
+  the thread of the caller; without a function for them warnings are Python's own, and
+  the texts of stages are printed. Ctrl-C, or an exception of the caller's function,
+  stops the run, and it has removed what it had begun when the caller sees it. A wheel
+  holds the library with the notices of D13, and names in its tag the glibc that the
+  library needs, 2.28 at most for Linux.
 
 ## 14. Open questions
 
@@ -8409,7 +8424,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-406 | Whether the library, the C interface and the JSON have versions of their own. Options: (a) one number for all; (b) one each. Recommendation: (a), as the crates of the workspace have today, and a number of its form in the report, which outlives a program **Answered with (a): D400.** | Answered; to be built by P6a-3 |
 | OQ-407 | Where lasR's own tests run against lasrust. The reference image has no `testthat`, `terra` and `sf`, so that the trial uses stand-ins and cannot judge the tests that need more. Options: (a) add them to the reference image, which every golden file was made with; (b) a second image on top of it, with the packages of the same Ubuntu snapshot; (c) keep the stand-ins. Recommendation: (b), built in the nightly run and cached there **Answered with (b): D401.** | Answered; to be built by P6c-1 |
 | OQ-408 | Tests of lasR that look for its words in an error. Options: (a) keep our words, and list these tests one by one with the text that comes; (b) use lasR's words where a test looks for them. Recommendation: (a), but for a text that says less than lasR's **Answered with (a): D402.** | Answered; to be built by P6c-1 |
-| OQ-409 | Where the front ends would live: in this repository, in one of their own, or as a change that is proposed to lasR. Nothing is proposed to anybody before the owner decides; the packages of phase 6 need no answer. Recommendation: wait for the first user who asks for one | Open; the owner, after 0.1.0 (D465) |
+| OQ-409 | Where the front ends would live: in this repository, in one of their own, or as a change that is proposed to lasR. Nothing is proposed to anybody before the owner decides; the packages of phase 6 need no answer. Recommendation: wait for the first user who asks for one Answered for Python on 2026-12-29 (D485): in this repository | Open for R; the owner |
 | OQ-410 | The numbers of the features of a FlatGeobuf file, such as those of trees, which `region_growing` writes into its raster (ST-30). The format has none: GDAL gives a feature its place in the order of the index. Options: (a) an integer attribute `id`, the last one, when a feature has a number, and `id_2` or the next that is free when the layer has an attribute of that name, in small or capital letters, as built; (b) none, as lasR, so that a crown finds no tree; (c) features in the order of their numbers and no index. Recommendation: (a). Answered on 2026-12-24 (D411): (a) | Answered; built |
 | OQ-411 | A CRS known by a horizontal and a vertical code, as from GeoTIFF keys or EPT, in a FlatGeobuf file, which has one code or a WKT. The EPSG table has no WKT of a vertical CRS alone. Options: (a) the horizontal code, with a warning that names the vertical one, as built; (b) a WKT made of both, for which the names, datums and units of the 280 vertical CRS that GDAL knows have to be added. Recommendation: (a), and (b) once somebody needs it: a GeoJSON file names both codes. Answered on 2026-12-24 (D412): (a) | Answered; built |
 | OQ-412 | The values of a triangulation when a stage between `triangulate` and the stage that takes it has changed them, such as `transform_with` with `-`. lasR reads them anew, so that a terrain model asked for after the normalisation is 0 everywhere (V403). Options: (a) those at the place of `triangulate`; (b) as lasR. Recommendation: (a): it gives the terrain model that whoever writes the stages in this order wants. For (b) the stages that take a triangulation would read the cloud again. Answered on 2026-12-24 (D422): (a) | Answered; built |
@@ -11244,3 +11259,7 @@ The name (2026-12-27):
 
 - New: D484, which replaces D450. Every name of the project, its crates, its program
   and its C interface is `lasrust`, also in the decisions before it.
+
+The Python package (2026-12-29):
+
+- New: D485 and BN-10. OQ-409 is answered for Python. Sections 1.2 and 13 say so.

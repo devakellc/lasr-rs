@@ -1,0 +1,35 @@
+# lasrust
+
+Processes airborne lidar point clouds: finds noise and the ground, makes terrain and
+canopy models, finds trees and their crowns, thins, cuts and writes points. It reads
+LAS, LAZ, COPC and EPT, from disk, over HTTP and from S3. The engine is written in Rust
+and is inside the wheel; nothing else needs to be installed.
+
+```python
+import lasrust
+
+result = lasrust.run(
+    {
+        "pipeline": [
+            {"algoname": "build_catalog", "files": ["tiles/"], "chunk": 500},
+            {"algoname": "reader"},
+            {"algoname": "summarise", "filter": ["Classification == 2"]},
+        ]
+    },
+    threads=8,
+    memory="4G",
+    progress=True,
+)
+print(result["data"][0]["summary"]["npoints"])
+
+lasrust.run("pipeline.json")  # the same from a file
+lasrust.plan("pipeline.json")  # what a run would read, and how
+lasrust.info("tiles/")  # what the headers say
+```
+
+The [guide](https://github.com/devakellc/lasrust/blob/main/docs/pipelines.md) lists the
+stages, and [Results](https://github.com/devakellc/lasrust/blob/main/docs/results.md)
+says what comes back. `help(lasrust.run)` has the options, the events and the errors.
+
+lasrust is a rewrite of [lasR](https://github.com/r-lidar/lasR), under the same license,
+GPL-3.

@@ -4,6 +4,11 @@ What each version of lasrust has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
 when something that worked changes, or when a version brings new features.
 
+## Unreleased
+
+- A Python package, in `python/`: `lasrust.run`, `lasrust.plan` and `lasrust.info`. It
+  is not on PyPI yet: `pip install ./python` in a clone builds it.
+
 ## 0.2.0 (2026-12-27)
 
 lasr-rs is now called lasrust. The JSON of pipelines and the options stay as they

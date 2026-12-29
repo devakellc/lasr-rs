@@ -1,0 +1,49 @@
+# The Python package (BN-10). `pip wheel ./python` in a clone builds it: hatch_build.py
+# has Cargo build the engine. There is no source distribution, since the sources of the
+# engine are outside of this directory.
+[build-system]
+requires = ["hatchling>=1.27", "packaging"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lasrust"
+description = "Processes airborne lidar point clouds: ground, terrain and canopy models, trees, from LAS, LAZ, COPC and EPT"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+dynamic = ["version"]
+keywords = ["lidar", "point cloud", "las", "laz", "copc", "forestry", "gis"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/devakellc/lasrust"
+Changelog = "https://github.com/devakellc/lasrust/blob/main/CHANGELOG.md"
+
+# One number for the program, the library and this package (D400).
+[tool.hatch.version]
+path = "../Cargo.toml"
+pattern = '^version = "(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lasrust"]
+# The library, which git ignores.
+artifacts = ["src/lasrust/*.so", "src/lasrust/*.dylib", "src/lasrust/*.dll"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true
+files = ["src"]
