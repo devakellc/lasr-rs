@@ -278,6 +278,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::Hulls
             | Operation::RegionGrowing { .. }
             | Operation::RandomWalker { .. }
+            | Operation::Callback { .. }
     );
     if matches!(
         stage.operation(),
@@ -479,6 +480,9 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(depth.cover_min, number("cover_min", -1.0));
             assert_eq!(depth.report_top, text("report") == "zrep");
             assert!(parameters.reach().is_finite());
+        }
+        Operation::Callback { drop_buffer, .. } => {
+            assert_eq!(*drop_buffer, boolean("drop_buffer"));
         }
         Operation::KeepLatest {
             res,

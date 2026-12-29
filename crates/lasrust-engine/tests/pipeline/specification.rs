@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-pub(super) const OF_LATER: [&str; 30] = [
+pub(super) const OF_LATER: [&str; 31] = [
     "write_cog",
     "hulls",
     "local_maximum",
@@ -63,6 +63,7 @@ pub(super) const OF_LATER: [&str; 30] = [
     "multichm",
     "transform_crs",
     "write_vpc",
+    "callback",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -205,14 +206,14 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 49,
-        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5 and five of phase 7"
+        supported, 50,
+        "of phase 2, eighteen of phase 3, five of phase 4, three of phase 5, five of phase 7 and one of phase 9"
     );
-    assert_eq!(refused.len(), 4, "{refused:?}");
+    assert_eq!(refused.len(), 3, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
-    for name in ["write_pcd", "aggregate", "callback", "xptr"] {
+    for name in ["write_pcd", "aggregate", "xptr"] {
         assert!(refused.iter().any(|r| r == name), "{name}");
     }
 }
@@ -238,8 +239,8 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'write_pcd' is not supported: it is deferred to a later version (PCD files)"
     );
     assert_eq!(
-        refused(json!({"algoname": "callback"})),
-        "stage 2, 'callback' is not supported and not planned: it runs R or Python code"
+        refused(json!({"algoname": "aggregate"})),
+        "stage 2, 'aggregate' is not supported and not planned: it runs R code"
     );
     for kind in ["dataframe", "externalptr"] {
         assert_eq!(

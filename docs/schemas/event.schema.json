@@ -55,6 +55,51 @@
           "type": "boolean"
         }
       }
+    },
+    {
+      "description": "The points of a chunk, of a stage `callback` (ST-44). The values are not in the text: docs/c-interface.md says how to get them. The chunk waits until the next event is asked for.",
+      "type": "object",
+      "required": ["kind", "stage", "chunk", "name", "points", "columns"],
+      "properties": {
+        "kind": {
+          "const": "points"
+        },
+        "stage": {
+          "description": "The `uid` of the stage.",
+          "type": "string"
+        },
+        "chunk": {
+          "description": "The place of the chunk among those of the run, from 0. They come in any order.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "description": "The name of the chunk.",
+          "type": "string"
+        },
+        "points": {
+          "description": "How many values each attribute has.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "columns": {
+          "description": "The attributes that were asked for and that the points have.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "description": "Of the values: unsigned, signed or real, with the number of bits. `f64` is a double.",
+                "enum": ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "f32", "f64"]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

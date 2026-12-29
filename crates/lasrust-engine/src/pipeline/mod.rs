@@ -24,13 +24,15 @@ mod json;
 pub mod stages;
 mod texts;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lasrust_algo::shape::{Features, Near};
 use lasrust_algo::{Operand, csf, focal, layers, octree, pit_fill, ptd, walker};
+use lasrust_core::alias::{ALIASES, canonical_of_alias};
+use lasrust_core::attribute::canonical;
 use lasrust_core::cloud::GpsTimeType;
 use lasrust_core::{Attribute, BoundingBox};
 use lasrust_io::Location;
@@ -196,8 +198,10 @@ impl Stage {
         if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
             // Ignored, the filter would not leave the points it was meant to.
             let changes = match operation.needs_points() {
-                true if !matches!(operation, Operation::Nothing { .. })
-                    && !operation.makes_raster() =>
+                true if !matches!(
+                    operation,
+                    Operation::Nothing { .. } | Operation::Callback { .. }
+                ) && !operation.makes_raster() =>
                 {
                     ", and would change every point"
                 }
@@ -544,6 +548,13 @@ pub enum Operation {
         /// Which point stays.
         operator: Extreme,
     },
+    /// `callback` (ST-44): the points of each chunk for the program that has the run.
+    Callback {
+        /// The attributes that it gets.
+        exposed: Exposed,
+        /// Whether it gets the points of the core region alone.
+        drop_buffer: bool,
+    },
     /// `keep_latest` (FX-36), of a fork of lasR: the points of the last acquisition of
     /// each cell.
     KeepLatest {
@@ -691,6 +702,101 @@ fn neighbours(k: usize, r: f64) -> Result<(), String> {
     }
 }
 
+/// The attributes that a `callback` gives (ST-44).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exposed {
+    /// All of them.
+    all: bool,
+    /// All that are none of LAS.
+    extra: bool,
+    /// Some of these, by their places among them, from 1.
+    places: BTreeSet<usize>,
+    names: BTreeSet<String>,
+}
+
+impl Exposed {
+    /// Those of the letters of lasR's `expose`.
+    pub(super) fn letters(letters: &str) -> Result<Self, String> {
+        let mut exposed = Self::none();
+        for letter in letters.chars() {
+            match letter {
+                '*' => exposed.all = true,
+                'E' | '0' => exposed.extra = true,
+                '1'..='9' => {
+                    exposed.places.insert(letter as usize - '0' as usize);
+                }
+                'C' => {
+                    let channel = canonical::SCANNER_CHANNEL;
+                    exposed.names.insert(channel.name().into());
+                }
+                'R' | 'G' | 'B' => {
+                    exposed.names.insert(letter.into());
+                }
+                _ => match canonical_of_alias(letter.encode_utf8(&mut [0; 4])) {
+                    Some(name) => {
+                        exposed.names.insert(name.into());
+                    }
+                    None => {
+                        let letter = lasrust_algo::quote(letter.encode_utf8(&mut [0; 4]));
+                        return Err(format!("`expose` has '{letter}', which names no attribute"));
+                    }
+                },
+            }
+        }
+        exposed.checked()
+    }
+
+    /// Those of these names, or of their aliases.
+    pub(super) fn names(names: Vec<String>) -> Result<Self, String> {
+        let names = names.into_iter().filter(|name| !name.is_empty());
+        let names = names.map(|name| match canonical_of_alias(&name) {
+            Some(canonical) => canonical.to_owned(),
+            None => name,
+        });
+        let names = names.collect();
+        Self {
+            names,
+            ..Self::none()
+        }
+        .checked()
+    }
+
+    fn none() -> Self {
+        Self {
+            all: false,
+            extra: false,
+            places: BTreeSet::new(),
+            names: BTreeSet::new(),
+        }
+    }
+
+    fn checked(self) -> Result<Self, String> {
+        match self == Self::none() {
+            true => Err("`expose` names no attribute".into()),
+            false => Ok(self),
+        }
+    }
+
+    /// Their names; `None` when these go by what the points have.
+    pub(crate) fn known(&self) -> Option<&BTreeSet<String>> {
+        let is_known = !self.all && !self.extra && self.places.is_empty();
+        is_known.then_some(&self.names)
+    }
+
+    /// Whether an attribute is one of them. `extra` is its place among those that are none
+    /// of LAS, from 1.
+    pub(crate) fn has(&self, name: &str, extra: Option<usize>) -> bool {
+        self.all
+            || self.names.contains(name)
+            || extra.is_some_and(|place| self.extra || self.places.contains(&place))
+    }
+
+    /// Whether an attribute is one of LAS (DM-2).
+    pub(crate) fn is_canonical(name: &str) -> bool {
+        name == canonical::SCANNER_CHANNEL.name() || ALIASES.iter().any(|&(of, _)| of == name)
+    }
+}
+
 /// Which point of a cell `sampling_pixel` keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelMethod {
@@ -785,6 +891,7 @@ impl Operation {
             Self::Multichm { .. } => "multichm",
             Self::Svd { .. } => "svd",
             Self::NeighborhoodMetrics { .. } => "neighborhood_metrics",
+            Self::Callback { .. } => "callback",
         }
     }
 

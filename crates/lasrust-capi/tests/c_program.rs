@@ -310,6 +310,7 @@ fn of_c(rust: &str) -> &str {
         "u64" => "uint64_t",
         "usize" => "size_t",
         "*const c_char" => "const char*",
+        "*const c_void" => "const void*",
         "*const *const c_char" => "const char*const*",
         "*mut *const c_char" => "const char**",
         "*const PipelineHandle" => "const lasrust_pipeline*",

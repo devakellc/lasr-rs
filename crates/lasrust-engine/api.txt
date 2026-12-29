@@ -5,6 +5,7 @@ mod.rs
   pub use info::{Info, Location}
   pub use options::Options
   pub use pipeline::{InputError, Makes, Needs, Pipeline, Stage}
+  pub use points::{Column, Points, Values}
   pub use run::{Event, Kind, Next, Outcome, Plan, Progress, Run}
   pub use crate::{LASR_COMMIT, LASR_VERSION, REMOTE, VERSION}
 
@@ -73,12 +74,43 @@ pipeline.rs
   pub struct Needs: pub streams: bool
   pub struct Needs: pub buffer: f64
 
+points.rs
+  #[derive(Clone)] pub struct Points(Arc<Held>)
+  impl Points: pub fn stage(&self) -> &str
+  impl Points: pub fn chunk(&self) -> usize
+  impl Points: pub fn name(&self) -> &str
+  impl Points: pub fn len(&self) -> usize
+  impl Points: pub fn is_empty(&self) -> bool
+  impl Points: pub fn columns(&self) -> &[Column]
+  impl Points: pub fn release(&self)
+  impl PartialEq for Points
+  impl fmt::Debug for Points
+  #[derive(Clone, Debug, PartialEq)] pub struct Column
+  impl Column: pub fn name(&self) -> &str
+  impl Column: pub fn values(&self) -> &Values
+  #[derive(Clone, Debug, PartialEq)] pub enum Values
+  pub enum Values: U8(Vec<u8>)
+  pub enum Values: I8(Vec<i8>)
+  pub enum Values: U16(Vec<u16>)
+  pub enum Values: I16(Vec<i16>)
+  pub enum Values: U32(Vec<u32>)
+  pub enum Values: I32(Vec<i32>)
+  pub enum Values: U64(Vec<u64>)
+  pub enum Values: I64(Vec<i64>)
+  pub enum Values: F32(Vec<f32>)
+  pub enum Values: F64(Vec<f64>)
+  impl Values: pub fn type_name(&self) -> &'static str
+  impl Values: pub fn len(&self) -> usize
+  impl Values: pub fn is_empty(&self) -> bool
+  impl Values: pub fn as_ptr(&self) -> *const u8
+
 run.rs
   #[derive(Clone, Debug, PartialEq)] #[non_exhaustive] pub enum Event
   pub enum Event: Text(String)
   pub enum Event: Warning(String)
   pub enum Event: Error(String)
   pub enum Event: Progress(Progress)
+  pub enum Event: Points(Points)
   impl Event: pub fn to_json(&self) -> String
   impl fmt::Display for Event
   #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct Progress

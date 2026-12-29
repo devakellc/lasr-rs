@@ -304,6 +304,9 @@ fn may_go_on(plan: &ReadPlan<'_>) -> Result<(), String> {
                 "the trees of a chunk are numbered after those of the chunks before"
             }
             Operation::WriteLax { embedded: true, .. } => "it changes the sources",
+            Operation::Callback { .. } => {
+                "it gives the points of every chunk, also of those that are done"
+            }
             Operation::Reader(_)
             | Operation::DeletePoints
             | Operation::EditAttribute { .. }

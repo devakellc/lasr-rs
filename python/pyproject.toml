@@ -25,6 +25,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.optional-dependencies]
+numpy = ["numpy"]
+
 [project.urls]
 Repository = "https://github.com/devakellc/lasrust"
 Changelog = "https://github.com/devakellc/lasrust/blob/main/CHANGELOG.md"
@@ -47,3 +50,8 @@ line-length = 100
 [tool.mypy]
 strict = true
 files = ["src"]
+
+# Only `callback` needs it, and says so where it is missing.
+[[tool.mypy.overrides]]
+module = "numpy"
+ignore_missing_imports = true

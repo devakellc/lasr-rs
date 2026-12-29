@@ -7,7 +7,7 @@ import os
 import sys
 import warnings
 from collections.abc import Callable, Iterable, Mapping
-from ctypes import byref, c_char_p
+from ctypes import byref, c_char, c_char_p
 from typing import Any, TypeAlias, cast
 
 from ._library import (
@@ -78,9 +78,32 @@ def plain(value: Any) -> Any:
     return os.fspath(value)
 
 
+def _callbacks(pipeline: Any) -> list[Any]:
+    """The functions of the stages `callback` of a pipeline, None for one without."""
+    stages = pipeline.get("pipeline") if isinstance(pipeline, Mapping) else None
+    of = [s for s in stages if isinstance(s, Mapping)] if isinstance(stages, (list, tuple)) else []
+    found = [stage.get("fun") for stage in of if stage.get("algoname") == "callback"]
+    return [fun if callable(fun) else None for fun in found]
+
+
+def to_text(pipeline: Mapping[str, Any], **options: Any) -> str:
+    """The JSON of a pipeline, which has no word for a function."""
+    if any(_callbacks(pipeline)):
+        is_callback = [
+            isinstance(stage, Mapping) and stage.get("algoname") == "callback"
+            for stage in pipeline["pipeline"]
+        ]
+        stages = [
+            {**stage, "fun": None} if is_one else stage
+            for stage, is_one in zip(pipeline["pipeline"], is_callback, strict=True)
+        ]
+        pipeline = {**pipeline, "pipeline": stages}
+    return json.dumps(pipeline, allow_nan=False, default=plain, **options)
+
+
 def _open(pipeline: StrPath | Mapping[str, Any]) -> Pipeline:
     if isinstance(pipeline, Mapping):
-        text = json.dumps(pipeline, allow_nan=False, default=plain)
+        text = to_text(pipeline)
         handle = library.lasrust_pipeline_from_text(text.encode())
     else:
         handle = library.lasrust_pipeline_from_file(_c_text(os.fsencode(pipeline)))
@@ -101,13 +124,84 @@ def _options(**options: Any) -> bytes:
     return json.dumps(given, allow_nan=False, default=plain).encode()
 
 
-def _follow(run: Run, on_event: Callable[[Event], object]) -> None:
+def _follow(
+    run: Run, on_event: Callable[[Event], object], callbacks: _Callbacks | None = None
+) -> None:
     """Gives the events to `on_event`, on this thread, until the run has ended. Ctrl-C comes
     between two calls of the library."""
     event = c_char_p()
     while (came := library.lasrust_run_next(run, 100, byref(event))) != ENDED:
-        if came == EVENT:
-            on_event(json.loads(event.value or b"null"))
+        if came != EVENT:
+            continue
+        what = json.loads(event.value or b"null")
+        if what["kind"] != "points":
+            on_event(what)
+        elif callbacks is not None:
+            callbacks.call(run, what)
+
+
+class _Callbacks:
+    """The functions of the stages `callback` of a pipeline, and what they gave."""
+
+    def __init__(self, pipeline: StrPath | Mapping[str, Any], opened: Pipeline) -> None:
+        said = _json(library.lasrust_pipeline_describe(opened))
+        stages = [
+            (stage["number"], stage["uid"])
+            for stage in said["stages"]
+            if stage["stage"] == "callback"
+        ]
+        functions = _callbacks(pipeline) or [None] * len(stages)
+        self._of: dict[str, Callable[[dict[str, Any]], Any]] = {}
+        # In the order of the pipeline; for each the values by the place of the chunk.
+        self._values: dict[str, dict[int, Any]] = {}
+        for (place, uid), fun in zip(stages, functions, strict=True):
+            wrong = None
+            if fun is None:
+                wrong = "it has no function, which JSON cannot hold: make it with lasrust.callback"
+            elif uid in self._of:
+                wrong = "it is there twice: make a second one with lasrust.callback"
+            if wrong is not None:
+                text = f"stage {place}, 'callback' ({uid}): {wrong}"
+                raise PipelineError(text, None, None, place)
+            self._of[uid], self._values[uid] = fun, {}
+
+    def call(self, run: Run, event: Event) -> None:
+        uid = event["stage"]
+        data = {
+            column["name"]: _array(run, index, column["type"], event["points"])
+            for index, column in enumerate(event["columns"])
+        }
+        self._values[uid][event["chunk"]] = self._of[uid](data)
+
+    def put_into(self, data: Any) -> Any:
+        """The result of the run with the values of the functions, one for each chunk."""
+        if not self._of or data is None:
+            return data
+        given = iter(self._values.values())
+        result = []
+        for one in data:
+            if "callback" in one:
+                values = next(given)
+                several = [values[chunk] for chunk in sorted(values)]
+                if all(value is None for value in several):
+                    continue
+                one = {"callback": several}
+            result.append(one)
+        return result
+
+
+def _array(run: Run, index: int, name: str, count: int) -> Any:
+    """A copy, which outlives the event: of doubles, as in pylasr, so that a difference of two
+    classes is not one of unsigned bytes."""
+    import numpy
+
+    kind, bits = name[0], int(name[1:])
+    dtype = numpy.dtype(f"{kind}{bits // 8}")
+    if count == 0:
+        return numpy.empty(0)
+    address = library.lasrust_run_column(run, index)
+    values = (c_char * (count * dtype.itemsize)).from_address(address)
+    return numpy.frombuffer(values, dtype).astype(numpy.float64)
 
 
 def _show_progress(event: Event) -> None:
@@ -200,9 +294,10 @@ def run(
     handle: Run | None = None  # an empty Run would lose a Ctrl-C that comes while it starts
     opened = _open(pipeline)
     try:
+        callbacks = _Callbacks(pipeline, opened)
         handle = library.lasrust_run_start(opened, options)
-        _follow(handle, told)
-        data = _json(library.lasrust_run_result(handle))
+        _follow(handle, told, callbacks)
+        data = callbacks.put_into(_json(library.lasrust_run_result(handle)))
         error = _error(handle, data)
         if error is not None and not (error.kind == "incomplete" and keep_going):
             raise error

@@ -4,7 +4,8 @@ those of the engine. docs/pipelines.md has what each does and what its keys mean
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from importlib.util import find_spec
 from typing import Any, Literal, TypeAlias, overload
 
 from ._pipeline import Pipeline, new_stage
@@ -13,6 +14,7 @@ from ._run import StrPath, headers
 __all__ = [
     "add_attribute",
     "add_rgb",
+    "callback",
     "classify_with_csf",
     "classify_with_ipf",
     "classify_with_ivf",
@@ -209,6 +211,58 @@ def _wkt(aoi: Any) -> str:
 def _rings(rings: Any) -> str:
     texts = (", ".join(f"{float(p[0])!r} {float(p[1])!r}" for p in ring) for ring in rings)
     return f"({', '.join(f'({text})' for text in texts)})"
+
+
+# The points in Python
+
+
+def callback(
+    fun: Callable[..., Any],
+    expose: str | Sequence[str] = "xyz",
+    args: Sequence[Any] | None = None,
+    drop_buffer: bool = False,
+    no_las_update: bool = False,
+) -> Pipeline:
+    """Calls `fun` with the points of each chunk: a dict with a NumPy array for each attribute,
+    by its name, such as "X", "Intensity" or "gpstime". All are of the type float64, flags as 0
+    and 1. An attribute that the points do not have is not in it.
+
+    Args:
+        fun: The function. It is called on the thread that runs the pipeline, for one chunk
+            at a time and in any order of the chunks, also for a chunk without points. An
+            exception from it stops the run.
+        expose: The attributes, by letters: x, y, z, i intensity, t gpstime, r return number,
+            n number of returns, c class, a scan angle, u user data, p point source ID, R, G,
+            B, N near infrared, C scanner channel, 1 to 9 for the first extra attributes, E
+            for all of these, * for all there are. Or a list of names.
+        args: More arguments for `fun`, behind the points.
+        drop_buffer: Without the points of the buffer.
+        no_las_update: Take a dict that `fun` returns as a value like any other. In pylasr
+            a dict without this changes the points, which cannot be done here: it is an error.
+
+    What `fun` returns is in the `data` of the result, as `{"callback": [...]}` with a value
+    for each chunk, in the order of the chunks. There is no such element when it returned None
+    for all. NumPy has to be installed."""
+    if not callable(fun):
+        raise TypeError("fun is not a function")
+    if not isinstance(args, (tuple, list, type(None))):
+        raise TypeError("args is a tuple or a list")
+    if find_spec("numpy") is None:
+        raise ImportError("callback gives the points as arrays of NumPy: pip install numpy")
+
+    more = tuple(args or ())
+
+    def checked(data: dict[str, Any]) -> Any:
+        value = fun(data, *more)
+        if not no_las_update and hasattr(value, "keys"):
+            raise TypeError(
+                "the function of a callback returned a dict, and lasrust cannot change the "
+                "points by it: pass no_las_update=True to have it as a value"
+            )
+        return value
+
+    given = expose if isinstance(expose, str) else list(expose)
+    return _stage("callback", fun=checked, expose=given, drop_buffer=drop_buffer)
 
 
 # Attributes

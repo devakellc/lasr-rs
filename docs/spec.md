@@ -48,7 +48,8 @@ are not used.
 - Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
   has come after 0.1.0 without them (D482), and with it `write_vpc` (ST-43).
 - Stages that run user code (`callback`, `aggregate`), the in-memory readers
-  (R data frame, external pointer) and the Drawflow JSON dialect.
+  (R data frame, external pointer) and the Drawflow JSON dialect. After 0.3.0 `callback`
+  has come for functions that only look at the points (ST-44).
 - PCD files, Google Cloud Storage and Azure Blob Storage (deferred, not
   rejected).
 - Waveform data. Wave packets are dropped when a file is read, as in lasR.
@@ -438,7 +439,7 @@ with evidence; the step is named.
 | D395 | What the stable library interface is | One module, `lasrust_engine::api`, whose first user is the command line; what else is public is hidden from the documentation and free to change (BN-3). Answers OQ-400 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D396 | How a run speaks with its caller | By a handle whose events the caller fetches; nothing of the caller is called from another thread (BN-4). Answers OQ-402 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D397 | The threads of a run in another program | A pool for each run, which ends with it; the program `lasrust` keeps the global one (BN-5). Answers OQ-403 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D398 | R and Python code in a pipeline, and points of the caller as input | None of it in version 1: such a pipeline is refused by name (BN-6). The first of it later is to give the caller the points of each chunk, read only, on its own thread. Answers OQ-404 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D398 | R and Python code in a pipeline, and points of the caller as input | None of it in version 1: such a pipeline is refused by name (BN-6). The first of it later was to give the caller the points of each chunk, read only, on its own thread. Answers OQ-404 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23. D486 is that first |
 | D399 | The shape of the result | lasR's array as it is, with no envelope; the rest is in the report (BN-8). Answers OQ-405 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D400 | Versions of the library, the C interface and the JSON | One number for all, and in the report the number of its form (BN-8, BN-9). Answers OQ-406 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D401 | Where lasR's own tests run against lasrust | In a second image on top of the reference image, with `testthat`, `terra` and `sf` of the same Ubuntu snapshot; the reference image stays as every golden file was made with it. Answers OQ-407 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -518,6 +519,7 @@ with evidence; the step is named.
 | D483 | What may follow a `transform_crs` | What may follow a matrix that does not keep distances (D251): stages of points in any run, those with a buffer or a raster in a run of one chunk. The fork makes them in chunks. Whether lasrust should is OQ-463 | Proposed, 2026-12-27 |
 | D484 | The name, again | `lasrust`, from 0.2.0 on: the project, the crates (`lasrust-core` and so on), the program, the C interface (`lasrust_capi`, `lasrust.h`, `lasrust_`, `LASRUST_`), the key of the version in the report, the generating software of LAS files and the environment variables of the tests (`LASRUST_DATA`). There is no `lasr` beside it for those who had 0.1.0: the changelog says what changed. The old name stays where a record has it: the logs of measurements and their keys, the golden files and fixtures with their bytes, and the tags of the images of the reference (`lasr-rs-reference`). The owner renamed the repository on GitHub too, to `devakellc/lasrust`, and GitHub leads the old address there. `lasrust` was free on crates.io and PyPI on 2026-12-27 | The name: User, 2026-12-27; what it covers: main session, 2026-12-27 |
 | D485 | A Python package | `lasrust` on PyPI, in `python/` of this repository, with the version of the program (BN-10). It has the names and the defaults of pylasr, lasR's Python module, where that has a function, so that its scripts keep their meaning; calls the C interface by `ctypes`, so that one wheel for each platform serves every Python and no crate or `unsafe` is added; needs Python 3.10; and comes for the four platforms of a release. Points as arrays wait for a later version (D398). Answers OQ-409 for Python | User, 2026-12-29 |
+| D486 | Points for the caller of a run | The stage `callback` (ST-44), as an event that the caller takes on its own thread, while the chunk waits. Read only: nothing goes back into the points, since that would need a copy of every value back and checks of each. In the C interface the values are plain arrays, which stay until the next event is asked for; Python copies them into arrays of NumPy, so that a function may keep them. A pipeline as JSON says which attributes, and never holds an address: who runs it has the function. NumPy is not required by the package, only by this stage. Takes option (b) of OQ-404 | User, 2026-12-29, that there is one; the way it works proposed |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -5893,7 +5895,8 @@ this document says otherwise.
 | `transform_crs` | `transform_crs` of the fork | 7 | Built; no grids, heights stay (D482) |
 | `write_vpc` | `write_vpc` | 7 | Built; answers OQ-12 |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
-| `aggregate`, `callback`, `xptr`, data-frame reader | same | Not planned | They run R or Python code |
+| `callback` | `callback` | 9 | Built; the points cannot be changed (D486) |
+| `aggregate`, `xptr`, data-frame reader | same | Not planned | They run R code, or read an object of R |
 
 lasR's `chm()` is an alias of `dsm()`: a raster of the highest Z. It is a
 canopy height model only when the heights were normalised first, which needs
@@ -7112,6 +7115,34 @@ The kernels are those of 7.8. None of these stages can stream.
     with one from which FX-39 has no way to WGS 84; a URL with a query or a
     password (IO-4); a `transform_crs` before the stage, which the files know
     nothing of; an `output` that does not end with `.vpc`, or has a tag.
+- **ST-44.** `callback` gives the points of each chunk, as they are at its place in the
+  pipeline, to the program that has the run (D486). It has the whole chunk and cannot
+  stream.
+  - *Which attributes.* `expose` is a text of letters, `xyz` without it: each alias of
+    appendix A that is one letter; `R`, `G`, `B`; `C` for the scanner channel; `1` to `9`
+    for the first extra attributes, `E` or `0` for all of them, `*` for every attribute.
+    An extra attribute is one that is not of appendix A, nor the scanner channel; their
+    order is that of the points. A letter that is none of these is an error, and so is an
+    `expose` that names nothing. It can also be a list of names or aliases. An attribute
+    that the points do not have is left out, without a warning.
+  - *Values.* Coordinates and attributes with a scale or an offset are `f64`, with these
+    applied. Any other has its own type, and a flag is a `u8` of 0 or 1. Attributes whose
+    values are bytes without a meaning are not given.
+  - *Which points.* All of the chunk, those of the buffer too; with `drop_buffer` those
+    of the core region alone. Deleted ones are not there. Their order is that of the
+    chunk.
+  - *How.* An event (BN-4) for every chunk, also one that has no points, which has the
+    attributes that they would have. Chunks come as they are done, in any order, and the
+    event has the place of the chunk. The chunk waits until the caller lets go of the
+    points; others go on. The memory of the plan counts the copy for the caller, and one
+    more that he may make.
+  - *Its result* is `null` under the key `callback`, in whose place a front end puts what
+    its function made of the points.
+  - *Keys that are passed over.* `fun`, `args` and `no_las_update`, which lasR's builders
+    write: the first two are addresses in the memory of a process.
+  - *Errors before a point is read.* A run by the program `lasrust`, which has nobody to
+    give the points to; it can plan one. A `checkpoint` (EN-51): what was made of the
+    points of a chunk that is done would be lost.
 
 ## 9. Command line
 
@@ -8073,10 +8104,11 @@ cheap. What lasR's own front ends need was read in its sources and tried
   is stopped while a server hangs ends at once, and can leave a thread and a
   connection behind for each request in flight, 64 at most, for up to 30 s (5.2,
   D177).
-- **BN-6.** *Points of the caller.* The stages that run code of R or Python
-  (`callback`, `aggregate`), and points that lie in the memory of the caller as
-  input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines
-  hold addresses in the memory of a process and are refused by name.
+- **BN-6.** *Points of the caller.* `callback` gives the points of each chunk to the
+  caller (ST-44, D486), who cannot change them. The stage that runs code of R,
+  `aggregate`, and points that lie in the memory of the caller as input (a data frame,
+  `xptr`), are not there (D398). Their pipelines hold addresses in the memory of a
+  process and are refused by name.
 - **BN-7.** *The C interface* is a crate of its own, `lasrust-capi` (D453), a shared
   library with a header, and a static one for who asks Cargo for it.
   [c-interface.md](c-interface.md) has its rules and its tests. It has an
@@ -8086,7 +8118,9 @@ cheap. What lasR's own front ends need was read in its sources and tried
   for what BN-3 says of a pipeline that is not run. An event comes as JSON text
   with its `kind`, and the options go in as JSON text, so that neither needs a
   struct that a later version would change. A string that it gives lives as long
-  as the handle, but the text of an event only until the next is asked for. No
+  as the handle, but the text of an event only until the next is asked for, and so do
+  the values of the points that an event gives (ST-44): the text names the attributes
+  and their types, and one function gives where the values of each are. No
   panic leaves a function: it is an error of the handle, and a function that
   makes a handle gives one also then. A null or a text that is not UTF-8 is an
   error with a message. Events are taken by one thread at a time; to stop a run
@@ -8126,6 +8160,12 @@ cheap. What lasR's own front ends need was read in its sources and tried
   pylasr cannot give come behind its arguments. `rigidness` is written, which pylasr
   forgets. A wheel holds the library with the notices of D13, and names in its tag the glibc that the
   library needs, 2.28 at most for Linux.
+  `callback` takes a function, which gets a dict of arrays of NumPy, copies of the
+  points of a chunk (ST-44), all of `f64` as in pylasr, on the thread of the caller
+  and one chunk at a time. What it returns is in `data`, which pylasr leaves out: a
+  list under the key `callback` in the order of the chunks, or no element when all of
+  it is `None`. A dict that it returns is an error without `no_las_update`, since in
+  pylasr it would change the points.
 
 ## 14. Open questions
 
@@ -8535,6 +8575,7 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `sampling_pixel` | `res`, `method`, `use_attribute`, `shuffle_size` |
 | `sampling_poisson` | `distance`, `shuffle_size` |
 | `keep_latest` | `res`, [`window`, `use_attribute`] |
+| `callback` | [`expose`, `drop_buffer`] |
 | `set_crs` | `epsg`, `wkt`. lasR's builders write both; `epsg` 0 and `wkt` `""` mean absent |
 | `transform_crs` | `epsg`, `wkt`: the new CRS. Of the fork (ST-42) |
 | `sort` | `spatial` |
@@ -8563,7 +8604,7 @@ its stage's parameter needs (phase 3 onwards).
 | `sampling_voxel`, `sampling_pixel`: `method` | string |
 | `buffer`, `chunk`, `res`, `window`, `default_value`, `zwbin`, `iwbin`, `scale`, `offset`, `value` | number |
 | `noprocess` | array of booleans |
-| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose`, `resume` | boolean |
+| `independent_files`, `keep_buffer`, `drop_buffer`, `read`, `stream`, `loop`, `progress`, `verbose`, `resume` | boolean |
 | `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `checkpoint`, `gps_time_type` | string |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
 | `epsg`, `index`, `version`, `pdrf`, `density`, `max_depth`, `max_extra_depth`, `max_points_per_chunk` | integer |
@@ -8580,6 +8621,7 @@ its stage's parameter needs (phase 3 onwards).
 | `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
 | `svd`, `neighborhood_metrics`: `r` | number |
 | `connect1`, `connect2`, `features`, `report` | string |
+| `expose` | string. Also a list of names (ST-44) |
 
 ## Appendix C. Changes since draft 1
 
@@ -11266,3 +11308,8 @@ The name (2026-12-27):
 The Python package (2026-12-29):
 
 - New: D485 and BN-10. OQ-409 is answered for Python. Sections 1.2 and 13 say so.
+
+Points for the caller (2026-12-29):
+
+- New: ST-44 and D486, which takes option (b) of OQ-404. BN-6, BN-7, BN-10, section 1.2,
+  the table of section 8 and appendix B say that `callback` is there.

@@ -4,7 +4,7 @@
 # long it takes is what is left to save. A push ends the run of the one before
 # it, but not on main. A change of documents alone runs nothing, unless it is of
 # the specification, whose tables two tests compare with the code, of the reference
-# of the pipelines or the README, whose examples a test runs, or of the list of
+# of the pipelines, the guide of Python or the README, whose examples tests run, or of the list of
 # translated code, which the program prints. Larger runners
 # are billed for public repositories too: use none. At most 60 jobs run at once
 # for the account, 5 of them on macOS.
@@ -18,7 +18,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: &paths ['**', '!**.md', 'docs/spec.md', 'docs/pipelines.md', 'README.md', 'THIRD_PARTY.md']
+    paths: &paths ['**', '!**.md', 'docs/spec.md', 'docs/pipelines.md', 'docs/python.md', 'README.md', 'THIRD_PARTY.md']
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -175,6 +175,8 @@ jobs:
         run: |
           for python in "$OLDEST" "$NEWEST"; do
             "$python" -m pip install --no-index wheel/*.whl
+            # For `callback` alone.
+            "$python" -m pip install --only-binary :all: numpy
             "$python" -m unittest discover --verbose python/tests
           done
 

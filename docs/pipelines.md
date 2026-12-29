@@ -149,6 +149,7 @@ why it ended.
 | One file that stands for all tiles, as for QGIS | [`write_vpc`](#write_vpc) |
 | Read from a server, a bucket or an EPT dataset | [The recipe](#data-on-a-server) |
 | Quicker queries of LAS and LAZ files | [`write_lax`](#write_lax) |
+| The points themselves, in Python | [`callback`](#callback) |
 
 ## Recipes
 
@@ -882,6 +883,41 @@ It has no keys.
 ```
 
 Unlike lasR: values that are set later are kept.
+
+### `callback`
+
+Gives the points of each chunk to the program that runs the pipeline, as they are after the
+stages before it. It is for Python, where a function gets them as arrays of NumPy:
+[The points in Python](python.md#the-points-in-python). Other programs take them through
+the [C interface](c-interface.md). `lasrust run` refuses it, since nobody is there to take
+the points; `lasrust plan` plans it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `expose` | `"xyz"` | The attributes, by the letters below, or as a list of names |
+| `drop_buffer` | `false` | Without the points of the buffer |
+
+The letters are `x`, `y`, `z`, `i` for the intensity, `t` for the GPS time, `r` and `n` for
+the number of the return and that of all returns, `c` for the class, `a` for the scan angle,
+`u` for the user data, `p` for the point source ID, `e` and `d` for the edge of the flight
+line and the scan direction, `s`, `k`, `w` and `o` for the flags synthetic, key-point,
+withheld and overlap, `R`, `G`, `B` and `N` for the colours and the near infrared, `C` for
+the scanner channel, `1` to `9` for the first extra attributes, `E` for all of these, and `*`
+for all attributes. One that the points do not have is left out.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "callback", "expose": "xyzt", "drop_buffer": true}
+  ]
+}
+```
+
+It needs all points of a chunk at once. It does not go with a `checkpoint`.
+
+Unlike lasR: the points cannot be changed.
 
 ### `classify_with_csf`
 
@@ -3105,7 +3141,7 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `write_pcd` | left to a later version |
-| `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
+| `aggregate`, and the readers of R objects | not planned: they run R code, or read what is in the memory of R |
 
 ## Differences from lasR
 

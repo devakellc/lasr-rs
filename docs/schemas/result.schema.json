@@ -14,6 +14,10 @@
           "summary": {
             "$ref": "#/$defs/summary"
           },
+          "callback": {
+            "description": "The place for what the program that has the run made of the points.",
+            "type": "null"
+          },
           "write_las": {
             "$ref": "#/$defs/files"
           },

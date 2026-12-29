@@ -473,6 +473,22 @@ fn every_option_is_taken_and_nothing_is_written() {
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
 
+/// The program has no use for points, and can only plan a run that gives them (ST-44).
+#[test]
+fn a_callback_is_planned_and_not_run() {
+    let scratch = Scratch::new();
+    let written = r#", {"algoname": "callback"}, {"algoname": "write_las", "output": "all.las"}"#;
+    let file = scratch.write("p.json", pipeline(WEST, written));
+    let (status, _, error) = run(&["plan", &file]);
+    assert_eq!((status, error.as_str()), (Some(0), ""));
+    let (status, out, error) = run(&["run", &file]);
+    assert_eq!((status, out.as_str()), (Some(2), ""));
+    assert!(
+        error.contains("'callback'") && error.contains("from Python"),
+        "{error}"
+    );
+}
+
 /// Whatever is wrong with a pipeline, its sources or its outputs is refused by
 /// both commands, with 2 and one message on standard error (CL-1, EN-10).
 #[test]

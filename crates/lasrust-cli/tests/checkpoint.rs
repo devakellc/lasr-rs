@@ -311,6 +311,10 @@ fn a_pipeline_that_cannot_go_on_is_refused() {
             "'local_maximum': the trees of a chunk are numbered",
         ),
         (
+            json!({"algoname": "callback"}),
+            "'callback': it gives the points of every chunk",
+        ),
+        (
             json!({"algoname": "add_rgb"}),
             "no stage writes a file for each chunk",
         ),

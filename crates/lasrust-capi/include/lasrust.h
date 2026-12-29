@@ -68,6 +68,12 @@ lasrust_run *lasrust_run_info(const char *const *sources, size_t count);
    is its JSON, until the next call with this run, and null otherwise. A run whose
    events nobody takes stands still at some time: take them, or call lasrust_run_wait. */
 int32_t lasrust_run_next(lasrust_run *run, uint32_t milliseconds, const char **event);
+/* The points of a chunk, when the last event is of the kind "points": the values of the
+   attribute at this place, from 0, in the "columns" of the event. They are as many as its
+   "points" and of its "type", "f64" for a double. Null when there are none. They are
+   there until the next call of lasrust_run_next with this run, for which the chunk waits.
+   For the thread that calls that. */
+const void *lasrust_run_column(const lasrust_run *run, size_t column);
 /* Asks it to stop, and does not wait. From any thread. The run then removes the files
    that it had begun, and ends. It does not end while it waits for the reader of a named
    pipe, or reads the header of a file that does not answer; and up to a second goes by

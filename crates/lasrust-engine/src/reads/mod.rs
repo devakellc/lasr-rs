@@ -956,6 +956,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::SamplingPoisson { .. }
             | Operation::FilterGrid { .. }
             | Operation::KeepLatest { .. }
+            | Operation::Callback { .. }
             | Operation::ClassifyWithIvf { .. }
             | Operation::Sort { spatial: false }
             | Operation::WriteLax { .. }

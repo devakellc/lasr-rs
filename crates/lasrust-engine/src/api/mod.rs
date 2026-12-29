@@ -90,6 +90,31 @@
 //! # Ok::<(), lasrust_engine::api::InputError>(())
 //! ```
 //!
+//! # The points of each chunk
+//!
+//! A stage `callback` gives the points of each chunk to the caller, on the thread that asks
+//! for the events. The chunk goes on when they are dropped.
+//!
+//! ```no_run
+//! use lasrust_engine::api::{Event, Options, Pipeline, Run, Values};
+//!
+//! let text = r#"{"pipeline": [
+//!     {"algoname": "build_catalog", "files": ["forest.laz"]},
+//!     {"algoname": "reader"},
+//!     {"algoname": "callback", "expose": "z", "drop_buffer": true}
+//! ]}"#;
+//! let run = Run::start(Pipeline::from_text(text)?, Options::default());
+//! run.wait_with(|event| {
+//!     if let Event::Points(points) = event
+//!         && let Some(Values::F64(z)) = points.columns().first().map(|z| z.values())
+//!     {
+//!         let highest = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+//!         println!("{}: {} points up to {highest}", points.name(), points.len());
+//!     }
+//! });
+//! # Ok::<(), lasrust_engine::api::InputError>(())
+//! ```
+//!
 //! # What a run does to the process
 //!
 //! It listens to no signal, prints nothing, and never ends the process. A panic in a run
@@ -142,12 +167,14 @@
 mod info;
 pub(crate) mod options;
 mod pipeline;
+mod points;
 mod run;
 mod work;
 
 pub use info::{Info, Location};
 pub use options::Options;
 pub use pipeline::{InputError, Makes, Needs, Pipeline, Stage};
+pub use points::{Column, Points, Values};
 pub use run::{Event, Kind, Next, Outcome, Plan, Progress, Run};
 
 pub(crate) use run::Shared;

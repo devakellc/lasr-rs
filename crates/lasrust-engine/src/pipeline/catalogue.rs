@@ -36,7 +36,7 @@ impl fmt::Display for Unsupported {
     }
 }
 
-const USER_CODE: Unsupported = Unsupported::NotPlanned("it runs R or Python code");
+const USER_CODE: Unsupported = Unsupported::NotPlanned("it runs R code");
 
 /// Of the readers of R objects, which a `build_catalog` asks for by its
 /// `type`.
@@ -47,7 +47,7 @@ pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an o
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
         "write_pcd" => Unsupported::Deferred("PCD files"),
-        "aggregate" | "callback" => USER_CODE,
+        "aggregate" => USER_CODE,
         "xptr" => R_OBJECTS,
         _ => Unsupported::Unknown,
     }

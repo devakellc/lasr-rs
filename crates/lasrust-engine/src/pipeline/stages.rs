@@ -35,9 +35,9 @@ use lasrust_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
-    Area, Cloth, ConnectKey, CopcOptions, Densification, Extreme, Matrix, Metrics, Operation,
-    Operator, PipelineError, PixelMethod, Queries, Query, Stage, StageName, StopCondition, Tops,
-    Windows,
+    Area, Cloth, ConnectKey, CopcOptions, Densification, Exposed, Extreme, Matrix, Metrics,
+    Operation, Operator, PipelineError, PixelMethod, Queries, Query, Stage, StageName,
+    StopCondition, Tops, Windows,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -657,6 +657,21 @@ pub fn filter_with_grid(res: f64, operation: Extreme, filter: &[&str]) -> Result
         operator: operation,
     };
     Stage::new(operation, owned(filter), "")
+}
+
+/// Gives the points of each chunk to the program that has the run (ST-44): the attributes
+/// of the letters of `expose`, lasR's `xyz`, and with `drop_buffer` without the buffer.
+/// The run of such a pipeline is [`api::Run`](crate::api::Run).
+///
+/// # Errors
+///
+/// A letter that names no attribute, or none at all.
+pub fn callback(expose: &str, drop_buffer: bool) -> Result {
+    let exposed = Exposed::letters(expose).map_err(|reason| refused("callback", reason))?;
+    plain(Operation::Callback {
+        exposed,
+        drop_buffer,
+    })
 }
 
 /// Keeps of each cell the points that are at most `window` older than its last (FX-36):

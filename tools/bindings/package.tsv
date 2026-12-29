@@ -2,7 +2,6 @@ test	what it gives	why
 test_basic_import.py::TestSystemInfo::test_memory_info	no attribute 'get_available_ram'	not here: `memory` says what a run plans with
 test_basic_import.py::TestUtilityFunctions::test_las_filter_usage	no attribute 'las_filter_usage'	not here: it prints the help of LASlib
 test_basic_import.py::TestUtilityFunctions::test_las_transform_usage	no attribute 'las_transform_usage'	not here: it prints the help of LASlib
-test_functions.py::TestGeometricAnalysis::test_callback	no attribute 'callback'	D398
 test_functions.py::TestWriters::test_write_pcd	no attribute 'write_pcd'	`write_pcd` is left to a later version
 test_independent_files.py::TestIndependentFiles::test_reject_json_conflicts	`independent_files` requires a `buffer` and a `chunk` of 0	another text (D402)
 test_independent_files.py::TestIndependentFiles::test_reject_python_conflicts	`independent_files` requires a `buffer` and a `chunk` of 0	another text (D402)

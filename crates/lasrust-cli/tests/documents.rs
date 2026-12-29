@@ -371,6 +371,14 @@ fn every_example_runs() {
                     assert!(read.warnings.is_empty(), "{:?}: {block}", read.warnings);
                     continue;
                 }
+                if stages(&value).any(|stage| stage == "callback") {
+                    // The program has no use for the points, and can only plan it.
+                    fs::write(files.0.join("callback.json"), block).unwrap();
+                    let (status, _, error) =
+                        files.lasrust(&["plan", "callback.json", "--memory=4G"]);
+                    assert_eq!((status, error.as_str()), (Some(0), ""), "{block}");
+                    continue;
+                }
                 // For the commands that follow, which name it so.
                 fs::write(files.0.join("pipeline.json"), block).unwrap();
                 // The tiles have no CRS, without which a file of vectors has a warning.
@@ -547,6 +555,7 @@ fn every_key_and_default_is_that_of_the_code() {
         "write_las" => key == "experimental_writer",
         "classify_with_ptd" => key == "rotation",
         "classify_with_ivf" => key == "force_map",
+        "callback" => key == "fun",
         _ => false,
     };
 

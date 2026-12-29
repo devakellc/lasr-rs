@@ -320,6 +320,22 @@ fn forms_that_lasr_reads() {
         pipeline(&circle(json!(1), json!(2), json!(3))),
         pipeline(&circle(json!([1.0]), json!([2.0]), json!([3.0])))
     );
+    // What pylasr says of its function is passed over.
+    let callback = |more: Value| {
+        let mut stage = json!({"algoname": "callback", "expose": more["expose"]});
+        for key in ["fun", "args", "no_las_update"] {
+            if let Some(value) = more.get(key) {
+                stage[key] = value.clone();
+            }
+        }
+        pipeline(&after_reader(stage))
+    };
+    let of_letters = callback(json!({"expose": "zti", "fun": "0x55", "args": "0x56",
+        "no_las_update": true}));
+    assert_eq!(
+        of_letters,
+        callback(json!({"expose": ["Intensity", "gpstime", "z"]}))
+    );
     let version =
         |v: Value| after_reader(json!({"algoname": "write_las", "output": "a.las", "version": v}));
     assert_eq!(pipeline(&version(json!(2.0))), pipeline(&version(json!(2))));
@@ -421,6 +437,22 @@ fn values_that_are_refused() {
         (
             json!({"algoname": "summarise", "iwbin": -2}),
             "`iwbin` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "callback", "expose": "xq"}),
+            "`expose` has 'q', which names no attribute",
+        ),
+        (
+            json!({"algoname": "callback", "expose": ""}),
+            "`expose` names no attribute",
+        ),
+        (
+            json!({"algoname": "callback", "expose": []}),
+            "`expose` names no attribute",
+        ),
+        (
+            json!({"algoname": "callback", "expose": [1]}),
+            "`expose` must be an array of strings, and holds something else",
         ),
         (
             json!({"algoname": "keep_latest", "res": 0}),
