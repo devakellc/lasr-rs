@@ -1,0 +1,2142 @@
+{
+ "(r := rasterize(1, 1)) + (m := local_maximum(5)) + region_growing(r, m, 3, 0.4, 0.5, 15, \"c.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "local_maximum",
+   "filter": [
+    ""
+   ],
+   "min_height": 2.0,
+   "output": "",
+   "record_attributes": false,
+   "store_in_attribute": "",
+   "uid": "stage 3",
+   "use_attribute": "Z",
+   "ws": 5.0
+  },
+  {
+   "algoname": "region_growing",
+   "connect1": "stage 2",
+   "connect2": "stage 3",
+   "filter": [],
+   "max_cr": 15.0,
+   "output": "c.tif",
+   "th_cr": 0.5,
+   "th_seed": 0.4,
+   "th_tree": 3.0,
+   "uid": "stage 4"
+  }
+ ],
+ "(r := rasterize(1, 1)) + (m := local_maximum_raster(r, 5)) + region_growing(r, m)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "local_maximum",
+   "connect": "stage 2",
+   "filter": [
+    ""
+   ],
+   "min_height": 2.0,
+   "output": "",
+   "uid": "stage 3",
+   "ws": 5.0
+  },
+  {
+   "algoname": "region_growing",
+   "connect1": "stage 2",
+   "connect2": "stage 3",
+   "filter": [],
+   "max_cr": 20.0,
+   "output": "",
+   "th_cr": 0.55,
+   "th_seed": 0.45,
+   "th_tree": 2.0,
+   "uid": "stage 4"
+  }
+ ],
+ "(r := rasterize(1, 1)) + (m := multichm()) + random_walker(r, m)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "multichm",
+   "cover_min": -1.0,
+   "depth_max": 0.0,
+   "dist_2d": 3.0,
+   "dist_3d": 5.0,
+   "filter": [
+    ""
+   ],
+   "layer_thickness": 0.5,
+   "lit_union": false,
+   "min_height": 2.0,
+   "near_2d": 0.0,
+   "output": "",
+   "report": "z",
+   "res": 1.0,
+   "uid": "stage 3",
+   "use_max": false,
+   "ws": 3.0,
+   "zmin": 0.0,
+   "zmin_surface": 0.0
+  },
+  {
+   "algoname": "random_walker",
+   "beta": 1.0,
+   "connect1": "stage 2",
+   "connect2": "stage 3",
+   "filter": [],
+   "max_cr": 20.0,
+   "output": "",
+   "th_cr": 0.55,
+   "th_tree": 2.0,
+   "uid": "stage 4"
+  }
+ ],
+ "(r := rasterize(1, 1)) + (m := multichm()) + random_walker(r, m, 3, 0.5, 15, 10, \"crowns.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "multichm",
+   "cover_min": -1.0,
+   "depth_max": 0.0,
+   "dist_2d": 3.0,
+   "dist_3d": 5.0,
+   "filter": [
+    ""
+   ],
+   "layer_thickness": 0.5,
+   "lit_union": false,
+   "min_height": 2.0,
+   "near_2d": 0.0,
+   "output": "",
+   "report": "z",
+   "res": 1.0,
+   "uid": "stage 3",
+   "use_max": false,
+   "ws": 3.0,
+   "zmin": 0.0,
+   "zmin_surface": 0.0
+  },
+  {
+   "algoname": "random_walker",
+   "beta": 10.0,
+   "connect1": "stage 2",
+   "connect2": "stage 3",
+   "filter": [],
+   "max_cr": 15.0,
+   "output": "crowns.tif",
+   "th_cr": 0.5,
+   "th_tree": 3.0,
+   "uid": "stage 4"
+  }
+ ],
+ "(r := rasterize(1, 1)) + focal(r, 3)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "focal",
+   "connect": "stage 2",
+   "filter": [],
+   "fun": "mean",
+   "output": "",
+   "size": 3.0,
+   "uid": "stage 3"
+  }
+ ],
+ "(r := rasterize(1, 1)) + focal(r, 3, \"max\", \"smooth.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "focal",
+   "connect": "stage 2",
+   "filter": [],
+   "fun": "max",
+   "output": "smooth.tif",
+   "size": 3.0,
+   "uid": "stage 3"
+  }
+ ],
+ "(r := rasterize(1, 1)) + local_maximum_raster(r, 5)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "local_maximum",
+   "connect": "stage 2",
+   "filter": [
+    ""
+   ],
+   "min_height": 2.0,
+   "output": "",
+   "uid": "stage 3",
+   "ws": 5.0
+  }
+ ],
+ "(r := rasterize(1, 1)) + local_maximum_raster(r, 5, 3, [\"Z > 3\"], \"tops.geojson\", [3, 4], 2, 1)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "local_maximum",
+   "connect": "stage 2",
+   "filter": [
+    "Z > 3"
+   ],
+   "min_height": 3.0,
+   "output": "tops.geojson",
+   "uid": "stage 3",
+   "ws": 5.0,
+   "ws_lut": [
+    3.0,
+    4.0
+   ],
+   "ws_lut_min": 2.0,
+   "ws_lut_step": 1.0
+  }
+ ],
+ "(r := rasterize(1, 1)) + pit_fill(r)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "pit_fill",
+   "connect": "stage 2",
+   "dil_radius": 0,
+   "filter": [],
+   "lap_size": 3,
+   "med_size": 3,
+   "output": "",
+   "thr_lap": 0.1,
+   "thr_spk": -0.1,
+   "uid": "stage 3"
+  }
+ ],
+ "(r := rasterize(1, 1)) + pit_fill(r, 5, 0.2, -0.2, 7, 1, \"filled.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "pit_fill",
+   "connect": "stage 2",
+   "dil_radius": 1,
+   "filter": [],
+   "lap_size": 5,
+   "med_size": 7,
+   "output": "filled.tif",
+   "thr_lap": 0.2,
+   "thr_spk": -0.2,
+   "uid": "stage 3"
+  }
+ ],
+ "(r := rasterize(1, 1)) + write_cog(r, \"chm.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "write_cog",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "chm.tif",
+   "resampling": "bilinear",
+   "uid": "stage 3"
+  }
+ ],
+ "(r := rasterize(1, 1)) + write_cog(r, \"chm.tif\", \"average\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 1.0
+  },
+  {
+   "algoname": "write_cog",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "chm.tif",
+   "resampling": "average",
+   "uid": "stage 3"
+  }
+ ],
+ "(t := triangulate()) + hull_triangulation(t)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    ""
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  },
+  {
+   "algoname": "hulls",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "",
+   "uid": "stage 3"
+  }
+ ],
+ "(t := triangulate()) + hull_triangulation(t, \"hulls.geojson\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    ""
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  },
+  {
+   "algoname": "hulls",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "hulls.geojson",
+   "uid": "stage 3"
+  }
+ ],
+ "(t := triangulate()) + rasterize_triangulation(t, 2)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    ""
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  },
+  {
+   "algoname": "rasterize",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "",
+   "res": 2.0,
+   "uid": "stage 3"
+  }
+ ],
+ "(t := triangulate()) + rasterize_triangulation(t, 2, \"dtm.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    ""
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  },
+  {
+   "algoname": "rasterize",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "dtm.tif",
+   "res": 2.0,
+   "uid": "stage 3"
+  }
+ ],
+ "(t := triangulate()) + transform_with(t)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    ""
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  },
+  {
+   "algoname": "transform_with",
+   "bilinear": true,
+   "connect": "stage 2",
+   "filter": [],
+   "operator": "-",
+   "output": "",
+   "store_in_attribute": "",
+   "uid": "stage 3"
+  }
+ ],
+ "add_attribute(\"float\", \"HAG\", \"Height above ground\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "add_attribute",
+   "data_type": "float",
+   "description": "Height above ground",
+   "filter": [],
+   "name": "HAG",
+   "offset": 0.0,
+   "output": "",
+   "scale": 1.0,
+   "uid": "stage 2"
+  }
+ ],
+ "add_attribute(\"int\", \"HAG\", \"\") + (r := rasterize(1, 1)) + transform_with(r, \"=\", \"HAG\", False)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "add_attribute",
+   "data_type": "int",
+   "description": "",
+   "filter": [],
+   "name": "HAG",
+   "offset": 0.0,
+   "output": "",
+   "scale": 1.0,
+   "uid": "stage 2"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 3",
+   "window": 1.0
+  },
+  {
+   "algoname": "transform_with",
+   "bilinear": false,
+   "connect": "stage 3",
+   "filter": [],
+   "operator": "=",
+   "output": "",
+   "store_in_attribute": "HAG",
+   "uid": "stage 4"
+  }
+ ],
+ "add_attribute(\"int\", \"HAG\", \"Height above ground\", 0.01, 5)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "add_attribute",
+   "data_type": "int",
+   "description": "Height above ground",
+   "filter": [],
+   "name": "HAG",
+   "offset": 5.0,
+   "output": "",
+   "scale": 0.01,
+   "uid": "stage 2"
+  }
+ ],
+ "add_rgb()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "add_rgb",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_csf()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_csf",
+   "class": 2,
+   "class_threshold": 0.5,
+   "cloth_resolution": 0.5,
+   "filter": [
+    ""
+   ],
+   "iterations": 500,
+   "output": "",
+   "slope_smooth": false,
+   "time_step": 0.65,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_csf(True, 0.4, 0.6, 1, 400, 0.5, 9, [\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_csf",
+   "class": 9,
+   "class_threshold": 0.4,
+   "cloth_resolution": 0.6,
+   "filter": [
+    "Z > 3"
+   ],
+   "iterations": 400,
+   "output": "",
+   "slope_smooth": true,
+   "time_step": 0.5,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ipf()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ipf",
+   "class": 18,
+   "filter": [],
+   "n": 0,
+   "output": "",
+   "radius": 1.0,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ipf(2.5, 3, 7)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ipf",
+   "class": 7,
+   "filter": [],
+   "n": 3,
+   "output": "",
+   "radius": 2.5,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ivf()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ivf",
+   "class": 18,
+   "filter": [
+    ""
+   ],
+   "n": 6,
+   "output": "",
+   "res_x": 5.0,
+   "res_y": 5.0,
+   "res_z": 5.0,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ivf(3.0, 4, 7)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ivf",
+   "class": 7,
+   "filter": [
+    ""
+   ],
+   "n": 4,
+   "output": "",
+   "res_x": 3.0,
+   "res_y": 3.0,
+   "res_z": 3.0,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ivf([3.0, 4.0, 5.0], 4, 7, [\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ivf",
+   "class": 7,
+   "filter": [
+    "Z > 3"
+   ],
+   "n": 4,
+   "output": "",
+   "res_x": 3.0,
+   "res_y": 4.0,
+   "res_z": 5.0,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ptd()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ptd",
+   "angle": 20.0,
+   "class": 2,
+   "distance": 3.0,
+   "filter": [
+    ""
+   ],
+   "max_iter": 50,
+   "output": "",
+   "res": 10.0,
+   "spacing": 0.25,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_ptd(20, 25, 2, 0.5, 9, [\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_ptd",
+   "angle": 25.0,
+   "class": 9,
+   "distance": 2.0,
+   "filter": [
+    "Z > 3"
+   ],
+   "max_iter": 50,
+   "output": "",
+   "res": 20.0,
+   "spacing": 0.5,
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_sor()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_sor",
+   "class": 18,
+   "filter": [],
+   "k": 8,
+   "m": 6,
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "classify_with_sor(10, 3, 7)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "classify_with_sor",
+   "class": 7,
+   "filter": [],
+   "k": 10,
+   "m": 3,
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "delete_points([\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "filter",
+   "filter": [
+    "Z > 3"
+   ],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "dsm(2, \"dsm.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "dsm.tif",
+   "res": 2.0,
+   "uid": "stage 2",
+   "window": 2.0
+  }
+ ],
+ "dtm(2, \"dtm.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    "Classification %in% 2 9"
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  },
+  {
+   "algoname": "rasterize",
+   "connect": "stage 2",
+   "filter": [],
+   "output": "dtm.tif",
+   "res": 2.0,
+   "uid": "stage 3"
+  }
+ ],
+ "edit_attribute([\"Z > 3\"], \"UserData\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "edit_attribute",
+   "attribute": "UserData",
+   "filter": [
+    "Z > 3"
+   ],
+   "output": "",
+   "uid": "stage 2",
+   "value": 0.0
+  }
+ ],
+ "edit_attribute([\"Z > 3\"], \"UserData\", 7)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "edit_attribute",
+   "attribute": "UserData",
+   "filter": [
+    "Z > 3"
+   ],
+   "output": "",
+   "uid": "stage 2",
+   "value": 7.0
+  }
+ ],
+ "filter_with_grid(2)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "filter_grid",
+   "filter": [
+    ""
+   ],
+   "operator": "min",
+   "output": "",
+   "res": 2.0,
+   "uid": "stage 2"
+  }
+ ],
+ "filter_with_grid(2, \"max\", [\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "filter_grid",
+   "filter": [
+    "Z > 3"
+   ],
+   "operator": "max",
+   "output": "",
+   "res": 2.0,
+   "uid": "stage 2"
+  }
+ ],
+ "fork": "8c03848801c27d5e662b1be04489755109c2c0f2",
+ "geometry_features(8, 0)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "svd",
+   "always_up": false,
+   "features": "",
+   "filter": [],
+   "k": 8,
+   "output": "",
+   "r": 0.0,
+   "uid": "stage 2"
+  }
+ ],
+ "geometry_features(8, 2.5, \"Ean\", True)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "svd",
+   "always_up": true,
+   "features": "Ean",
+   "filter": [],
+   "k": 8,
+   "output": "",
+   "r": 2.5,
+   "uid": "stage 2"
+  }
+ ],
+ "hull(\"hulls.geojson\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "hulls",
+   "filter": [],
+   "output": "hulls.geojson",
+   "uid": "stage 2"
+  }
+ ],
+ "hull()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "hulls",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "info()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "info",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "keep_attributes([\"Intensity\", \"gpstime\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "remove_attributes",
+   "filter": [],
+   "keep": [
+    "Intensity",
+    "gpstime"
+   ],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "keep_latest()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "keep_latest",
+   "filter": [
+    ""
+   ],
+   "output": "",
+   "res": 5.0,
+   "uid": "stage 2",
+   "use_attribute": "gpstime",
+   "window": 3600.0
+  }
+ ],
+ "keep_latest(2, 60, \"UserData\", [\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "keep_latest",
+   "filter": [
+    "Z > 3"
+   ],
+   "output": "",
+   "res": 2.0,
+   "uid": "stage 2",
+   "use_attribute": "UserData",
+   "window": 60.0
+  }
+ ],
+ "lasR": "c16f7aa913fdcdad23e0966850693570d5aaff7d",
+ "load_matrix([1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0, 0, 0, 1])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "load_matrix",
+   "check": true,
+   "filter": [],
+   "matrix": [
+    1.0,
+    0.0,
+    0.0,
+    5.0,
+    0.0,
+    1.0,
+    0.0,
+    6.0,
+    0.0,
+    0.0,
+    1.0,
+    7.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "load_matrix([2, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0, 0, 0, 1], False)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "load_matrix",
+   "check": false,
+   "filter": [],
+   "matrix": [
+    2.0,
+    0.0,
+    0.0,
+    5.0,
+    0.0,
+    1.0,
+    0.0,
+    6.0,
+    0.0,
+    0.0,
+    1.0,
+    7.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "load_raster(\"dtm.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "load_raster",
+   "band": 1,
+   "file": "dtm.tif",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "load_raster(\"dtm.tif\", 2)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "load_raster",
+   "band": 2,
+   "file": "dtm.tif",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "local_maximum(5)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "local_maximum",
+   "filter": [
+    ""
+   ],
+   "min_height": 2.0,
+   "output": "",
+   "record_attributes": false,
+   "store_in_attribute": "",
+   "uid": "stage 2",
+   "use_attribute": "Z",
+   "ws": 5.0
+  }
+ ],
+ "local_maximum(5, 3, [\"Z > 3\"], \"tops.geojson\", \"HAG\", True, \"top\", [3, 4, 5], 2, 1)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "local_maximum",
+   "filter": [
+    "Z > 3"
+   ],
+   "min_height": 3.0,
+   "output": "tops.geojson",
+   "record_attributes": true,
+   "store_in_attribute": "top",
+   "uid": "stage 2",
+   "use_attribute": "HAG",
+   "ws": 5.0,
+   "ws_lut": [
+    3.0,
+    4.0,
+    5.0
+   ],
+   "ws_lut_min": 2.0,
+   "ws_lut_step": 1.0
+  }
+ ],
+ "multichm()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "multichm",
+   "cover_min": -1.0,
+   "depth_max": 0.0,
+   "dist_2d": 3.0,
+   "dist_3d": 5.0,
+   "filter": [
+    ""
+   ],
+   "layer_thickness": 0.5,
+   "lit_union": false,
+   "min_height": 2.0,
+   "near_2d": 0.0,
+   "output": "",
+   "report": "z",
+   "res": 1.0,
+   "uid": "stage 2",
+   "use_max": false,
+   "ws": 3.0,
+   "zmin": 0.0,
+   "zmin_surface": 0.0
+  }
+ ],
+ "multichm(2, 5, 3, 0.4, 2, 4, True, [\"Z > 3\"], \"t.fgb\", [3, 4], 2, 1, 6, 1, 3, 4, True, 0.5, \"zrep\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "multichm",
+   "cover_min": 0.5,
+   "depth_max": 6.0,
+   "dist_2d": 2.0,
+   "dist_3d": 4.0,
+   "filter": [
+    "Z > 3"
+   ],
+   "layer_thickness": 0.4,
+   "lit_union": true,
+   "min_height": 3.0,
+   "near_2d": 1.0,
+   "output": "t.fgb",
+   "report": "zrep",
+   "res": 2.0,
+   "uid": "stage 2",
+   "use_max": true,
+   "ws": 5.0,
+   "ws_lut": [
+    3.0,
+    4.0
+   ],
+   "ws_lut_min": 2.0,
+   "ws_lut_step": 1.0,
+   "zmin": 3.0,
+   "zmin_surface": 4.0
+  }
+ ],
+ "nothing()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "nothing",
+   "filter": [],
+   "loop": false,
+   "output": "",
+   "read": false,
+   "stream": false,
+   "uid": "stage 2"
+  }
+ ],
+ "nothing(True, True, True)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "nothing",
+   "filter": [],
+   "loop": true,
+   "output": "",
+   "read": true,
+   "stream": true,
+   "uid": "stage 2"
+  }
+ ],
+ "rasterize(1, 2)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "filter": [
+    ""
+   ],
+   "method": [
+    "max"
+   ],
+   "output": "",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 2.0
+  }
+ ],
+ "rasterize(1, 2, [\"z_mean\", \"i_max\"], [\"Z > 3\"], \"chm.tif\", -1)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "rasterize",
+   "default_value": -1.0,
+   "filter": [
+    "Z > 3"
+   ],
+   "method": [
+    "z_mean",
+    "i_max"
+   ],
+   "output": "chm.tif",
+   "res": 1.0,
+   "uid": "stage 2",
+   "window": 2.0
+  }
+ ],
+ "reader_circles([1.5, 2], [3, 4], [5, 6], [\"Z > 3\"], \"xyz\", 0)": [
+  {
+   "algoname": "reader",
+   "filter": [
+    "Z > 3",
+    "-depth 0"
+   ],
+   "output": "",
+   "radius": [
+    5.0,
+    6.0
+   ],
+   "uid": "stage 1",
+   "xcenter": [
+    1.5,
+    2.0
+   ],
+   "ycenter": [
+    3.0,
+    4.0
+   ]
+  }
+ ],
+ "reader_circles([1.5, 2], [3, 4], [5])": [
+  {
+   "algoname": "reader",
+   "filter": [
+    ""
+   ],
+   "output": "",
+   "radius": [
+    5.0,
+    5.0
+   ],
+   "uid": "stage 1",
+   "xcenter": [
+    1.5,
+    2.0
+   ],
+   "ycenter": [
+    3.0,
+    4.0
+   ]
+  }
+ ],
+ "reader_coverage()": [
+  {
+   "algoname": "reader",
+   "filter": [
+    ""
+   ],
+   "output": "",
+   "uid": "stage 1"
+  }
+ ],
+ "reader_coverage([\"Classification == 2\", \"Z > 3\"], \"xyz\", 3)": [
+  {
+   "algoname": "reader",
+   "filter": [
+    "Classification == 2",
+    "Z > 3",
+    "-depth 3"
+   ],
+   "output": "",
+   "uid": "stage 1"
+  }
+ ],
+ "reader_polygons(\"POLYGON ((0 0, 9 0, 9 9, 0 0))\", [\"Z > 3\"], \"xyz\", 2)": [
+  {
+   "algoname": "reader",
+   "aoi": "POLYGON ((0 0, 9 0, 9 9, 0 0))",
+   "filter": [
+    "Z > 3",
+    "-depth 2"
+   ],
+   "output": "",
+   "uid": "stage 1",
+   "xmax": [
+    9.0
+   ],
+   "xmin": [
+    0.0
+   ],
+   "ymax": [
+    9.0
+   ],
+   "ymin": [
+    0.0
+   ]
+  }
+ ],
+ "reader_rectangles([1, 5], [2, 6], [3, 7], [4, 8], [\"Z > 3\"], \"xyz\", 2)": [
+  {
+   "algoname": "reader",
+   "filter": [
+    "Z > 3",
+    "-depth 2"
+   ],
+   "output": "",
+   "uid": "stage 1",
+   "xmax": [
+    3.0,
+    7.0
+   ],
+   "xmin": [
+    1.0,
+    5.0
+   ],
+   "ymax": [
+    4.0,
+    8.0
+   ],
+   "ymin": [
+    2.0,
+    6.0
+   ]
+  }
+ ],
+ "reader_rectangles([1], [2], [3], [4])": [
+  {
+   "algoname": "reader",
+   "filter": [
+    ""
+   ],
+   "output": "",
+   "uid": "stage 1",
+   "xmax": [
+    3.0
+   ],
+   "xmin": [
+    1.0
+   ],
+   "ymax": [
+    4.0
+   ],
+   "ymin": [
+    2.0
+   ]
+  }
+ ],
+ "remove_attribute(\"Intensity\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "remove_attribute",
+   "filter": [],
+   "name": "Intensity",
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "remove_attributes([\"Intensity\", \"gpstime\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "remove_attributes",
+   "filter": [],
+   "names": [
+    "Intensity",
+    "gpstime"
+   ],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "remove_rgb()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "remove_rgb",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "sampling_pixel()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sampling_pixel",
+   "filter": [
+    ""
+   ],
+   "method": "random",
+   "output": "",
+   "res": 2.0,
+   "shuffle_size": 2147483647,
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  }
+ ],
+ "sampling_pixel(3, [\"Z > 3\"], \"max\", \"Intensity\", 100)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sampling_pixel",
+   "filter": [
+    "Z > 3"
+   ],
+   "method": "max",
+   "output": "",
+   "res": 3.0,
+   "shuffle_size": 100,
+   "uid": "stage 2",
+   "use_attribute": "Intensity"
+  }
+ ],
+ "sampling_poisson()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sampling_poisson",
+   "distance": 2.0,
+   "filter": [
+    ""
+   ],
+   "output": "",
+   "shuffle_size": 2147483647,
+   "uid": "stage 2"
+  }
+ ],
+ "sampling_poisson(3, [\"Z > 3\"], 100)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sampling_poisson",
+   "distance": 3.0,
+   "filter": [
+    "Z > 3"
+   ],
+   "output": "",
+   "shuffle_size": 100,
+   "uid": "stage 2"
+  }
+ ],
+ "sampling_voxel()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sampling_voxel",
+   "filter": [
+    ""
+   ],
+   "method": "random",
+   "output": "",
+   "res": 2.0,
+   "shuffle_size": 2147483647,
+   "uid": "stage 2"
+  }
+ ],
+ "sampling_voxel(3, [\"Z > 3\"], \"random\", 100)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sampling_voxel",
+   "filter": [
+    "Z > 3"
+   ],
+   "method": "random",
+   "output": "",
+   "res": 3.0,
+   "shuffle_size": 100,
+   "uid": "stage 2"
+  }
+ ],
+ "set_crs(\"EPSG:26917\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "set_crs",
+   "epsg": 0,
+   "filter": [],
+   "output": "",
+   "uid": "stage 2",
+   "wkt": "EPSG:26917"
+  }
+ ],
+ "set_crs(26917)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "set_crs",
+   "epsg": 26917,
+   "filter": [],
+   "output": "",
+   "uid": "stage 2",
+   "wkt": ""
+  }
+ ],
+ "sort_points()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sort",
+   "filter": [],
+   "output": "",
+   "spatial": true,
+   "uid": "stage 2"
+  }
+ ],
+ "sort_points(False)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "sort",
+   "filter": [],
+   "output": "",
+   "spatial": false,
+   "uid": "stage 2"
+  }
+ ],
+ "spikefree()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "spikefree",
+   "filter": [
+    ""
+   ],
+   "freeze_distance": 1.0,
+   "height_buffer": 0.5,
+   "output": "",
+   "res": 0.5,
+   "uid": "stage 2"
+  }
+ ],
+ "spikefree(1, 2, 0.4, [\"Z > 3\"], \"chm.tif\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "spikefree",
+   "filter": [
+    "Z > 3"
+   ],
+   "freeze_distance": 2.0,
+   "height_buffer": 0.4,
+   "output": "chm.tif",
+   "res": 1.0,
+   "uid": "stage 2"
+  }
+ ],
+ "stop_if_chunk_id_below(3)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "stop_if",
+   "condition": "chunk_id_below",
+   "filter": [],
+   "index": 3,
+   "output": "",
+   "uid": "stage 2"
+  }
+ ],
+ "stop_if_outside(1, 2, 3, 4)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "stop_if",
+   "condition": "outside_bbox",
+   "filter": [],
+   "output": "",
+   "uid": "stage 2",
+   "xmax": 3.0,
+   "xmin": 1.0,
+   "ymax": 4.0,
+   "ymin": 2.0
+  }
+ ],
+ "summarise()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "summarise",
+   "filter": [
+    ""
+   ],
+   "iwbin": 50.0,
+   "output": "",
+   "uid": "stage 2",
+   "zwbin": 2.0
+  }
+ ],
+ "summarise(1, 10, [\"z_mean\", \"count\"], [\"Z > 3\"])": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "summarise",
+   "filter": [
+    "Z > 3"
+   ],
+   "iwbin": 10.0,
+   "metrics": [
+    "z_mean",
+    "count"
+   ],
+   "output": "",
+   "uid": "stage 2",
+   "zwbin": 1.0
+  }
+ ],
+ "transform_crs(\"EPSG:26917+5703\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "transform_crs",
+   "epsg": 0,
+   "filter": [],
+   "output": "",
+   "uid": "stage 2",
+   "wkt": "EPSG:26917+5703"
+  }
+ ],
+ "transform_crs(26917)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "transform_crs",
+   "epsg": 26917,
+   "filter": [],
+   "output": "",
+   "uid": "stage 2",
+   "wkt": ""
+  }
+ ],
+ "triangulate()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    ""
+   ],
+   "max_edge": 0.0,
+   "output": "",
+   "uid": "stage 2",
+   "use_attribute": "Z"
+  }
+ ],
+ "triangulate(50, [\"Z > 3\"], \"tin.geojson\", \"Intensity\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "triangulate",
+   "filter": [
+    "Z > 3"
+   ],
+   "max_edge": 50.0,
+   "output": "tin.geojson",
+   "uid": "stage 2",
+   "use_attribute": "Intensity"
+  }
+ ],
+ "write_copc(\"points.copc.laz\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "write_las",
+   "density": 256,
+   "filter": [
+    ""
+   ],
+   "keep_buffer": false,
+   "output": "points.copc.laz",
+   "uid": "stage 2"
+  }
+ ],
+ "write_copc(\"points.copc.laz\", [\"Z > 3\"], True, 5, \"normal\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "write_las",
+   "density": 128,
+   "filter": [
+    "Z > 3"
+   ],
+   "keep_buffer": true,
+   "max_depth": 5,
+   "output": "points.copc.laz",
+   "uid": "stage 2"
+  }
+ ],
+ "write_las(\"points.laz\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "write_las",
+   "filter": [
+    ""
+   ],
+   "keep_buffer": false,
+   "output": "points.laz",
+   "uid": "stage 2"
+  }
+ ],
+ "write_las(\"points.laz\", [\"Z > 3\"], True, 4, 6)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "write_las",
+   "filter": [
+    "Z > 3"
+   ],
+   "keep_buffer": true,
+   "output": "points.laz",
+   "pdrf": 6,
+   "uid": "stage 2",
+   "version": 4
+  }
+ ],
+ "write_lax()": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "write_lax",
+   "embedded": false,
+   "filter": [],
+   "output": "",
+   "overwrite": false,
+   "uid": "stage 2"
+  }
+ ],
+ "write_lax(True, True)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "algoname": "write_lax",
+   "embedded": true,
+   "filter": [],
+   "output": "",
+   "overwrite": true,
+   "uid": "stage 2"
+  }
+ ],
+ "write_vpc(\"points.vpc\")": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "absolute_path": false,
+   "algoname": "write_vpc",
+   "filter": [],
+   "output": "points.vpc",
+   "uid": "stage 2",
+   "use_gpstime": false
+  }
+ ],
+ "write_vpc(\"points.vpc\", True, True)": [
+  {
+   "algoname": "reader",
+   "filter": [],
+   "output": "",
+   "uid": "stage 1"
+  },
+  {
+   "absolute_path": true,
+   "algoname": "write_vpc",
+   "filter": [],
+   "output": "points.vpc",
+   "uid": "stage 2",
+   "use_gpstime": true
+  }
+ ]
+}

@@ -3025,6 +3025,9 @@ the outer edge.
 
 ## From R or Python
 
+The [Python package](../python/README.md) of lasrust has a function for each stage, with the
+names and the defaults of lasR's Python module. What follows is about lasR's own functions.
+
 The JSON of this reference is the format that lasR writes, for each run. In R
 its own function for that, which is not part of its documented interface, writes
 it without a run:

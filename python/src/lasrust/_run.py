@@ -71,9 +71,16 @@ def _c_text(value: bytes) -> bytes:
     return value
 
 
+def plain(value: Any) -> Any:
+    """What JSON has no word for: paths, and the numbers and arrays of NumPy."""
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    return os.fspath(value)
+
+
 def _open(pipeline: StrPath | Mapping[str, Any]) -> Pipeline:
     if isinstance(pipeline, Mapping):
-        text = json.dumps(pipeline, allow_nan=False, default=os.fspath)
+        text = json.dumps(pipeline, allow_nan=False, default=plain)
         handle = library.lasrust_pipeline_from_text(text.encode())
     else:
         handle = library.lasrust_pipeline_from_file(_c_text(os.fsencode(pipeline)))
@@ -91,7 +98,7 @@ def _open(pipeline: StrPath | Mapping[str, Any]) -> Pipeline:
 def _options(**options: Any) -> bytes:
     """By the names of the command line, as the library has them."""
     given = {name.replace("_", "-"): value for name, value in options.items() if value is not None}
-    return json.dumps(given, allow_nan=False, default=os.fspath).encode()
+    return json.dumps(given, allow_nan=False, default=plain).encode()
 
 
 def _follow(run: Run, on_event: Callable[[Event], object]) -> None:
@@ -236,7 +243,17 @@ def plan(
         opened.close()
 
 
-def info(sources: StrPath | Iterable[StrPath]) -> dict[str, Any]:
+def describe(pipeline: StrPath | Mapping[str, Any]) -> dict[str, Any]:
+    """The stages of a pipeline, what it needs and its warnings: pipeline.schema.json."""
+    opened = _open(pipeline)
+    try:
+        said: dict[str, Any] = _json(library.lasrust_pipeline_describe(opened))
+        return said
+    finally:
+        opened.close()
+
+
+def headers(sources: StrPath | Iterable[StrPath]) -> dict[str, Any]:
     """What the headers of files, directories, virtual point clouds and EPT datasets say,
     here or on a server, as a dict. When one cannot be read it raises a RunError whose
     `result` has the others."""
