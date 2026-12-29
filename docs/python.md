@@ -142,7 +142,7 @@ dict. A pipeline writes it too:
 ```python
 pipeline.set_files("tiles/")
 pipeline.write_json("pipeline.json")
-result = lasrust.run("pipeline.json", threads=4)
+result = lasrust.run("pipeline.json", threads=2)
 ```
 
 ## From pylasr
