@@ -11,6 +11,9 @@ mod flatgeobuf;
 #[path = "../../../../fuzz/src/flatgeobuf.rs"]
 #[allow(dead_code)]
 mod fuzz_flatgeobuf;
+#[path = "../../../../fuzz/src/geopackage.rs"]
+#[allow(dead_code)]
+mod fuzz_geopackage;
 #[path = "../../../lasrust-io/tests/golden/mod.rs"]
 mod golden;
 mod hulls;
@@ -697,9 +700,11 @@ fn a_stage_says_what_writing_takes() {
     }
     let of_chunks = needs("*_t.geojson", Numbers::None);
     assert!(of_chunks.run == 0 && of_chunks.chunk >= 1 << 20);
-    // What the end of a FlatGeobuf file takes: that of the run once nothing waits any more.
+    // What the end of a FlatGeobuf or GeoPackage file takes: that of the run once nothing waits any more.
     let more = |name: &str, numbers| {
-        let [text, binary] = ["geojson", "fgb"].map(|end| needs(&format!("{name}.{end}"), numbers));
+        let ends = ["geojson", "fgb", "gpkg"];
+        let [text, binary, tables] = ends.map(|end| needs(&format!("{name}.{end}"), numbers));
+        assert_eq!([tables.run, tables.chunk], [binary.run, binary.chunk]);
         [binary.run - text.run, binary.chunk - text.chunk]
     };
     assert_eq!(more("all", Numbers::OfRun), [0, 0]);
@@ -711,15 +716,15 @@ fn a_stage_says_what_writing_takes() {
 #[test]
 fn a_run_with_another_format_has_no_plan() {
     let dir = Dir::new();
-    let trees = json!([{"algoname": "local_maximum", "ws": 5, "output": dir.text("a.gpkg")}]);
+    let trees = json!([{"algoname": "local_maximum", "ws": 5, "output": dir.text("a.shp")}]);
     let input = Input::new(&[data("synthetic/edges/tiles")], &json!({}), &trees);
     let error = input.try_plan().err().unwrap().to_string();
-    assert!(error.contains(".gpkg is no format"), "{error}");
+    assert!(error.contains(".shp is no format"), "{error}");
 }
 
 #[test]
 fn another_format_is_refused_with_the_list() {
-    for (name, says) in [("a.gpkg", ".gpkg is no format"), ("a", "no extension")] {
+    for (name, says) in [("a.shp", ".shp is no format"), ("a", "no extension")] {
         let dir = Dir::new();
         let stages = writer(&dir, name);
         let input = Input::new(&[data("synthetic/edges/tiles")], &json!({}), &stages);
@@ -729,7 +734,7 @@ fn another_format_is_refused_with_the_list() {
         let error = made.err().unwrap().to_string();
         assert!(error.contains(says), "{error}");
         assert!(
-            error.contains("write .geojson (GeoJSON) or .fgb (FlatGeobuf)"),
+            error.contains("write .geojson (GeoJSON), .fgb (FlatGeobuf) or .gpkg (GeoPackage)"),
             "{error}"
         );
     }

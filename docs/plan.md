@@ -1908,7 +1908,7 @@ files, run with lasrust (User, 2026-12-29).
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P9-1 | `callback`: the points of each chunk for the caller, in the library, the C interface and Python | ST-44, BN-6, BN-7, BN-10 | The values are those of the file, for every attribute, chunk and number of threads; a run is stopped, waited for and freed while the caller has points; the function of a script that asks for the GPS time works as it stands. *Built* |
-| P9-2 | Vector files as GeoPackage | IO-61 | The numbers of the trees are the identifiers of the features; GDAL and SQLite read the files, and find no fault |
+| P9-2 | Vector files as GeoPackage | IO-61, IO-72 | The numbers of the trees are the identifiers of the features; GDAL and SQLite read the files, and find no fault. *Built* |
 
 **Exit.** Both are built, the nightly run passes, and version 0.4.0 is published.
 
@@ -1958,8 +1958,9 @@ exits.
 | IO-55, IO-56, IO-58 | P2b-2 |
 | IO-57 | P2b-1a, P2b-1b |
 | IO-59 | P3a-3 |
-| IO-61, IO-62 | P4a-1; in the engine P4b-2; `.fgb`: P5b-1 |
+| IO-61, IO-62 | P4a-1; in the engine P4b-2; `.fgb`: P5b-1; `.gpkg`: P9-2 |
 | IO-70 | P5b-1 |
+| IO-72 | P9-2 |
 | IO-71 | P5b-2: `an_index_is_that_of_lasr` and the others of `lax/writer.rs` in `lasrust-io`. Against lasR's index it compares one small file, and two benchmark tiles in a release build where they are, so not in the nightly job |
 | EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, P3a-2 |
 | EN-10 to EN-16 | P2a-3 |

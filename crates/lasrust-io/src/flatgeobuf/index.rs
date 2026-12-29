@@ -8,17 +8,15 @@
 //! those runs. The nodes of all levels are written side by side as the merge goes on.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 
 use super::join;
+use crate::runs::Record;
 
 /// The children of a node, the number of all writers.
 pub(super) const NODE: u64 = 16;
 /// The bytes of a node: its box, and where its feature or first child is.
 const NODE_BYTES: u64 = 40;
-/// The bytes of an [`Item`] in a run.
-const ITEM_BYTES: usize = 48;
 /// The nodes of a level wait until they are as many bytes.
 const LEVEL: usize = 64 << 10;
 
@@ -36,8 +34,11 @@ pub(super) struct Item {
     pub(super) hilbert: u32,
 }
 
-impl Item {
-    fn key(&self) -> (Reverse<u32>, u64) {
+impl Record for Item {
+    const BYTES: usize = 48;
+    type Key = (Reverse<u32>, u64);
+
+    fn key(&self) -> Self::Key {
         (Reverse(self.hilbert), self.at)
     }
 
@@ -119,174 +120,6 @@ pub(super) fn hilbert(of: &Bounds, extent: &Bounds) -> u32 {
         (65535.0 * middle / (extent[i + 2] - extent[i])).floor() as u32
     });
     curve(x.min(65535), y.min(65535))
-}
-
-/// Items in their order, from memory or from runs of a scratch file.
-pub(super) enum Sorted {
-    Held(std::vec::IntoIter<Item>),
-    Merged(Merge),
-}
-
-impl Sorted {
-    /// The next item. `scratch` holds the runs.
-    pub(super) fn next(&mut self, scratch: &mut (impl Read + Seek)) -> io::Result<Option<Item>> {
-        match self {
-            Self::Held(items) => Ok(items.next()),
-            Self::Merged(merge) => merge.next(scratch),
-        }
-    }
-}
-
-/// Collects items, and writes them out in sorted runs when they are too many.
-pub(super) struct Sorter {
-    items: Vec<Item>,
-    most: usize,
-    /// Where each run starts, and its items.
-    runs: Vec<(u64, u64)>,
-    /// Where the next run goes.
-    end: u64,
-}
-
-impl Sorter {
-    /// Room for `count` items in at most `memory` bytes; runs go to `end` of the
-    /// scratch file.
-    pub(super) fn new(count: u64, memory: usize, end: u64) -> Self {
-        let most = (memory / ITEM_BYTES).max(1);
-        Self {
-            items: Vec::with_capacity(usize::try_from(count).map_or(most, |n| n.min(most))),
-            most,
-            runs: Vec::new(),
-            end,
-        }
-    }
-
-    pub(super) fn is_full(&self) -> bool {
-        self.items.len() == self.most
-    }
-
-    pub(super) fn push(&mut self, item: Item) {
-        self.items.push(item);
-    }
-
-    /// Writes what is held as a run.
-    pub(super) fn write_run(&mut self, scratch: &mut (impl Write + Seek)) -> io::Result<()> {
-        self.items.sort_unstable_by_key(Item::key);
-        scratch.seek(SeekFrom::Start(self.end))?;
-        let mut bytes = Vec::with_capacity(LEVEL);
-        for items in self.items.chunks(LEVEL / ITEM_BYTES) {
-            bytes.clear();
-            items.iter().for_each(|item| item.write(&mut bytes));
-            scratch.write_all(&bytes)?;
-        }
-        let count = self.items.len() as u64;
-        self.runs.push((self.end, count));
-        self.end += count * ITEM_BYTES as u64;
-        self.items.clear();
-        Ok(())
-    }
-
-    /// The items in their order, with `memory` for reading the runs.
-    pub(super) fn sorted(
-        mut self,
-        memory: usize,
-        scratch: &mut (impl Read + Write + Seek),
-    ) -> io::Result<Sorted> {
-        if self.runs.is_empty() {
-            self.items.sort_unstable_by_key(Item::key);
-            return Ok(Sorted::Held(self.items.into_iter()));
-        }
-        if !self.items.is_empty() {
-            self.write_run(scratch)?;
-        }
-        drop(self.items);
-        let each = (memory / self.runs.len() / ITEM_BYTES).max(1) * ITEM_BYTES;
-        let mut merge = Merge {
-            runs: Vec::with_capacity(self.runs.len()),
-            first: BinaryHeap::with_capacity(self.runs.len()),
-        };
-        for (at, count) in self.runs {
-            let mut run = Run {
-                at,
-                left: count,
-                bytes: vec![0; each],
-                next: each,
-            };
-            let item = run.next(scratch)?.expect("a run has an item");
-            merge.first.push(Reverse(First(item, merge.runs.len())));
-            merge.runs.push(run);
-        }
-        Ok(Sorted::Merged(merge))
-    }
-}
-
-/// A run that is being read.
-struct Run {
-    at: u64,
-    /// The items that were not read from the file.
-    left: u64,
-    bytes: Vec<u8>,
-    /// Where in `bytes` the next item is.
-    next: usize,
-}
-
-impl Run {
-    fn next(&mut self, scratch: &mut (impl Read + Seek)) -> io::Result<Option<Item>> {
-        if self.next == self.bytes.len() {
-            if self.left == 0 {
-                return Ok(None);
-            }
-            let items = self.left.min((self.bytes.len() / ITEM_BYTES) as u64);
-            self.bytes.truncate(items as usize * ITEM_BYTES);
-            scratch.seek(SeekFrom::Start(self.at))?;
-            scratch.read_exact(&mut self.bytes)?;
-            self.at += self.bytes.len() as u64;
-            self.left -= items;
-            self.next = 0;
-        }
-        let item = Item::read(&self.bytes[self.next..]);
-        self.next += ITEM_BYTES;
-        Ok(Some(item))
-    }
-}
-
-/// The first item that a run still has, and the run.
-struct First(Item, usize);
-
-impl Ord for First {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.key().cmp(&other.0.key())
-    }
-}
-
-impl PartialOrd for First {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for First {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.key() == other.0.key()
-    }
-}
-
-impl Eq for First {}
-
-pub(super) struct Merge {
-    runs: Vec<Run>,
-    first: BinaryHeap<Reverse<First>>,
-}
-
-impl Merge {
-    fn next(&mut self, scratch: &mut (impl Read + Seek)) -> io::Result<Option<Item>> {
-        let Some(Reverse(First(item, run))) = self.first.pop() else {
-            return Ok(None);
-        };
-        if let Some(next) = self.runs[run].next(scratch)? {
-            self.first.push(Reverse(First(next, run)));
-        }
-        Ok(Some(item))
-    }
 }
 
 /// The nodes of each level of a tree, from the features up to the root.

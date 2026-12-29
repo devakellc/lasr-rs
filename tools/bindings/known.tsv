@@ -31,7 +31,7 @@ test-callback.R	callback without ouput and multiple file	aside
 test-callback.R	callback works if all the points are not exposed	aside		
 test-callback.R	callback works with default args	aside		
 test-callback.R	callback works with many args	aside		
-test-chunk.R	processing by chunks works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans1$local_maximum) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 2 `expected`: 297 1
+test-chunk.R	processing by chunks works	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans1$local_maximum) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
 test-classify_noise.R	classify noise with ipf fails if r < 0	builds		
 test-classify_noise.R	classify noise with ipf works	differs	V305: lasR looks as far as the root of the radius; a radius of 2 here gives its counts for 4	ans$npoints_per_class (`actual`) not equal to c(`1` = 60267, `2` = 7954, `9` = 3889, `18` = 1293) (`expected`). `actual`: 61332 8159 3897 15 `expected`: 60267 7954 3889 1293 | ans$npoints_per_class (`actual`) not equal to c(`1` = 56907, `2` = 7365, `9` = 3860, `18` = 5271) (`expected`). `actual`: 61313 8158 3897 35 `expected`: 56907 7365 3860 5271 | said: warning: stage 3, 'classify_with_ipf' looks for neighbours within its `radius`, 4, where lasR looks within the square root of the number: what lasR finds with 4 is found here with 2
 test-classify_noise.R	classify noise with ivf support filter	pass		
@@ -56,7 +56,7 @@ test-copc.R	works with COPC	pass	no value: that no warning comes
 test-copc.R	works with COPC #2	pass	no value: that no error comes	
 test-cppapi.R	test1 works	builds		
 test-cppapi.R	test2 works	builds		
-test-crs.R	Object are assigned a CRS	gpkg:pass		
+test-crs.R	Object are assigned a CRS	pass		
 test-crs.R	an invalid CRS does not silence the GDAL error messages	skipped	a gap of the front end: messages of GDAL come to R only from lasR's own library	Reason: the GDAL errors raised by lasR are not reported to R
 test-crs.R	set_crs fails with invalid epsg	text	EPSG code 12 is not in the EPSG table	another text: error: stage 3, 'set_crs': EPSG code 12 is not in the EPSG table of lasrust, which has no vertical CRS: give the WKT of the CRS (the test wants 'crs not found')
 test-crs.R	set_crs fails with invalid wkt	text	malformed WKT at byte 3	another text: error: stage 3, 'set_crs': malformed WKT at byte 3: an opening bracket was expected (the test wants 'WKT string')
@@ -89,10 +89,10 @@ test-focal.R	focal works	pass
 test-focal.R	focal works with 1 pixel	pass		
 test-focal.R	focal works with multibands	pass		
 test-gdaldataset.R	fails if wrong extension	text	a raster is a GeoTIFF, so '<name>.bla' must end in .tif	another text: error: stage 3, 'rasterize': a raster is a GeoTIFF, so '<tmp>/file.bla' must end in .tif or .tiff, or in .vrt for a VRT of one for each chunk (the test wants 'file extension 'bla' not registered in the database') | another text: error: stage 3, 'rasterize': a raster is a GeoTIFF, so '< ... (426 characters, 3a1970a52ca10731)
-test-hulls.R	hulls replaces tags in the file name	gpkg:pass		
+test-hulls.R	hulls replaces tags in the file name	pass		
 test-hulls.R	hulls works with complex shapes	lasr	skip: Reason: Complex shapes for triangulation hulls not supported	Reason: Complex shapes for triangulation hulls not supported
-test-hulls.R	hulls works with multiple file and a buffer	gpkg:pass		
-test-hulls.R	hulls works with multiple files	gpkg:pass		
+test-hulls.R	hulls works with multiple file and a buffer	pass		
+test-hulls.R	hulls works with multiple files	pass		
 test-hulls.R	hulls works with triangulation	lasr	the image: its sf has no st_exterior_ring, which the test calls	ERROR Error: 'st_exterior_ring' is not an exported object from 'namespace:sf'
 test-lidR-compatibility.R	lasR supports a LAS from lidR	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
 test-lidR-compatibility.R	lasR supports a LAScatalog from lidR	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
@@ -100,20 +100,20 @@ test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for	anothe
 test-load.R	load raster works	pass		
 test-local_maximum.R	.build_ws_lut handles scalar, function, and bad input	builds		
 test-local_maximum.R	local maximum can flag the points	differs	V380: 2 of 177 tops	sum(res$UserData) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177 | sum(res$lm) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177 | said: error: stage 3, 'local_maximum', on the points of /opt/lasr/rlib/lasR/extdata/MixedConifer.las: the points have no attribute 'lm'
-test-local_maximum.R	local maximum does not confuse points with negative stored Y	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 2 `expected`: 297 1
-test-local_maximum.R	local maximum records use_attribute as a vector field	gpkg:pass		
-test-local_maximum.R	local maximum works	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 7 `expected`: 297 6 | dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 2 `expected`: 297 1
-test-local_maximum.R	local maximum works with a raster	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of both rasters agree within 1e-4; V475: the attribute `id` is one column more	dim(ans[[2]]) (`actual`) not equal to c(258L, 1L) (`expected`). `actual`: 256 2 `expected`: 258 1 | dim(ans[[4]]) (`actual`) not equal to c(220L, 1L) (`expected`). `actual`: 206 2 `expected`: 220 1
-test-local_maximum.R	local maximum works with a raster with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of the raster agree within 1e-4	nrow(u$local_maximum) (`actual`) not equal to 2099L (`expected`). `actual`: 2093 `expected`: 2099
-test-local_maximum.R	local maximum works with deleted points	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177
-test-local_maximum.R	local maximum works with extra bytes	gpkg:pass		warning: stage 3, 'local_maximum': <tmp>/0/file.geojson: its CRS is not written, because it has no EPSG code: GDAL and other programs take the coordinates of a GeoJSON file without a CRS for longitude and latitude of WGS 84
-test-local_maximum.R	local maximum works with multiple files	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(2234, 6) (`expected`). `actual`: 2230 7 `expected`: 2234 6
-test-local_maximum.R	local maximum works with wildcard (#62)	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window; V475: the attribute `id` is one column more	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 7 `expected`: 297 6
-test-local_maximum.R	variable window function detects tree tops	gpkg:pass		
+test-local_maximum.R	local maximum does not confuse points with negative stored Y	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
+test-local_maximum.R	local maximum records use_attribute as a vector field	pass		
+test-local_maximum.R	local maximum works	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 6 `expected`: 297 6 | dim(ans) (`actual`) not equal to c(297, 1) (`expected`). `actual`: 294 1 `expected`: 297 1
+test-local_maximum.R	local maximum works with a raster	differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of both rasters agree within 1e-4	dim(ans[[2]]) (`actual`) not equal to c(258L, 1L) (`expected`). `actual`: 256 1 `expected`: 258 1 | dim(ans[[4]]) (`actual`) not equal to c(220L, 1L) (`expected`). `actual`: 206 1 `expected`: 220 1
+test-local_maximum.R	local maximum works with a raster with multiple files	differs	V380: of the tops that lasR has beside ours each has an equal value in its window; the cells of the raster agree within 1e-4	nrow(u$local_maximum) (`actual`) not equal to 2099L (`expected`). `actual`: 2093 `expected`: 2099
+test-local_maximum.R	local maximum works with deleted points	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans) (`actual`) not equal to 177 (`expected`). `actual`: 175 `expected`: 177
+test-local_maximum.R	local maximum works with extra bytes	pass		
+test-local_maximum.R	local maximum works with multiple files	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(2234, 6) (`expected`). `actual`: 2230 6 `expected`: 2234 6
+test-local_maximum.R	local maximum works with wildcard (#62)	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	dim(ans) (`actual`) not equal to c(297, 6) (`expected`). `actual`: 294 6 `expected`: 297 6
+test-local_maximum.R	variable window function detects tree tops	pass		
 test-local_maximum.R	variable window roughly matches lidR lmf	lasr	skip: Reason: lidR cannot be loaded	Reason: lidR cannot be loaded
 test-local_maximum.R	variable window sets the tile buffer from the widest window	builds		
 test-local_maximum.R	variable window with a constant function equals scalar ws	lasr	at times: lasR gives other tops from run to run, as V380 tells of several threads	
-test-local_maximum.R	variable window works on a raster	gpkg:pass		
+test-local_maximum.R	variable window works on a raster	pass		
 test-metric_engine.R	metric_engine with summarise with multiple file	pass		
 test-metric_engine.R	metric_engine works	pass		warning: the points have no attribute 'R'; it reads as 0 | warning: the points have no attribute 'B'; it reads as 0
 test-metric_engine.R	metric_engine works with extrabyte	pass		
@@ -122,8 +122,8 @@ test-miscellaneous.R	.onLoad	builds
 test-miscellaneous.R	empty folder #160	text	there is nothing to read: the inputs hold no LAS or LAZ file	another text: error: cannot build the catalog: there is nothing to read: the inputs hold no LAS or LAZ file (the test wants 'There is no file to read')
 test-miscellaneous.R	miscellaneous	builds		
 test-miscellaneous.R	temp files	builds		
-test-neighborhood_metrics.R	neighborhood metrics works	gpkg:differs	V475: the attribute `id` is one column more	names(nn) (`actual`) not equal to c("i_mean", "count", "geom") (`expected`). `actual`: "i_mean" "count" "id" "geom" `expected`: "i_mean" "count" "geom"
-test-noprocess.R	it is possible to flag some files for not being processed	gpkg:pass		
+test-neighborhood_metrics.R	neighborhood metrics works	pass		
+test-noprocess.R	it is possible to flag some files for not being processed	pass		
 test-noprocess.R	the file not processed is used as buffer	aside		
 test-openmp.R	set_strategy works	builds		
 test-openmp.R	thread tools work	builds		
@@ -138,11 +138,11 @@ test-parallel_read.R	parallel decoding returns the same points in the same order
 test-parallel_read.R	parallel decoding returns the same points in the same order (LAZ)	aside		
 test-parallel_read.R	parallel decoding works with several files and a buffer	pass		
 test-parallel_read.R	the reader uses threads with concurrent-points only	differs	it looks for a message of lasR on the threads that decode; lasrust says none	any(grepl("Decoding with 2 threads", x)) is not TRUE `actual`: FALSE `expected`: TRUE
-test-pipelines.R	buffer tiles	gpkg:pass		
+test-pipelines.R	buffer tiles	pass		
 test-pipelines.R	independent_files processes overlapping files separately	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-pipelines.R	normalize & dtm	pass		
 test-pipelines.R	pipleline info works	builds		
-test-pipelines.R	processor does not fails without reader	gpkg:differs	V474: `hulls` needs no point and can come before the reader; `local_maximum` there is refused in other words (D402)	another text: error: stage 2, 'local_maximum': it needs points, and no reader comes before it (the test wants 'not preceded by a reader stage') | no error, and the test wants 'A 'reader' stage is missing or is at an incorrect position in the pipeline'
+test-pipelines.R	processor does not fails without reader	differs	V474: `hulls` needs no point and can come before the reader; `local_maximum` there is refused in other words (D402)	another text: error: stage 2, 'local_maximum': it needs points, and no reader comes before it (the test wants 'not preceded by a reader stage') | no error, and the test wants 'A 'reader' stage is missing or is at an incorrect position in the pipeline'
 test-pits_fill.R	pits filling works (no streaming)	pass		
 test-pits_fill.R	pits filling works with multiple files	differs	V296: lasR's noise makes the triangulation anew in every run, so that two runs of lasR differ in 2,446 cells here; ours differs from one in 2,740, and one more cell has data	mean(chm[], na.rm = T) (`actual`) not equal to 334.963 (`expected`). `actual`: 334.963 `expected`: 334.963 | mean(sto[], na.rm = T) (`actual`) not equal to 334.995 (`expected`). `actual`: 334.996 `expected`: 334.995 | sum(is.na(sto[])) (`actual`) not equal to 88555L (`expected`). `actual`: 88554 `expected`: 88555 | said: warning: stage 5, 'pit_fill': points that their chunks did not read could change cells of the raster: 95382 with a value, 73252 without one; each chunk read the points up to 31.75 around it, and a `buffer` wider than the gaps in the points helps, but not everywhere at the outer edge of all points
 test-print.R	convenient filters work	builds		
@@ -184,7 +184,7 @@ test-reader_dataframe.R	reader_dataframe works with RGB	refused:data_frame		`obj
 test-reader_dataframe.R	reader_dataframe works with extrabytes	refused:data_frame		`object` threw an unexpected error. Message: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
 test-reader_las.R	raw bytes and deprecated extra bytes do not shift the following attributes (#320)	pass		
 test-reader_las.R	read_las works (in memory)	pass		
-test-reader_las.R	reader can read a folder	gpkg:pass		
+test-reader_las.R	reader can read a folder	pass		
 test-reader_las.R	reader does not segfault on a malformed Extra Bytes VLR (#117)	aside		
 test-reader_las.R	reader fails if file does not exist	text	cannot open missin.las: No such file or directory	another text: error: cannot open missin.las: No such file or directory (os error 2) (the test wants 'File not found') | another text: error: cannot read /opt/lasr/rlib/lasR/extdata/bcts/bcts.gpkg: an input is a .las, .laz or .vpc file, a directory or an ept.json (the test wants 'Unknown file type')  ... (538 characters, b6eaf593fb38a9b3)
 test-reader_las.R	reader works with multiple files	differs	D73: the same file given twice is refused	`object` threw an unexpected error. Message: error: cannot build the catalog: /opt/lasr/rlib/lasR/extdata/Example.las is given twice, and its points would count twice Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'u' not found
@@ -198,7 +198,7 @@ test-reader_pcd.R	reader_pcd works (ascii in memory)	refused:pcd		ERROR Error: e
 test-reader_pcd.R	reader_pcd works (binary in memory)	refused:pcd		ERROR Error: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json
 test-reader_pcd.R	reader_pcd works (binary in memory) #2	aside		
 test-reader_pcd.R	reader_pcd works (binary streamable)	refused:pcd		ERROR Error: error: cannot read /opt/lasr/rlib/lasR/extdata/pcd_binary.pcd: an input is a .las, .laz or .vpc file, a directory or an ept.json
-test-region_growing.R	growing region works	gpkg:differs	V380: the 46 cells that differ are of the crowns of two tops that are not here	sum(!is.na(trees[])) (`actual`) not equal to 5967L (`expected`). `actual`: 5962 `expected`: 5967 | said: warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
+test-region_growing.R	growing region works	differs	V380: the 46 cells that differ are of the crowns of two tops that are not here	sum(!is.na(trees[])) (`actual`) not equal to 5967L (`expected`). `actual`: 5962 `expected`: 5967 | said: warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
 test-region_growing.R	growing region works with multiple files	lasr	lasR leaves 15,999 cells empty in this image. V380: the 69 cells that differ from it are within 5 m of a missing top	length(unique(u$region_growing[])) (`actual`) not equal to 2235L (`expected`). `actual`: 2231 `expected`: 2235 | nrow(u$local_maximum) is not more than 2234L. Difference: -4 | sum(is.na(u$region_growing[])) (`actual`) not equal to 15996L (`expected`). `actual`: 16018 `expected`: 15996 | said: warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
 test-remote.R	Build a VPC file from remote file	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho	ERROR Error: error: the request for bytes 0-65535 of https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz failed: the name of the host could not be resolved (6 attempts)
 test-remote.R	Spatial query from remote copc file	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho	ERROR Error: error: the request for bytes 0-65535 of https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz failed: the name of the host could not be resolved (6 attempts)
@@ -230,7 +230,7 @@ test-sort_points.R	sort works	pass	no value: that no error comes
 test-spikefree.R	Spikefree works	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 1027 (`expected`). `actual`: 1035 `expected`: 1027
 test-spikefree.R	Spikefree works with a filter	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 24822 (`expected`). `actual`: 24830 `expected`: 24822
 test-spikefree.R	Spikefree works with a filter #2	differs	V341: 8 of 401 cells on the outline of the points have a value in lasR and none here (D421); V323: the order of points of equal height	sum(is.na(ans[])) (`actual`) not equal to 1027 (`expected`). `actual`: 1035 `expected`: 1027
-test-stop_if.R	stop_if works	gpkg:pass		
+test-stop_if.R	stop_if works	pass		
 test-summarise.R	summarise returns one row per chunk when a chunk is emptied (#249)	pass		
 test-summarise.R	summary area ignores circles north or south of the coverage but within the buffer	pass		
 test-summarise.R	summary area ignores queries outside the coverage but within the buffer	pass		
@@ -264,16 +264,16 @@ test-transform_with.R	tw rejects an unsupported operator	text	D402	another text:
 test-transform_with.R	tw with a raster extrapolates nodata with the nearest valid cell (#270)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-transform_with.R	tw with a triangulation extrapolates with the nearest ground point (#270)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-transform_with.R	tw with max_edge keeps the holes but extrapolates outside the hull (#270)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
-test-transform_with.R	tw with operator '=' stores raster value as-is into a per-point attribute	gpkg:pass		warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
+test-transform_with.R	tw with operator '=' stores raster value as-is into a per-point attribute	pass		warning: stage 5, 'region_growing': the crowns grow in the raster of `connect1`, but the trees of `connect2` were found in the points
 test-triangulation.R	interpolation fails with 0 points	pass		warning: stage 4, 'transform_with': 73403 points of chunk Topography, where there is no point to triangulate, are deleted | warning: stage 3, 'triangulate': there is no triangle in the whole run, and stage 4, 'rasterize', gets nothing: no point meets its `filter`, 'Classification %in% 24'; `npoints_per_class` of `summarise` says which classes the points have
 test-triangulation.R	interpolation ignores degenerated triangles on collinear hull edges (#355)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
-test-triangulation.R	triangulate works	gpkg:pass		
+test-triangulation.R	triangulate works	pass		
 test-triangulation.R	triangulate works with gpstime	differs	FX-9: `-drop_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-triangulation.R	triangulate works with intensity	differs	FX-9: `-drop_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-triangulation.R	triangulate works with multiple files	differs	FX-9: `-drop_random_fraction` is refused	ERROR Error: error: stage 2, 'reader': `filter`: the reader flag '-drop_random_fraction' is not supported: it draws random numbers, and the points kept would change from run to run
 test-visual-programming.R	drawflow pipelines works	differs	Drawflow documents are refused by name (1.2)	ERROR Error: error: cannot read the pipeline: Drawflow documents are not supported
 test-vpc.R	vpc reader fails	text	it is not JSON	another text: error: cannot read <tmp>/file.vpc: it is not JSON: EOF while parsing a value at line 1 column 0 (the test wants 'JSON parsing error')
-test-vpc.R	vpc reader works	gpkg:pass		
+test-vpc.R	vpc reader works	pass		
 test-vpc.R	vpc writer does not uses GPS time	pass	no value: that no error comes	warning: stage 3, 'write_vpc': 1 of 1 files have no adjusted standard GPS times, and are listed with the date of their header
 test-vpc.R	vpc writer fails without CRS	text	it has no CRS that is known	another text: error: stage 3, 'write_vpc': /opt/lasr/rlib/lasR/extdata/nocrs.las: it has no CRS that is known, and a virtual point cloud needs one: give it with a `set_crs` before the stage (the test wants 'Invalid CRS. Cannot write a VPC file')
 test-vpc.R	vpc writer uses GPS time	pass		
@@ -283,8 +283,8 @@ test-vrt.R	a .vrt output works for a raster stage that needs a buffer	differs	D3
 test-vrt.R	a .vrt output works with files processed in parallel	differs	V21, D266: a point on the south edge of a tile is in the cell below in one file, and in the last row of its tile in the VRT	terra::values(ans[[1]]) (`actual`) not equal to terra::values(ans[[2]]) (`expected`). actual vs expected [,1] actual[45451, ] 359.23 actual[45452, ] 359.66 actual[45453, ] 359.19 - actual[45454, ] 359.17 + expected[45454, ] 359.48 actual[45455, ] 358.45 actual[45456, ] 358.86 actual[45457, ] 359.21  ... (1962 characters, 4fe046fe5eb8eb0f)
 test-vrt.R	a .vrt output writes one file per chunk combined into a VRT	differs	V21, D266: a point on the south edge of a tile is in the cell below in one file, and in the last row of its tile in the VRT	terra::values(v) (`actual`) not equal to terra::values(ans[[2]]) (`expected`). actual vs expected [,1] [,2] actual[45355, ] 365.20 385.60 actual[45356, ] 365.84 385.13 actual[45357, ] 366.36 376.92 - actual[45358, ] 366.89 374.73 + expected[45358, ] 366.89 374.48 actual[45359, ] 365.14 375.75 actual ... (6767 characters, 3874e7558039adf4)
 test-vrt.R	two VRTs in the same folder do not overwrite each other	pass		
-test-withheld.R	stages are skipping withhelded points (2) (batch)	gpkg:differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans$local_maximum) (`actual`) not equal to 1516L (`expected`). `actual`: 1515 `expected`: 1516
-test-withheld.R	stages are skipping withhelded points (batch)	gpkg:pass		
+test-withheld.R	stages are skipping withhelded points (2) (batch)	differs	V380: of the tops that lasR has beside ours each has an equal value in its window	nrow(ans$local_maximum) (`actual`) not equal to 1516L (`expected`). `actual`: 1515 `expected`: 1516
+test-withheld.R	stages are skipping withhelded points (batch)	pass		
 test-withheld.R	stages are skipping withhelded points (streaming)	pass		
 test-writelas.R	Cannot overwrite processed file	text	it is there and cannot be replaced	another text: error: stage 4, 'write_las': cannot write '/opt/lasr/rlib/lasR/extdata/MixedConifer.las': it is there and cannot be replaced: Permission denied (os error 13) (the test wants 'Cannot override a file used as a source of point-cloud')
 test-writelas.R	writelas allow controlling format	pass		warning: stage 3, 'write_las': <tmp>/test.las: point format 0 has no field for gpstime, not written
@@ -292,7 +292,7 @@ test-writelas.R	writelas replaces tags in the file name	pass
 test-writelas.R	writelas works	pass		
 test-writelas.R	writelas writes 1 merged file	pass		
 test-writelas.R	writelas writes 4 files	pass		
-test-writelas.R	writelas writes 4 files with a buffered pipeline	gpkg:differs	V42: which points `-keep_every_nth` keeps; without the flag the files have the same points	as.numeric(sum(sf::st_area(h))) (`actual`) not equal to 122816.069 (`expected`). `actual`: 122821 `expected`: 122816
+test-writelas.R	writelas writes 4 files with a buffered pipeline	differs	V42: which points `-keep_every_nth` keeps; without the flag the files have the same points	as.numeric(sum(sf::st_area(h))) (`actual`) not equal to 122816.069 (`expected`). `actual`: 122821 `expected`: 122816
 test-writelax.R	write lax works before anything else (not on-the-fly)	pass		
 test-writelax.R	write lax works by chunk	differs	V4: no .lax file is written beside an input	`indexed` (`actual`) not equal to `T` (`expected`). `actual`: FALSE `expected`: TRUE
 test-writelax.R	write lax works on-the-fly	differs	V4: no .lax file is written beside an input	`indexed` (`actual`) not equal to c(T, T, F, F) (`expected`). `actual`: FALSE FALSE FALSE FALSE `expected`: TRUE TRUE FALSE FALSE | `lax` has length 0, not length 2. | `indexed` (`actual`) not equal to c(T, T, F, T) (`expected`). `actual`: FALSE FALSE FALSE FALSE `expected`: TRUE TRUE FALSE TRUE

@@ -42,15 +42,9 @@ panics, ends by a signal or does not end. A test that passes now and did not is
 named, and is no failure. A reason that begins with `open` is one still to be
 found, and is named each time.
 
-Two things are done so that a test shows all it can:
-
-- lasrust refuses GeoPackage (IO-61). A run that asks for it is made again with
-  GeoJSON in a temporary directory, of which `sf` makes the file that the test
-  reads. Such a test has the
-  class `gpkg:` with what it gives then: `gpkg:pass`, `gpkg:differs`.
-- Where a test wants an error and it comes in other words, the words are noted
-  and the test goes on. It has the class `text` when nothing else is wrong, and
-  `differs` when an error that it wants does not come.
+So that a test shows all it can, one that wants an error which comes in other words
+goes on, and the words are noted. It has the class `text` when nothing else is wrong,
+and `differs` when an error that it wants does not come.
 
 Through the C interface each test gives what it gives through the program, since
 the list is one: the library's events are written as the program prints them.

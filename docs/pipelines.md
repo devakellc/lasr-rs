@@ -1228,13 +1228,13 @@ unchanged when the square root of twice the resolution is larger.
 
 ### `hulls`
 
-Writes the outline of what each chunk covers, as polygons in a GeoJSON or a
-FlatGeobuf file.
+Writes the outline of what each chunk covers, as polygons in a GeoJSON, a
+FlatGeobuf or a GeoPackage file.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `connect` | none | The `uid` of an earlier [`triangulate`](#triangulate), whose triangles are outlined |
-| `output` | none | A `.geojson` or `.fgb` file for the run, or [one for each chunk](#names-of-the-outputs) with a `*` in its name |
+| `output` | none | A `.geojson`, `.fgb` or `.gpkg` file for the run, or [one for each chunk](#names-of-the-outputs) with a `*` in its name |
 
 Without `connect` a chunk has its box, for a circle the box around it, and no
 point is read for that. With `connect` it has the outline of its triangles, with
@@ -1451,7 +1451,7 @@ Z, and later stages can take them.
 | `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
 | `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
 | `filter` | none | The points looked at: the others are no tops and hide none |
-| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` [one for each chunk](#names-of-the-outputs) |
+| `output` | none | The file of the tops, `.geojson`, `.fgb` (FlatGeobuf) or `.gpkg` (GeoPackage); with a `*` [one for each chunk](#names-of-the-outputs) |
 | `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
 
 Of several points of the same height in one window the first is the top, in the
@@ -1459,7 +1459,9 @@ order of the sources and of the points in them. The attribute `id` of a top in
 the file is its number, from 0: by chunk, and in a chunk in the order of the
 points, or of the cells row by row from the north. It is `id_2` when an
 attribute of that name is recorded. In a `.geojson` file the number is the `id`
-of the feature itself too.
+of the feature itself too. In a `.gpkg` file it is that alone, the `fid`:
+`geopandas.read_file("tops.gpkg", fid_as_index=True)` has the trees by their
+numbers.
 
 It needs a buffer of half the largest window, and with `connect` a cell and the
 buffer of the raster more, which the run adds. So a tree at the edge of a chunk
@@ -1537,7 +1539,7 @@ Eysn and others (2015).
 | `lit_union` | `false` | Whether a tree that is too deep, but by at most 5, stays when three quarters of the returns around it are first returns |
 | `report` | `"z"` | The height of a tree: `z` is that of its layer, `zrep` that of the points above it without a gap of more than 1.5 |
 | `filter` | none | The points looked at |
-| `output` | none | The file of the tops, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` [one for each chunk](#names-of-the-outputs) |
+| `output` | none | The file of the tops, `.geojson`, `.fgb` (FlatGeobuf) or `.gpkg` (GeoPackage); with a `*` [one for each chunk](#names-of-the-outputs) |
 
 Heights are those above the ground: [normalize](#transform_with) the points
 before. Coordinates in degrees are refused. The tops are at the centres of cells,
@@ -1590,7 +1592,7 @@ and writes them as points with an attribute for each metric.
 | `k` | 0 | How many of the nearest points count; 0 for all within `r` |
 | `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
 | `filter` | none | The points that count |
-| `output` | none | The file, `.geojson` or, for FlatGeobuf, `.fgb`; with a `*` [one for each chunk](#names-of-the-outputs). Without it the stage does nothing |
+| `output` | none | The file, `.geojson`, `.fgb` (FlatGeobuf) or `.gpkg` (GeoPackage); with a `*` [one for each chunk](#names-of-the-outputs). Without it the stage does nothing |
 
 It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
 nearest `k` of those within `r`. The distance is that in space from the place of
@@ -2510,7 +2512,7 @@ whose corners a later stage reads heights or another value:
 | `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
 | `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
 | `filter` | none | The points to join, such as those of the ground |
-| `output` | none | A `.geojson` or `.fgb` file for the triangles, or [one for each chunk](#names-of-the-outputs) with a `*` in its name |
+| `output` | none | A `.geojson`, `.fgb` or `.gpkg` file for the triangles, or [one for each chunk](#names-of-the-outputs) with a `*` in its name |
 
 It reads by itself a buffer of 20 metres. Of several points at one place in x
 and y the highest counts. A chunk whose points are fewer than three, or all on
@@ -3019,7 +3021,7 @@ number and the name of the stage that they are about, counted from 1 with
 | `the cloth still fell when its steps ended` | Ground is missing: see [`classify_with_csf`](#classify_with_csf) | More `iterations` |
 | `the cloth ended where it began` | Ground is missing, for another reason | A larger `time_step` |
 | `where lasR looks within the square root of the number` | It is for pipelines that were written for lasR. If yours was not, nothing | Nothing |
-| `the points have no CRS` | A GeoJSON file is written, which programs take for longitude and latitude when it has no CRS | [`set_crs`](#set_crs) before the stage, or a `.fgb` file |
+| `the points have no CRS` | A GeoJSON file is written, which programs take for longitude and latitude when it has no CRS | [`set_crs`](#set_crs) before the stage, or a `.fgb` or `.gpkg` file |
 | `is unknown and is ignored` | A key is misspelt, or belongs to another stage | Look at the table of the stage |
 | `has no effect` | A key is there that changes nothing in this pipeline | Remove it |
 | `it reads as 0` | A filter or a metric names an attribute that the points do not have | The stage [`info`](#info) lists the names |

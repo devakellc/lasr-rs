@@ -44,7 +44,7 @@ are not used.
 
 - R and Python bindings (section 13 keeps the door open). A Python package has come
   with 0.3.0 (BN-10).
-- GeoPackage and any other SQLite-based format.
+- Any format based on SQLite but GeoPackage, which has come after 0.3.0 (IO-72).
 - Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
   has come after 0.1.0 without them (D482), and with it `write_vpc` (ST-43).
 - Stages that run user code (`callback`, `aggregate`), the in-memory readers
@@ -72,7 +72,7 @@ with evidence; the step is named.
 | D3 | First usable result | Rasters first: a surface or canopy model from tiles or a remote area; then terrain, trees, COPC writing | User |
 | D4 | CRS | Metadata only in version 1. Since then `transform_crs`, and no other stage, transforms coordinates (D482) | User |
 | D5 | Native code | Allowed only for the TLS crypto provider | User |
-| D6 | GeoPackage | Not supported | User |
+| D6 | GeoPackage | Not supported. Superseded by D487 | User |
 | D7 | Documents | Markdown in this repository | User |
 | D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Confirmed by the corpus of phase 0 (`tests/corpus`, `tools/reference/check_keys.py`): the keys and value shapes of the 156 pipelines written by lasR are those of appendix B, once `processing.chunk` was added to EN-6; the 174 pipelines that lasR v0.23 writes for the corpus of P1-0 pass the same check |
 | D9 | Coordinates in memory | Scaled 32-bit integers with a scale and offset per chunk | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): half the memory for coordinates; raster cells computed from the stored integers take about half the time they take from `f64` columns; where that does not apply, converting each point costs 6 to 28 % |
@@ -520,6 +520,7 @@ with evidence; the step is named.
 | D484 | The name, again | `lasrust`, from 0.2.0 on: the project, the crates (`lasrust-core` and so on), the program, the C interface (`lasrust_capi`, `lasrust.h`, `lasrust_`, `LASRUST_`), the key of the version in the report, the generating software of LAS files and the environment variables of the tests (`LASRUST_DATA`). There is no `lasr` beside it for those who had 0.1.0: the changelog says what changed. The old name stays where a record has it: the logs of measurements and their keys, the golden files and fixtures with their bytes, and the tags of the images of the reference (`lasr-rs-reference`). The owner renamed the repository on GitHub too, to `devakellc/lasrust`, and GitHub leads the old address there. `lasrust` was free on crates.io and PyPI on 2026-12-27 | The name: User, 2026-12-27; what it covers: main session, 2026-12-27 |
 | D485 | A Python package | `lasrust` on PyPI, in `python/` of this repository, with the version of the program (BN-10). It has the names and the defaults of pylasr, lasR's Python module, where that has a function, so that its scripts keep their meaning; calls the C interface by `ctypes`, so that one wheel for each platform serves every Python and no crate or `unsafe` is added; needs Python 3.10; and comes for the four platforms of a release. Points as arrays wait for a later version (D398). Answers OQ-409 for Python | User, 2026-12-29 |
 | D486 | Points for the caller of a run | The stage `callback` (ST-44), as an event that the caller takes on its own thread, while the chunk waits. Read only: nothing goes back into the points, since that would need a copy of every value back and checks of each. In the C interface the values are plain arrays, which stay until the next event is asked for; Python copies them into arrays of NumPy, so that a function may keep them. A pipeline as JSON says which attributes, and never holds an address: who runs it has the function. NumPy is not required by the package, only by this stage. Takes option (b) of OQ-404 | User, 2026-12-29, that there is one; the way it works proposed |
+| D487 | GeoPackage | It is written, against D6: scripts of pylasr read their tree tops from it, with the numbers of the trees as the identifiers of the features. By code of our own, a writer of the pages of an SQLite file that is written once, since the library of SQLite is native code (D5). Its files have no spatial index, which GDAL can add. Reading it stays out | User, 2026-12-29, that it is written; the way proposed |
 | D474 | The case of QR-2 for a run that loads (OQ-462) | A `triangulate` of the ground, which reads X, Y, Z and the classification alone, and no `summarise`. With it QR-2 is met: 1.60, 1.60, 1.59 and 1.60 on 1, 4, 8 and 16 threads. The code of the engine did not change for it. Takes option (a) of OQ-462 | Main session, 2026-12-26, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -4081,9 +4082,9 @@ needs no native code (section 12, V5).
 
 ### 5.12 Vector output
 
-- **IO-61.** Vector outputs are GeoJSON (phase 4) and FlatGeobuf (phase 5),
-  chosen by the extension `.geojson` or `.fgb`. Any other extension, including
-  `.gpkg` and `.shp`, is an error that lists the supported ones.
+- **IO-61.** Vector outputs are GeoJSON (phase 4), FlatGeobuf (phase 5) and
+  GeoPackage (phase 9), chosen by the extension `.geojson`, `.fgb` or `.gpkg`. Any
+  other extension, including `.shp`, is an error that lists the supported ones.
 - **IO-62.** A GeoJSON file carries the CRS in the legacy `crs` member, in the
   forms GDAL writes: `urn:ogc:def:crs:EPSG::<code>`; for a compound CRS
   `urn:ogc:def:crs,crs:EPSG::<h>,crs:EPSG::<v>`; for EPSG 4326
@@ -4132,6 +4133,27 @@ needs no native code (section 12, V5).
   asked whether it goes on (EN-45). A feature of nearly 2 GiB or more, more than
   65,535 attributes, or names of more than 10 MiB are errors; features of more
   than 10 MiB give a warning (V462).
+- **IO-72.** A GeoPackage file is written by code of our own (D487), in version 1.2 of
+  the format: an SQLite database of pages of 4,096 bytes with one table, named as the
+  layer, and the tables that the format asks for. The number of a feature is its key
+  `fid`, which GDAL gives as the identifier of the feature, and is no attribute;
+  features without numbers have the keys from 1 on. A name that an attribute has
+  becomes `fid_2`, `geom_2` or the next that is free. Geometries are WKB of ISO, with
+  a box unless they are points. A real that is not finite is null.
+
+  The rows stand in the order of their keys, and the time of the last change is always
+  the start of 1970, so that the file is the same for any number of threads and at any
+  time. The CRS is as in IO-70, its key the EPSG code, or 100,000 for one that has a
+  WKT alone. A layer without a CRS has the undefined Cartesian one of the format, -1.
+
+  The encoded features wait in a scratch file (EN-37). At the end they are read from
+  it in one go when their numbers grow, and otherwise sorted, in the memory of IO-70.
+  The run is asked whether it goes on for each feature (EN-45).
+
+  There is no spatial index: the format leaves it to choice, and GDAL adds one to a
+  file (`CreateSpatialIndex`). FlatGeobuf files have one. A feature of more than 10⁹
+  bytes, more than 1,998 attributes, two whose names differ in small and capital letters
+  alone, which SQLite takes for the same, and names with a byte 0 are errors.
 
 ### 5.13 COPC, writing (phase 5)
 
@@ -7454,10 +7476,10 @@ v0.23 did not change how lasR reads EPT tiles.
   `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
   keys (DM-36) `crs`, the `.lax` index `lax`, filters and metrics `filter_parse`
   and `metric_parse`, pipeline JSON `pipeline_read`, and the reader of rasters
-  `geotiff_read`. Two targets are of writers: `geojson_write` and
-  `flatgeobuf_write` give them any features, and a JSON parser reads the first
+  `geotiff_read`. Three targets are of writers: `geojson_write`,
+  `flatgeobuf_write` and `geopackage_write` give them any features, and a JSON parser reads the first
   file (IO-62), a reader made for the test the second, also through its index
-  (IO-70). The nightly job runs
+  (IO-70), and another that of `geopackage_write` (IO-72). The nightly job runs
   them with libFuzzer; the body of a target is a function that uses only the
   public interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures. The targets check the memory of each
@@ -7943,7 +7965,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V430 | GDAL, through which lasR writes its vectors, takes the coordinates of a GeoJSON file for longitude and latitude of WGS 84, without a word, when the file has no member `crs`, a `null` in it, or a code that GDAL does not know, be it the vertical one of a compound CRS alone; and it writes no member for a CRS without a code. So lasR's file of points in metres without a code is one in degrees for whoever reads it. RFC 7946 knows WGS 84 alone, has removed the member of the format of 2008, and leaves other CRS to those who agree on them (section 4) (`tests/golden/geojson/gdal.json`, GDAL 3.8.4) | The forms of GDAL, with a warning for a file without the member that names what will be read; a vertical code that is known to be none is left out, and one of GeoTIFF 1.0 is written as that of EPSG (IO-62) | As GDAL, but not in silence |
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
-| V475 | The number of a tree in a GeoJSON file is the member `id` of its feature alone, of which GDAL makes the feature's own number and no attribute: a layer of `local_maximum` without `record_attributes` has none (`tests/golden/tops_raster`) | The attribute `id` holds it as well, or `id_2` or the next free name when the layer has that one (D456, IO-62): an attribute more than lasR, and nothing less | A program that shows a table has something to show, and a crown finds its tree there; a FlatGeobuf file has the same |
+| V475 | The number of a tree in a GeoJSON file is the member `id` of its feature alone, of which GDAL makes the feature's own number and no attribute: a layer of `local_maximum` without `record_attributes` has none (`tests/golden/tops_raster`) | The attribute `id` holds it as well, or `id_2` or the next free name when the layer has that one (D456, IO-62): an attribute more than lasR, and nothing less | A program that shows a table has something to show, and a crown finds its tree there; a FlatGeobuf file has the same. A GeoPackage file has the number as its key alone, as lasR's: programs show that one |
 | V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
 | V435 | In a raster written per chunk, a point on the south edge of the core region that lies on a cell line, or at negative coordinates on such an east edge, is in no file when the chunk has a buffer and no neighbour has the cell: 4 points and not 5 in a cell of `nw.las` of the L-shape (DM-33, run in the reference image) | It is in the last row or column of the file, unless the file of another chunk that reads the point has the cell (DM-29) | Defect: a point is lost, and by a stage that comes later |
 | V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
@@ -11313,3 +11335,8 @@ Points for the caller (2026-12-29):
 
 - New: ST-44 and D486, which takes option (b) of OQ-404. BN-6, BN-7, BN-10, section 1.2,
   the table of section 8 and appendix B say that `callback` is there.
+
+GeoPackage (2026-12-29):
+
+- New: IO-72 and D487, which supersedes D6. IO-61, QR-8, V475 and section 1.2 say that
+  vector files can be GeoPackage.

@@ -1,4 +1,4 @@
-//! The CRS of a FlatGeobuf file (IO-70): the code of EPSG, a WKT, or both.
+//! The CRS of a FlatGeobuf file (IO-70), and of a GeoPackage file (IO-72): the code of EPSG, a WKT, or both.
 //!
 //! GDAL takes the code when there is one, and gives a CRS without anything in it,
 //! without a word, when it does not know that code, even with a WKT beside it
@@ -12,14 +12,14 @@ use crate::geotiff::{crs_wkt, xml_text};
 
 /// What the header says of the CRS.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Held {
-    pub(super) code: Option<u32>,
-    pub(super) name: Option<String>,
-    pub(super) wkt: Option<String>,
+pub(crate) struct Held {
+    pub(crate) code: Option<u32>,
+    pub(crate) name: Option<String>,
+    pub(crate) wkt: Option<String>,
 }
 
-/// The CRS as a file holds it, and what of it is lost.
-pub(super) fn held(crs: Option<&Crs>) -> (Option<Held>, Option<String>) {
+/// The CRS as a file of `format` holds it, and what of it is lost.
+pub(crate) fn held(crs: Option<&Crs>, format: &str) -> (Option<Held>, Option<String>) {
     let Some(crs) = crs else {
         return (None, None);
     };
@@ -68,7 +68,7 @@ pub(super) fn held(crs: Option<&Crs>) -> (Option<Held>, Option<String>) {
                 None => "it has no EPSG code".into(),
             };
             let lost = format!(
-                "the vertical part of its CRS is not written: {vertical}, and FlatGeobuf holds \
+                "the vertical part of its CRS is not written: {vertical}, and {format} holds \
                  both parts only as a WKT, which is not known; its horizontal part is, as \
                  EPSG:{horizontal}"
             );

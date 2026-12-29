@@ -142,10 +142,11 @@ fn names_of_vector_files_end_with_a_format() {
         "*_tops.GeoJSON",
         "a/{XMIN}.x.geojson",
         "tops.fgb",
+        "tops_*.gpkg",
     ] {
         assert!(OutputName::of_vectors("stage", name).is_ok(), "{name}");
     }
-    for name in ["tops.gpkg", "tops.shp", "tops", ".geojson", "a.geojson/b"] {
+    for name in ["tops.sqlite", "tops.shp", "tops", ".geojson", "a.geojson/b"] {
         let error = OutputName::of_vectors("stage", name)
             .unwrap_err()
             .to_string();

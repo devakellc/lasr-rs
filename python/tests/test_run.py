@@ -7,6 +7,7 @@ import os
 import pickle
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -248,6 +249,29 @@ class Others(Base):
             lasrust.info([CLOUD, self.directory / "none.las"])
         self.assertEqual(raised.exception.kind, "incomplete")
         self.assertEqual(raised.exception.result["catalog"]["point_count"], 3002)
+
+    def test_the_numbers_of_trees_are_the_keys_of_a_geopackage(self):
+        """Read by SQLite itself, which every Python has."""
+        tiles = DATA / "synthetic/edges/tiles"
+        keys = []
+        for name in ["tops.geojson", "tops.gpkg", "tops_*.gpkg"]:
+            stage = lasrust.local_maximum(3, ofile=str(self.directory / name))
+            stage.set_chunk(20)
+            made = stage.execute(tiles, threads=4)["data"][0]["local_maximum"]
+            if name.endswith(".geojson"):
+                features = json.loads(Path(made[0]).read_bytes())["features"]
+                keys.append([feature["id"] for feature in features])
+                continue
+            found = []
+            for file in made:
+                with contextlib.closing(sqlite3.connect(file)) as database:
+                    check = database.execute("PRAGMA integrity_check").fetchall()
+                    self.assertEqual(check, [("ok",)])
+                    of = database.execute("SELECT table_name FROM gpkg_contents").fetchone()[0]
+                    found += [row[0] for row in database.execute(f'SELECT fid FROM "{of}"')]
+            keys.append(sorted(found))
+        self.assertGreater(len(keys[0]), 10)
+        self.assertEqual(keys, [list(range(len(keys[0])))] * 3)
 
     def test_the_package(self):
         self.assertEqual(lasrust.__version__, metadata.version("lasrust"))

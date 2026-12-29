@@ -34,7 +34,7 @@ if (args[1] == "ours") {
   operations$excecute_pipeline <- function(json) {
     text <- paste(readLines(json, warn = FALSE), collapse = "\n")
     if (reads_back(text)) {
-      cat(paste0('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, "", false]\n'), file = Sys.getenv("CALLS"), append = TRUE)
+      cat(paste0('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, ""]\n'), file = Sys.getenv("CALLS"), append = TRUE)
       return(before$excecute_pipeline(json))
     }
     # A function of R cannot run in lasrust: `callback` there is for a caller that takes the
@@ -47,11 +47,7 @@ if (args[1] == "ours") {
       stop("error: stage ", at[1], ", 'callback' is not supported and not planned: it runs R or Python code", call. = FALSE)
     out <- tempfile(fileext = ".R"); told <- tempfile(); ran <- NULL
     if (nzchar(Sys.getenv("SHIM"))) through_c(json, ran <- tempfile())
-    call <- function() system2("python3", c("/work/tools/bindings/call.py", json, out, ran), stderr = told)
-    if ((status <- call()) == 100) {  # once more, with GeoJSON for GeoPackage
-      through_c(readLines(file.path(ran, "again"), warn = FALSE), ran)
-      status <- call()
-    }
+    status <- system2("python3", c("/work/tools/bindings/call.py", json, out, ran), stderr = told)
     told <- readLines(told, warn = FALSE)
     if (status != 0) stop(paste(told, collapse = "\n"), call. = FALSE)
     writeLines(told, stderr())  # warnings, where lasR prints its own
