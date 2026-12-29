@@ -20,6 +20,7 @@ __all__ = [
     "available_threads",
     "create_pipeline",
     "execute",
+    "has_omp_support",
     "has_remote",
     "pipeline_info",
     "plan",
@@ -31,6 +32,11 @@ __all__ += _stages.__all__
 def has_remote() -> bool:
     """Whether http, https and s3 can be read, as in every wheel that is published."""
     return bool(_library.lasrust_has_remote())
+
+
+def has_omp_support() -> bool:
+    """Whether a run can have several threads: always. It is for scripts of pylasr."""
+    return True
 
 
 def available_threads() -> int:

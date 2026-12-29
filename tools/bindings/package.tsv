@@ -1,0 +1,19 @@
+test	what it gives	why
+test_basic_import.py::TestSystemInfo::test_memory_info	no attribute 'get_available_ram'	not here: `memory` says what a run plans with
+test_basic_import.py::TestUtilityFunctions::test_las_filter_usage	no attribute 'las_filter_usage'	not here: it prints the help of LASlib
+test_basic_import.py::TestUtilityFunctions::test_las_transform_usage	no attribute 'las_transform_usage'	not here: it prints the help of LASlib
+test_functions.py::TestGeometricAnalysis::test_callback	no attribute 'callback'	D398
+test_functions.py::TestWriters::test_write_pcd	no attribute 'write_pcd'	`write_pcd` is left to a later version
+test_independent_files.py::TestIndependentFiles::test_reject_json_conflicts	`independent_files` requires a `buffer` and a `chunk` of 0	another text (D402)
+test_independent_files.py::TestIndependentFiles::test_reject_python_conflicts	`independent_files` requires a `buffer` and a `chunk` of 0	another text (D402)
+test_independent_files.py::TestIndependentFiles::test_reject_spatial_queries	`independent_files` cannot be combined with queries	another text (D402)
+test_independent_files.py::TestIndependentFiles::test_summary_and_writers	60 != 120	V13: the points of two files over one place count once
+test_integration.py::TestErrorHandling::test_invalid_stage_parameters	not raised	a value of a wrong type is an error of the run, not of the function
+test_integration.py::TestIntegrationWorkflows::test_format_conversion_workflow	no attribute 'write_pcd'	`write_pcd` is left to a later version
+test_remote.py::test_remote_copc_depth	the server ignores Range	the server of the test gives whole files alone
+test_remote.py::test_remote_copc_read	the server ignores Range	the server of the test gives whole files alone
+test_stage_results.py::LasRComprehensiveTestSuite::test_error_file_not_found_exception	cannot open nonexistent_file.las: 	another text (D402)
+test_stage_results.py::LasRComprehensiveTestSuite::test_error_invalid_las_file_exception	this is not a LAS file	another text (D402)
+test_stage_results.py::LasRComprehensiveTestSuite::test_error_invalid_output_directory_exception	in '/nonexistent/path'	another text (D402)
+test_stage_results.py::LasRComprehensiveTestSuite::test_pipeline_with_invalid_parameters	`res` must be a number above 0	a cell of -1 is refused; the test itself calls it questionable
+test_stage_results.py::LasRComprehensiveTestSuite::test_write_pcd_stage_file_output	no attribute 'write_pcd'	`write_pcd` is left to a later version

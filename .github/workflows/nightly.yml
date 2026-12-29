@@ -429,6 +429,31 @@ jobs:
             certificates::a_public_server_is_reached_without_bundle | tee read.log
           grep -q '^test result: ok. 1 passed' read.log
 
+  # lasR's own Python tests with the Python package of lasrust in the place of pylasr
+  # (P8-3), unchanged, from lasR's repository at the reference commit.
+  python-package:
+    name: lasR's Python tests through the package
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Fetch lasR at the commit of the reference image
+        run: |
+          commit=$(sed -n 's/^ARG LASR_COMMIT=//p' tools/reference/Dockerfile)
+          git init -q ../lasR
+          git -C ../lasR fetch -q --depth 1 https://github.com/r-lidar/lasR.git "$commit"
+          git -C ../lasR checkout -q FETCH_HEAD
+          [ "$(git -C ../lasR rev-parse HEAD)" = "$commit" ]
+      - name: Install the package and run them
+        run: |
+          python3 -m venv ../venv
+          ../venv/bin/pip install ./python pytest==9.2.0 numpy==2.6.0
+          ../venv/bin/python tools/bindings/package.py ../lasR
+
   # The fuzz targets of fuzz/ (QR-8), one job each, listed by fuzz/targets.py
   # from fuzz/Cargo.toml. Each is built by cargo-fuzz with libFuzzer, the
   # address sanitizer and debug assertions (overflow checks included), on a

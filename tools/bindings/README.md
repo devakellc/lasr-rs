@@ -25,6 +25,7 @@ tools/bindings/run.sh write target/release/lasrust   # the same, through lasR fi
 | [tests.R](tests.R), [ours.py](ours.py) | Run lasR's tests, with the one call to its engine replaced |
 | [shim.R](shim.R), [shim.c](shim.c), [shim.py](shim.py) | Run a pipeline through the C interface: what a package of R and a module of Python would have |
 | [stop.py](stop.py) | Ctrl-C in the middle of a run of R and of Python, and in Python while one starts, also with the binding that the documents show: the run ends and leaves no file, and the process goes on; and an error of the function that shows the events |
+| [package.py](package.py), [package.tsv](package.tsv) | Run lasR's Python tests with the Python package of lasrust in the place of pylasr, without an image (P8-3), and the tests that fail, each with its reason |
 | [pylasr.sh](pylasr.sh) | Remakes `python/tests/pylasr.json`, the JSON of pylasr that the Python package of lasrust is compared with (P8-2) |
 | [call.py](call.py) | Runs lasrust, and gives the result to R in the shape lasR gives it |
 | [known.py](known.py), [known.tsv](known.tsv), [test_known.py](test_known.py) | The list of all tests and of what each gives, the check, and its own test |
