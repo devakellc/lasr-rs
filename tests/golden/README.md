@@ -11,7 +11,7 @@ not edit them by hand.
 They take about 12 MB: 339 cases, of which 4.8 MB of raster cells, the largest
 rasters those of the `bcts` tiles at 1 m and of `spikefree_megaplot`; `inputs/`
 takes 0.3 MB more and `written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/`
-1.0 MB, `cog/` 40 KB, `crowns/` 0.7 MB, `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
+1.0 MB, `cog/` 40 KB, `crowns/` 0.7 MB, `geojson/` 30 kB, `flatgeobuf/` 0.3 MB, `geopackage/` 1.1 MB.
 
 ## Layout
 
@@ -75,6 +75,8 @@ tests/golden/
   geojson/gdal.json        what GDAL reads from them (geojson.py)
   flatgeobuf/<name>.fgb    the same layers and a few more, in FlatGeobuf
   flatgeobuf/gdal.json     what GDAL reads from them (flatgeobuf.py)
+  geopackage/<name>.gpkg   the layers of flatgeobuf/, in GeoPackage
+  geopackage/gdal.json     what GDAL and SQLite read from them (geopackage.py)
 ```
 
 A vector file is read as JSON, not by GDAL, which changes a number that two
@@ -133,9 +135,10 @@ system has, which the script gives them. `past_4_gib.head` and
 `past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
 4.3 GB.
 
-Nor are those of `geojson/` and `flatgeobuf/`: tests of `lasrust-io`
+Nor are those of `geojson/`, `flatgeobuf/` and `geopackage/`: tests of `lasrust-io`
 ([one](../../crates/lasrust-io/tests/geojson/files.rs),
-[the other](../../crates/lasrust-io/tests/flatgeobuf/files.rs)) write them, as above.
+[another](../../crates/lasrust-io/tests/flatgeobuf/files.rs),
+[the third](../../crates/lasrust-io/tests/geopackage/files.rs)) write them, as above.
 
 Nor is `outline/outlines.txt`: a test of `lasrust-algo`
 ([outline_golden.rs](../../crates/lasrust-algo/tests/outline_golden.rs)) writes it,

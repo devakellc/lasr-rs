@@ -1,5 +1,5 @@
 //! Layers and features made of the bytes of an input, for the bodies of the
-//! writers of vectors, `geojson` and `flatgeobuf`. They depart from their layer
+//! writers of vectors, `geojson`, `flatgeobuf` and `geopackage`. They depart from their layer
 //! at times.
 //!
 //! As the bodies, this file is compiled into the tests of `lasrust-io`.

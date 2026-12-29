@@ -11,6 +11,9 @@ when something that worked changes, or when a version brings new features.
   function cannot change the points, as it can in pylasr.
 - For programs that use the C interface a stage `callback` gives an event of the kind
   `points`, and the new function `lasrust_run_column` its values.
+- Vector files can be GeoPackage: name the output `.gpkg`. The number of a tree is the
+  identifier of its feature, as in lasR's files, and no attribute. The files have no
+  spatial index: those of `.fgb` do.
 
 ## 0.3.0 (2026-12-29)
 

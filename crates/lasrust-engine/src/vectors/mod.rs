@@ -16,9 +16,10 @@
 //! they were given. The bytes of a file follow from the features alone: neither the
 //! threads nor the pieces change them (EN-40).
 //!
-//! The extension of the output says the format, GeoJSON or FlatGeobuf. A FlatGeobuf file has
-//! its features in the order of its index, not in that of the chunks, and one more scratch
-//! file while it is written (IO-70).
+//! The extension of the output says the format, GeoJSON, FlatGeobuf or GeoPackage. A
+//! FlatGeobuf file has its features in the order of its index, a GeoPackage file in that of
+//! their numbers, and not in that of the chunks; both have one more scratch file while they
+//! are written (IO-70, IO-72).
 //!
 //! A run without a feature writes a file without one (IO-62), and so does a chunk that
 //! has a file of its own, unless its core region is empty, as for a raster (EN-46).

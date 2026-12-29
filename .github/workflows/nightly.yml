@@ -215,10 +215,12 @@ jobs:
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
-      # What GDAL reads from the vectors that lasrust wrote (IO-62, IO-70).
+      # What GDAL reads from the vectors that lasrust wrote (IO-62, IO-70, IO-72).
       - run: tools/reference/run.sh geojson --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       - run: tools/reference/run.sh flatgeobuf --check
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+      - run: tools/reference/run.sh geopackage --check
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
       # lasR's own tests of R and Python with `lasrust run` in the place of its engine
       # (P6c-1), against the list of what each of them gives; then with the C interface,

@@ -15,8 +15,6 @@ standard error beside it. The classes:
   waits:<stage> the stage is planned and not there yet
   refused:<what> not supported by decision
   text          fails by the words of errors alone (D402): each is one, and each is seen
-  gpkg:<class>  asks for GeoPackage, which lasrust refuses (IO-61). The class is what the
-                test gives when lasrust writes GeoJSON, of which sf makes the .gpkg
   differs       anything else; the reason is written by hand, and begins with "open"
                 while it is not known whole
 `check` fails when a test is not of its class any more or gives something else,
@@ -82,14 +80,12 @@ def steady(text):
 
 def results(runs):
     """The class of each test and what it gives, and the runs that broke."""
-    ran, told, broken, turned = {}, collections.defaultdict(list), [], set()
+    ran, told, broken = {}, collections.defaultdict(list), []
     for number, line in enumerate(open(runs / "calls.jsonl", encoding="utf-8"), 1):
         try:
-            test, stages, status, error, as_geojson = json.loads(line)
+            test, stages, status, error = json.loads(line)
         except ValueError as why:
             sys.exit(f"calls.jsonl, line {number} is no record of a run ({why}): {line.rstrip()[:400]}")
-        if as_geojson:
-            turned.add(test)
         if stages != "lasR":
             ran[test] = "pass"
         ran.setdefault(test, "aside")
@@ -107,12 +103,12 @@ def results(runs):
         if beside:
             gives = " | said: ".join(filter(None, [gives, steady(" | ".join(beside))]))
         kind = classify(status, why, ran.get(test))
-        out[key] = (f"gpkg:{kind}" if test in turned else kind, gives)
+        out[key] = (kind, gives)
     return out, broken
 
 
 NO_VALUE = "no value"
-BY_HAND = ("text", "differs", "missing", "skipped", "gpkg:text", "gpkg:differs")
+BY_HAND = ("text", "differs", "missing", "skipped")
 
 
 def write(runs, from_lasr=True):
@@ -173,7 +169,7 @@ def check(runs):
         if same and found == gives:
             continue
         what = f"{kind} -> {now}\n    listed: {gives}\n    now:    {found}"
-        passes = now in ("pass", "gpkg:pass") and kind not in ("pass", "gpkg:pass", "builds", "not listed")
+        passes = now == "pass" and kind not in ("pass", "builds", "not listed")
         (better if passes else wrong).append((*key, what))
     for title, tests in (("with a reason that is open", still_open), ("pass now, which the list may say (run.sh update)", better), ("not as listed", wrong)):
         if tests:
@@ -182,7 +178,7 @@ def check(runs):
                 print(f"  {file}: {test}: {what}")
     counts = collections.Counter(kind.split(":")[0] for kind, _ in ours.values())
     print(f"{len(ours)} tests:", ", ".join(f"{n} {k}" for k, n in counts.most_common()))
-    blind = sum(kind in ("pass", "gpkg:pass") and known.get(key, ("", ""))[1].startswith(NO_VALUE) for key, (kind, _) in ours.items())
+    blind = sum(kind == "pass" and known.get(key, ("", ""))[1].startswith(NO_VALUE) for key, (kind, _) in ours.items())
     print(f"{blind} of those that pass look at no value of a stage, builds and aside at none of lasrust")
     return tell_broken(broken) or (1 if wrong else 0)
 

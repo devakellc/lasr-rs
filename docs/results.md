@@ -66,7 +66,7 @@ the places.
 | `write_las`, for LAS, LAZ and COPC | `write_las` | [Files](#files) |
 | `rasterize`, `spikefree`, `focal`, `pit_fill`, `region_growing`, `random_walker` | the name of the stage | Files, those of rasters |
 | `write_cog` | `write_cog` | Files: the one that it wrote |
-| `local_maximum`, `multichm`, `neighborhood_metrics`, `hulls`, `triangulate` | the name of the stage | Files, GeoJSON or FlatGeobuf |
+| `local_maximum`, `multichm`, `neighborhood_metrics`, `hulls`, `triangulate` | the name of the stage | Files, GeoJSON, FlatGeobuf or GeoPackage |
 | `write_vpc` | `write_vpc` | Files: the one that it wrote |
 | `summarise` | `summary` | [A summary](#a-summary) |
 | `load_matrix` | none | [A matrix](#a-matrix) |
@@ -245,7 +245,7 @@ its number:
   texts for the others (V34).
 - **An `output` of a stage that writes nothing**, such as `filter`, gives a
   warning and no element. lasR lists a file that it never wrote (V144).
-- **Vector files** are `.geojson` or `.fgb`, never the `.gpkg` or `.shp` of lasR.
+- **Vector files** are `.geojson`, `.fgb` or `.gpkg`, never the `.shp` of lasR.
   Any other extension is refused before the run (IO-61).
 - **The trees in a `.geojson` file** have their number as the attribute `id` too,
   the last one, and not only as the `id` of the feature: a column more in the

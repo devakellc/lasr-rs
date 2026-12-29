@@ -21,7 +21,7 @@
 //! [says](FlatGeobufPlan::with_numbers) that they get some.
 
 mod buffer;
-mod crs;
+pub(crate) mod crs;
 mod index;
 
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -33,10 +33,11 @@ use lasrust_core::vector::{
 };
 
 use self::buffer::{ALIGNED, Buffer, ROOT, Slot};
-use self::index::{Bounds, Item, Sorted, Sorter, Tree, hilbert, read_bounds};
+use self::index::{Bounds, Item, Tree, hilbert, read_bounds};
 use crate::error::Error;
 use crate::geojson::Written;
 use crate::location::Location;
+use crate::runs::{Sorted, Sorter};
 use crate::warning::{Warning, WarningKind};
 
 /// The most memory that [`FlatGeobufWriter::finish`] takes, but for some
@@ -210,7 +211,7 @@ impl FlatGeobufPlan {
     /// More than 65,535 attributes, or a layer whose names take more than the
     /// 10 MiB that readers allow.
     pub fn new(location: &Location, layer: Layer) -> Result<Self, Error> {
-        let (crs, lost) = crs::held(layer.crs());
+        let (crs, lost) = crs::held(layer.crs(), "FlatGeobuf");
         let plan = Plan {
             location: location.clone(),
             crs,
@@ -852,7 +853,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
         end: u64,
         memory: usize,
         ask: &mut impl FnMut() -> Result<(), E>,
-    ) -> Result<Sorted, E> {
+    ) -> Result<Sorted<Item>, E> {
         let plan = Arc::clone(&self.plan);
         let failed = |e| plan.scratch(e);
         let mut sorter = Sorter::new(features, memory, end);
@@ -887,7 +888,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     /// where they end.
     fn copy<E: From<Error>>(
         &mut self,
-        mut sorted: Sorted,
+        mut sorted: Sorted<Item>,
         mut tree: Tree,
         start: u64,
         memory: usize,

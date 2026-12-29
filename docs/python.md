@@ -164,6 +164,17 @@ clipped.set_checkpoint("clipped.checkpoint", resume=True)
 clipped.execute("tiles/")
 ```
 
+## Trees by their numbers
+
+In a GeoPackage file the number of a tree is the `fid` of its feature, so that a table of trees
+has the numbers of the crowns of `region_growing`:
+
+```python
+lasrust.local_maximum(5, min_height=3, ofile="tops.gpkg").execute("tiles/")
+```
+
+`geopandas.read_file("tops.gpkg", fid_as_index=True)` reads such a table. The file has no spatial index. A `.fgb` file has one, and the numbers in its column `id`.
+
 ## Pipelines as JSON
 
 `run` and `plan` take the JSON that the program `lasrust` runs, as the name of a file or as a

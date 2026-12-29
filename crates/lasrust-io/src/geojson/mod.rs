@@ -57,6 +57,8 @@ pub enum VectorFormat {
     GeoJson,
     /// FlatGeobuf, `.fgb` ([`flatgeobuf`](crate::flatgeobuf)).
     FlatGeobuf,
+    /// GeoPackage, `.gpkg` ([`geopackage`](crate::geopackage)).
+    GeoPackage,
 }
 
 impl VectorFormat {
@@ -86,11 +88,12 @@ impl VectorFormat {
         let found = match extension.as_deref() {
             Some("geojson") => return Ok(Self::GeoJson),
             Some("fgb") => return Ok(Self::FlatGeobuf),
+            Some("gpkg") => return Ok(Self::GeoPackage),
             Some(other) => format!(".{other} is no format of vector outputs"),
             None => "its name has no extension, which says the format".into(),
         };
         Err(format!(
-            "{found}: write .geojson (GeoJSON) or .fgb (FlatGeobuf)"
+            "{found}: write .geojson (GeoJSON), .fgb (FlatGeobuf) or .gpkg (GeoPackage)"
         ))
     }
 }

@@ -60,6 +60,9 @@
 #                                             lasrust wrote
 #   tools/reference/run.sh flatgeobuf [--check]  tests/golden/flatgeobuf: the
 #                                             same of the FlatGeobuf files
+#   tools/reference/run.sh geopackage [--check]  tests/golden/geopackage: the
+#                                             same of the GeoPackage files, and
+#                                             what SQLite finds wrong with them
 #   tools/reference/run.sh outline [--check]  tests/golden/outline: what GDAL
 #                                             finds of outlines of triangles
 #                                             that lasrust made
@@ -84,6 +87,7 @@
 # tests/golden/cog for cog, tests/golden/geotiff for geotiff,
 # tests/golden/geotiff_read for geotiff_read,
 # tests/golden/geojson for geojson, tests/golden/flatgeobuf for flatgeobuf,
+# tests/golden/geopackage for geopackage,
 # tests/golden/outline for outline,
 # tests/data for fixtures, which replaces tests/data/synthetic, and for indexes);
 # the data
@@ -136,6 +140,7 @@ case $step in
     geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
     geojson) cmd="python3 tools/reference/geojson.py"; writable=tests/golden/geojson ;;
     flatgeobuf) cmd="python3 tools/reference/flatgeobuf.py"; writable=tests/golden/flatgeobuf ;;
+    geopackage) cmd="python3 tools/reference/geopackage.py"; writable=tests/golden/geopackage ;;
     outline) cmd="python3 tools/reference/outline.py"; writable=tests/golden/outline ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;

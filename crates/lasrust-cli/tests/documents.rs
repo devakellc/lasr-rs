@@ -382,7 +382,9 @@ fn every_example_runs() {
                 // For the commands that follow, which name it so.
                 fs::write(files.0.join("pipeline.json"), block).unwrap();
                 // The tiles have no CRS, without which a file of vectors has a warning.
-                let vectors = [".geojson", ".fgb"].iter().any(|of| block.contains(of));
+                let vectors = [".geojson", ".fgb", ".gpkg"]
+                    .iter()
+                    .any(|of| block.contains(of));
                 before = Some(match vectors && block.contains("tiles") {
                     true => Files::with_crs().run(block),
                     false => files.run(block),
