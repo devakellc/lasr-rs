@@ -1881,6 +1881,20 @@ them.
 Met on 2026-12-28, when the owner published version 0.2.0 from the tag `v0.2.0`. The
 nightly run passed on commit `1956f9ea`, whose files are those of the tag.
 
+## 11b. Phase 8: the Python package
+
+**Goal.** `pip install lasrust` gives Python the engine, with the names of pylasr
+(D485; User, 2026-12-29).
+
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P8-1 | The package, with `run`, `plan` and `info` | BN-10 | A wheel is built and installed on Linux, macOS and Windows in continuous integration, on the oldest and the newest Python, and its tests pass: results, errors, events, a real Ctrl-C. That for Linux needs glibc 2.28 at most. *Built* |
+| P8-2 | `Pipeline` and a function for each stage, with types | BN-10 | The JSON that a function writes is that of pylasr of the reference commit, where that has it, with its defaults; every stage and key of the reference in `docs/pipelines.md` can be given |
+| P8-3 | lasR's own Python tests | VF-2, BN-10 | The nightly run puts them through this package, with no pylasr, and a list names each that differs and why, as that of P6c-1 |
+| P8-4 | A guide, the wheels of a release, PyPI | BN-10 | The workflow of the releases makes and tries the wheels of the four platforms, and sends them to PyPI when the owner publishes a release |
+
+**Exit.** Every package is built, the nightly run passes, and version 0.3.0 is on PyPI.
+
 ## 12. Traceability
 
 Each requirement of the specification is delivered by one work package or
@@ -2000,6 +2014,7 @@ exits.
 | BN-6 | None in version 1 (D398) |
 | BN-7 | P6b-1 |
 | BN-8, BN-9 | P6a-3 |
+| BN-10 | P8-1 to P8-4: `python/tests` |
 
 ## 13. Risks
 

@@ -5,3 +5,6 @@ __pycache__/
 ._*
 /spikes/target
 /spikes/flatgeobuf/target
+/python/src/lasrust/*.so
+/python/src/lasrust/*.dylib
+/python/src/lasrust/*.dll
