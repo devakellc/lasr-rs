@@ -38,9 +38,12 @@ if (args[1] == "ours") {
       return(before$excecute_pipeline(json))
     }
     # A function of R cannot run in lasrust: `callback` there is for a caller that takes the
-    # points (ST-44), which this one does not.
+    # points (ST-44), which this one does not. A catalog that is no files is refused before it,
+    # by lasrust.
     names <- regmatches(text, gregexpr('"algoname": *"[^"]*"', text))[[1]]
-    if (length(at <- grep('"callback"', names)))
+    catalog <- regmatches(text, regexpr('[{][^{}]*"build_catalog"[^{}]*', text))
+    of_files <- !any(grepl('"type": *"(dataframe|externalptr)"', catalog))
+    if (of_files && length(at <- grep('"callback"', names)))
       stop("error: stage ", at[1], ", 'callback' is not supported and not planned: it runs R or Python code", call. = FALSE)
     out <- tempfile(fileext = ".R"); told <- tempfile(); ran <- NULL
     if (nzchar(Sys.getenv("SHIM"))) through_c(json, ran <- tempfile())

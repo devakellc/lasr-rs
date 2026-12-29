@@ -8,14 +8,14 @@ test-add_attribute.R	hag() on a file with a different HAG fails with an informat
 test-add_rgb.R	add rgb works	pass		
 test-add_rgb.R	add rgb works with extra bytes	pass		
 test-add_rgb.R	add rgb works with extra bytes #2	pass		
-test-aggregate.R	aggregate catches params	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-aggregate.R	aggregate fails with unknown type	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'numbers')
-test-aggregate.R	aggregate finds attributes	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition
-test-aggregate.R	aggregate handles explicit errors	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'explicit error')
-test-aggregate.R	aggregate handles inconsistancies	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'inconsistant number of items') | another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'inconsistant number of items')
-test-aggregate.R	aggregate names each band	refused:aggregate		ERROR Error: error: stage 4, 'aggregate' is not supported and not planned: it runs R or Python code
-test-aggregate.R	aggregate works with a vector instead of a list	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-aggregate.R	aggregate works with multiple filea	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
+test-aggregate.R	aggregate catches params	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
+test-aggregate.R	aggregate fails with unknown type	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R code (the test wants 'numbers')
+test-aggregate.R	aggregate finds attributes	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R code Class: simpleError/error/condition
+test-aggregate.R	aggregate handles explicit errors	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R code (the test wants 'explicit error')
+test-aggregate.R	aggregate handles inconsistancies	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R code (the test wants 'inconsistant number of items') | another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R code (the test wants 'inconsistant number of items')
+test-aggregate.R	aggregate names each band	refused:aggregate		ERROR Error: error: stage 4, 'aggregate' is not supported and not planned: it runs R code
+test-aggregate.R	aggregate works with a vector instead of a list	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
+test-aggregate.R	aggregate works with multiple filea	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
 test-callback.R	callback can return any object	aside		
 test-callback.R	callback can return any object with multiple files #338	aside		
 test-callback.R	callback cannot add an attribute not compatble with the format.	aside		
@@ -48,7 +48,7 @@ test-cog.R	write_cog works on a collection of files processed in parallel	pass
 test-cog.R	write_cog works with a raster derived from another raster stage	pass		
 test-cog.R	write_cog works with a source raster written in a user defined file	pass		
 test-cog.R	write_cog writes a COG identical to the source raster	differs	V418: Deflate, not ZSTD	any(grepl("ZSTD", d)) is not TRUE `actual`: FALSE `expected`: TRUE
-test-concurrent-files.R	Running pipelines in parallel works with R-based stages	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
+test-concurrent-files.R	Running pipelines in parallel works with R-based stages	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R code Class: simpleError/error/condition | ERROR Error in `eval(code, test_env)`: object 'ans' not found
 test-copc.R	Max depth in COPC	lasr	skip: Reason: COPC file does not exist	Reason: COPC file does not exist
 test-copc.R	Write COPC	lasr	skip: Reason: COPC file does not exist	Reason: COPC file does not exist
 test-copc.R	rewriting a COPC file does not duplicate the .copc suffix (#330)	pass		
@@ -84,7 +84,7 @@ test-filter.R	Various filter tests	pass
 test-filter.R	Various filter tests with extra attributes	pass		warning: the points have no attribute 'Plop'; it reads as 0
 test-filter.R	filter_with_grid works with a point on the edge of the grid (#354)	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
 test-filter.R	head n reads only the first n points (#245)	pass		
-test-filter.R	rasterize works with a filter (#29)	refused:aggregate		ERROR Error: error: stage 4, 'aggregate' is not supported and not planned: it runs R or Python code
+test-filter.R	rasterize works with a filter (#29)	refused:aggregate		ERROR Error: error: stage 4, 'aggregate' is not supported and not planned: it runs R code
 test-focal.R	focal works	pass		
 test-focal.R	focal works with 1 pixel	pass		
 test-focal.R	focal works with multibands	pass		
@@ -158,11 +158,11 @@ test-queries.R	reader_circle creates raster with minimal bbox	pass
 test-queries.R	reader_circle perform a queries	aside		
 test-queries.R	reader_circle works with a buffer (#141)	pass		
 test-queries.R	reader_circle works with no match	pass		warning: query 1 of the reader, the circle of radius 20 around (280000, 5280000), meets no source: it makes no chunk | warning: query 2 of the reader, the circle of radius 20 around (280000, 5280000), meets no source: it makes no chunk
-test-rasterize.R	rasterize captures the expression	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code Class: simpleError/error/condition
-test-rasterize.R	rasterize captures the expression and handles error	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'must only return a vector of numbers or a list of atomic numbers') | another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code (the test wants 'user expression must only return numbers')
-test-rasterize.R	rasterize expression works	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-rasterize.R	rasterize expression works multiband	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
-test-rasterize.R	rasterize expression works with extrabytes	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
+test-rasterize.R	rasterize captures the expression	refused:aggregate		`object` threw an unexpected error. Message: error: stage 3, 'aggregate' is not supported and not planned: it runs R code Class: simpleError/error/condition
+test-rasterize.R	rasterize captures the expression and handles error	refused:aggregate		another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R code (the test wants 'must only return a vector of numbers or a list of atomic numbers') | another text: error: stage 3, 'aggregate' is not supported and not planned: it runs R code (the test wants 'user expression must only return numbers')
+test-rasterize.R	rasterize expression works	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
+test-rasterize.R	rasterize expression works multiband	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
+test-rasterize.R	rasterize expression works with extrabytes	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
 test-rasterize.R	rasterize fails	text	invalid metric 'z_p101': a percentile lies between 0 and 100	another text: error: stage 3, 'rasterize': `method`: invalid metric 'z_p101': a percentile lies between 0 and 100 (the test wants 'Percentile out of range') | another text: error: stage 3, 'rasterize': `method`: invalid metric 'i_p101': a percentile lies between 0 and 100 (the test wants 'Percentile ... (812 characters, 90911e7f27343f62)
 test-rasterize.R	rasterize gives the same raster tiled or not when the resolution does not divide the tiles	pass		
 test-rasterize.R	rasterize non streamed works	pass		
@@ -174,7 +174,7 @@ test-rasterize.R	rasterize triangulation works with 4 files	pass
 test-rasterize.R	rasterize works with absolute value	pass		
 test-rasterize.R	rasterize works with extrabyte	pass		warning: the points have no attribute 'plop'; it reads as 0
 test-rasterize_buffered.R	Rasterize works with a moving window	pass		
-test-rasterize_buffered.R	Rasterize works with a moving window #2	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R or Python code
+test-rasterize_buffered.R	Rasterize works with a moving window #2	refused:aggregate		ERROR Error: error: stage 3, 'aggregate' is not supported and not planned: it runs R code
 test-rasterize_buffered.R	Rasterize works with a moving window and multiple files	differs	V42: which points `-keep_every_nth` keeps; without the flag every cell is equal	mean(u[[1]][], na.rm = T) (`actual`) not equal to 334.079 (`expected`). `actual`: 334.079 `expected`: 334.079 | mean(u[[2]][], na.rm = T) (`actual`) not equal to 334.072 (`expected`). `actual`: 334.071 `expected`: 334.072
 test-rasterize_buffered.R	Rasterize works with a moving window and multiple files but is never streamable	builds		
 test-reader_dataframe.R	reader_dataframe propagates the CRS	refused:data_frame		ERROR Error: error: stage 1, 'build_catalog' of a `type` other than `files` is not supported and not planned: it reads an object of R
