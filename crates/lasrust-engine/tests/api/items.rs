@@ -84,7 +84,7 @@ fn the_public_items_are_those_of_the_list() {
         "The public items of lasrust_engine::api (BN-9), as tests/api/items.rs finds them. What\n\
          is taken away from here, or changes, breaks a program that uses it.\n",
     );
-    for file in ["mod", "info", "options", "pipeline", "run"] {
+    for file in ["mod", "info", "options", "pipeline", "points", "run"] {
         let source = std::fs::read_to_string(root.join(format!("src/api/{file}.rs"))).unwrap();
         writeln!(list, "\n{file}.rs").unwrap();
         for item in items(&source) {
@@ -106,7 +106,7 @@ fn the_public_items_are_those_of_the_list() {
     // Every file of the module is looked at, but the one that has nothing public.
     let mut files: Vec<_> = std::fs::read_dir(root.join("src/api")).unwrap().collect();
     files.retain(|f| f.as_ref().unwrap().file_name() != "work.rs");
-    assert_eq!(files.len(), 5);
+    assert_eq!(files.len(), 6);
     let work = std::fs::read_to_string(root.join("src/api/work.rs")).unwrap();
     assert!(!work.lines().any(|line| line.trim().starts_with("pub ")));
 }

@@ -70,6 +70,7 @@ the places.
 | `write_vpc` | `write_vpc` | Files: the one that it wrote |
 | `summarise` | `summary` | [A summary](#a-summary) |
 | `load_matrix` | none | [A matrix](#a-matrix) |
+| `callback` | `callback` | `null`; in Python [what the function returned](python.md#the-points-in-python) for each chunk |
 | all others | | No element |
 
 A stage of the second and the fourth row without an `output` writes no file and

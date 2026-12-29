@@ -9,7 +9,7 @@ import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple
 
-from ._run import Event, PipelineError, StrPath, describe, plain, plan, run
+from ._run import Event, PipelineError, StrPath, describe, plan, run, to_text
 
 Stage = dict[str, Any]
 
@@ -149,7 +149,8 @@ class Pipeline:
         return any(stage["algoname"] == "build_catalog" for stage in self._stages)
 
     def to_dict(self) -> dict[str, Any]:
-        """The JSON of the pipeline, as `lasrust.run` and the command line take it."""
+        """The JSON of the pipeline, as `lasrust.run` and the command line take it. The
+        function of a `callback` is in it as it is."""
         stages = list(self._stages)
         if not self.has_reader():
             stages.insert(0, new_stage("reader"))
@@ -165,7 +166,7 @@ class Pipeline:
     def write_json(self, path: StrPath = "") -> str:
         """Writes the JSON to a file, a new one for temporary files without a name, and gives
         the name."""
-        text = json.dumps(self.to_dict(), indent=2, allow_nan=False, default=plain)
+        text = to_text(self.to_dict(), indent=2)
         name = os.fspath(path)
         if not name:
             number, name = tempfile.mkstemp(prefix="lasrust-pipeline-", suffix=".json")

@@ -226,6 +226,8 @@ pub enum Loads {
     Surface,
     /// The points that are ground are found by a triangulation of all (ST-19).
     Densification,
+    /// The program that has the run gets the points of a chunk at once (ST-44).
+    Caller,
 }
 
 /// The buffer that a stage needs for itself, in the unit of the coordinates but for
@@ -795,6 +797,7 @@ fn sides(
         | Operation::LocalMaximum { .. }
         | Operation::WriteCog { .. }
         | Operation::WriteVpc { .. }
+        | Operation::Callback { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
@@ -1251,6 +1254,21 @@ impl Description {
                 d.attributes.reads = filtered(&XYZ);
                 goes_by_cells(d, [*res; 2], *res);
                 d.memory.compacts = true;
+            }
+            Operation::Callback { exposed, .. } => {
+                let known = exposed.known();
+                d.attributes.reads = match known {
+                    Some(names) => Names::These(names.clone()),
+                    None => Names::AllBut(BTreeSet::new()),
+                };
+                d.result_key = Some("callback");
+                d.loads = Some(Loads::Caller);
+                d.needs_order = true;
+                d.keeps_chunks = Some(KeepsChunks::ValuePerChunk);
+                // The copy for the caller and the one that he makes, of values of 8 bytes at
+                // most. All attributes of a point of LAS take less than 64.
+                let of_point = known.map_or(64.0, |names| 8.0 * names.len() as f64);
+                d.memory.per_point += 2.0 * of_point;
             }
             Operation::KeepLatest {
                 res, use_attribute, ..

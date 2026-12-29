@@ -77,6 +77,36 @@ pipeline.set_chunk(50)
 result = pipeline.execute("tiles/")
 ```
 
+## The points in Python
+
+`callback` calls a function with the points of each chunk, as a dict that has an array of
+NumPy for each attribute. What the function returns is in the result, a list with a value for
+each chunk:
+
+```python
+def highest(points):
+    return points["Z"].max() if len(points["Z"]) else None
+
+
+found = lasrust.callback(highest, expose="xyz", drop_buffer=True).execute("tiles/")
+print(found["data"][0]["callback"])
+```
+
+- `expose` names the attributes by letters, such as `"xyzit"` for the coordinates, the
+  intensity and the GPS time; `help(lasrust.callback)` has them all. `"*"` gives every
+  attribute, and a list such as `["Z", "Classification"]` those of these names. One that the
+  points do not have is not in the dict.
+- The arrays are of `float64`, whatever the attribute, as in pylasr. They are copies, and can
+  be kept. Those of a large chunk take memory: `set_chunk`
+  makes chunks smaller.
+- The stages before it have done their work on the points, so that
+  `lasrust.classify_with_csf() + lasrust.callback(...)` sees the ground.
+- The function is called for one chunk at a time, in any order, and for a chunk without
+  points too. While it works the other threads go on with other chunks.
+- Without `drop_buffer` it also gets the points around the chunk, which other chunks have.
+- When it returns `None` for all chunks, the result has no element for it.
+- NumPy has to be there: `pip install numpy`.
+
 ## Looking before a run
 
 `info` reads headers, and `plan` says what a run would read and in which chunks. Neither
@@ -156,7 +186,10 @@ import lasrust as pylasr
 
 What is not the same:
 
-- `callback` and `write_pcd` are not here, nor are `las_filter_usage`, `las_transform_usage`,
+- The function of a `callback` can look at the points, and not change them: a dict that it
+  returns is an error, or with `no_las_update=True` a value like any other. What it returns is
+  in the result, which pylasr leaves out.
+- `write_pcd` is not here, nor are `las_filter_usage`, `las_transform_usage`,
   `get_available_ram` and `get_total_ram`.
 - Errors have other texts.
 - [Differences from lasR](pipelines.md#differences-from-lasr) has those of the results.

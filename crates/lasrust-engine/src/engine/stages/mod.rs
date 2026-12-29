@@ -2,6 +2,7 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod callback;
 mod cells;
 mod cloth;
 mod crowns;
@@ -38,6 +39,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+pub(crate) use callback::Callback;
 pub use triangulate::{Found, Heights, Lookup, Triangulation};
 
 use lasrust_algo::shape::Near;
@@ -109,6 +111,8 @@ pub(super) fn made<'p, 'c: 'p>(
 ) -> Result<Slot<'p>, Refused> {
     let operation = setup.stage().operation();
     Ok(match operation {
+        // The caller of the engine makes it, who has somebody to give the points to.
+        Operation::Callback { .. } => None,
         // Done by the reading, by the plan, by `StageRun::crs` and before the chunks. A `nothing` has the
         // points read by its description, and costs nothing here (QR-1).
         Operation::Reader(_)

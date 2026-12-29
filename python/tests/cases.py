@@ -119,6 +119,7 @@ transform_crs("EPSG:26917+5703")
 
 # What pylasr does not have.
 OURS = """
+callback(len, "zt", (1,), True, True)
 classify_with_sor(filter="Z > 3")
 classify_with_ipf(filter="Z > 3")
 classify_with_csf(rigidness=3)

@@ -201,7 +201,7 @@ class Pipelines(unittest.TestCase):
         self.assertEqual(lasrust.pipeline_info(path)[:2], (False, True))
         path = lasrust.nothing(loop=True).write_json(self.directory / "p.json")
         self.assertIs(lasrust.pipeline_info(path).streamable, False)
-        (self.directory / "p.json").write_text('{"pipeline": [{"algoname": "callback"}]}')
+        (self.directory / "p.json").write_text('{"pipeline": [{"algoname": "aggregate"}]}')
         for wrong in (path, self.directory / "none.json"):
             with self.assertRaises(lasrust.PipelineError):
                 lasrust.pipeline_info(wrong)

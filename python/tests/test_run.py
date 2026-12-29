@@ -88,8 +88,8 @@ class Run(Base):
         self.assertEqual(raised.exception.line, 2)
         copy = pickle.loads(pickle.dumps(raised.exception))
         self.assertEqual((str(copy), copy.line), (str(raised.exception), 2))
-        with self.assertRaisesRegex(lasrust.PipelineError, "callback") as raised:
-            lasrust.run(pipeline({"algoname": "callback"}))
+        with self.assertRaisesRegex(lasrust.PipelineError, "aggregate") as raised:
+            lasrust.run(pipeline({"algoname": "aggregate"}))
         self.assertEqual(raised.exception.stage, 3)
         with self.assertRaises(lasrust.PipelineError):
             lasrust.run(self.directory / "none.json")
@@ -121,6 +121,17 @@ class Run(Base):
             ran = lasrust.run(given, keep_going=True)
         self.assertIs(ran["success"], False)
         self.assertTrue(any("broken.laz" in str(one.message) for one in caught), caught)
+
+    def test_callback_as_json(self):
+        path = self.directory / "p.json"
+        path.write_text(json.dumps(pipeline({"algoname": "callback"})), encoding="utf-8")
+        for given in (path, pipeline({"algoname": "callback"})):
+            with self.assertRaisesRegex(lasrust.PipelineError, "no function") as raised:
+                lasrust.run(given)
+            self.assertEqual(raised.exception.stage, 3)
+        self.assertEqual(len(lasrust.plan(path)["chunks"]), 1)
+        given = pipeline({"algoname": "callback", "fun": lambda points: len(points["X"])})
+        self.assertEqual(lasrust.run(given)["data"], [{"callback": [3002]}])
 
     def test_events(self):
         events, thread = [], []

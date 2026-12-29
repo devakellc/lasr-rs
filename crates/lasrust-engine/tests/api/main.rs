@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use lasrust_engine::api::{Event, Kind, Location, Makes, Next, Options, Outcome, Pipeline, Run};
+use lasrust_engine::api::{
+    Event, Kind, Location, Makes, Next, Options, Outcome, Pipeline, Run, Values,
+};
 use serde_json::Value;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic/");
@@ -201,6 +203,160 @@ fn a_run_that_is_dropped_ends_and_removes_its_files() {
     assert!(!run.has_ended());
     drop(run);
     assert_eq!(scratch.files(), [""; 0]);
+}
+
+/// The points that a `callback` gave, by the place of their chunk.
+type Given = std::collections::BTreeMap<usize, Vec<(String, Values)>>;
+
+/// Runs a pipeline of the two tiles in squares of 40, with this many threads.
+fn given(callback: &str, threads: usize) -> Given {
+    let tiles = [
+        &data("edges/tiles/west.las")[..],
+        &data("edges/tiles/east.las"),
+    ];
+    let stages = format!(
+        r#"{{"algoname": "add_attribute", "data_type": "int", "name": "whole", "description": ""}},
+        {{"algoname": "add_attribute", "data_type": "short", "name": "scaled", "description": "",
+          "scale": 0.5, "offset": 1}},
+        {{"algoname": "edit_attribute", "attribute": "scaled", "value": 3, "filter": "Z > 0"}},
+        {callback}"#
+    );
+    let pipeline = Pipeline::from_text(&text(&tiles, 40.0, &stages)).unwrap();
+    let run = Run::start(pipeline, options(&format!(r#"{{"threads": {threads}}}"#)));
+    let mut found = Given::new();
+    let outcome = run.wait_with(|event| {
+        let json: Value = serde_json::from_str(&event.to_json()).unwrap();
+        schema::assert_valid("event", &json);
+        let Event::Points(points) = event else {
+            return;
+        };
+        assert_eq!(json["points"], points.len());
+        let columns = points.columns().iter().map(|column| {
+            assert_eq!(column.values().len(), points.len());
+            (column.name().to_owned(), column.values().clone())
+        });
+        let before = found.insert(points.chunk(), columns.collect());
+        assert!(before.is_none(), "{points:?} came twice");
+    });
+    assert_eq!(outcome.kind(), Kind::Completed, "{outcome:?}");
+    let result: Value = serde_json::from_str(outcome.result().unwrap()).unwrap();
+    assert_eq!(result, serde_json::json!([{ "callback": null }]));
+    schema::assert_valid("result", &result);
+    let report: Value = serde_json::from_str(outcome.report().unwrap()).unwrap();
+    assert_eq!(report["plan"]["chunks"], found.len(), "{report}");
+    found
+}
+
+/// Each point once, whatever the number of threads, with values as ST-44 has them.
+#[test]
+fn a_callback_gives_the_points_of_each_chunk() {
+    let all = r#"{"algoname": "callback", "expose": "*", "drop_buffer": true}"#;
+    let found = given(all, 1);
+    assert_eq!(found, given(all, 4));
+    assert!(found.len() > 4);
+    let points = |found: &Given| found.values().map(|of| of[0].1.len()).sum::<usize>();
+    assert_eq!(points(&found), 225);
+    let types: Vec<Vec<(&str, &str)>> = (found.values())
+        .map(|of| {
+            of.iter()
+                .map(|(name, v)| (&name[..], v.type_name()))
+                .collect()
+        })
+        .collect();
+    // Those of a chunk without points are the same.
+    assert!(types.iter().all(|of| *of == types[0]), "{types:?}");
+    assert!(found.values().any(|of| of[0].1.is_empty()));
+    for of in [
+        ("X", "f64"),
+        ("Z", "f64"),
+        ("Intensity", "u16"),
+        ("ReturnNumber", "u8"),
+        ("gpstime", "f64"),
+        ("Withheld", "u8"),
+        ("whole", "i32"),
+        ("scaled", "f64"),
+    ] {
+        assert!(types[0].contains(&of), "{of:?} of {types:?}");
+    }
+    for of in found.values() {
+        let scaled = of.iter().find(|(name, _)| name == "scaled").unwrap();
+        assert_eq!(scaled.1, Values::F64(vec![3.0; of[0].1.len()]));
+        let flag = of.iter().find(|(name, _)| name == "Withheld").unwrap();
+        assert!(matches!(&flag.1, Values::U8(v) if v.iter().all(|&v| v < 2)));
+    }
+
+    // Extra attributes by their places, letters that name what is not there, and names.
+    let names = |callback: &str| -> Vec<String> {
+        let found = given(callback, 2).into_values().next().unwrap();
+        found.into_iter().map(|(name, _)| name).collect()
+    };
+    assert_eq!(names(r#"{"algoname": "callback"}"#), ["X", "Y", "Z"]);
+    let of = |expose: &str| {
+        names(&format!(
+            r#"{{"algoname": "callback", "expose": {expose}}}"#
+        ))
+    };
+    assert_eq!(of(r#""E""#), ["whole", "scaled"]);
+    assert_eq!(of(r#""29""#), ["scaled"]);
+    assert_eq!(of(r#""tRw""#), ["gpstime", "Withheld"]);
+    assert_eq!(of(r#"["none", "scaled", "z"]"#), ["Z", "scaled"]);
+    assert_eq!(of(r#""R""#), [""; 0]);
+}
+
+/// Without `drop_buffer` the points around a chunk come too.
+#[test]
+fn a_callback_with_the_buffer() {
+    let count = |more: &str| {
+        let tiles = [
+            &data("edges/tiles/west.las")[..],
+            &data("edges/tiles/east.las"),
+        ];
+        let stage = format!(r#"{{"algoname": "callback"{more}}}"#);
+        let text = text(&tiles, 40.0, &stage).replace(r#""chunk""#, r#""buffer": 20, "chunk""#);
+        let mut count = 0;
+        Run::start(Pipeline::from_text(&text).unwrap(), options("{}")).wait_with(|event| {
+            if let Event::Points(points) = event {
+                count += points.len();
+            }
+        });
+        count
+    };
+    assert_eq!(count(r#", "drop_buffer": true"#), 225);
+    assert!(count("") > 300);
+}
+
+/// A chunk waits until its points are let go of, while the caller does other things, and
+/// a run that is to stop does not wait for them.
+#[test]
+fn a_chunk_waits_for_whoever_has_its_points() {
+    let west = data("edges/tiles/west.las");
+    let text = text(&[&west], 0.0, r#"{"algoname": "callback"}"#);
+    let begin = || {
+        let run = Run::start(Pipeline::from_text(&text).unwrap(), options("{}"));
+        loop {
+            match run.next(Duration::from_secs(10)) {
+                Next::Event(Event::Points(points)) => return (run, points),
+                Next::Event(_) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let (run, points) = begin();
+    assert_eq!((points.chunk(), points.is_empty()), (0, false));
+    assert!(points.name().contains("west"));
+    thread::sleep(Duration::from_millis(300));
+    assert!(!run.has_ended());
+    // They stay as they are, also when the run is over.
+    points.release();
+    assert_eq!(run.outcome().kind(), Kind::Completed);
+    assert_eq!(points.columns()[0].values().len(), points.len());
+
+    let (run, points) = begin();
+    run.stop();
+    assert_eq!(run.outcome().kind(), Kind::Stopped);
+    let (run, held) = begin();
+    drop(run);
+    assert!(points != held && points == points.clone());
 }
 
 /// What `wait` alone does not fetch keeps no run from its end.

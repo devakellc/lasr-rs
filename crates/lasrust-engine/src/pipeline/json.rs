@@ -24,9 +24,10 @@ use lasrust_algo::{csf, layers, octree, walker};
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
-    Area, CatalogOptions, CopcOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation,
-    Operator, Options, Pipeline, PipelineError, PipelineWarning, PixelMethod, Queries, Query,
-    Stage, StageName, StopCondition, Tops, UNUSED_FILTER, Windows, WindowsError, as_single, single,
+    Area, CatalogOptions, CopcOptions, Exposed, Extreme, INDEPENDENT_FILES, Matrix, Metrics,
+    Operation, Operator, Options, Pipeline, PipelineError, PipelineWarning, PixelMethod, Queries,
+    Query, Stage, StageName, StopCondition, Tops, UNUSED_FILTER, Windows, WindowsError, as_single,
+    single,
 };
 
 /// What a document holds.
@@ -650,6 +651,25 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 }
             },
         },
+        "callback" => {
+            // What pylasr says of the function, which is here that of the caller: addresses
+            // in its memory, and what it does with the values that come back.
+            for key in ["fun", "args", "no_las_update"] {
+                object.take(key);
+            }
+            let is_list = |raw: &&RawValue| raw.get().trim_start().starts_with('[');
+            let expose = object.members.get("expose").filter(|raw| is_list(raw));
+            Operation::Callback {
+                exposed: match expose.is_some() {
+                    true => Exposed::names(object.texts("expose")?.unwrap_or_default())?,
+                    false => {
+                        let letters = object.text("expose")?;
+                        Exposed::letters(letters.as_deref().unwrap_or("xyz"))?
+                    }
+                },
+                drop_buffer: object.boolean("drop_buffer")?.unwrap_or(false),
+            }
+        }
         "keep_latest" => Operation::KeepLatest {
             res: object.required("res", Object::number)?,
             window: object.number("window")?.unwrap_or(3600.0),

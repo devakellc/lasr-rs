@@ -139,6 +139,7 @@ static void null_and_wrong_texts(void) {
     CHECK(!lasrust_run_result(NULL) && !lasrust_run_report(NULL) && !lasrust_run_plan_json(NULL));
     CHECK(!lasrust_run_plan_text(NULL) && !lasrust_run_info_json(NULL) && !lasrust_run_info_text(NULL));
     CHECK(lasrust_run_kind(NULL) == LASRUST_REFUSED && lasrust_run_wait(NULL) == LASRUST_REFUSED);
+    CHECK(!lasrust_run_column(NULL, 0));
     CHECK(lasrust_run_next(NULL, 1000, NULL) == LASRUST_ENDED);
     CHECK(lasrust_run_next(NULL, 1000, &event) == LASRUST_ENDED && !event);
     lasrust_run_stop(NULL);
@@ -269,6 +270,70 @@ static void every_outcome(void) {
     CHECK(lasrust_run_wait(run) == LASRUST_INCOMPLETE);
     CHECK(lasrust_run_error(run) && lasrust_run_info_json(run));
     lasrust_run_free(run);
+}
+
+/* The next event with points, or null when the run has ended. */
+static const char *next_points(lasrust_run *run) {
+    const char *event;
+    int next;
+    while ((next = lasrust_run_next(run, 1000, &event)) != LASRUST_ENDED)
+        if (next == LASRUST_EVENT && strstr(event, "\"points\",")) return event;
+    return NULL;
+}
+
+static size_t points_of(const char *event) {
+    const char *count = strstr(event, "\"points\":");
+    CHECK(count);
+    return (size_t)strtoul(count + strlen("\"points\":"), NULL, 10);
+}
+
+/* The points of each chunk (ST-44). */
+static void points(void) {
+    lasrust_pipeline *pipeline = pipeline_of(
+        las, "1.5", "",
+        "{\"algoname\": \"callback\", \"expose\": \"zc\", \"drop_buffer\": true}, " SUMMARY);
+    lasrust_run *run = lasrust_run_start(pipeline, NULL);
+    const char *event;
+    char all[64];
+    size_t count = 0, i;
+    double sum = 0;
+    unsigned long classes = 0;
+    CHECK(!lasrust_run_column(run, 0));
+    while ((event = next_points(run))) {
+        size_t n = points_of(event);
+        const double *z = lasrust_run_column(run, 0);
+        const uint8_t *class_of = lasrust_run_column(run, 1);
+        HAS(event, "{\"name\":\"Z\",\"type\":\"f64\"}");
+        HAS(event, "{\"name\":\"Classification\",\"type\":\"u8\"}");
+        CHECK((n > 0) == (z != NULL) && (n > 0) == (class_of != NULL));
+        CHECK(!lasrust_run_column(run, 2) && !lasrust_run_column(run, (size_t)-1));
+        CHECK(lasrust_run_kind(run) == LASRUST_RUNNING);
+        for (i = 0; i < n; i++) sum += z[i], classes += class_of[i];
+        count += n;
+        keep("event", event);
+    }
+    CHECK(!lasrust_run_column(run, 0) && lasrust_run_kind(run) == LASRUST_COMPLETED);
+    CHECK(count > 0 && sum != 0 && classes > 0);
+    snprintf(all, sizeof all, "\"npoints\": %lu", (unsigned long)count);
+    HAS(lasrust_run_result(run), all);
+    keep("result", lasrust_run_result(run));
+    lasrust_run_free(run);
+
+    /* Whoever has points can wait for the end, and still has them. */
+    run = lasrust_run_start(pipeline, NULL);
+    do {
+        event = next_points(run);
+        CHECK(event);
+    } while (!points_of(event));
+    sum = *(const double *)lasrust_run_column(run, 0);
+    CHECK(lasrust_run_wait(run) == LASRUST_COMPLETED);
+    CHECK(sum == *(const double *)lasrust_run_column(run, 0));
+    lasrust_run_free(run);
+    /* And free the run while it goes on. */
+    run = lasrust_run_start(pipeline, NULL);
+    CHECK(next_points(run));
+    lasrust_run_free(run);
+    lasrust_pipeline_free(pipeline);
 }
 
 BODY(stop_it) {
@@ -511,6 +576,7 @@ int main(int count, char **given) {
     dir = given[3];
     null_and_wrong_texts();
     every_outcome();
+    points();
     stopped_and_freed();
 #if !defined(_WIN32)
     the_process_stays();

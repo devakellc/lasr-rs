@@ -100,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 54] = [
+    let table: [(&str, Value, bool); 55] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("transform_crs", json!({"epsg": 4326}), true),
@@ -157,6 +157,7 @@ fn which_stages_lead_in_a_loaded_run() {
         ("random_walker", json!({}), false),
         ("multichm", json!({}), false),
         ("keep_latest", json!({}), false),
+        ("callback", json!({}), false),
         ("neighborhood_metrics", json!({}), false),
         // It reads no point: the box of a chunk is known.
         ("hulls", json!({}), true),
@@ -536,6 +537,29 @@ fn stages_on_voxels_and_cells() {
         let expected = (name == "classify_with_ivf").then_some(class);
         assert!(writes.eq(expected), "{name}");
         assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    }
+    // What a `callback` gives is all that it reads (ST-44).
+    let all = Names::AllBut(std::collections::BTreeSet::new());
+    for (expose, reads) in [
+        (json!("xyz"), names(&["X", "Y", "Z"])),
+        (
+            json!("RtCNz"),
+            names(&["R", "gpstime", "ScannerChannel", "NIR", "Z"]),
+        ),
+        (
+            json!(["t", "HAG", "Classification"]),
+            names(&["gpstime", "HAG", "Classification"]),
+        ),
+        (json!("x*"), all.clone()),
+        (json!("E"), all.clone()),
+        (json!("0"), all.clone()),
+        (json!("z9"), all),
+    ] {
+        let found = form("callback", json!({"expose": expose}));
+        assert_eq!(found.attributes.reads, reads, "{expose}");
+        assert_eq!((found.loads, found.buffer), (Some(Loads::Caller), None));
+        assert_eq!(found.result_key, Some("callback"));
+        assert!(!found.streams() && found.needs_order);
     }
     let sort = form("sort", json!({}));
     assert_eq!((sort.loads, sort.buffer), (Some(Loads::Order), None));

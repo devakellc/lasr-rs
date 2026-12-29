@@ -42,6 +42,9 @@ pub enum StageResult {
     WriteCog(Vec<String>),
     /// Of `write_vpc`: the file.
     WriteVpc(Vec<String>),
+    /// Of `callback`: `null`, in whose place the program that has the run puts what it made
+    /// of the points.
+    Callback,
     /// Of `load_matrix`: its four rows.
     Matrix([[f64; 4]; 4]),
 }
@@ -60,7 +63,7 @@ impl StageResult {
             | Self::PitFill(files)
             | Self::WriteCog(files)
             | Self::WriteVpc(files) => Some(files),
-            Self::Summary(_) | Self::Matrix(_) => None,
+            Self::Summary(_) | Self::Callback | Self::Matrix(_) => None,
         }
     }
 }
@@ -190,6 +193,7 @@ pub fn to_json(results: &[StageResult]) -> String {
             StageResult::PitFill(files) => ("pit_fill", files.as_slice().into()),
             StageResult::WriteCog(files) => ("write_cog", files.as_slice().into()),
             StageResult::WriteVpc(files) => ("write_vpc", files.as_slice().into()),
+            StageResult::Callback => ("callback", Value::Null),
             StageResult::Matrix(rows) => {
                 // Bare, as in lasR (D303).
                 elements.push(rows.iter().map(|row| Value::from(row.to_vec())).collect());

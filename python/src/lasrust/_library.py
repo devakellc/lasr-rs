@@ -59,6 +59,7 @@ for _name, _gives, *_takes in (
     ("lasrust_run_plan", Run, c_void_p, c_char_p),
     ("lasrust_run_info", Run, POINTER(c_char_p), c_size_t),
     ("lasrust_run_next", c_int32, c_void_p, c_uint32, POINTER(c_char_p)),
+    ("lasrust_run_column", c_void_p, c_void_p, c_size_t),
     ("lasrust_run_kind", c_int32, c_void_p),
     ("lasrust_run_error", c_char_p, c_void_p),
     ("lasrust_run_result", c_char_p, c_void_p),

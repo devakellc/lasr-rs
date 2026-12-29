@@ -53,9 +53,17 @@ capital.
   `lasrust_run_kind` nor a text of the run, nor `lasrust_run_wait` after the end, takes
   them away, and `lasrust_run_next` gives them in their order before it says
   `LASRUST_ENDED`.
-- **A run waits for its caller** when 1,000 texts of its stages wait for him. Who
-  only looks at `lasrust_run_kind` now and then, and takes no event, may never see
-  its end: take the events, or call `lasrust_run_wait`.
+- **Points** come with a stage [`callback`](pipelines.md#callback): an event of the
+  kind `points` for each chunk, which names the attributes and the type of their
+  values. `lasrust_run_column` gives where those of an attribute are, one after the
+  other, as many as `points` says: `u8` is `uint8_t`, `f64` is `double`, and so on.
+  They stay there until the next call of `lasrust_run_next`, for which the chunk
+  waits: copy what is to be kept. A caller that passes over these events loses
+  nothing but the points.
+- **A run waits for its caller** when 1,000 texts of its stages wait for him, and
+  with each event that has points. Who only looks at `lasrust_run_kind` now and
+  then, and takes no event, may never see its end: take the events, or call
+  `lasrust_run_wait`.
 - **Threads.** `lasrust_run_next` and `lasrust_run_free` are for one thread at a time.
   Everything else that takes a run may be called from any thread at any time
   before `lasrust_run_free`. Nothing of the caller is called from another thread.
@@ -237,6 +245,7 @@ sanitizer too, and runs the program once more.
 | Wrong options | `LASRUST_REFUSED`, and the error names the option |
 | The options are overwritten and freed right after the start, the pipeline is freed while its run goes on | The run completes |
 | A run to its end by `lasrust_run_next` | Result and report are there; a text asked for twice is the same pointer. Events, results, reports and pipelines are valid by their schemas |
+| Points: a `callback` with every attribute, in chunks | The values are those that `summarise` counts, the texts name them by the schema; null for an attribute that is not there, and after the next event. A run is waited for, and freed, while the caller has points |
 | A run whose events nobody takes until it has ended, and that is asked for its kind and its result first | Every event is still there |
 | Each kind of outcome | Completed; incomplete, by a source that `lasrust_run_info` cannot read; refused; failed, by a LAZ file with damage; stopped |
 | The plan and the headers | Each is there as JSON and as text, which are not the same, and null for a run of another sort |

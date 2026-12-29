@@ -25,13 +25,15 @@ use lasrust_io::{ByteSources, Location};
 use super::Info;
 use super::run::{Event, Kind, Outcome, Plan, Progress, Shared};
 use crate::ending::{EndedBy, Ending};
-use crate::engine::{Ended, Engine, Message, Outlook, RunKind, Settings};
+use crate::engine::{Callback, Ended, Engine, Message, Outlook, Own, RunKind, Settings};
 use crate::info;
 use crate::listing::Listing;
 use crate::output::{OutputPath, held_open, write_text};
+use crate::pipeline::{Operation, Stage, StageName};
 use crate::platform::Signal;
 use crate::prepare::{Planned, Prepared, beside_others};
 use crate::progress::Step;
+use crate::reads::ReadPlan;
 use crate::report::{MAX_LISTED, not_printed};
 use crate::result::to_json;
 use crate::runner::{Error, Pool};
@@ -222,6 +224,14 @@ pub(super) fn info(shared: &Shared, locations: &[Location], sources: &ByteSource
     outcome
 }
 
+/// The first stage that gives points to the caller.
+fn caller_of(reads: &ReadPlan<'_>) -> Option<StageName> {
+    let pipeline = reads.pipeline();
+    let is_such = |stage: &Stage| matches!(stage.operation(), Operation::Callback { .. });
+    let index = pipeline.stages().iter().position(is_such)?;
+    pipeline.stage_name(index)
+}
+
 fn of_chunks(failed: usize, chunks: usize) -> String {
     format!("{failed} of {chunks} chunks failed")
 }
@@ -233,7 +243,15 @@ fn run(
     is_program: bool,
 ) -> Result<Outcome, EndedBy> {
     told.warn(planned.first_warnings().0);
-    let engine = Engine::new(&planned.reads).map_err(|e| refused(shared)(e.to_string()))?;
+    let reads = &planned.reads;
+    if is_program && let Some(stage) = caller_of(reads) {
+        let why = "the points of each chunk go to the program that has the run, and `lasrust` has \
+                   no use for them: run it from Python";
+        return Err(EndedBy::Refused(format!("{stage}: {why}")));
+    }
+    let give = |points| shared.tell(Event::Points(points));
+    let engine = Engine::with(reads, |setup| Callback::new(setup, &give).map(Own::new));
+    let engine = engine.map_err(|e| refused(shared)(e.to_string()))?;
     told.warn(engine.warnings().iter().cloned());
     let (settings, files) = (&planned.prepared.settings, &planned.prepared.files);
     let (pool, warning) = if is_program {

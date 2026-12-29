@@ -4,6 +4,14 @@ What each version of lasrust has for its users. Versions are numbered by
 [semantic versioning](https://semver.org): before 1.0 the second number goes up
 when something that worked changes, or when a version brings new features.
 
+## Unreleased
+
+- The points come to Python: `callback` calls a function with those of each chunk, as
+  arrays of NumPy. [The guide](docs/python.md#the-points-in-python) says how. The
+  function cannot change the points, as it can in pylasr.
+- For programs that use the C interface a stage `callback` gives an event of the kind
+  `points`, and the new function `lasrust_run_column` its values.
+
 ## 0.3.0 (2026-12-29)
 
 lasrust can be used from Python: `pip install lasrust`.

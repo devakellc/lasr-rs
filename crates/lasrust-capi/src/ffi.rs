@@ -8,7 +8,7 @@
 //! what changes in them is behind a lock.
 
 use std::any::Any;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -344,6 +344,21 @@ pub unsafe extern "C" fn lasrust_run_next(
     )
 }
 
+/// The values of an attribute of the points that the last event gives, or null.
+///
+/// # Safety
+///
+/// As for [`lasrust_run_stop`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lasrust_run_column(run: *const RunHandle, column: usize) -> *const c_void {
+    // SAFETY: by the contract of this function.
+    let column = match unsafe { shared(run) } {
+        Some(run) => guard(|_| None, || run.column(column)),
+        None => None,
+    };
+    column.map_or(ptr::null(), <*const u8>::cast)
+}
+
 /// Asks it to stop.
 ///
 /// # Safety
@@ -579,6 +594,7 @@ mod tests {
                 assert_eq!(lasrust_run_kind(run), LASRUST_REFUSED);
                 assert_eq!(lasrust_run_wait(run), LASRUST_REFUSED);
                 assert_eq!(lasrust_run_next(run, 1000, ptr::null_mut()), LASRUST_ENDED);
+                assert!(lasrust_run_column(run, 0).is_null());
                 let [error, others @ ..] = texts(run);
                 assert!(error.unwrap().contains("null"));
                 assert_eq!(others, [const { None }; 6]);
@@ -771,6 +787,7 @@ mod tests {
                         .contains("a defect")
                 );
                 assert!(broken(|| lasrust_run_result(run)).is_null());
+                assert!(broken(|| lasrust_run_column(run, 0)).is_null());
                 broken(|| lasrust_run_stop(run));
                 broken(|| lasrust_run_free(run));
             }

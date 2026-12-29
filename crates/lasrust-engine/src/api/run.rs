@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::work::{self, Job};
-use super::{Info, Location, Options, Pipeline};
+use super::{Info, Location, Options, Pipeline, Points};
 use crate::platform::{Interrupt, Signal, block_write_signals, limit_arenas};
 use crate::prepare::Prepared;
 use crate::printable;
@@ -43,6 +43,8 @@ pub enum Event {
     /// How far the run has come. A caller that is slow gets fewer of them, one for each
     /// tenth of the chunks at least.
     Progress(Progress),
+    /// The points of a chunk, of a stage `callback`. The chunk waits until they are dropped.
+    Points(Points),
 }
 
 impl Event {
@@ -62,6 +64,7 @@ impl Event {
                 "bytes": p.bytes,
                 "is_last": p.is_last,
             }),
+            Self::Points(points) => points.json(),
         };
         value.to_string()
     }
@@ -85,6 +88,12 @@ impl fmt::Display for Event {
                 p.chunks,
                 p.of,
                 p.points
+            ),
+            Self::Points(points) => write!(
+                f,
+                "{} points of chunk {}",
+                points.len(),
+                printable(points.name())
             ),
         }
     }

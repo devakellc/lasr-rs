@@ -20,8 +20,9 @@ result = pipeline.execute("tiles/", memory="4G", progress=True)
 ```
 
 The functions have the names, the arguments and the defaults of pylasr, the Python module of
-lasR, so that most of its scripts run with `import lasrust as pylasr`. Not here are
-`callback`, `write_pcd` and the functions that say how lasR itself was built or how much
+lasR, so that most of its scripts run with `import lasrust as pylasr`. `callback`
+gives the points of each chunk as arrays of NumPy, and cannot change them. Not here are
+`write_pcd` and the functions that say how lasR itself was built or how much
 memory there is. `help(lasrust.classify_with_csf)` says what a stage does.
 
 A pipeline can also be JSON, as a dict or in a file:

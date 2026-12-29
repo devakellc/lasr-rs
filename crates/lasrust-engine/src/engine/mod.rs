@@ -28,6 +28,7 @@ pub use contract::{
 };
 pub use ended::{Ended, FailedChunk};
 pub use outlook::{Outlook, split_to_fit};
+pub(crate) use stages::Callback;
 pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::checkpoint::Checkpoint;

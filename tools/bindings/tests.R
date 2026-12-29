@@ -32,10 +32,19 @@ if (args[1] == "ours") {
                  "cast_pipeline_to_dataframe_compatible", "cast_pipeline_to_xptr_compatible"))
     assign(name, do.call("$", list(before, name)), operations)
   operations$excecute_pipeline <- function(json) {
-    if (reads_back(paste(readLines(json, warn = FALSE), collapse = "\n"))) {
+    text <- paste(readLines(json, warn = FALSE), collapse = "\n")
+    if (reads_back(text)) {
       cat(paste0('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, "", false]\n'), file = Sys.getenv("CALLS"), append = TRUE)
       return(before$excecute_pipeline(json))
     }
+    # A function of R cannot run in lasrust: `callback` there is for a caller that takes the
+    # points (ST-44), which this one does not. A catalog that is no files is refused before it,
+    # by lasrust.
+    names <- regmatches(text, gregexpr('"algoname": *"[^"]*"', text))[[1]]
+    catalog <- regmatches(text, regexpr('[{][^{}]*"build_catalog"[^{}]*', text))
+    of_files <- !any(grepl('"type": *"(dataframe|externalptr)"', catalog))
+    if (of_files && length(at <- grep('"callback"', names)))
+      stop("error: stage ", at[1], ", 'callback' is not supported and not planned: it runs R or Python code", call. = FALSE)
     out <- tempfile(fileext = ".R"); told <- tempfile(); ran <- NULL
     if (nzchar(Sys.getenv("SHIM"))) through_c(json, ran <- tempfile())
     call <- function() system2("python3", c("/work/tools/bindings/call.py", json, out, ran), stderr = told)

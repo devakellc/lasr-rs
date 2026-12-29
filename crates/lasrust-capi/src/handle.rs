@@ -6,7 +6,7 @@ use std::process;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use lasrust_engine::api::{Event, InputError, Kind, Next, Options, Outcome, Pipeline, Run};
+use lasrust_engine::api::{Event, InputError, Kind, Next, Options, Outcome, Pipeline, Points, Run};
 
 /// The run goes on.
 pub const LASRUST_RUNNING: i32 = -1;
@@ -175,6 +175,9 @@ pub struct RunHandle {
     /// The process that made it. One that it makes by `fork` has none of its threads.
     process: u32,
     events: Mutex<Events>,
+    /// Those of the last event. They are not among the events, which whoever waits for the
+    /// next one holds.
+    points: Mutex<Option<Points>>,
     end: OnceLock<End>,
 }
 
@@ -196,6 +199,7 @@ impl RunHandle {
             run,
             process: process::id(),
             events: Mutex::default(),
+            points: Mutex::default(),
             end,
         }
     }
@@ -207,6 +211,19 @@ impl RunHandle {
 
     fn events(&self) -> MutexGuard<'_, Events> {
         self.events.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn points(&self) -> MutexGuard<'_, Option<Points>> {
+        self.points.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the values of an attribute are that the last event gives. They stay there until
+    /// the next call of [`next`](Self::next).
+    pub(crate) fn column(&self, index: usize) -> Option<*const u8> {
+        let points = self.points();
+        let column = points.as_ref()?.columns().get(index)?;
+        let values = column.values();
+        (!values.is_empty()).then(|| values.as_ptr())
     }
 
     /// Waits for the next event, and gives its text to `take`, which stays where it is
@@ -221,6 +238,8 @@ impl RunHandle {
         }
         let mut events = self.events();
         events.last = CString::default();
+        // Their chunk goes on: this one could wait for it.
+        *self.points() = None;
         let next = match (events.kept.pop_front(), &self.run) {
             (Some(event), _) => Next::Event(event),
             (None, Some(run)) => run.next(wait),
@@ -229,6 +248,9 @@ impl RunHandle {
         match next {
             Next::Event(event) => {
                 events.last = c_text(&event.to_json());
+                if let Event::Points(points) = event {
+                    *self.points() = Some(points);
+                }
                 take(&events.last);
                 LASRUST_EVENT
             }
@@ -249,6 +271,10 @@ impl RunHandle {
             && let Some(run) = &self.run
             && !run.has_ended()
         {
+            // The end does not come before their chunk goes on. The caller still has them.
+            if let Some(points) = &*self.points() {
+                points.release();
+            }
             let outcome = run.outcome();
             self.end.get_or_init(|| End::of(&outcome));
         }
