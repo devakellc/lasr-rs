@@ -44,7 +44,7 @@ are not used.
 
 - R and Python bindings (section 13 keeps the door open). A Python package has come
   with 0.3.0 (BN-10).
-- Any format based on SQLite but GeoPackage, which has come after 0.3.0 (IO-72).
+- Any format based on SQLite but GeoPackage, which has come with 0.4.0 (IO-72).
 - Transformations by grids, of datums and of heights. `transform_crs` (ST-42)
   has come after 0.1.0 without them (D482), and with it `write_vpc` (ST-43).
 - Stages that run user code (`callback`, `aggregate`), the in-memory readers
