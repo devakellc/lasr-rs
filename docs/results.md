@@ -353,7 +353,7 @@ the disk:
 ```json
 {
   "format": 1,
-  "lasrust": "0.3.0",
+  "lasrust": "0.4.0",
   "outcome": "completed",
   "error": null,
   "signal": null,
