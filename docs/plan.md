@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Draft 5: phase 1 ended on 2026-12-24, phase 2b on 2026-12-26 with version 0.1.0. Phase 7 ended on 2026-12-28 with version 0.2.0, phase 8 on 2026-12-29 with version 0.3.0. What the exits of the phases 2a to 5 still wait for stands under each |
-| Date | 2026-12-29 |
+| Status | Draft 5: phase 1 ended on 2026-12-24, phase 2b on 2026-12-26 with version 0.1.0. Phase 7 ended on 2026-12-28 with version 0.2.0, phase 8 on 2026-12-29 with version 0.3.0, phase 9 on 2026-12-30 with version 0.4.0. What the exits of the phases 2a to 5 still wait for stands under each |
+| Date | 2026-12-30 |
 | Companion document | [spec.md](spec.md) |
 
 This plan says in which order the specification is built and how each step is
@@ -1911,6 +1911,11 @@ files, run with lasrust (User, 2026-12-29).
 | P9-2 | Vector files as GeoPackage | IO-61, IO-72 | The numbers of the trees are the identifiers of the features; GDAL and SQLite read the files, and find no fault. *Built* |
 
 **Exit.** Both are built, the nightly run passes, and version 0.4.0 is published.
+
+Met on 2026-12-30, when the owner published version 0.4.0 from the tag `v0.4.0`. The
+wheels on PyPI are those of the release, and pass their tests from there on Linux x86-64
+with Python 3.11 and 3.13. The nightly run passed on commit `7f38a4e6`, whose files are
+those of the tag.
 
 ## 12. Traceability
 
